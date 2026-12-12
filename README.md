@@ -2,37 +2,32 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[Download for Windows x64](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.26/FileSkiff.exe) · [Release notes and checksums](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.26)
+[Download for Windows x64 · 9.61 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.28/FileSkiff.exe) · [Release notes and checksums](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.28)
 
 FileSkiff is a Windows file manager built with Rust. **Run `FileSkiff.exe` directly. Quicker is optional.** Local search, previews, archives, folder monitoring and transfers between Windows PCs all work on their own.
 
-**2.0.0-preview.26** helps you find misspelled filenames and keeps incomplete local file copies from appearing under their final names.
+**2.0.0-preview.28** lets you [recover interrupted copies](#recover-interrupted-copies) after restarting FileSkiff. Open **Interrupted copies** in the status bar, check the destination and retry just the files you still need. Completed files stay in place. Nothing copies automatically at startup.
 
-Press **Ctrl+F** and type `Summry`. If there is no literal match in the current scope, FileSkiff waits about 200 ms before looking for close matches such as `Summary`. These results are labeled and start with nothing selected. Click a spelling suggestion to search again with the same filters.
+![Review unfinished files and choose which ones to retry after reopening FileSkiff](docs/screenshots/en-recovery.png)
 
-![A search for Summry suggests Summary and shows three close matches](docs/screenshots/en-match.png)
+- **Browse previews faster.** Press **Space** and hold **←** or **→**. Quick Look follows the selection and skips unnecessary decoding as you move. In the preview pane, changes to unrelated files in the folder no longer reset your place in a text document.
+- **Keep your Explorer menu after a Quicker update.** If you enabled **Open in FileSkiff**, FileSkiff can update verified menu entries to point to the new EXE. [How menu updates work](#quicker-and-windows-explorer)
+- **Search even if you mistype a name.** Press **Ctrl+F** and try `Summry`. You can also [filter by type, size and date](#file-history-and-search) without entering a name.
 
-- **Filename** uses the existing index. The fallback applies to one alphanumeric term of 4–40 characters, including Chinese characters. Numbers alone, quoted phrases and multiple words keep literal matching. The candidate list is bounded.
-- **Pinyin** accepts Mandarin spellings and initials such as `qingyu`, `qy` and `gzzj`. FileSkiff builds this optional index on the first pinyin query. It remains available and updated after you switch back.
-- **Local copies** use temporary files in the destination directory when the whole batch consists of verifiable regular files on local NTFS volumes and the destination is also local NTFS. Watch progress or cancel while keeping completed files. An abrupt exit can leave a `.partial` file. This path does not register a copy undo step in Windows Explorer. Folders, network destinations, moves, encrypted files and other special cases continue to use Windows file operations.
-
-![Image preview with zoom, rotation, background and export controls](docs/screenshots/en-picture.png)
-
-FileSkiff keeps long paths readable. Click **…** to open a hidden parent folder or press **Ctrl+L** to see the entire path. Standalone copies start with PC transfers. External tools can now query a window with your permission.
-
-**Visual filters** are available with **Ctrl+F**. Search for “Harbor Market”, select **Images** and **Videos**, choose **Last 7 days**, set a custom range of **2–40 MB** and exclude “Draft”. Leave the search box empty if you don’t remember the name.
-
-![Four Harbor Market photos and videos from the last seven days, sized 2–40 MB, with drafts excluded](docs/screenshots/en-combined-search.png)
-
-Switch files or close Quick Look to stop a slow preview. Long text opens in pages, and large archive listings load in batches.
-
-[Get started](#get-started) · [Search](#file-history-and-search) · [Folder navigation](#organize-files-side-by-side) · [File shelf](#file-shelf) · [Previews and archives](#previews-archives-and-local-data) · [LAN transfers](#lan-transfers) · [System integration](#system-integration-and-launch-arguments) · [Cleanup and uninstall](#cleanup-and-uninstall)
+[Get started](#get-started) · [Copy recovery](#recover-interrupted-copies) · [Search](#file-history-and-search) · [Folder navigation](#organize-files-side-by-side) · [File shelf](#file-shelf) · [Previews and archives](#previews-archives-and-local-data) · [LAN transfers](#lan-transfers) · [System integration](#system-integration-and-launch-arguments) · [Cleanup and uninstall](#cleanup-and-uninstall)
 
 ## Get started
 
-1. Download `FileSkiff.exe` from [2.0.0-preview.26](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.26), save it in a folder you plan to keep, and run it as your regular Windows user. The preview build is unsigned. You can check its SHA-256 against `SHA256SUMS.txt` on the release page.
+1. Download `FileSkiff.exe` from [2.0.0-preview.28](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.28), save it in a folder you plan to keep, and run it as your regular Windows user. The preview build is unsigned. You can check its SHA-256 against `SHA256SUMS.txt` on the release page.
 2. Open **Settings → General → Language** to choose 简体中文, English, 繁體中文, 日本語 or 한국어. FileSkiff uses the Windows display language on first launch when supported. A manual selection takes effect immediately and is saved for future sessions. [See General settings](docs/screenshots/en-settings.png)
 3. Press **Ctrl+F** to search by name. Try `report file:` for files or `report folder:` for folders. FileSkiff builds its own local index in the background and reuses it on subsequent launches. Results appear as indexing progresses. [See search in action](docs/screenshots/en-search.png)
+
+<details>
+<summary>Verify the Windows x64 download (9.61 MiB, 10,074,112 bytes)</summary>
+
+From the download folder, run `Get-FileHash .\FileSkiff.exe -Algorithm SHA256` in PowerShell. The SHA-256 for `2.0.0-preview.28` is `8DC4D861972CCF615B0DF3224289DD632964087A059EF9EE5B7148BB1F0CE581`.
+
+</details>
 
 The app targets 64-bit Windows and uses the [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) and the [Visual C++ x64 runtime](https://aka.ms/vs/17/release/vc_redist.x64.exe). The interface is bundled into the executable.
 
@@ -56,6 +51,8 @@ Existing users can open **Settings → General → Quick setup**. Opening a spec
 - **Save across windows.** Independent changes to preferences and favorites are merged. When two windows edit the same preference, the last successful write wins. If FileSkiff cannot read your settings file, the window displays a read-only notice and leaves the original file untouched.
 
 ### Picture tools and file safety
+
+![Image preview with zoom, rotation, background and export controls](docs/screenshots/en-picture.png)
 
 Press **Space** for Quick Look or **Alt+P** for the preview pane. Rotate, mirror, zoom or pan without editing the source. JPEGs respect EXIF orientation. View adjustments stay in the current window.
 
@@ -81,7 +78,23 @@ Successful deletions go straight to the Recycle Bin. If a batch only partly succ
 
 This option is available only for verified local desktop apps with one identifiable window. Handle services, system processes, ambiguous windows or permission issues manually. FileSkiff does not force-quit processes, forcibly close handles or fall back to permanent deletion.
 
-**Ctrl+Shift+T** can restore the recently closed tab's folders, filter, scroll position and small selection. Text previews reject saves after another app modifies or replaces the source. A forced exit can still lose unsaved edits or leave a partially copied destination.
+**Ctrl+Shift+T** can restore the recently closed tab's folders, filter, scroll position and small selection. Text previews reject saves after another app modifies or replaces the source. You can still lose unsaved edits if FileSkiff closes unexpectedly.
+
+## Recover interrupted copies
+
+If one file is in use, FileSkiff keeps copying the other files in a supported batch. When the batch finishes, open **History** in the status bar. After an unexpected exit, reopen FileSkiff and look for **Interrupted copies** in the same place.
+
+1. Choose **Review incomplete items**. Check the destination, source paths and reasons. **Saved for restart** means you can return to this list later. Resolve items marked **This session only** before closing the window.
+2. Release any file in use, then choose **Refresh**. Use **Retry** for one file or check the ones you want and choose **Retry selected**. Each file starts from the beginning. FileSkiff skips confirmed successes and adds a number if a name is taken.
+3. If a source changed or the destination folder was replaced, check the files and make a new selection. If FileSkiff cannot tell whether the final rename succeeded, it blocks that retry. Check the destination for an existing copy first.
+
+Only one window can handle a saved batch at a time. To switch windows, close the first one and reopen **History** in the other. **Dismiss recovery** removes one saved record. **Clear history** also removes the other recovery records and undo steps in that window. Both keep your source files and completed copies.
+
+### What can be recovered
+
+- **Local NTFS copies.** Every source must be a verifiable regular file on local NTFS and the destination must also be on local NTFS. FileSkiff writes a temporary file in the destination and gives it its final name only once complete. You can track progress and cancel. If you cancel the initial copy, finished files stay in place and FileSkiff will not offer to recover the batch at startup. An abrupt exit may leave a `.partial` file.
+- **Saved batches.** Restart recovery requires a locally saved list of at most **500 files**. The list itself must fit in **1 MiB**, regardless of how large the files are. The record stores paths, file identifiers and progress. It is encrypted for the current Windows user. Items beyond the recording limit need to be selected again at the source.
+- **Windows file operations.** Folders, network paths, moves, encrypted files and other special cases use Windows file operations and do not get a FileSkiff recovery record. FileSkiff’s own copies do not add an undo step to Explorer.
 
 ## Check for updates
 
@@ -100,7 +113,10 @@ Double-clicking the EXE opens a normal window. For a maximized shortcut, add `--
 - **Quicker updates** check older builds in the same action folder after startup. FileSkiff checks file identity, version and SHA-256, skipping busy, referenced or unverified items. You can also review and select older builds here. Use the stable `fileskiff` command in scripts. FileSkiff cannot detect every external script or custom shortcut.
 - **To uninstall**, save your work, finish transfers and close other FileSkiff windows. Go to **Settings → Cleanup & uninstall**, or run `FileSkiff.exe --uninstall`. Review the executable path, integrations and data before the final confirmation.
 
-Keeping preferences removes this copy, recognized indexes and cache files. Removing app data also permanently deletes this user's FileSkiff preferences, favorites, folder monitoring rules and saved archive passwords. Other copies sharing the profile are affected. Both options remove verified command and Explorer menu registrations for this copy. Shortcut removal is optional. Windows PowerShell verifies the EXE again after exit and moves it to the Recycle Bin. If the helper cannot start, the uninstall stops.
+- **Uninstall and keep preferences** removes the current EXE, recognized indexes and caches. Your settings and saved copy recovery records remain available if you reinstall.
+- **Remove app and data** also permanently deletes this Windows user’s FileSkiff preferences, favorites, monitoring rules, verified copy recovery records and saved archive passwords. This affects other copies that share the same profile. Review any unfinished copies first.
+
+Both options remove verified command and Explorer menu registrations for this copy. Shortcut removal is optional. Windows PowerShell verifies the EXE again after exit and moves it to the Recycle Bin. If the helper cannot start, the uninstall stops.
 
 Transfer folders, user documents, unrelated programs and unrecognized data are preserved. Some older application data and WebView files may remain. The Quicker action can download the app again. To stop using it, remove the action and clear any custom file manager commands in Quicker.
 
@@ -135,7 +151,9 @@ Enable the user PATH option, then quit and reopen Quicker once. Copy both comman
 
 If you cannot restart Quicker yet, expand **Can’t restart Quicker yet?** to copy the stable launcher path. When PATH is disabled, copy the commands that use the full path of the running EXE. Those paths may change after an action update.
 
-The optional Explorer menu applies to the current Windows user and covers folders, folder backgrounds and drives. On Windows 11, check **Show more options**. The default application stays unchanged. Use the same page to repair an entry after moving the EXE or to remove it before deleting the program.
+The optional Explorer menu applies to the current Windows user and covers folders, folder backgrounds and drives. On Windows 11, check **Show more options**. The default application stays unchanged. Turn off the menu here before deleting the program.
+
+When you launch a verified update through Quicker, FileSkiff checks existing **Open in FileSkiff** entries. Only entries pointing to a verified older build in the same action folder qualify. It updates the command and icon while keeping each label’s language. It leaves disabled, customized and unrelated entries alone. If you moved a standalone EXE or the menu still points to an older copy, check **Settings → System integration** and choose **Update menu** or **Repair menu** as appropriate.
 
 ### Run fileskiff from a terminal
 
@@ -186,6 +204,8 @@ Each line below represents a separate request. Create a new randomly named file 
 
 ## Organize files side by side
 
+FileSkiff keeps long paths readable. Click **…** to open a hidden parent folder or press **Ctrl+L** to see the entire path.
+
 **Switch between sibling folders.** Click the arrow after a folder name in the address bar, type to filter its subfolders and press **Enter** to open a match in the current pane. **Ctrl+Enter**, **Ctrl+click** and middle-click open it in a new tab.
 
 For example, while browsing `D:\Work\March`, click the arrow after **Work** and choose **April**. Click the folder name itself to go up to **Work**. **Esc** closes the list and **Ctrl+L** lets you edit the full path.
@@ -211,15 +231,26 @@ Click the address-bar star or press **Ctrl+D** to toggle the active folder in Fa
 
 ## File history and search
 
-Click **History** in the status bar to see the last 100 copy, move, paste, rename and recycle operations in this session. **Ctrl+Z** undoes and **Ctrl+Y** redoes a verified single-item rename or same-volume move, including a cut and paste of one item on that volume.
+Click **History** in the status bar for recent copy, move, paste, rename and recycle operations. Each window keeps up to 100 records, prioritizing [saved copies that still need attention](#recover-interrupted-copies). **Ctrl+Z** undoes and **Ctrl+Y** redoes a verified single-item rename or same-volume move, including a cut and paste of one item on that volume.
 
-Copies, recycling, batch renames and cross-volume moves cannot be undone here. If **Ctrl+Z** would skip over a newer operation, FileSkiff opens History for you to check the earlier item. It stops if the destination is occupied or it cannot verify the item or its parent folders. **Clear history** removes the records and undo steps while keeping your files.
+Copies, recycling, batch renames and cross-volume moves cannot be undone here. If **Ctrl+Z** would skip over a newer operation, FileSkiff opens History for you to check the earlier item. It stops if the destination is occupied or it cannot verify the item or its parent folders. Review any incomplete copies in this window before confirming **Clear history**.
 
 Press **Ctrl+F**. Choose **All drives** or **Folder + subfolders**, or use the arrow to pick a drive, favorite or folder. All scopes use the local index. FileSkiff flags unindexed locations.
+
+Type `Summry`. If there is no literal match in the current scope, FileSkiff waits about 200 ms before looking for close matches such as `Summary`. These results are labeled and start with nothing selected. Click a spelling suggestion to search again with the same filters.
+
+![A search for Summry suggests Summary and shows three close matches](docs/screenshots/en-match.png)
+
+- **Filename** uses the existing index. The fallback applies to one alphanumeric term of 4–40 characters, including Chinese characters. Numbers alone, quoted phrases and multiple words keep literal matching. The candidate list is bounded.
+- **Pinyin** accepts Mandarin spellings and initials such as `qingyu`, `qy` and `gzzj`. FileSkiff builds this optional index on the first pinyin query. It remains available and updated after you switch back.
 
 **Visual filters work with or without a keyword.** Select **Images** and **Videos**, then **Last 7 days** and **≥ 100 MB**. You’ll see pictures or videos at least 100 MB in size, modified in the last seven calendar days including today. A date filter adds a modification date column when there’s room.
 
 Use **Extensions** to include other formats and **Exclude** to skip names containing specific words. A custom date range includes both endpoints. You can set a minimum or a maximum size on its own.
+
+For example, search for “Harbor Market”, select **Images** and **Videos**, choose **Last 7 days**, set a custom range of **2–40 MB** and exclude “Draft”. Leave the search box empty if you don’t remember the name.
+
+![Four Harbor Market photos and videos from the last seven days, sized 2–40 MB, with drafts excluded](docs/screenshots/en-combined-search.png)
 
 Click an active filter again or use × to remove it. **Reset filters** preserves your search text and location. **Folders** pauses file type and size filters until you return to **All** or **Files**. Collapse **Filters** for more room without hiding the active conditions.
 
@@ -285,7 +316,7 @@ Paste the local ID, share ID or share link of a trusted action you have installe
 
 ## Previews, archives and local data
 
-FileSkiff limits the number of simultaneous previews. It starts short-lived processes from the same EXE to read files and run Windows decoders. Switching files or closing the preview can stop these jobs. Starting a process can add a short delay for small files. Long text opens in pages, and complex HTML documents may open as source code.
+FileSkiff limits the number of simultaneous previews. It starts short-lived processes from the same EXE to read files and run Windows decoders. Switching files or closing the preview can stop these jobs. Starting a process can add a short delay for small files. Long text opens in pages, large archive listings load in batches, and complex HTML documents may open as source code.
 
 **APKs and other unsupported file types** show the details already available in the file list. The preview pane skips reading file contents. Press **Space** for a brief notice or **Alt+Enter** for properties. In an archive, FileSkiff shows the name and size of unsupported entries without requesting a content preview.
 
