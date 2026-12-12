@@ -155,10 +155,15 @@ input::placeholder { color: var(--subtle); }
 }
 #address, #filter, #searchInput { padding: 0; flex: 1; height: 100%; outline: none; }
 .address-shell button.icon-button, .filter-clear { width: 24px; min-height: 24px; color: var(--muted); }
-.address-shell:has(#address:focus) :is(.crumbs,.copy-address), .address-shell:not(:has(#address:focus)) .address-go,
+.address-shell:has(#address:focus) :is(.crumbs,.favorite-address,.copy-address), .address-shell:not(:has(#address:focus)) .address-go,
 .filter-field:has(#filter:placeholder-shown) .filter-clear { display: none; }
+.favorite-address .icon-favorite { --glyph: "\e734"; }
+.favorite-address[aria-pressed=true] .icon-favorite { --glyph: "\e735"; }
+.address-shell .favorite-address:is(:enabled:hover,[aria-pressed=true]) { color: #a96100; }
+.dark .address-shell .favorite-address:is(:enabled:hover,[aria-pressed=true]) { color: #ffcf60; }
+.address-shell .favorite-address[aria-pressed=true]:not(:hover) { background: transparent; }
 .crumbs {
-  position: absolute; inset: 0 31px 0 29px; display: flex; align-items: center;
+  position: absolute; inset: 0 61px 0 29px; display: flex; align-items: center;
   gap: 1px; overflow: hidden; white-space: nowrap; background: var(--chrome); pointer-events: none;
 }
 .crumbs:empty { display: none; }

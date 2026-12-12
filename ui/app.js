@@ -514,8 +514,14 @@
         const pin = button("", "sidebar-pin");
         pin.dataset.action = "pin";
         const pinned = isPinned(pane?.path);
-        pin.title = pinned ? t("从常用位置移除当前文件夹", "Remove this folder from favorites") : t("将当前文件夹添加到常用位置", "Add this folder to favorites");
-        pin.setAttribute("aria-label", pin.title);
+        const label = pinned ? t("从常用位置移除当前文件夹", "Remove this folder from favorites") : t("将当前文件夹添加到常用位置", "Add this folder to favorites");
+        const star = dom.addressForm.querySelector(".favorite-address");
+        star.setAttribute("aria-pressed", String(pinned));
+        for (const control of [pin, star]) {
+          control.disabled = !pane?.key;
+          control.title = label + t("（Ctrl+D）", " (Ctrl+D)");
+          control.setAttribute("aria-label", label);
+        }
         pin.style.cssText = "width:21px;height:21px;padding:2px;margin:0;overflow:visible";
         pin.append(glyph(pinned ? "unpin" : "add"));
         heading.append(pin);
@@ -1968,7 +1974,7 @@
   }
   function focusAddress() { dom.address.focus(); dom.address.select(); }
   const api = window.Qingyu = { rpc, toast, state, searchPane: search, locateSearchItem, setTheme, toggleSidebar, activePane, otherPane, selection, navigate, refresh, open, addTab, closeTab,
-    switchTab, cycleTab, reopenTab, sortBy, get headerColumns() { return headerColumns(); }, changeLanguage, revealPath, isPinned, same, toggleSplit, togglePreview, viewMode, setViewMode, showSearch, closeSearch, searchOpen, save, renderSidebar, select, selectAll,
+    switchTab, cycleTab, reopenTab, sortBy, get headerColumns() { return headerColumns(); }, changeLanguage, revealPath, isPinned, same, toggleSplit, togglePreview, viewMode, setViewMode, showSearch, closeSearch, searchOpen, save, saveNow, renderSidebar, select, selectAll,
     moveSelection, history, up, focusAddress, formatSize, parentOf, basename, repaint: () => {
       for (const pane of [currentTab()?.left, currentTab()?.right].filter(Boolean)) queueRows(pane);
       renderChrome(); paintPreview(); renderSidebar();

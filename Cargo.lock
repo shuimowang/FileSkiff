@@ -720,7 +720,7 @@ dependencies = [
 
 [[package]]
 name = "fileskiff"
-version = "2.0.0-preview.10"
+version = "2.0.0-preview.11"
 dependencies = [
  "base64 0.22.1",
  "encoding_rs",

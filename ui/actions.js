@@ -145,12 +145,12 @@
       q.state.favorites.splice(existing,1);
       liveToast(t('已从常用位置移除', 'Removed from favorites'));
     } else {
-      const name = path.replace(/\\+$/u,'').split('\\').at(-1) || path;
-      q.state.favorites.push({name,path,kind:'folder'});
+      const known = q.state.locations.find(place => !/drive/i.test(place.kind) && q.same(place.path, path));
+      q.state.favorites.push(known ?? {name:q.basename(path), path, kind:'folder'});
       liveToast(t('已添加到常用位置', 'Added to favorites'));
     }
     q.renderSidebar();
-    q.save();
+    return q.saveNow();
   };
   const transfer = (items, destination, move) => {
     if (!destination || !items.length) return;
