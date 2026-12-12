@@ -1,10 +1,16 @@
 # 青屿文件管理器 · FileSkiff
 
-[English](README.md) · [下载 Windows x64 版](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.18/FileSkiff.exe) · [版本说明与校验值](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.18)
+[English](README.md) · [下载 Windows x64 版](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.19/FileSkiff.exe) · [版本说明与校验值](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.19)
 
 青屿是一款用 Rust 开发的 Windows 文件管理器。你可以在全盘搜索里找到文件，按**空格**查看内容，再把它拖到另一栏已经打开的文件夹里。
 
-**2.0.0-preview.18** 在一个 EXE 中内置五种界面语言。[搜索](#文件操作记录与搜索)时，即使把 `file:` 或 `folder:` 写在关键词后面，「文件」和「文件夹」按钮也会同步切换。想换个类型查找，点一下按钮即可，无需重输关键词。
+**2.0.0-preview.19 新增地址栏同级目录切换。** 点击文件夹名后的箭头，输入关键词筛选子文件夹，按 **Enter** 在当前栏打开。按 **Ctrl+Enter**、按住 **Ctrl** 单击或用鼠标中键单击，可在新标签页打开。
+
+例如，当前位于 `D:\工作资料\三月`，点击「工作资料」后的箭头就能直接切换到「四月」。点击「工作资料」文字仍可返回该目录。按 **Esc** 收起列表，按 **Ctrl+L** 编辑完整路径。
+
+![在地址栏的文件夹列表中筛选并切换到同级目录](docs/screenshots/zh-navigation.png)
+
+[文件预览](#预览压缩与本机数据)对 APK 只显示已有信息，读取超时可重试，切换文件后会忽略迟到的结果。[本机索引](#文件操作记录与搜索)会按路径合并重复的文件变更通知。
 
 [跨目录暂存清单](#跨目录暂存清单)可以帮你从多个目录挑选文件。例如，要交付一套活动资料，可以从策划目录挑出 PDF，从设计目录选中海报，再从搜索结果里找到视频。把它们放进同一张清单，核对后一次复制、压缩或发送。
 
@@ -16,7 +22,7 @@
 
 ## 开始使用
 
-1. 从 [2.0.0-preview.18 发布页](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.18) 下载 `FileSkiff.exe`，放到准备长期使用的目录，双击运行即可。预览版 EXE 未签名，发布页提供 `SHA256SUMS.txt` 供校验。
+1. 从 [2.0.0-preview.19 发布页](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.19) 下载 `FileSkiff.exe`，放到准备长期使用的目录，双击运行即可。预览版 EXE 未签名，发布页提供 `SHA256SUMS.txt` 供校验。
 2. 在「设置 → 常规 → 语言」选择简体中文、English、繁體中文、日本語或 한국어。首次启动时，青屿会匹配支持的 Windows 显示语言。手动切换立即生效，下次启动会记住你的选择。[查看常规设置](docs/screenshots/zh-settings.png)
 3. 按 **Ctrl+F** 搜索文件名。试试输入 `报告 file:` 找文件，或输入 `报告 folder:` 找文件夹。首次运行时，青屿会在后台建立本机索引，结果会逐步出现。下次启动直接使用已保存的索引。[查看搜索示例](docs/screenshots/zh-search.png)
 
@@ -136,6 +142,8 @@ fileskiff --preview "D:\工作资料\项目计划.pdf"
 - 词组含空格时可用双引号括起来，例如 `"年度 报告" folder:`。切换类型会保留引号内的词组和其他筛选条件。
 - 输入 `报告 ext:pdf size:>10mb` 查找较大的 PDF。大小筛选仅适用于文件，请选择「文件」或「全部」。鼠标悬停在大小上可查看完整字节数。
 
+同一文件被频繁写入时，青屿会合并相同路径的变更通知，并为每个索引位置分别排队处理。若通知丢失或队列已满，青屿会安排重新扫描。大量文件同时变动时，搜索结果可能需要一些时间才能更新。
+
 ## 跨目录暂存清单
 
 1. **收集项目**　在文件列表或搜索结果中选中文件或文件夹，按 **Alt+S**。也可以右键选择「加入暂存清单」，或将选中项拖到状态栏的「暂存」上。
@@ -183,6 +191,10 @@ fileskiff --preview "D:\工作资料\项目计划.pdf"
 ![手机互传设置中可分别选择发送和接收动作](docs/screenshots/zh-transfer-settings.png)
 
 ## 预览、压缩与本机数据
+
+**APK 等不支持内容预览的文件**只显示文件列表中已有的信息，侧栏预览不会读取文件内容。按**空格**会显示简短提示，按 **Alt+Enter** 可查看属性。压缩包中的此类条目也只显示名称和大小，跳过内容预览。
+
+**普通文件预览**的读取请求超过 8 秒时，侧栏或空格预览会显示「重试」。可以直接切换到其他文件，或按 **Esc** 关闭空格预览。切换后，旧请求返回的结果不会覆盖新预览。8 秒是普通预览的读取等待时间，解压和媒体转码另行处理。
 
 - 可预览[图片](docs/screenshots/zh-preview.png)、文本、PDF 和 Word 正文。缩略图和文件图标由 Windows Shell 提供。
 - 在[设置 → 文件与预览](docs/screenshots/zh-files.png)中，可分别设置「悬停时显示信息」和「预览时自动播放音视频」。关闭自动播放后，侧栏、空格预览和压缩包内的音视频都可以手动播放。播放能力取决于 Windows 可用的解码器。

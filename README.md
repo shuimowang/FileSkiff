@@ -1,10 +1,16 @@
 # FileSkiff · 青屿
 
-[简体中文](README.zh-CN.md) · [Download for Windows x64](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.18/FileSkiff.exe) · [Release notes and checksums](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.18)
+[简体中文](README.zh-CN.md) · [Download for Windows x64](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.19/FileSkiff.exe) · [Release notes and checksums](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.19)
 
 FileSkiff is a Windows file manager built with Rust. Find a file across your drives, press **Space** to check its contents, then drag it into the folder open in the other pane.
 
-**2.0.0-preview.18** includes five interface languages in one EXE. [Search](#file-history-and-search) now keeps the **Files** and **Folders** buttons in sync even when you type `file:` or `folder:` after a keyword. Switch between files and folders without retyping your search.
+**New in 2.0.0-preview.19** — Switch between sibling folders from the address bar. Click the arrow after a folder name to list its subfolders, type to filter the list and press **Enter** to open a match in the current pane. **Ctrl+Enter**, **Ctrl+click** and middle-click open it in a new tab.
+
+For example, while browsing `D:\Work\March`, click the arrow after **Work** and choose **April**. Click the folder name itself to go up to **Work**. **Esc** closes the list and **Ctrl+L** lets you edit the full path.
+
+![Filter the address bar’s folder list and switch to a sibling folder](docs/screenshots/en-navigation.png)
+
+[File previews](#previews-archives-and-local-data) now show details for APKs, offer a retry for slow reads and discard late results when you switch files. The [local index](#file-history-and-search) groups repeated change notifications by path.
 
 The [file shelf](#file-shelf) brings together files and folders from different tabs and search results. Add a PDF from one folder, a poster from another and a video from search. Review them together, then copy, archive or send the files in one batch.
 
@@ -16,7 +22,7 @@ Press **Alt+S** to add the selection and **Ctrl+Shift+S** to open the shelf. The
 
 ## Get started
 
-1. Download `FileSkiff.exe` from [2.0.0-preview.18](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.18), save it in a folder you plan to keep, and run it as your regular Windows user. The preview build is unsigned. You can check its SHA-256 against `SHA256SUMS.txt` on the release page.
+1. Download `FileSkiff.exe` from [2.0.0-preview.19](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.19), save it in a folder you plan to keep, and run it as your regular Windows user. The preview build is unsigned. You can check its SHA-256 against `SHA256SUMS.txt` on the release page.
 2. Open **Settings → General → Language** to choose 简体中文, English, 繁體中文, 日本語 or 한국어. FileSkiff uses the Windows display language on first launch when supported. A manual selection takes effect immediately and is saved for future sessions. [See General settings](docs/screenshots/en-settings.png)
 3. Press **Ctrl+F** to search by name. Try `report file:` for files or `report folder:` for folders. FileSkiff builds its own local index in the background and reuses it on subsequent launches. Results appear as indexing progresses. [See search in action](docs/screenshots/en-search.png)
 
@@ -132,6 +138,8 @@ Press **Ctrl+F**, then choose **All drives** or **Folder + subfolders**. Both sc
 - Use quotes to keep words together, as in `"annual report" folder:`. Switching the type preserves the quoted phrase and other filters.
 - Try `report ext:pdf size:>10mb` to find large PDFs. Size filters apply to files, so choose **Files** or **All**. Hover over a size to see the exact byte count.
 
+When a file is written repeatedly, FileSkiff combines notifications for the same path and queues changes separately for each indexed location. If notifications are lost or a queue fills up, FileSkiff schedules a rescan. New results may take time to appear during a large update.
+
 ## File shelf
 
 1. **Collect items.** In a folder or search results, select files or folders and press **Alt+S**. You can also choose **Add to file shelf** from the context menu or drag items onto **Shelf** in the status bar.
@@ -179,6 +187,10 @@ Paste the local ID, share ID or share link of a trusted action you have installe
 ![Independent send and receive options in phone transfer settings](docs/screenshots/en-transfer-settings.png)
 
 ## Previews, archives and local data
+
+**APKs and other unsupported file types** show the details already available in the file list. The preview pane skips reading file contents. Press **Space** for a brief notice or **Alt+Enter** for properties. In an archive, FileSkiff shows the name and size of unsupported entries without requesting a content preview.
+
+**Slow previews** — If a standard file preview request takes longer than eight seconds, the preview pane or Quick Look offers **Retry**. Switch to another item or press **Esc** to close Quick Look. Late results are discarded. The eight-second limit applies to the preview read. Archive extraction and media conversion can take longer.
 
 - [Preview images](docs/screenshots/en-preview.png), text, PDFs and Word document text. Thumbnails and file icons come from Windows Shell.
 - In [Settings → Files & preview](docs/screenshots/en-files.png), control **Show details on hover** and **Autoplay audio and video** separately. Turn autoplay off to start playback manually in the preview pane, Quick Look and archive previews. Playback depends on the codecs available in Windows.
