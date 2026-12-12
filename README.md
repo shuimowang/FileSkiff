@@ -1,10 +1,14 @@
 # FileSkiff · 青屿
 
-[简体中文](README.zh-CN.md) · [Download for Windows x64](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.24/FileSkiff.exe) · [Release notes and checksums](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.24)
+[English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
+
+[Download for Windows x64](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.25/FileSkiff.exe) · [Release notes and checksums](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.25)
 
 FileSkiff is a Windows file manager built with Rust. **Run `FileSkiff.exe` directly. Quicker is optional.** Local search, previews, archives, folder monitoring and transfers between Windows PCs all work on their own.
 
-**2.0.0-preview.24** restores your position, filters and small selections for each visit. Right-click Back to jump several folders at once. FileSkiff merges separate preference changes made in different windows.
+**2.0.0-preview.25** brings picture tools to Quick Look and the preview pane. Rotate, flip, inspect pixels or export a PNG copy. When a file is in use, check the app and window, request a normal close, then retry.
+
+![Image preview with zoom, rotation, background and export controls](docs/screenshots/en-picture.png)
 
 FileSkiff keeps long paths readable. Click **…** to open a hidden parent folder or press **Ctrl+L** to see the entire path. Standalone copies start with PC transfers. External tools can now query a window with your permission.
 
@@ -18,7 +22,7 @@ Switch files or close Quick Look to stop a slow preview. Long text opens in page
 
 ## Get started
 
-1. Download `FileSkiff.exe` from [2.0.0-preview.24](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.24), save it in a folder you plan to keep, and run it as your regular Windows user. The preview build is unsigned. You can check its SHA-256 against `SHA256SUMS.txt` on the release page.
+1. Download `FileSkiff.exe` from [2.0.0-preview.25](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.25), save it in a folder you plan to keep, and run it as your regular Windows user. The preview build is unsigned. You can check its SHA-256 against `SHA256SUMS.txt` on the release page.
 2. Open **Settings → General → Language** to choose 简体中文, English, 繁體中文, 日本語 or 한국어. FileSkiff uses the Windows display language on first launch when supported. A manual selection takes effect immediately and is saved for future sessions. [See General settings](docs/screenshots/en-settings.png)
 3. Press **Ctrl+F** to search by name. Try `report file:` for files or `report folder:` for folders. FileSkiff builds its own local index in the background and reuses it on subsequent launches. Results appear as indexing progresses. [See search in action](docs/screenshots/en-search.png)
 
@@ -42,6 +46,34 @@ Existing users can open **Settings → General → Quick setup**. Opening a spec
 - **Resume browsing.** Each pane remembers scroll anchors, filters and small selections for up to 32 recent visits in memory. Two visits to the same directory can restore different positions. Selections over 64 items or 16,384 total path characters are skipped. Closing the window clears this history.
 - **Search in smaller windows.** Filters start collapsed. Searches wait for the input method to finish composing. When there are no results, you can clear the visual filters and keep the search scope and text, including typed operators.
 - **Save across windows.** Independent changes to preferences and favorites are merged. When two windows edit the same preference, the last successful write wins. If FileSkiff cannot read your settings file, the window displays a read-only notice and leaves the original file untouched.
+
+### Picture tools and file safety
+
+Press **Space** for Quick Look or **Alt+P** for the preview pane. Rotate, mirror, zoom or pan without editing the source. JPEGs respect EXIF orientation. View adjustments stay in the current window.
+
+| In Quick Look | Shortcut or gesture |
+| --- | --- |
+| Rotate 90° clockwise or counterclockwise | **R** or **Shift+R** |
+| Mirror horizontally or cycle backgrounds | **H** or **B** |
+| Zoom or pan | Scroll over a point to zoom there, then drag. **+** and **−** also zoom. |
+| Actual pixels or fit | **1** or **0**. Double-click to toggle or click the percentage for actual pixels. |
+| Expand the viewer, previous item, next item | **F**, **←**, **→** |
+
+Choose **Save copy** and select a folder. FileSkiff exports the entire rotated or mirrored frame as a new PNG with transparency and without the original photo metadata. Zoom, pan and background settings affect the view only. Existing names get a numeric suffix. Reopen the preview if the source changes. Full-resolution viewing and export support local files decoded by Windows Imaging Component up to 16 MP and 16,384 pixels per side. Larger images, archive members and PDF pages use preview resolution.
+
+### When a file is in use
+
+Successful deletions go straight to the Recycle Bin. If a batch only partly succeeds, FileSkiff lists the remaining items and tries to identify the app, process ID and window that may be using each file.
+
+1. Save your work and verify the file and window. Choose **Release lock**, then **Ask window to close**. Closing that window may affect other documents in the app.
+2. Respond to any save prompt. The app can cancel the request. Choose **Refresh** to check for remaining holders.
+3. Once the lock is released, choose **Retry**. FileSkiff verifies the original item before retrying. Select it again if it was replaced.
+
+![Confirm the app and window before requesting closure, shown in Simplified Chinese](docs/screenshots/zh-recycle.png)
+
+This option is available only for verified local desktop apps with one identifiable window. Handle services, system processes, ambiguous windows or permission issues manually. FileSkiff does not force-quit processes, forcibly close handles or fall back to permanent deletion.
+
+**Ctrl+Shift+T** can restore the recently closed tab's folders, filter, scroll position and small selection. Text previews reject saves after another app modifies or replaces the source. A forced exit can still lose unsaved edits or leave a partially copied destination.
 
 ## Check for updates
 
@@ -278,4 +310,4 @@ By default, `cargo test --locked` skips the archive test that requires external 
 
 ## License
 
-FileSkiff is distributed under the [GNU General Public License v3.0 only](LICENSE). See [third-party notices](THIRD-PARTY-NOTICES.txt) for the components used by the Windows build.
+FileSkiff is distributed under the [GNU General Public License v3.0 only](LICENSE) (`GPL-3.0-only`). See [third-party notices](THIRD-PARTY-NOTICES.txt) for the components used by the Windows build.
