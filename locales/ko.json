@@ -1260,5 +1260,22 @@
   "Lock released. Click Retry to move the item to the Recycle Bin.": "파일 사용이 해제되었습니다. 다시 시도하여 휴지통으로 이동하세요.",
   "Release lock": "파일 사용 해제",
   "The file or window changed. Refresh and try again.": "파일이나 창이 변경되었습니다. 새로 고친 후 다시 시도하세요.",
-  "Waiting for the file to be released…": "파일 사용이 해제되기를 기다리는 중…"
+  "Waiting for the file to be released…": "파일 사용이 해제되기를 기다리는 중…",
+  "Copy incomplete. {done} of {total} items copied.": "복사 미완료. {done}/{total}개 복사됨.",
+  "Did you mean": "이 이름을 찾으셨나요?",
+  "Filename matching": "파일 이름 검색 방식",
+  "Gaps": "띄엄띄엄",
+  "Pinyin": "병음",
+  "Search this name and keep other filters": "다른 필터는 유지하고 이 이름으로 다시 검색",
+  "Showing a subset of close matches": "일부 유사한 결과만 표시됩니다",
+  "Similar": "유사",
+  "The selected paths differ only in case and cannot be verified as one item. Process them separately.": "선택한 경로는 대소문자만 달라 같은 항목인지 확인할 수 없습니다. 따로 처리하세요.",
+  "Type pinyin or initials, e.g. qingyu or qy": "전체 병음 또는 첫 글자 입력 (예: qingyu, qy)",
+  "Fuzzy search is bounded. Try a longer term.": "유사 검색 범위가 제한됩니다. 더 긴 검색어를 입력하세요.",
+  "Preparing the pinyin index…": "병음 색인 준비 중…",
+  "Search filenames or pick filters": "파일 이름 검색 또는 필터 선택",
+  "Check filenames before opening": "열기 전에 파일 이름을 확인하세요",
+  "Filename": "파일 이름",
+  "Fuzzy search results": "유사 검색 결과",
+  "Search filenames first. Show fuzzy results if nothing matches.": "파일 이름을 먼저 검색하고 일치하는 항목이 없을 때만 유사 검색 결과를 표시합니다."
 }

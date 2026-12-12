@@ -96,6 +96,10 @@
           <input id="searchInput" type="text" placeholder="搜索文件名，或直接选择筛选条件" aria-controls="searchResults" aria-label="全盘搜索文件名" maxlength="4096" autocomplete="off" spellcheck="false">
           <button id="clearSearch" class="icon-button" type="button" title="清空搜索" aria-label="清空搜索" hidden><span class="icon icon-close" aria-hidden="true"></span></button>
         </div>
+        <label class="match-select">
+          <select id="searchMatchMode"></select>
+          <span class="icon icon-down" aria-hidden="true"></span>
+        </label>
         <button class="tool-button sf-toggle" id="toggleSearchFilters" type="button" aria-expanded="true" aria-controls="filterChoices"></button>
         <button class="icon-button" type="button" data-action="rebuildIndex" title="重新核对本机索引" aria-label="重新核对本机索引"><span class="icon icon-refresh" aria-hidden="true"></span></button>
         <button class="icon-button" type="button" data-action="closeSearch" title="关闭搜索（Esc）" aria-label="关闭搜索"><span class="icon icon-close" aria-hidden="true"></span></button>
@@ -130,6 +134,7 @@
           <button type="button" id="resetSearchFilters" class="tool-button" hidden></button>
         </div>
       </section>
+      <div id="matchHint" class="match-hint" role="status" hidden></div>
       <div id="searchResults" class="search-results" role="listbox" tabindex="0" aria-multiselectable="true" aria-label="搜索结果"></div>
       <footer id="searchStatus" class="search-status" hidden>
         <span id="searchCount" role="status"></span>

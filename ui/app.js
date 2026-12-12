@@ -39,7 +39,7 @@
     "addressForm", "address", "crumbs", "filter", "searchPanel", "searchInput", "searchResults",
     "searchStatus", "toast", "menu", "dialog"].map(id => [id, byId(id)]));
   const state = { tabs: [], activeTab: "", favorites: [], locations: [], defaultPath: "",
-    prefs: { language: "zh-CN", setupPending: false, showHidden: false, showProtected: false, showExtensions: true, showTips: true, autoPlay: true, preview: false, restoreTabs: true, reduceMotion: false, sidebarHidden: false, theme: "system", viewMode: "details" } };
+    prefs: { language: "zh-CN", matchMode: "literal", setupPending: false, showHidden: false, showProtected: false, showExtensions: true, showTips: true, autoPlay: true, preview: false, restoreTabs: true, reduceMotion: false, sidebarHidden: false, theme: "system", viewMode: "details" } };
   // Window sharing is permission for this one running window only. Neither
   // settings serialization nor the generic preference loader sees this flag.
   Object.defineProperty(state.prefs, "shareWindow", { value: false, writable: true });
@@ -86,6 +86,8 @@
       window.FileSkiffOperations?.track("transfer", { paths: window.FileSkiffShelf?.pathNames(args.ids) || [], path: args.path, move: false }, task);
     if (["transfer", "paste", "recycle", "rename"].includes(command))
       window.FileSkiffOperations?.track(command, args, task);
+    if ((command === "transfer" && !args.move) || command === "paste" ||
+        (command === "shelf" && args.action === "copy")) window.FileSkiffCopy?.track(task);
     return task;
   }
   window.qingyuAppend = (id, field, chunk, asset) => {
@@ -2038,6 +2040,7 @@
   }
   function closeSearch() {
     if (!searchOpen()) return;
+    cancelFuzzyWait?.();
     searchComposing = false;
     lastSearchEdit = -Infinity;
     searchFilters.dismiss();
@@ -2148,8 +2151,76 @@
     requestSearch();
     dom.searchInput.focus();
   }
+  // The cheap literal query is never delayed by the fallback. A new search
+  // resolves the old wait immediately, including any Enter key awaiting it.
+  const fuzzyDelay = 200;
+  let cancelFuzzyWait;
+  function waitForFuzzy() {
+    return new Promise(resolve => {
+      const finish = run => {
+        clearTimeout(timer);
+        cancelFuzzyWait = null;
+        resolve(run);
+      };
+      const timer = setTimeout(() => finish(true), fuzzyDelay);
+      cancelFuzzyWait = () => finish(false);
+    });
+  }
+  const matchMode = byId("searchMatchMode");
+  const matchHint = byId("matchHint");
+  function matchOptions() {
+    const modes = [
+      ["literal", t("文件名", "Filename")],
+      ["pinyin", t("拼音", "Pinyin")]
+    ];
+    matchMode.replaceChildren(...modes.map(([id,name]) => new Option(name,id)));
+    matchMode.setAttribute("aria-label", t("文件名匹配方式", "Filename matching"));
+    matchMode.value = state.prefs.matchMode;
+  }
+  onChange(matchOptions);
+  function matchDescription() {
+    return state.prefs.matchMode === "pinyin"
+      ? t("输入全拼或首字母，例如 qingyu、qy", "Type pinyin or initials, e.g. qingyu or qy")
+      : t("先查文件名，找不到时自动显示模糊搜索结果", "Search filenames first. Show fuzzy results if nothing matches.");
+  }
+  matchMode.addEventListener("change", () => {
+    state.prefs.matchMode = matchMode.value;
+    save();
+    search.offset = 0;
+    dom.searchInput.focus();
+    requestSearch();
+  });
+  function showMatchHint(result) {
+    const word = result.suggestion;
+    const near = result.matchKinds?.some(k=>k==="subsequence" || k==="similar");
+    matchHint.replaceChildren();
+    matchHint.hidden = !near;
+    if (!near) return;
+    matchHint.append(glyph("search"), el("strong", "match-title", t("模糊搜索结果", "Fuzzy search results")));
+    if (word) {
+      matchHint.append(el("span", "", t("你要找的是", "Did you mean")));
+      const suggestion = button(word, "match-correction");
+      suggestion.title = t("用此名称重新搜索，保留其他筛选", "Search this name and keep other filters");
+      suggestion.addEventListener("click", () => {
+        const term = searchParts(search.text).highlight;
+        const corrected = search.text.split(/(\s+)/u).map(part => {
+          const prefix = part.match(/^(file:|folder:)/i)?.[0] || "";
+          return part.slice(prefix.length) === term ? prefix + word : part;
+        }).join("");
+        setSearchQuery(corrected);
+      });
+      matchHint.append(suggestion);
+    }
+    matchHint.append(el("span", "match-explainer", result.limited
+      ? t("仅显示部分近似结果", "Showing a subset of close matches")
+      : t("请核对文件名", "Check filenames before opening")));
+  }
+
   function syncSearchTools() {
     byId("clearSearch").hidden = !dom.searchInput.value;
+    matchMode.title = matchDescription();
+    dom.searchInput.placeholder = state.prefs.matchMode === "literal"
+      ? t("搜索文件名，或直接选择筛选条件", "Search filenames or pick filters") : matchMode.title;
     const local = search.scope !== null;
     byId("searchRoot").parentElement.classList.toggle("sf-active",search.fixedScope);
     const all = byId("searchScopes").querySelector('[data-scope="all"]');
@@ -2169,7 +2240,8 @@
       : t("全盘搜索文件名", "Search all drives by name"));
     searchFilters.sync();
     const status = byId("indexStatus");
-    status.textContent = status.title = search.status;
+    const preparing = search.preparingMatch && state.prefs.matchMode === "pinyin";
+    status.textContent = status.title = preparing ? t("正在补充拼音索引…", "Preparing the pinyin index…") : search.status;
     status.dataset.building = search.building;
   }
   function syncSearchSelection() {
@@ -2194,6 +2266,7 @@
   }
   function requestSearch(options) {
     if (!searchOpen() || searchComposing) return;
+    cancelFuzzyWait?.();
     clearTimeout(searchTimer);
     const job = searchPending = { epoch: ++search.epoch };
     job.done = runSearch(job.epoch, options);
@@ -2201,6 +2274,7 @@
   }
   async function runSearch(epoch, { preserve = false } = {}) {
     const query = dom.searchInput.value.trim();
+    if (!preserve) matchHint.hidden = true;
     const filters = searchFilters.payload();
     const hasCriteria = !!query || Object.keys(filters).length > 0;
     search.hasCriteria = hasCriteria;
@@ -2232,21 +2306,39 @@
         await searchRead.catch(() => {});
         if (epoch !== search.epoch) return;
       }
-      read = rpc("search", { action: hasCriteria ? "search" : "status", query, filters, scope: search.scope, offset: search.offset, limit: searchLimit,
-        showHidden: state.prefs.showHidden, showProtected: state.prefs.showProtected, includeCount: false, slot: "search" });
+      const args = {
+        action: hasCriteria ? "search" : "status", query, filters, matchMode: state.prefs.matchMode,
+        scope: search.scope, offset: search.offset, limit: searchLimit, showHidden: state.prefs.showHidden,
+        showProtected: state.prefs.showProtected, includeCount: false, slot: "search"
+      };
+      read = rpc("search", args);
       if (hasCriteria) searchRead = read;
-      const result = await read;
+      let result = await read;
       if (epoch !== search.epoch || !result) return;
+      if (args.matchMode === "literal" && args.offset === 0 && result.scopeCovered !== false &&
+          result.canSuggest && !result.items?.length && !result.hasMore) {
+        // Reuse the exact same scope, flags and filters. Keep the UI pending
+        // until the second pass completes instead of flashing "no results".
+        searchRead = null;
+        if (!await waitForFuzzy() || epoch !== search.epoch || !searchOpen() || searchComposing) return;
+        read = searchRead = rpc("search", { ...args, fuzzyFallback: true });
+        result = await read;
+        if (epoch !== search.epoch || !result) return;
+      }
       search.status = result.status || "";
       search.covered = result.scopeCovered !== false;
       search.version = result.version;
       search.building = result.building;
       search.more = !!result.hasMore;
-      const items = Array.isArray(result.items) ? result.items.map(item => ({ ...item,
+      search.limited = result.limited;
+      search.preparingMatch = result.preparingMatch;
+      showMatchHint(result);
+      const items = Array.isArray(result.items) ? result.items.map((item,index) => ({ ...item,
+        matchKind: result.matchKinds?.[index] || "name",
         extension: item.isDir || !item.name.includes(".") ? "" : item.name.split(".").pop(), modified: item.modifiedUnixMs })) : [];
       const cursor = search.items[search.cursor]?.path, anchor = search.items[search.anchor]?.path;
       const unchanged = preserve && items.length && items.length === search.items.length &&
-        items.every((item, index) => item.path === search.items[index].path && item.isDir === search.items[index].isDir
+        items.every((item, index) => item.matchKind === search.items[index].matchKind && item.path === search.items[index].path && item.isDir === search.items[index].isDir
           && item.size === search.items[index].size && item.modified === search.items[index].modified);
       search.items = items;
       search.total = search.offset + items.length;
@@ -2254,7 +2346,7 @@
         search.selected = new Map(items.filter(item => search.selected.has(item.path)).map(item => [item.path, item]));
         search.cursor = items.findIndex(item => item.path === cursor);
         search.anchor = items.findIndex(item => item.path === anchor);
-      } else if (items.length) {
+      } else if (items.length && !["similar","subsequence"].includes(items[0].matchKind)) {
         search.cursor = search.anchor = 0;
         search.selected.set(items[0].path, items[0]);
       }
@@ -2281,6 +2373,7 @@
   function renderSearch(message) {
     const fragment = document.createDocumentFragment();
     if (message || !search.items.length) {
+      matchHint.hidden = true;
       const empty = el("div", "search-empty");
       if (!message && search.hasCriteria && !search.covered) {
         empty.textContent = search.building
@@ -2288,6 +2381,9 @@
           : t("此目录未被本机索引收录。可切换到全盘，搜索已收录的位置。", "This folder is not indexed. Switch to All drives to search indexed locations.");
       } else if (message || search.hasCriteria) {
         empty.textContent = message || (search.building ? t("索引正在更新，暂时没有匹配项。", "The index is updating. No matches yet.") : t("没有匹配的文件或文件夹。", "No matching files or folders."));
+      }
+      if (!message && search.hasCriteria && search.covered && search.limited) {
+        empty.append(el("span","match-explainer",t("近似查找范围有限，试试更长的关键词。","Fuzzy search is bounded. Try a longer term.")));
       }
       if (!message && search.hasCriteria && search.covered && searchFilters.canReset()) {
         const reset = button(search.text
@@ -2311,6 +2407,12 @@
         const label = el("span", "search-name", name);
         const hit = match && match.exec(name);
         if (hit) label.replaceChildren(name.slice(0, hit.index), el("mark", "", hit[0]), name.slice(hit.index + hit[0].length));
+        if (item.matchKind !== "name") {
+          const reason = item.matchKind === "pinyin" ? t("拼音", "Pinyin") :
+            item.matchKind === "subsequence" ? t("间隔", "Gaps") : t("近似", "Similar");
+          label.prepend(el("span", "match-tag", reason));
+          row.title = reason + " · " + item.path;
+        }
         const size = el("span", "search-size", item.isDir ? "—" : formatSize(item.size));
         if (!item.isDir) size.title = quantity(item.size, "byte");
         row.append(fileIcon(item), label, el("span", "search-path", parentOf(item.path) || item.path));
@@ -2532,6 +2634,8 @@
     }
   },true);
   function invalidateSearch() {
+    cancelFuzzyWait?.();
+    matchHint.hidden = true;
     clearTimeout(searchTimer);
     ++search.epoch;
     search.offset = 0;
@@ -2623,6 +2727,10 @@
     }
     if (!searchOpen() || !search.items.length) return;
     if (e.key === "Enter") {
+      if (search.cursor < 0 && ["similar","subsequence"].includes(search.items[0].matchKind)) {
+        select(search, search.items[0], {}, 0);
+        return;
+      }
       const item = search.items[search.cursor] || search.items[0];
       if (e.ctrlKey) locateSearchItem(item, e.shiftKey).catch(report);
       else open(item);
@@ -2673,6 +2781,8 @@
       for (const key of Object.keys(state.prefs)) {
         if (typeof state.prefs[key] === "boolean" && typeof old.prefs?.[key] === "boolean") state.prefs[key] = old.prefs[key];
       }
+      state.prefs.matchMode = old.prefs?.matchMode === "pinyin" ? "pinyin" : "literal";
+      matchMode.value = state.prefs.matchMode;
       state.prefs.viewMode = validViewMode(old.prefs?.viewMode) ? old.prefs.viewMode : "details";
       if (old.prefs?.phone && typeof old.prefs.phone === "object") state.prefs.phone = old.prefs.phone;
       document.documentElement.classList.toggle("reduce-motion", state.prefs.reduceMotion);

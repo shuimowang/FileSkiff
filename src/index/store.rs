@@ -1,3 +1,4 @@
+mod smart;
 use super::{Filters, Kind, Request, ordinal_upper};
 use crate::files::Entry;
 use crate::i18n::t;
@@ -65,6 +66,149 @@ const SCHEMA: &str = "
     END;
 ";
 
+// Keep the spelling index separate. Existing name postings stay readable
+// during the one-time upgrade, including in already running windows.
+const SPELLING_SCHEMA: &str = "
+    CREATE VIRTUAL TABLE IF NOT EXISTS phonetics USING fts5(
+        tokens, content='', contentless_delete=1,
+        tokenize='trigram case_sensitive 1'
+    );
+    CREATE TABLE IF NOT EXISTS spelling_progress (
+        id INTEGER PRIMARY KEY CHECK(id=1), cursor INTEGER NOT NULL, last INTEGER NOT NULL
+    );
+    INSERT OR IGNORE INTO spelling_progress VALUES(1,0,coalesce((SELECT max(id) FROM items),0));
+    CREATE TABLE IF NOT EXISTS spelling_pending (id INTEGER PRIMARY KEY);
+    CREATE TRIGGER IF NOT EXISTS spelling_insert AFTER INSERT ON items
+       WHEN length(CAST(new.name AS BLOB)) <> length(new.name) BEGIN
+        INSERT OR IGNORE INTO spelling_pending(id) VALUES(new.id);
+    END;
+    CREATE TRIGGER IF NOT EXISTS spelling_remove AFTER DELETE ON items
+       WHEN length(CAST(old.name AS BLOB)) <> length(old.name) BEGIN
+        DELETE FROM phonetics WHERE rowid=old.id;
+        DELETE FROM spelling_pending WHERE id=old.id;
+    END;
+";
+
+fn spell(db: &Connection, id: i64, name: &str, folder: bool) -> Result<bool> {
+    if name.is_ascii() {
+        return Ok(false);
+    }
+    let base = if folder {
+        name
+    } else {
+        name.rsplit_once('.')
+            .filter(|(stem, _)| !stem.is_empty())
+            .map_or(name, |(stem, _)| stem)
+    };
+    let Some((full, initials)) = super::phonetic::keys(base) else {
+        return Ok(false);
+    };
+    let packed = pack_tokens(&full) + "\u{2}" + &pack_tokens(&initials);
+    db.prepare_cached("INSERT OR REPLACE INTO phonetics(rowid,tokens) VALUES(?,?)")
+        .and_then(|mut s| s.execute(params![id, packed]))
+        .map_err(db_error)?;
+    Ok(true)
+}
+
+fn flush_spellings(db: &Connection, limit: i64) -> Result<usize> {
+    let mut stmt=db.prepare_cached(
+        "SELECT i.id,i.name,i.folder FROM spelling_pending q CROSS JOIN items i ON i.id=q.id LIMIT ?"
+    ).map_err(db_error)?;
+    let rows = stmt
+        .query_map([limit], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, bool>(2)?,
+            ))
+        })
+        .map_err(db_error)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(db_error)?;
+    let mut remove = db
+        .prepare_cached("DELETE FROM spelling_pending WHERE id=?")
+        .map_err(db_error)?;
+    for (id, name, folder) in &rows {
+        spell(db, *id, name, *folder)?;
+        remove.execute([id]).map_err(db_error)?;
+    }
+    Ok(rows.len())
+}
+
+fn has_spelling(db: &Connection) -> Result<bool> {
+    db.prepare_cached("SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='spelling_progress')")
+        .and_then(|mut stmt| stmt.query_row([], |row| row.get(0)))
+        .map_err(db_error)
+}
+impl Store {
+    pub(super) fn has_pinyin(&self) -> Result<bool> {
+        has_spelling(&self.connection)
+    }
+
+    // Filename matches and fuzzy fallback both run on the original postings.
+    // Only a pinyin search can opt this profile into a second index.
+    pub(super) fn enable_pinyin(&mut self) -> Result<()> {
+        if self.has_pinyin()? {
+            return Ok(());
+        }
+        let tx = self
+            .connection
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(db_error)?;
+        tx.execute_batch(SPELLING_SCHEMA).map_err(db_error)?;
+        tx.execute("UPDATE stats SET version=version+1 WHERE id=1", [])
+            .map_err(db_error)?;
+        tx.commit().map_err(db_error)
+    }
+    pub(super) fn spellings_pending(&self) -> Result<bool> {
+        self.connection.query_row("SELECT cursor<last OR EXISTS(SELECT 1 FROM spelling_pending) FROM spelling_progress WHERE id=1",[],|r|r.get(0)).map_err(db_error)
+    }
+
+    /// Resume from a stable rowid watermark, never reopening any user file.
+    /// Work is interleaved with change notifications rather than blocking startup.
+    pub(super) fn advance_spellings(&mut self) -> Result<bool> {
+        let tx = self.connection.transaction().map_err(db_error)?;
+        let (cursor, last): (i64, i64) = tx
+            .query_row(
+                "SELECT cursor,last FROM spelling_progress WHERE id=1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .map_err(db_error)?;
+        let mut changed = flush_spellings(&tx, 2048)? > 0;
+        if cursor < last {
+            let mut next = cursor;
+            let mut n = 0;
+            {
+                let mut scan=tx.prepare_cached("SELECT id,name,folder FROM items WHERE id>? AND id<=? ORDER BY id LIMIT 8192").map_err(db_error)?;
+                let mut rows = scan.query(params![cursor, last]).map_err(db_error)?;
+                while let Some(row) = rows.next().map_err(db_error)? {
+                    next = row.get(0).map_err(db_error)?;
+                    let raw = row.get_ref(1).map_err(db_error)?;
+                    if let Ok(name) = raw.as_str()
+                        && !name.is_ascii()
+                    {
+                        changed |= spell(&tx, next, name, row.get(2).map_err(db_error)?)?;
+                    }
+                    n += 1;
+                }
+            }
+            if n < 8192 {
+                next = last;
+            }
+            tx.execute("UPDATE spelling_progress SET cursor=? WHERE id=1", [next])
+                .map_err(db_error)?;
+            changed |= next == last;
+        }
+        if changed {
+            tx.execute("UPDATE stats SET version=version+1 WHERE id=1", [])
+                .map_err(db_error)?;
+        }
+        tx.commit().map_err(db_error)?;
+        self.spellings_pending()
+    }
+}
+
 pub(crate) struct DirSnapshot {
     pub dir: PathBuf,
     pub entries: Vec<Entry>,
@@ -76,6 +220,8 @@ pub(crate) struct FileChange {
 }
 
 pub(crate) struct SearchPage {
+    pub(super) matches: smart::Matches,
+    pub(super) can_suggest: bool,
     pub items: Vec<Entry>,
     pub has_more: bool,
     pub count: Option<u64>,
@@ -374,6 +520,8 @@ impl Store {
 
     pub(super) fn search_request(&self, request: &Request, limit: usize) -> Result<SearchPage> {
         let empty = |scope_covered| SearchPage {
+            can_suggest: false,
+            matches: Default::default(),
             items: Vec::new(),
             has_more: false,
             count: request.include_count.then_some(0),
@@ -394,56 +542,45 @@ impl Store {
         let Some(terms) = terms else {
             return Ok(empty(true));
         };
+        let single = terms.words.len() == 1 && !request.query.contains('"');
+        if request.match_mode == super::MatchMode::Pinyin
+            && single
+            && smart::pinyin_eligible(&terms.words[0])
+        {
+            let page = smart::pinyin_page(&transaction, terms, request, page_size, scope)?;
+            transaction.commit().map_err(db_error)?;
+            return Ok(page);
+        }
+        let eligible = request.match_mode == super::MatchMode::Literal
+            && single
+            && smart::fuzzy_eligible(&terms.words[0])
+            && offset == 0;
+        let word = (eligible && request.fuzzy_fallback).then(|| ordinal_upper(&terms.words[0]));
         let plan = SearchPlan::new(terms, request, scope);
-        let mut page = {
-            let sql = format!(
-                "SELECT e.name,d.path,e.folder,e.size,e.modified,e.extension,e.attributes
-                 FROM (SELECT {id} AS hit FROM {table}{filter} ORDER BY {id} LIMIT ? OFFSET ?) h
-                 JOIN items e ON e.id=h.hit JOIN dirs d ON d.id=e.dir ORDER BY h.hit",
-                id = plan.id,
-                table = plan.table,
-                filter = plan.filter,
-            );
-            let mut arguments = plan.arguments.clone();
-            arguments.push(rusqlite::types::Value::Integer(page_size as i64 + 1));
-            arguments.push(rusqlite::types::Value::Integer(offset));
-            let mut prepared = transaction.prepare_cached(&sql).map_err(db_error)?;
-            let rows = prepared
-                .query_map(params_from_iter(arguments.iter()), |row| {
-                    let name: String = row.get(0)?;
-                    let parent: String = row.get(1)?;
-                    Ok(Entry {
-                        path: child_path(&parent, &name),
-                        name,
-                        is_dir: row.get(2)?,
-                        size: row.get(3)?,
-                        modified: row.get(4)?,
-                        extension: row.get::<_, String>(5)?.to_lowercase(),
-                        attributes: row.get(6)?,
-                    })
-                })
-                .map_err(db_error)?;
-            rows.collect::<rusqlite::Result<Vec<_>>>()
-                .map_err(db_error)?
-        };
+        let mut page = smart::fetch(&transaction, &plan, offset as usize, page_size + 1)?;
+        // A file may have appeared while the UI waited for typing to stop.
+        // Recheck the literal query in the same snapshot before widening it.
+        let can_suggest = eligible && page.is_empty() && !request.fuzzy_fallback;
+        if page.is_empty()
+            && let Some(word) = word
+        {
+            let fallback = smart::fuzzy_page(&transaction, &plan, &word, request, page_size)?;
+            transaction.commit().map_err(db_error)?;
+            return Ok(fallback);
+        }
         let has_more = page.len() > page_size;
         if has_more {
             page.pop();
         }
         let count = if request.include_count {
-            let sql = format!("SELECT count(*) FROM {}{}", plan.table, plan.filter);
-            Some(
-                transaction
-                    .prepare_cached(&sql)
-                    .map_err(db_error)?
-                    .query_row(params_from_iter(plan.arguments.iter()), |row| row.get(0))
-                    .map_err(db_error)?,
-            )
+            Some(smart::count(&transaction, &plan)? as u64)
         } else {
             None
         };
         transaction.commit().map_err(db_error)?;
         Ok(SearchPage {
+            can_suggest,
+            matches: Default::default(),
             items: page,
             has_more,
             count,
@@ -465,6 +602,9 @@ fn database_identity(db: &Connection) -> rusqlite::Result<(i64, i64)> {
 
 fn finish_write(transaction: Transaction<'_>, changed: bool) -> Result<bool> {
     if changed {
+        if has_spelling(&transaction)? {
+            flush_spellings(&transaction, 5000)?;
+        }
         transaction
             .execute("UPDATE stats SET version=version+1 WHERE id=1", [])
             .map_err(db_error)?;
@@ -919,6 +1059,7 @@ fn pack_tokens(text: &str) -> String {
     packed
 }
 
+#[derive(Clone)]
 struct SearchScope {
     root: String,
     folder: String,
@@ -948,7 +1089,7 @@ impl SearchScope {
     }
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct SizeRange {
     min: Option<i64>,
     max: Option<i64>,
@@ -1012,7 +1153,7 @@ impl SizeRange {
     }
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct SearchTerms {
     words: Vec<String>,
     extensions: BTreeSet<String>,
@@ -1175,6 +1316,7 @@ impl SearchTerms {
     }
 }
 
+#[derive(Clone)]
 struct SearchPlan {
     table: &'static str,
     id: &'static str,
@@ -1324,7 +1466,9 @@ mod tests {
         let connection = Connection::open_in_memory().unwrap();
         connection.execute_batch("PRAGMA foreign_keys=ON;").unwrap();
         connection.execute_batch(SCHEMA).unwrap();
-        Store { connection }
+        let mut db = Store { connection };
+        db.enable_pinyin().unwrap();
+        db
     }
 
     fn entry(parent: &str, name: &str, attributes: u32) -> Entry {
@@ -1873,5 +2017,279 @@ mod tests {
             }
         }
         std::fs::remove_dir(dir).unwrap();
+    }
+
+    fn demo_store(names: &[String]) -> Store {
+        let mut db = catalog();
+        let dir = r"D:\Demo";
+        let root = Path::new(dir);
+        let generation = db.begin_scan(root).unwrap();
+        let files = names
+            .iter()
+            .map(|name| entry(dir, name, if name.contains("隐藏") { HIDDEN } else { 0 }))
+            .collect();
+        db.apply_snapshots(root, generation, &[snapshot(dir, files)])
+            .unwrap();
+        db.finish_scan(root, generation).unwrap();
+        db
+    }
+
+    fn matched(
+        db: &Store,
+        query: &str,
+        mode: super::super::MatchMode,
+        offset: usize,
+        limit: usize,
+    ) -> SearchPage {
+        db.search_request(
+            &Request {
+                query: query.into(),
+                match_mode: mode,
+                include_count: true,
+                offset,
+                ..Default::default()
+            },
+            limit,
+        )
+        .unwrap()
+    }
+
+    fn fallback(db: &Store, query: &str) -> SearchPage {
+        db.search_request(
+            &Request {
+                query: query.into(),
+                fuzzy_fallback: true,
+                include_count: true,
+                ..Default::default()
+            },
+            120,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn fallback_never_mixes_matches_or_builds_an_index() {
+        let mut db = Store {
+            connection: Connection::open_in_memory().unwrap(),
+        };
+        db.connection.execute_batch(SCHEMA).unwrap();
+        let root = Path::new(r"D:\Demo");
+        let generation = db.begin_scan(root).unwrap();
+        let publish = |db: &mut Store, names: &[&str]| {
+            db.apply_snapshots(
+                root,
+                generation,
+                &[snapshot(
+                    r"D:\Demo",
+                    names
+                        .iter()
+                        .map(|name| entry(r"D:\Demo", name, 0))
+                        .collect(),
+                )],
+            )
+            .unwrap();
+        };
+        publish(&mut db, &["Bandizip.exe", "青屿.txt"]);
+        let empty = matched(&db, "bandzip", super::super::MatchMode::Literal, 0, 120);
+        assert!(empty.items.is_empty() && empty.can_suggest);
+        assert_eq!(fallback(&db, "bandzip").items[0].name, "Bandizip.exe");
+        assert!(fallback(&db, "qy").items.is_empty());
+        assert!(!db.has_pinyin().unwrap());
+        publish(&mut db, &["Bandizip.exe", "Bandzip.TXT"]);
+        let exact = fallback(&db, "bandzip");
+        assert_eq!(exact.count, Some(1));
+        assert_eq!(exact.items[0].name, "Bandzip.TXT");
+        assert!(exact.matches.kinds.is_empty() && !exact.can_suggest);
+        let off = db
+            .search_request(
+                &Request {
+                    query: "bandzip".into(),
+                    offset: 1,
+                    fuzzy_fallback: true,
+                    ..Default::default()
+                },
+                1,
+            )
+            .unwrap();
+        assert!(off.items.is_empty() && !off.can_suggest);
+        assert_eq!(
+            fallback(&db, "bandzip ext:exe").items[0].name,
+            "Bandizip.exe"
+        );
+        assert!(!db.has_pinyin().unwrap());
+    }
+
+    #[test]
+    fn intelligent_search_recovers_missing_letters_without_matching_every_zip() {
+        use super::super::MatchMode::*;
+        let mut names: Vec<_> = (0..1600).map(|n| format!("Build{n:07}.zip")).collect();
+        names.extend(
+            [
+                "Bandizip.exe.BAK",
+                "Bandizip.exe.tmp",
+                "Bandizip.v7.xx.x64.补丁.exe",
+                "Bandizip隐藏.exe",
+            ]
+            .map(String::from),
+        );
+        let db = demo_store(&names);
+        for q in [
+            "bandzip",
+            "bdzip",
+            "banidzip",
+            "bandizup",
+            "bandiizip",
+            "band zip",
+        ] {
+            let page = fallback(&db, q);
+            assert_eq!(page.count, Some(3), "{q}");
+            assert!(
+                page.items
+                    .iter()
+                    .all(|item| item.name.starts_with("Bandizip"))
+            );
+        }
+        let typo = fallback(&db, "bandzip ext:exe");
+        assert_eq!(typo.matches.suggestion.as_deref(), Some("Bandizip"));
+        assert_eq!(typo.count, Some(1));
+        for q in [
+            "\"bandzip\"",
+            "bandzip folder:",
+            "bandzip ext:txt",
+            "bandzip size:>100mb",
+        ] {
+            assert_eq!(fallback(&db, q).count, Some(0), "{q}");
+        }
+        assert_eq!(matched(&db, "bandzip", Literal, 0, 120).count, Some(0));
+        assert_eq!(fallback(&db, "bdzip").count, Some(3));
+        let filter = Filters {
+            exclude_words: vec!["补丁".into()],
+            ..Default::default()
+        };
+        let req = Request {
+            query: "bandzip".into(),
+            filters: filter,
+            fuzzy_fallback: true,
+            include_count: true,
+            ..Default::default()
+        };
+        assert_eq!(db.search_request(&req, 4).unwrap().count, Some(2));
+        assert!(
+            !db.search_request(
+                &Request {
+                    scope: Some(PathBuf::from(r"D:\Other")),
+                    ..req
+                },
+                4
+            )
+            .unwrap()
+            .scope_covered
+        );
+    }
+
+    #[test]
+    fn unicode_fallback_respects_characters_and_limits() {
+        let db = demo_store(
+            &[
+                "工作总结.txt",
+                "工作总结隐藏.txt",
+                "年度计划.pdf",
+                "会议工作计划.docx",
+            ]
+            .map(String::from),
+        );
+        let page = fallback(&db, "工作总节");
+        assert_eq!(page.matches.suggestion.as_deref(), Some("工作总结"));
+        assert!(!page.matches.partial);
+        assert_eq!(page.items.len(), 1);
+        assert_eq!(fallback(&db, "年度划计").items[0].name, "年度计划.pdf");
+        assert_eq!(fallback(&db, "会议计划").items[0].name, "会议工作计划.docx");
+        for text in [
+            "工作总",
+            "2026",
+            "工作 总节",
+            "工作总节 ext:pdf",
+            "工作总节 folder:",
+        ] {
+            assert!(fallback(&db, text).matches.kinds.is_empty(), "{text}");
+        }
+        let many = demo_store(
+            &(0..150)
+                .map(|n| format!("Bandizip-{n}.txt"))
+                .collect::<Vec<_>>(),
+        );
+        let page = fallback(&many, "bandzip");
+        assert_eq!(page.items.len(), 120);
+        assert!(page.matches.partial && !page.has_more);
+    }
+
+    #[test]
+    fn name_and_pinyin_matches_respect_filters_and_preserve_distinct_pages() {
+        use super::super::MatchMode::*;
+        let db = demo_store(
+            &[
+                "QY.txt",
+                "青屿.png",
+                "青屿QY.jpg",
+                "工作总结.md",
+                "重庆市.csv",
+                "银行.docx",
+                "行程.pdf",
+                "青屿隐藏.doc",
+            ]
+            .map(String::from),
+        );
+        let page = matched(&db, "qy", Pinyin, 0, 1);
+        assert_eq!(page.items[0].name, "青屿.png");
+        assert_eq!(page.matches.kinds, vec!["pinyin"]);
+        assert_eq!(page.count, Some(2));
+        assert!(page.has_more);
+        let last = matched(&db, "qy", Pinyin, 1, 1);
+        assert_eq!(last.items[0].name, "青屿QY.jpg");
+        assert!(!last.has_more);
+        assert_eq!(matched(&db, "qy ext:png", Pinyin, 0, 3).count, Some(1));
+        assert_eq!(matched(&db, "qy", Literal, 0, 3).count, Some(2));
+        for (q, name) in [
+            ("gzzj", "工作总结"),
+            ("gongzuozongjie", "工作总结"),
+            ("chongqing", "重庆市"),
+            ("yinhang", "银行"),
+            ("xingcheng", "行程"),
+        ] {
+            assert_eq!(
+                matched(&db, q, Pinyin, 0, 5).items[0]
+                    .name
+                    .split('.')
+                    .next(),
+                Some(name),
+                "{q}"
+            );
+        }
+        assert_eq!(matched(&db, "\"qingyu\"", Pinyin, 0, 10).count, Some(0));
+    }
+
+    #[test]
+    fn late_exact_matches_are_promoted_without_losing_paged_hits() {
+        use super::super::MatchMode::*;
+        let mut names: Vec<_> = (0..620).map(|n| format!("青屿第{n}份.txt")).collect();
+        names.extend(["青屿", "青屿.md"].map(String::from));
+        let db = demo_store(&names);
+        {
+            let q = "qingyu";
+            let first = matched(&db, q, Pinyin, 0, 1);
+            assert!(
+                ["青屿", "青屿.md"].contains(&first.items[0].name.as_str()),
+                "{q}"
+            );
+            let mut seen = HashSet::new();
+            for offset in (0..names.len()).step_by(113) {
+                let page = matched(&db, q, Pinyin, offset, 113);
+                assert_eq!(page.count, Some(names.len() as u64));
+                for item in page.items {
+                    assert!(seen.insert(item.name));
+                }
+            }
+            assert_eq!(seen.len(), names.len());
+        }
     }
 }

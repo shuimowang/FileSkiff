@@ -788,7 +788,7 @@ dependencies = [
 
 [[package]]
 name = "fileskiff"
-version = "2.0.0-preview.25"
+version = "2.0.0-preview.26"
 dependencies = [
  "base64 0.22.1",
  "bzip2",
@@ -801,6 +801,7 @@ dependencies = [
  "if-addrs",
  "lzma-rust2",
  "notify",
+ "pinyin",
  "png",
  "quick-xml",
  "rusqlite",
@@ -2177,6 +2178,12 @@ name = "pin-project-lite"
 version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
+
+[[package]]
+name = "pinyin"
+version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "16f2611cd06a1ac239a0cea4521de9eb068a6ca110324ee00631aa68daa74fc0"
 
 [[package]]
 name = "pkg-config"

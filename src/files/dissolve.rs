@@ -201,7 +201,7 @@ fn move_entry(source: &Path, parent: &Path, name: &OsStr) -> io::Result<bool> {
     )))
 }
 
-fn numbered_name(name: &OsStr, directory: bool, index: u32) -> OsString {
+pub(super) fn numbered_name(name: &OsStr, directory: bool, index: u32) -> OsString {
     let path = Path::new(name);
     let (stem, extension) = if directory {
         (name, None)
@@ -231,7 +231,7 @@ fn trim_utf16(units: &mut Vec<u16>, limit: usize) {
     }
 }
 
-fn is_collision(error: &io::Error, parent: &Path, name: &OsStr) -> bool {
+pub(super) fn is_collision(error: &io::Error, parent: &Path, name: &OsStr) -> bool {
     error.raw_os_error().is_some_and(|code| {
         code == ERROR_FILE_EXISTS.0 as i32
             || code == ERROR_ALREADY_EXISTS.0 as i32

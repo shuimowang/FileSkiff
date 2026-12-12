@@ -1260,5 +1260,22 @@
   "Lock released. Click Retry to move the item to the Recycle Bin.": "ロックを解除しました。「再試行」でごみ箱に移動します。",
   "Release lock": "ロックを解除",
   "The file or window changed. Refresh and try again.": "ファイルまたはウィンドウが変わりました。更新してから再試行してください。",
-  "Waiting for the file to be released…": "ロックの解除を待っています…"
+  "Waiting for the file to be released…": "ロックの解除を待っています…",
+  "Copy incomplete. {done} of {total} items copied.": "コピー未完了。{done}/{total} 件をコピーしました。",
+  "Did you mean": "もしかして",
+  "Filename matching": "ファイル名の検索方法",
+  "Gaps": "飛び飛び",
+  "Pinyin": "ピンイン",
+  "Search this name and keep other filters": "絞り込み条件を維持してこの名前で再検索",
+  "Showing a subset of close matches": "類似する候補の一部を表示しています",
+  "Similar": "類似",
+  "The selected paths differ only in case and cannot be verified as one item. Process them separately.": "大文字と小文字のみが異なるパスがあり、同一の項目か確認できません。個別に操作してください。",
+  "Type pinyin or initials, e.g. qingyu or qy": "ピンインまたは頭文字で検索（例：qingyu、qy）",
+  "Fuzzy search is bounded. Try a longer term.": "あいまい検索には範囲の制限があります。長い検索語をお試しください。",
+  "Preparing the pinyin index…": "ピンインの索引を作成中…",
+  "Search filenames or pick filters": "ファイル名を検索、または絞り込み条件を選択",
+  "Check filenames before opening": "開く前にファイル名を確認してください",
+  "Filename": "ファイル名",
+  "Fuzzy search results": "あいまい検索の結果",
+  "Search filenames first. Show fuzzy results if nothing matches.": "ファイル名を検索し、見つからない場合のみあいまい検索の結果を表示します。"
 }

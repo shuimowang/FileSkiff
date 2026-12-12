@@ -1,10 +1,12 @@
 use crate::i18n::t;
 use serde::Serialize;
 
+mod copying;
 mod dissolve;
 mod history;
 pub(crate) mod identity;
 pub(crate) mod recycling;
+pub use copying::{cancel_copies, copies_active, copy_status};
 pub use dissolve::dissolve;
 #[cfg(test)]
 pub(crate) use history::TEST_LOCK as HISTORY_TEST_LOCK;
@@ -676,9 +678,19 @@ pub fn new_folder(parent: &str, name: &str) -> Result<String, String> {
     Ok(target.to_string_lossy().into_owned())
 }
 
+pub(crate) fn ambiguous_selection() -> String {
+    t(
+        "所选路径仅大小写不同，无法确认是同一项。请分开操作。",
+        "The selected paths differ only in case and cannot be verified as one item. Process them separately.",
+    ).into()
+}
+
 fn selection(paths: &[String]) -> Result<Vec<&Path>, String> {
     let mut rows = Vec::new();
-    let mut seen = HashSet::new();
+    let mut seen = std::collections::HashMap::<String, &Path>::new();
+    let same_item = |a: &Path, b: &Path| {
+        a == b || identity::inspect(a).is_some_and(|id| identity::inspect(b) == Some(id))
+    };
     for value in paths {
         let path = absolute(value)?;
         if path.parent().is_none() {
@@ -688,7 +700,12 @@ fn selection(paths: &[String]) -> Result<Vec<&Path>, String> {
             )
             .to_owned());
         }
-        if seen.insert(path_key(path)) {
+        let key = path_key(path);
+        if let Some(known) = seen.get(&key) {
+            if !same_item(path, known) {
+                return Err(ambiguous_selection());
+            }
+        } else {
             // symlink_metadata allows a dangling link itself to be selected.
             fs::symlink_metadata(path).map_err(|error| {
                 crate::i18n::fmt!(
@@ -696,6 +713,7 @@ fn selection(paths: &[String]) -> Result<Vec<&Path>, String> {
                     "A selected item changed or is inaccessible: {error}"; error
                 )
             })?;
+            seen.insert(key, path);
             rows.push(path);
         }
     }
@@ -703,13 +721,19 @@ fn selection(paths: &[String]) -> Result<Vec<&Path>, String> {
         return Err(t("请先选择项目。", "Select an item first.").to_owned());
     }
     // Selecting a directory and a descendant schedules that tree just once.
-    rows.retain(|path| {
-        !path
-            .ancestors()
-            .skip(1)
-            .any(|ancestor| seen.contains(&path_key(ancestor)))
-    });
-    Ok(rows)
+    let mut roots = Vec::with_capacity(rows.len());
+    'items: for path in rows {
+        for ancestor in path.ancestors().skip(1) {
+            if let Some(known) = seen.get(&path_key(ancestor)) {
+                if !same_item(ancestor, known) {
+                    return Err(ambiguous_selection());
+                }
+                continue 'items;
+            }
+        }
+        roots.push(path);
+    }
+    Ok(roots)
 }
 
 pub(crate) fn path_key(path: &Path) -> String {
@@ -755,10 +779,12 @@ fn transfer_items(
         .to_owned());
     }
     let mut paths = selection(paths)?;
+    let mut regular_copy = !move_files;
     for source in &paths {
         let source_type = fs::symlink_metadata(source)
             .map_err(|error| error.to_string())?
             .file_attributes();
+        regular_copy &= copying::regular(source_type);
         if source_type & ATTR_DIRECTORY != 0 {
             let original = fs::canonicalize(source).ok();
             if [Some(source.to_path_buf()), original]
@@ -781,6 +807,9 @@ fn transfer_items(
                 .to_owned());
             }
         }
+    }
+    if regular_copy && let Some(outcome) = copying::run(&paths, destination, entry) {
+        return outcome;
     }
     if move_files {
         let dest_key = path_key(&destination_real);
@@ -1276,6 +1305,14 @@ fn shell_operation(
     }
     if result.is_ok() && entry.completed < entry.count {
         entry.cancelled = true;
+        if !recycle_only {
+            // Never clear a cut clipboard after a partial Shell result.
+            return Err(t(
+                "操作已取消或未全部完成。",
+                "The operation was cancelled or only partially completed.",
+            )
+            .into());
+        }
     }
     result
 }

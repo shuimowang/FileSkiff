@@ -700,7 +700,7 @@ fn desktop() -> Result<(), String> {
                     break;
                 };
                 let stale = || {
-                    if closing.load(Ordering::Acquire) && preview_lane {
+                    if closing.load(Ordering::Acquire) && (preview_lane || writes_files(&req)) {
                         return true;
                     }
                     req.args
@@ -781,6 +781,7 @@ fn desktop() -> Result<(), String> {
                     include_str!("../ui/lan.css"),
                     include_str!("../ui/integration.css"),
                     include_str!("../ui/operations.css"),
+                    include_str!("../ui/copy.css"),
                     include_str!("../ui/settings.css"),
                     include_str!("../ui/welcome.css"),
                     include_str!("../ui/shelf.css"),
@@ -806,6 +807,7 @@ fn desktop() -> Result<(), String> {
                 include_str!("../ui/settings.js"),
                 include_str!("../ui/welcome.js"),
                 include_str!("../ui/operations.js"),
+                include_str!("../ui/copy.js"),
                 include_str!("../ui/shelf.js"),
                 include_str!("../ui/actions.js"),
                 include_str!("../ui/infotip.js"),
@@ -911,6 +913,10 @@ fn desktop() -> Result<(), String> {
                 if let Ok(mut current)=newest.lock() { current.insert(slot.to_owned(),req.id); }
             }
             // The new slot ID also invalidates a preview that is still queued.
+            if req.command == "copy_status" {
+                let _=proxy.send_event(DesktopEvent::Reply(response(req.id,files::copy_status(&req.args))));
+                return;
+            }
             if req.command == "preview_cancel" {
                 if req.args["slot"] == "preview-compat" { previews::worker::stop_player(); }
                 let _=proxy.send_event(DesktopEvent::Reply(response(req.id,Ok(Value::Null))));
@@ -978,6 +984,7 @@ fn desktop() -> Result<(), String> {
                     return;
                 }
                 closing.store(true, Ordering::Release);
+                files::cancel_copies();
                 // Collect even edits whose debounce timer has yet to fire.
                 let (snapshot, final_state) = mpsc::channel();
                 let _ = web.evaluate_script_with_callback(
@@ -992,11 +999,21 @@ fn desktop() -> Result<(), String> {
                 model.updater.cancel();
                 let worker = Arc::clone(&model);
                 let finished = shutdown_proxy.clone();
+                let active_writes = Arc::clone(&writing);
+                let copy_deadline = Instant::now() + Duration::from_millis(2400);
                 let cleanup = std::thread::Builder::new()
                     .name("fileskiff-shutdown".into())
                     .spawn(move || {
                         let _ = worker.publish_context(u64::MAX, None);
                         worker.preferences.finish(final_state);
+                        // A job may have started just before its cancellation flag was set.
+                        // Keep the dispatcher responsive while a staged copy rolls back.
+                        while (active_writes.load(Ordering::Acquire) != 0 || files::copies_active())
+                            && Instant::now() < copy_deadline
+                        {
+                            files::cancel_copies();
+                            std::thread::sleep(Duration::from_millis(20));
+                        }
                         worker.lan.shutdown();
                         worker.monitor.shutdown();
                         let _ = finished.send_event(DesktopEvent::ShutdownComplete);

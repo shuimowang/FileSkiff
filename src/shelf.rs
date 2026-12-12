@@ -244,27 +244,48 @@ impl Shelf {
         }
         // Plan the whole addition before changing any references. A child of
         // an included folder would otherwise be copied or archived twice.
-        let mut known: HashSet<_> = self
+        let mut known: std::collections::HashMap<_, _> = self
             .items
             .iter()
-            .map(|r| files::path_key(Path::new(&r.entry.path)))
+            .map(|r| {
+                (
+                    files::path_key(Path::new(&r.entry.path)),
+                    (r.entry.path.clone(), r.source),
+                )
+            })
             .collect();
         let mut added = Vec::new();
         let mut duplicates = 0;
         for path in paths {
             let item = Item::capture(&path, self.next + added.len() as u64, None)
                 .map_err(|e| message(&path, e))?;
-            if !known.insert(files::path_key(Path::new(&item.entry.path))) {
+            let key = files::path_key(Path::new(&item.entry.path));
+            if let Some((original, source)) = known.get(&key) {
+                if original != &item.entry.path && *source != item.source {
+                    return Err(files::ambiguous_selection());
+                }
                 duplicates += 1;
                 continue;
             }
+            known.insert(key, (item.entry.path.clone(), item.source));
             added.push(item);
+        }
+        // Do not fold a child into a different case-sensitive parent.
+        for item in self.items.iter().chain(&added) {
+            for parent in Path::new(&item.entry.path).ancestors().skip(1) {
+                if let Some((original, source)) = known.get(&files::path_key(parent))
+                    && parent != Path::new(original)
+                    && identity::inspect(parent) != Some(*source)
+                {
+                    return Err(files::ambiguous_selection());
+                }
+            }
         }
         let covered = |item: &Item| {
             Path::new(&item.entry.path)
                 .ancestors()
                 .skip(1)
-                .any(|p| known.contains(&files::path_key(p)))
+                .any(|p| known.contains_key(&files::path_key(p)))
         };
         let merged = self.items.iter().filter(|r| covered(r)).count();
         let next = self.next + added.len() as u64;

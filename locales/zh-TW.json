@@ -1260,5 +1260,22 @@
   "Lock released. Click Retry to move the item to the Recycle Bin.": "已解除占用。按「重試」移至資源回收筒。",
   "Release lock": "解除占用",
   "The file or window changed. Refresh and try again.": "檔案或占用視窗已變更，請重新整理後再試。",
-  "Waiting for the file to be released…": "正在等候檔案解除占用…"
+  "Waiting for the file to be released…": "正在等候檔案解除占用…",
+  "Copy incomplete. {done} of {total} items copied.": "複製未完成，已完成 {done}/{total} 項。",
+  "Did you mean": "您要找的是",
+  "Filename matching": "檔名比對方式",
+  "Gaps": "間隔",
+  "Pinyin": "拼音",
+  "Search this name and keep other filters": "使用此名稱重新搜尋並保留其他篩選條件",
+  "Showing a subset of close matches": "僅顯示部分近似結果",
+  "Similar": "近似",
+  "The selected paths differ only in case and cannot be verified as one item. Process them separately.": "選取的路徑僅大小寫不同，無法確認為同一項目。請分開操作。",
+  "Type pinyin or initials, e.g. qingyu or qy": "輸入完整拼音或首字母，例如 qingyu、qy",
+  "Fuzzy search is bounded. Try a longer term.": "近似搜尋範圍有限，請試試更長的關鍵字。",
+  "Preparing the pinyin index…": "正在補充拼音索引…",
+  "Search filenames or pick filters": "搜尋檔名或直接選擇篩選條件",
+  "Check filenames before opening": "請先核對檔名",
+  "Filename": "檔名",
+  "Fuzzy search results": "模糊搜尋結果",
+  "Search filenames first. Show fuzzy results if nothing matches.": "先搜尋檔名，找不到時自動顯示模糊搜尋結果"
 }

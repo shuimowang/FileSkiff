@@ -671,7 +671,7 @@
       return;
     }
     // Do not send Delete, Space or Enter from filter controls to a selected result.
-    if (q.searchOpen() && event.target.closest?.('#searchFilterArea, #searchScopes, .search-kinds, #toggleSearchFilters')
+    if (q.searchOpen() && event.target.closest?.('#searchFilterArea, #searchScopes, .search-kinds, #toggleSearchFilters, #searchMatchMode, #matchHint')
         && key !== 'Escape' && !(event.ctrlKey && key.toLowerCase()==='f')) return;
     const typing=event.target instanceof HTMLElement && ['INPUT','TEXTAREA','SELECT'].includes(event.target.tagName);
     const ctrl=event.ctrlKey,shift=event.shiftKey,alt=event.altKey;

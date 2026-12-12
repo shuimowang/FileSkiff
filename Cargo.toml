@@ -1,6 +1,6 @@
 [package]
 name = "fileskiff"
-version = "2.0.0-preview.25"
+version = "2.0.0-preview.26"
 edition = "2024"
 description = "FileSkiff, a dual-pane Windows file manager with local search and file previews"
 license = "GPL-3.0-only"
@@ -19,6 +19,7 @@ ico = "0.4"
 if-addrs = "0.13"
 lzma-rust2 = { version = "0.26", default-features = false, features = ["std", "xz"] }
 notify = "8.2"
+pinyin = { version = "=0.10.0", default-features = false, features = ["plain"] }
 png = "0.17"
 quick-xml = "0.41"
 rusqlite = { version = "0.37", features = ["bundled"] }

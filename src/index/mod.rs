@@ -1,4 +1,5 @@
 use crate::i18n::t;
+mod phonetic;
 mod scan;
 mod store;
 mod usn;
@@ -29,9 +30,19 @@ const BATCH_DIRS: usize = 160;
 const WATCH_RETRY: Duration = Duration::from_secs(3);
 const FALLBACK_INTERVAL: Duration = Duration::from_secs(180);
 
+#[derive(Clone, Copy, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+enum MatchMode {
+    #[default]
+    Literal,
+    Pinyin,
+}
+
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
 struct Request {
+    match_mode: MatchMode,
+    fuzzy_fallback: bool,
     action: Option<String>,
     query: String,
     #[serde(deserialize_with = "Filters::checked")]
@@ -125,6 +136,7 @@ impl Default for State {
 }
 
 struct Shared {
+    request_pinyin: AtomicBool,
     stopped: AtomicBool,
     force: AtomicBool,
     state: Mutex<State>,
@@ -143,6 +155,7 @@ impl IndexService {
     pub fn new(database: PathBuf, scopes: Vec<PathBuf>, excluded: PathBuf) -> Self {
         let (send, receive) = mpsc::sync_channel(1);
         let shared = Arc::new(Shared {
+            request_pinyin: AtomicBool::new(false),
             stopped: AtomicBool::new(false),
             force: AtomicBool::new(false),
             state: Mutex::new(State::default()),
@@ -226,6 +239,10 @@ impl IndexService {
         if query.is_empty() && request.filters == Filters::default() {
             return self.status(Vec::new(), false, request.include_count.then_some(0));
         }
+        let pinyin = request.match_mode == MatchMode::Pinyin;
+        if pinyin && !self.shared.request_pinyin.swap(true, Ordering::AcqRel) {
+            let _ = self.commands.try_send(());
+        }
         let mut channel = self.reader.lock().map_err(|_| {
             t(
                 "本机索引读取正忙。",
@@ -256,6 +273,16 @@ impl IndexService {
         let page = database.search_request(&request, limit)?;
         let mut response = self.status(page.items, page.has_more, page.count)?;
         response["scopeCovered"] = page.scope_covered.into();
+        response["canSuggest"] = page.can_suggest.into();
+        if pinyin && (!database.has_pinyin()? || database.spellings_pending()?) {
+            response["preparingMatch"] = true.into();
+            response["building"] = true.into();
+        }
+        if !page.matches.kinds.is_empty() || page.matches.partial {
+            response["matchKinds"] = json!(page.matches.kinds);
+            response["suggestion"] = page.matches.suggestion.into();
+            response["limited"] = page.matches.partial.into();
+        }
         Ok(response)
     }
 
@@ -590,6 +617,16 @@ impl Worker {
             });
             if let Ok(reader) = Store::reader(&self.database) {
                 self.progress(&reader);
+                // Another window owns the directory watcher. Serialize any
+                // requested upgrade in SQLite, never launch a second scan.
+                if self.shared.request_pinyin.load(Ordering::Acquire)
+                    && reader.has_pinyin() == Ok(false)
+                {
+                    match Store::open(&self.database).and_then(|mut db| db.enable_pinyin()) {
+                        Ok(()) => {}
+                        Err(e) => self.set_state(|state| state.error = Some(e)),
+                    }
+                }
             }
             let _ = self.events.recv_timeout(Duration::from_millis(500));
         }
@@ -618,6 +655,8 @@ impl Worker {
 
     fn maintain(&self) -> Result<(), String> {
         let mut db = Store::open(&self.database)?;
+        let mut pinyin = db.has_pinyin()?;
+        let mut spelling = pinyin && db.spellings_pending()?;
         let inbox = Arc::new(Mutex::new(Inbox::default()));
         let callback = Arc::clone(&inbox);
         let stop = Arc::clone(&self.shared);
@@ -643,6 +682,7 @@ impl Worker {
             let now = Instant::now();
             if now >= next_topology {
                 next_topology = now + WATCH_RETRY;
+                pinyin = db.has_pinyin()?;
                 let roots = self.roots();
                 for stale in db.roots()? {
                     if self.stop() {
@@ -704,6 +744,7 @@ impl Worker {
             // Keep a short coalescing window for a split rename pair.
             // Between full-scan slices the scan itself already provides it.
             if !first
+                && !spelling
                 && !slots
                     .values()
                     .any(|s| s.scan.is_some() || (s.force && now >= s.earliest))
@@ -787,9 +828,16 @@ impl Worker {
                     }
                 }
             }
+            if !self.stop() && !pinyin && self.shared.request_pinyin.load(Ordering::Acquire) {
+                db.enable_pinyin()?;
+                pinyin = true;
+            }
+            if !self.stop() && pinyin && (spelling || db.spellings_pending()?) {
+                spelling = db.advance_spellings()?;
+            }
             self.progress(&db);
             self.set_state(|s| {
-                s.building = building || self.shared.force.load(Ordering::Acquire);
+                s.building = building || spelling || self.shared.force.load(Ordering::Acquire);
                 s.error = slots.values().find_map(|watch| watch.error.clone());
                 s.skipped = slots.values().map(|watch| watch.skipped).sum();
                 s.journal_roots = slots.values().filter(|watch| watch.journal).count();
