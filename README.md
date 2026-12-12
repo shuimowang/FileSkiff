@@ -2,30 +2,32 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[Download for Windows x64 · 9.61 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.28/FileSkiff.exe) · [Release notes and checksums](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.28)
+[Download for Windows x64 · 9.68 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.29/FileSkiff.exe) · [Release notes and checksums](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.29)
 
 FileSkiff is a Windows file manager built with Rust. **Run `FileSkiff.exe` directly. Quicker is optional.** Local search, previews, archives, folder monitoring and transfers between Windows PCs all work on their own.
 
-**2.0.0-preview.28** lets you [recover interrupted copies](#recover-interrupted-copies) after restarting FileSkiff. Open **Interrupted copies** in the status bar, check the destination and retry just the files you still need. Completed files stay in place. Nothing copies automatically at startup.
+**2.0.0-preview.29** lets you [crop and resize a local image](#crop-and-resize) right in the preview. Select a photo, press **Space**, then **C**. For a square profile picture, choose **1:1**, frame the subject and enter **512** for the output width. Press **Ctrl+S** to choose a folder and save a new 512 × 512 PNG. The original stays untouched.
 
-![Review unfinished files and choose which ones to retry after reopening FileSkiff](docs/screenshots/en-recovery.png)
+![Crop and resize a local picture in FileSkiff, with controls for the selection and output size](docs/screenshots/en-crop.png)
+
+- **[Recover interrupted copies](#recover-interrupted-copies).** Reopen FileSkiff, choose **Interrupted copies** in the status bar and review the destination before retrying. Completed files stay in place. Nothing copies automatically at startup.
 
 - **Browse previews faster.** Press **Space** and hold **←** or **→**. Quick Look follows the selection and skips unnecessary decoding as you move. In the preview pane, changes to unrelated files in the folder no longer reset your place in a text document.
 - **Keep your Explorer menu after a Quicker update.** If you enabled **Open in FileSkiff**, FileSkiff can update verified menu entries to point to the new EXE. [How menu updates work](#quicker-and-windows-explorer)
 - **Search even if you mistype a name.** Press **Ctrl+F** and try `Summry`. You can also [filter by type, size and date](#file-history-and-search) without entering a name.
 
-[Get started](#get-started) · [Copy recovery](#recover-interrupted-copies) · [Search](#file-history-and-search) · [Folder navigation](#organize-files-side-by-side) · [File shelf](#file-shelf) · [Previews and archives](#previews-archives-and-local-data) · [LAN transfers](#lan-transfers) · [System integration](#system-integration-and-launch-arguments) · [Cleanup and uninstall](#cleanup-and-uninstall)
+[Get started](#get-started) · [Crop and resize](#crop-and-resize) · [Copy recovery](#recover-interrupted-copies) · [Search](#file-history-and-search) · [Folder navigation](#organize-files-side-by-side) · [File shelf](#file-shelf) · [Previews and archives](#previews-archives-and-local-data) · [LAN transfers](#lan-transfers) · [System integration](#system-integration-and-launch-arguments) · [Cleanup and uninstall](#cleanup-and-uninstall)
 
 ## Get started
 
-1. Download `FileSkiff.exe` from [2.0.0-preview.28](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.28), save it in a folder you plan to keep, and run it as your regular Windows user. The preview build is unsigned. You can check its SHA-256 against `SHA256SUMS.txt` on the release page.
+1. Download `FileSkiff.exe` from [2.0.0-preview.29](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.29), save it in a folder you plan to keep, and run it as your regular Windows user. The preview build is unsigned. You can check its SHA-256 against `SHA256SUMS.txt` on the release page.
 2. Open **Settings → General → Language** to choose 简体中文, English, 繁體中文, 日本語 or 한국어. FileSkiff uses the Windows display language on first launch when supported. A manual selection takes effect immediately and is saved for future sessions. [See General settings](docs/screenshots/en-settings.png)
 3. Press **Ctrl+F** to search by name. Try `report file:` for files or `report folder:` for folders. FileSkiff builds its own local index in the background and reuses it on subsequent launches. Results appear as indexing progresses. [See search in action](docs/screenshots/en-search.png)
 
 <details>
-<summary>Verify the Windows x64 download (9.61 MiB, 10,074,112 bytes)</summary>
+<summary>Verify the Windows x64 download (9.68 MiB, 10,146,816 bytes)</summary>
 
-From the download folder, run `Get-FileHash .\FileSkiff.exe -Algorithm SHA256` in PowerShell. The SHA-256 for `2.0.0-preview.28` is `8DC4D861972CCF615B0DF3224289DD632964087A059EF9EE5B7148BB1F0CE581`.
+From the download folder, run `Get-FileHash .\FileSkiff.exe -Algorithm SHA256` in PowerShell. The SHA-256 for `2.0.0-preview.29` is `4C2D17CDA08A7823E98025279A0B65D512771229FDE0DE1FDE7350C0A22D5D09`.
 
 </details>
 
@@ -63,8 +65,19 @@ Press **Space** for Quick Look or **Alt+P** for the preview pane. Rotate, mirror
 | Zoom or pan | Scroll over a point to zoom there, then drag. **+** and **−** also zoom. |
 | Actual pixels or fit | **1** or **0**. Double-click to toggle or click the percentage for actual pixels. |
 | Expand the viewer, previous item, next item | **F**, **←**, **→** |
+| Crop and resize a local picture | **C** |
 
-Choose **Save copy** and select a folder. FileSkiff exports the entire rotated or mirrored frame as a new PNG with transparency and without the original photo metadata. Zoom, pan and background settings affect the view only. Existing names get a numeric suffix. Reopen the preview if the source changes. Full-resolution viewing and export support local files decoded by Windows Imaging Component up to 16 MP and 16,384 pixels per side. Larger images, archive members and PDF pages use preview resolution.
+### Crop and resize
+
+Choose **Crop and resize** in the preview pane or Quick Look. If you need to rotate or mirror the image, do that first. The editor uses the orientation you see, with **X** and **Y** measured in original pixels from the top left.
+
+1. **Frame the subject.** Drag to draw a box, drag its edges or corners to resize it, or type exact coordinates and dimensions. Choose **Free crop**, **Original ratio** or a preset such as **16:9** or **9:16**. With the box focused, arrow keys move it one pixel at a time. Hold **Shift** to move it ten pixels.
+2. **Set the output size.** Keep the whole image selected to resize without cropping. Choose **25%**, **50%** or **100%** of the selected area’s width and height, or enter exact pixel dimensions. The aspect ratio is locked by default. Unlock it to set both dimensions independently.
+3. **Save a copy.** Use **Ctrl+Z** and **Ctrl+Y** to undo or redo edits in the dialog. Choose **Save copy** or press **Ctrl+S**, then pick a folder. If the source changed, reopen the preview before exporting.
+
+The editor crops the full-resolution image before resizing. The **Save copy** button on the preview toolbar exports the entire rotated or mirrored frame. Both routes create a new PNG, preserve transparency and omit the original photo metadata. FileSkiff adds a number when a name is taken. Zoom, pan and the preview background only affect the display.
+
+Editing supports local images decoded by Windows Imaging Component. The source and output must each fit within **16 million pixels** and **16,384 pixels per side**. Larger images, archive members and PDF pages can be viewed at preview resolution without these editing tools.
 
 ### When a file is in use
 
@@ -81,6 +94,8 @@ This option is available only for verified local desktop apps with one identifia
 **Ctrl+Shift+T** can restore the recently closed tab's folders, filter, scroll position and small selection. Text previews reject saves after another app modifies or replaces the source. You can still lose unsaved edits if FileSkiff closes unexpectedly.
 
 ## Recover interrupted copies
+
+![Review unfinished files and choose which ones to retry after reopening FileSkiff](docs/screenshots/en-recovery.png)
 
 If one file is in use, FileSkiff keeps copying the other files in a supported batch. When the batch finishes, open **History** in the status bar. After an unexpected exit, reopen FileSkiff and look for **Interrupted copies** in the same place.
 
