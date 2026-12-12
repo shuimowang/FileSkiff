@@ -58,12 +58,25 @@ Select up to **128 regular local files** per batch. Archive folders first. Closi
 
 ### Between a PC and an Android phone
 
-FileSkiff uses your existing Quicker Link pairing and outgoing queue. On the PC, enable secure WebSocket in Quicker, allow other devices to connect and install or update the [Quicker Link action](https://getquicker.net/Sharedaction?code=b02b2732-f087-4e45-416d-08deee3e76ba). For first-time pairing, connect both devices to the same LAN, open **Transfer → Phone → Pair phone** and scan the code with Quicker Link on Android.
+Install [Quicker Link for Android](https://github.com/shuimowang/QuickerLink/releases) on your phone. FileSkiff uses its existing pairing and outgoing queue. On the PC, enable secure WebSocket in Quicker, allow other devices to connect and install or update the [Quicker Link action](https://getquicker.net/Sharedaction?code=b02b2732-f087-4e45-416d-08deee3e76ba). For first-time pairing, connect both devices to the same LAN, open **Transfer → Phone → Receive & pair** and scan the code with Quicker Link on Android.
 
 - **PC to phone** — Select files, open **Transfer → Phone** and click **Queue files**. Review the connected devices before confirming in Quicker Link. **Any connected phone can accept the offer.** The queue holds up to **32 files**, each up to **256 MiB**, with file names up to 120 characters.
 - **Phone to PC** — Choose **Quicker Link** in the Android share menu. The pairing screen on the PC lets you choose where to save incoming files.
 
 ![FileSkiff’s Phone tab with a travel guide, a video and a photo ready to add to Quicker Link](docs/screenshots/en-lan.png)
+
+### Custom phone actions
+
+In **Settings → Phone transfers**, choose Quicker Link, a custom Quicker action or Off for each direction independently. For example, keep the Quicker Link outbox for sending and use your own action to receive files into the current folder.
+
+| Direction | Parameter sent to the custom action |
+| --- | --- |
+| Send to phone | Absolute paths separated by CRLF, a single path for one file, or a JSON array of path strings. Select up to 128 local files. Split long path lists into smaller batches. |
+| Receive from phone | No parameter by default, or the full path of the active folder. The receiving action decides how to use it. |
+
+Paste the local ID, share ID or share link of a trusted action you have installed. Choose the parameter format and save. Click **Run send action** or **Run receive action** to run it. Check the action for delivery status. These choices leave direct PC transfers available.
+
+![Independent send and receive options in phone transfer settings](docs/screenshots/en-transfer-settings.png)
 
 ## Previews, archives and local data
 

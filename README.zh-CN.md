@@ -58,12 +58,25 @@
 
 ### 电脑与 Android 手机互传
 
-在电脑端的 Quicker 中启用安全 WebSocket，允许其他设备连接，并安装或更新 [Quicker Link 动作](https://getquicker.net/Sharedaction?code=b02b2732-f087-4e45-416d-08deee3e76ba)。首次配对时，手机和电脑连到同一局域网，在青屿中点击「互传 → 手机互传 → 打开配对」，用手机上的 Quicker Link 扫码。
+手机只需安装 [Quicker Link 安卓版](https://github.com/shuimowang/QuickerLink/releases)。在电脑端的 Quicker 中启用安全 WebSocket，允许其他设备连接，并安装或更新 [Quicker Link 动作](https://getquicker.net/Sharedaction?code=b02b2732-f087-4e45-416d-08deee3e76ba)。首次配对时，手机和电脑连到同一局域网，在青屿中点击「互传 → 手机互传 → 接收与配对」，用手机上的 Quicker Link 扫码。
 
 - **电脑发到手机**　选中文件，点击「互传 → 手机互传 → 加入发送队列」。**所有已连接的手机都可以接收邀请**，请先核对设备，再到 Quicker Link 中确认发送。队列最多容纳 **32 个文件**，单个文件上限 **256 MiB**，文件名最长 120 个字符。
 - **手机传回电脑**　在 Android 分享菜单选择「Quicker Link」。电脑端的配对页可以设置接收目录。
 
 ![青屿手机互传面板，准备将旅行手册、视频和照片加入 Quicker Link 发送队列](docs/screenshots/zh-lan.png)
+
+### 自定义手机收发动作
+
+打开「设置 → 手机互传」。发送和接收分别有三个选项，可以沿用 Quicker Link、绑定其他 Quicker 动作，或关闭该方向。例如，发送时沿用 Quicker Link 的队列，接收时让自己的动作使用当前工作目录。
+
+| 方向 | 自定义动作收到的参数 |
+| --- | --- |
+| 发送到手机 | 完整文件路径，每行一个（单文件直接传路径），或选择 JSON 字符串数组。每批最多 128 个本机普通文件，路径过长时需分批。 |
+| 从手机接收 | 默认不传参数，也可以传入当前目录的完整路径。实际保存位置取决于接收动作如何使用这个参数。 |
+
+粘贴已安装且信任的动作 ID、分享 ID 或分享链接，选择参数格式并保存。只有点击「运行发送动作」或「运行接收动作」才会执行。自定义动作自行处理传输与回执，请在对应动作中确认结果。电脑间直传始终可用。
+
+![手机互传设置中可分别选择发送和接收动作](docs/screenshots/zh-transfer-settings.png)
 
 ## 预览、压缩与本机数据
 
