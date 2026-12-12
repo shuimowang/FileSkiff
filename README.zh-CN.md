@@ -1,10 +1,12 @@
 # 青屿文件管理器 · FileSkiff
 
-[English](README.md) · [下载 Windows x64 版](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.16/FileSkiff.exe) · [版本说明与校验值](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.16)
+[English](README.md) · [下载 Windows x64 版](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.17/FileSkiff.exe) · [版本说明与校验值](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.17)
 
 青屿是一款用 Rust 开发的 Windows 文件管理器。你可以在全盘搜索里找到文件，按**空格**查看内容，再把它拖到另一栏已经打开的文件夹里。
 
-**2.0.0-preview.16 新增[跨目录暂存清单](#跨目录暂存清单)**。例如，要交付一套活动资料，可以从策划目录挑出 PDF，从设计目录选中海报，再从搜索结果里找到视频。把它们放进同一张清单，核对后一次复制、压缩或发送。
+**2.0.0-preview.17** 新增七种界面语言，支持在[清理与卸载](#清理与卸载)中检查旧程序和选择卸载范围。暂存清单会显示文件总大小，文件任务进行中关窗会提醒。
+
+[跨目录暂存清单](#跨目录暂存清单)可以帮你从多个目录挑选文件。例如，要交付一套活动资料，可以从策划目录挑出 PDF，从设计目录选中海报，再从搜索结果里找到视频。把它们放进同一张清单，核对后一次复制、压缩或发送。
 
 按 **Alt+S** 加入选中项，按 **Ctrl+Shift+S** 打开清单。清单只在当前窗口保存引用，原件仍留在原处。
 
@@ -14,8 +16,8 @@
 
 ## 开始使用
 
-1. 从 [2.0.0-preview.16 发布页](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.16) 下载 `FileSkiff.exe`，放到准备长期使用的目录，双击运行即可。预览版 EXE 未签名，发布页提供 `SHA256SUMS.txt` 供校验。
-2. 打开「设置 → 常规 → 语言」，选择 **简体中文** 或 **English**。切换立即生效，下次启动会记住你的选择。[查看常规设置](docs/screenshots/zh-settings.png)
+1. 从 [2.0.0-preview.17 发布页](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.17) 下载 `FileSkiff.exe`，放到准备长期使用的目录，双击运行即可。预览版 EXE 未签名，发布页提供 `SHA256SUMS.txt` 供校验。
+2. 在「设置 → 常规 → 语言」选择简体中文、繁體中文、English、日本語、한국어、Deutsch、Español、Français 或 Português (Brasil)。首次启动匹配 Windows 显示语言，手动更改立即生效并记住选择。所有语言都在 EXE 内。[查看常规设置](docs/screenshots/zh-settings.png)
 3. 按 **Ctrl+F** 搜索文件名。首次运行时，青屿会在后台建立本机索引，结果会逐步出现。下次启动直接使用已保存的索引。可以试试 `报告 ext:pdf` 或 `folder: 设计`。[查看全盘搜索](docs/screenshots/zh-search.png)
 
 应用面向 64 位 Windows，使用 [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) 和 [Visual C++ x64 运行库](https://aka.ms/vs/17/release/vc_redist.x64.exe)。界面已打包进 EXE。日常使用和电脑间互传都可直接运行。手机互传和文件夹监控中的动作联动需要安装并启动 Quicker。
@@ -28,6 +30,18 @@
 - **通过 Quicker 启动**　发现新版后按提示打开[青屿动作页](https://getquicker.net/Sharedaction?code=8203df46-3205-4466-a393-944edd208461)更新。首次下载完成或再次从缓存启动时，青屿都会直接最大化打开。
 
 双击 EXE 仍按普通窗口打开。想让快捷方式也默认最大化，可以在程序路径后添加 `--maximized`。也可以同时指定目录，例如 `FileSkiff.exe --maximized "D:\工作资料"`。
+
+## 清理与卸载
+
+![清理与卸载页面](docs/screenshots/zh-maintenance.png)
+
+- **独立版**通过内置更新替换原 EXE，再次打开时移除经过核对的旧副本。手动下载到其他位置的 EXE 由你管理。
+- **Quicker 版**启动成功后会检查同一动作目录内的旧包，按文件身份、版本和 SHA-256 校验，跳过正在使用、已知仍被引用或无法确认的项目。可在此页检查、选择、清理旧包。自建脚本请使用固定的 `fileskiff` 命令，避免把版本路径写死。外部脚本和非常用目录中的快捷方式无法全部检测。
+- **卸载**前请保存工作、结束传输并关掉其他青屿窗口。在「设置 → 清理与卸载」打开向导，也可以运行 `FileSkiff.exe --uninstall`。向导会列出程序位置、关联项和可清理数据。最后一次确认前可以取消。
+
+保留个人设置会移除当前程序及已识别的索引和缓存。彻底卸载还会永久删除当前用户的青屿偏好、常用位置、监控规则和已保存的压缩包密码，影响使用同一配置的其他副本。两种方式都会移除已确认指向本程序的命令及右键菜单。快捷方式单独勾选。使用 Windows 自带的 Windows PowerShell 在退出后复核当前 EXE，再将其移到回收站。无法启动该组件时中止卸载。
+
+收发目录、用户文档、其他程序和无法识别的数据保留。部分旧版数据或 WebView 运行文件可能保留。Quicker 动作也会保留，再运行将重新下载。若不再使用，请在 Quicker 中删除青屿动作，并清空自行填写的资源管理器命令。
 
 ## 系统集成与外部调用
 
@@ -174,6 +188,8 @@ fileskiff --preview "D:\工作资料\项目计划.pdf"
 - 设置和本机索引存放在 `%LOCALAPPDATA%\QingyuExplorer\Rust` 下。条件允许时，青屿会利用 NTFS 文件系统元数据和 USN 变更日志更新索引，也支持通过扫描目录建立索引。
 
 ## 从源码构建
+
+修改译文后，可在仓库根目录运行 `python tools/check_locales.py`，用 Python 标准库核对七套语言包与源码中的文案、占位符和压缩包错误代码。构建时自动把语言包压缩进 EXE。Windows 系统对话框和其他软件返回的消息可能沿用系统语言。
 
 在 Windows x64 上安装较新的 [Rust MSVC 稳定版工具链](https://rustup.rs/) 和 Visual Studio Build Tools，选择「使用 C++ 的桌面开发」以及 Windows SDK。在开发者 PowerShell 中运行以下命令。
 

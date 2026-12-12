@@ -1,10 +1,12 @@
 # FileSkiff · 青屿
 
-[简体中文](README.zh-CN.md) · [Download for Windows x64](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.16/FileSkiff.exe) · [Release notes and checksums](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.16)
+[简体中文](README.zh-CN.md) · [Download for Windows x64](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.17/FileSkiff.exe) · [Release notes and checksums](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.17)
 
 FileSkiff is a Windows file manager built with Rust. Find a file across your drives, press **Space** to check its contents, then drag it into the folder open in the other pane.
 
-**New in 2.0.0-preview.16** — The [file shelf](#file-shelf) brings together files and folders from different tabs and search results. Add a PDF from one folder, a poster from another and a video from search. Review them together, then copy, archive or send the files in one batch.
+**2.0.0-preview.17** adds seven languages, [cleanup and uninstall options](#cleanup-and-uninstall), file totals on the shelf and a warning when closing a window during active operations.
+
+The [file shelf](#file-shelf) brings together files and folders from different tabs and search results. Add a PDF from one folder, a poster from another and a video from search. Review them together, then copy, archive or send the files in one batch.
 
 Press **Alt+S** to add the selection and **Ctrl+Shift+S** to open the shelf. The shelf keeps references in this window. Your originals stay in place.
 
@@ -14,8 +16,8 @@ Press **Alt+S** to add the selection and **Ctrl+Shift+S** to open the shelf. The
 
 ## Get started
 
-1. Download `FileSkiff.exe` from [2.0.0-preview.16](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.16), save it in a folder you plan to keep, and run it as your regular Windows user. The preview build is unsigned. You can check its SHA-256 against `SHA256SUMS.txt` on the release page.
-2. Open **Settings → General → Language** to choose **English** or **简体中文**. The interface switches immediately. FileSkiff remembers the selection for your next launch. [See General settings](docs/screenshots/en-settings.png)
+1. Download `FileSkiff.exe` from [2.0.0-preview.17](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.17), save it in a folder you plan to keep, and run it as your regular Windows user. The preview build is unsigned. You can check its SHA-256 against `SHA256SUMS.txt` on the release page.
+2. Open **Settings → General → Language** to choose 简体中文, 繁體中文, English, 日本語, 한국어, Deutsch, Español, Français or Português (Brasil). FileSkiff checks the Windows display language on first launch and remembers your choice. All languages are included in the EXE. [See General settings](docs/screenshots/en-settings.png)
 3. Press **Ctrl+F** to search by name. FileSkiff builds its own local index in the background and reuses it on subsequent launches. Results appear as progress is made. Try `report ext:pdf` or `folder: design`. [See search in action](docs/screenshots/en-search.png)
 
 The app targets 64-bit Windows and uses the [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) and the [Visual C++ x64 runtime](https://aka.ms/vs/17/release/vc_redist.x64.exe). The interface is bundled into the executable. PC-to-PC transfers work independently. Quicker is optional for everyday use and required for Android transfers and folder rules that trigger Quicker actions.
@@ -28,6 +30,18 @@ Open **Settings → About** to see the running version, open or copy the GitHub 
 - **Quicker** — Update the [FileSkiff action](https://getquicker.net/Sharedaction?code=8203df46-3205-4466-a393-944edd208461) from its share page when prompted. The action opens a maximized window on both first launch and subsequent launches.
 
 Double-clicking the EXE opens a normal window. For a maximized shortcut, add `--maximized` after the executable path. You can also supply a folder, for example `FileSkiff.exe --maximized "D:\Work files"`.
+
+## Cleanup and uninstall
+
+![Cleanup and uninstall settings](docs/screenshots/en-maintenance.png)
+
+- **Portable updates** replace the executable in place. The next launch removes the verified previous copy. You control any additional copies downloaded manually.
+- **Quicker updates** check older builds in the same action folder after startup. FileSkiff checks file identity, version and SHA-256, skipping busy, referenced or unverified items. You can also review and select older builds here. Use the stable `fileskiff` command in scripts. FileSkiff cannot detect every external script or custom shortcut.
+- **To uninstall**, save your work, finish transfers and close other FileSkiff windows. Go to **Settings → Cleanup & uninstall**, or run `FileSkiff.exe --uninstall`. Review the executable path, integrations and data before the final confirmation.
+
+Keeping preferences removes this copy, recognized indexes and cache files. Removing app data also permanently deletes this user's FileSkiff preferences, favorites, folder monitoring rules and saved archive passwords. Other copies sharing the profile are affected. Both options remove verified command and Explorer menu registrations for this copy. Shortcut removal is optional. Windows PowerShell verifies the EXE again after exit and moves it to the Recycle Bin. If the helper cannot start, the uninstall stops.
+
+Transfer folders, user documents, unrelated programs and unrecognized data are preserved. Some older application data and WebView files may remain. The Quicker action can download the app again. To stop using it, remove the action and clear any custom file manager commands in Quicker.
 
 ## System integration and launch arguments
 
@@ -170,6 +184,8 @@ Paste the local ID, share ID or share link of a trusted action you have installe
 - Settings and the local search index live under `%LOCALAPPDATA%\QingyuExplorer\Rust`. Search uses NTFS metadata and the USN change journal where accessible, with directory scanning as a fallback.
 
 ## Build from source
+
+For translation changes, run `python tools/check_locales.py` from the repository root. This optional check uses the Python standard library. It compares the source templates with all seven JSON catalogs and checks placeholders and archive error codes. The build packages the catalogs into the executable. Windows dialogs and messages from other programs can follow the system language.
 
 On Windows x64, install a recent stable [Rust MSVC toolchain](https://rustup.rs/) and Visual Studio Build Tools with **Desktop development with C++** and the Windows SDK. Run these commands in Developer PowerShell.
 
