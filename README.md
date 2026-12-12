@@ -2,32 +2,35 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[Download for Windows x64 · 9.68 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.29/FileSkiff.exe) · [Release notes and checksums](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.29)
+[Download for Windows x64 · 9.78 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.30/FileSkiff.exe) · [Release notes and checksums](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.30)
 
 FileSkiff is a Windows file manager built with Rust. **Run `FileSkiff.exe` directly. Quicker is optional.** Local search, previews, archives, folder monitoring and transfers between Windows PCs all work on their own.
 
-**2.0.0-preview.29** lets you [crop and resize a local image](#crop-and-resize) right in the preview. Select a photo, press **Space**, then **C**. For a square profile picture, choose **1:1**, frame the subject and enter **512** for the output width. Press **Ctrl+S** to choose a folder and save a new 512 × 512 PNG. The original stays untouched.
+**2.0.0-preview.30** adds a [continuous PDF reader](#read-and-search-pdfs). Select a local PDF and press **Space**. Scroll through the pages, press **Ctrl+F** to find a phrase and click a result to jump to its page. Open **Page text** to select a passage or copy the whole page.
 
-![Crop and resize a local picture in FileSkiff, with controls for the selection and output size](docs/screenshots/en-crop.png)
+![FileSkiff PDF reader with continuous pages and matching text in the search results](docs/screenshots/en-pdf-reader.png)
+
+- **Drop files back into their folder safely.** A slight drag back to the same folder leaves the files in place. Hold **Ctrl** while dropping to make a copy.
+- **[Crop and resize a local image](#crop-and-resize).** Press **Space**, then **C**. Frame the subject, set the output size and save a separate PNG.
 
 - **[Recover interrupted copies](#recover-interrupted-copies).** Reopen FileSkiff, choose **Interrupted copies** in the status bar and review the destination before retrying. Completed files stay in place. Nothing copies automatically at startup.
 
 - **Browse previews faster.** Press **Space** and hold **←** or **→**. Quick Look follows the selection and skips unnecessary decoding as you move. In the preview pane, changes to unrelated files in the folder no longer reset your place in a text document.
 - **Keep your Explorer menu after a Quicker update.** If you enabled **Open in FileSkiff**, FileSkiff can update verified menu entries to point to the new EXE. [How menu updates work](#quicker-and-windows-explorer)
-- **Search even if you mistype a name.** Press **Ctrl+F** and try `Summry`. You can also [filter by type, size and date](#file-history-and-search) without entering a name.
+- **Search even if you mistype a name.** In the file list, press **Ctrl+F** and try `Summry`. You can also [filter by type, size and date](#file-history-and-search) without entering a name.
 
-[Get started](#get-started) · [Crop and resize](#crop-and-resize) · [Copy recovery](#recover-interrupted-copies) · [Search](#file-history-and-search) · [Folder navigation](#organize-files-side-by-side) · [File shelf](#file-shelf) · [Previews and archives](#previews-archives-and-local-data) · [LAN transfers](#lan-transfers) · [System integration](#system-integration-and-launch-arguments) · [Cleanup and uninstall](#cleanup-and-uninstall)
+[Get started](#get-started) · [PDF reader](#read-and-search-pdfs) · [Crop and resize](#crop-and-resize) · [Copy recovery](#recover-interrupted-copies) · [Search](#file-history-and-search) · [Folder navigation](#organize-files-side-by-side) · [File shelf](#file-shelf) · [Previews and archives](#previews-archives-and-local-data) · [LAN transfers](#lan-transfers) · [System integration](#system-integration-and-launch-arguments) · [Cleanup and uninstall](#cleanup-and-uninstall)
 
 ## Get started
 
-1. Download `FileSkiff.exe` from [2.0.0-preview.29](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.29), save it in a folder you plan to keep, and run it as your regular Windows user. The preview build is unsigned. You can check its SHA-256 against `SHA256SUMS.txt` on the release page.
+1. Download `FileSkiff.exe` from [2.0.0-preview.30](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.30), save it in a folder you plan to keep, and run it as your regular Windows user. The preview build is unsigned. You can check its SHA-256 against `SHA256SUMS.txt` on the release page.
 2. Open **Settings → General → Language** to choose 简体中文, English, 繁體中文, 日本語 or 한국어. FileSkiff uses the Windows display language on first launch when supported. A manual selection takes effect immediately and is saved for future sessions. [See General settings](docs/screenshots/en-settings.png)
-3. Press **Ctrl+F** to search by name. Try `report file:` for files or `report folder:` for folders. FileSkiff builds its own local index in the background and reuses it on subsequent launches. Results appear as indexing progresses. [See search in action](docs/screenshots/en-search.png)
+3. In the file list, press **Ctrl+F** to search by name. Try `report file:` for files or `report folder:` for folders. FileSkiff builds its own local index in the background and reuses it on subsequent launches. Results appear as indexing progresses. [See search in action](docs/screenshots/en-search.png)
 
 <details>
-<summary>Verify the Windows x64 download (9.68 MiB, 10,146,816 bytes)</summary>
+<summary>Verify the Windows x64 download (9.78 MiB, 10,258,432 bytes)</summary>
 
-From the download folder, run `Get-FileHash .\FileSkiff.exe -Algorithm SHA256` in PowerShell. The SHA-256 for `2.0.0-preview.29` is `4C2D17CDA08A7823E98025279A0B65D512771229FDE0DE1FDE7350C0A22D5D09`.
+From the download folder, run `Get-FileHash .\FileSkiff.exe -Algorithm SHA256` in PowerShell. The SHA-256 for `2.0.0-preview.30` is `34A9BEB9443C74312B228F32986E870F4ECF87A63C83EA213B9B731FE6AE2EED`.
 
 </details>
 
@@ -52,6 +55,26 @@ Existing users can open **Settings → General → Quick setup**. Opening a spec
 - **Search in smaller windows.** Filters start collapsed. Searches wait for the input method to finish composing. When there are no results, you can clear the visual filters and keep the search scope and text, including typed operators.
 - **Save across windows.** Independent changes to preferences and favorites are merged. When two windows edit the same preference, the last successful write wins. If FileSkiff cannot read your settings file, the window displays a read-only notice and leaves the original file untouched.
 
+### Read and search PDFs
+
+Select a local PDF and press **Space** for Quick Look, or press **Alt+P** and click a page in the preview pane. Scroll across page boundaries with the mouse wheel. FileSkiff loads nearby pages as you read and remembers the position of the last 32 documents in this window. The pane and Quick Look share the current page and keep separate zoom settings. Closing the window clears those positions.
+
+| Task | Controls |
+| --- | --- |
+| Go to a page | Type a page number and press **Enter**. **PageUp** and **PageDown** move one page. **Home** and **End** jump to the first and last pages. |
+| Zoom | Use **Ctrl+wheel** to zoom around the pointer. **0** fits the page and **1** shows actual size. Choose **Fit width** to fill the pane. |
+| Adjust the view | **R** and **Shift+R** rotate, **H** flips horizontally and **F** expands Quick Look. These adjustments leave the PDF unchanged. |
+| Find text | Press **Ctrl+F**, enter up to 128 characters and press **Enter**. Click a result or use **F3** and **Shift+F3** while the search bar is open to move between matching pages. |
+| Copy text | Choose **Page text**, select a passage and press **Ctrl+C**, or choose **Copy page text**. Text selection is available in this panel. |
+
+**Where matches appear.** FileSkiff groups matches by page and highlights the search term in the result snippets. Selecting a result takes you to the page. The list shows up to 500 matching pages, with counts for the entire document. FileSkiff checks that the source still matches the preview before a new search or page text request.
+
+**Keyboard focus.** While the PDF reader has focus, navigation keys act on the document and file shortcuts such as **Delete**, **F2** and **Ctrl+X** leave the selected file alone. Press **Esc** to dismiss the search or text panel. From the side pane, press **Esc** again to return to the file list.
+
+**Supported documents.** Local PDF previews support files up to **64 MiB**. PDFs inside archives use the existing page controls. Extract the PDF to use continuous reading and text search. Text features require a working Windows PDF filter and a readable text layer. FileSkiff checks how the filter handles a blank page and verifies the document’s page count before showing matches. If the page mapping cannot be verified, open the PDF in its default app. FileSkiff does not perform OCR. The reading order of columns and complex layouts can vary.
+
+Text extraction supports up to **10,000 pages**, **1,048,576 UTF-16 code units per page** and **8,388,608 in total**.
+
 ### Picture tools and file safety
 
 ![Image preview with zoom, rotation, background and export controls](docs/screenshots/en-picture.png)
@@ -68,6 +91,10 @@ Press **Space** for Quick Look or **Alt+P** for the preview pane. Rotate, mirror
 | Crop and resize a local picture | **C** |
 
 ### Crop and resize
+
+![Crop and resize a local picture in FileSkiff, with controls for the selection and output size](docs/screenshots/en-crop.png)
+
+For a square profile picture, choose **1:1**, frame the subject and enter **512** for the output width. With the aspect ratio locked, **Ctrl+S** lets you choose a folder and save a 512 × 512 PNG.
 
 Choose **Crop and resize** in the preview pane or Quick Look. If you need to rotate or mirror the image, do that first. The editor uses the orientation you see, with **X** and **Y** measured in original pixels from the top left.
 
@@ -227,7 +254,9 @@ For example, while browsing `D:\Work\March`, click the arrow after **Work** and 
 
 ![Filter the address bar’s folder list and switch to a sibling folder](docs/screenshots/en-navigation.png)
 
-Open **Split** and press **F6** to change the active pane. Each pane has its own location, selection, sort order and view. Drag between panes to copy, or hold **Shift** while dropping to move. Drag tabs to reorder them, or press **Ctrl+Shift+T** to reopen a closed tab.
+Open **Split** and press **F6** to change the active pane. Each pane has its own location, selection, sort order and view. Drag tabs to reorder them, or press **Ctrl+Shift+T** to reopen a closed tab.
+
+**Dragging files between folders.** Drop into another folder to copy, or hold **Shift** to move. Dropping an item back into its own folder does nothing, even if the folder is open in both panes. Hold **Ctrl** when you drop to create a copy there. Ordinary copy and paste still work as before.
 
 Click the address-bar star or press **Ctrl+D** to toggle the active folder in Favorites. A gold star marks a saved folder. Drag favorites to reorder them. The order is saved between sessions.
 
@@ -250,7 +279,7 @@ Click **History** in the status bar for recent copy, move, paste, rename and rec
 
 Copies, recycling, batch renames and cross-volume moves cannot be undone here. If **Ctrl+Z** would skip over a newer operation, FileSkiff opens History for you to check the earlier item. It stops if the destination is occupied or it cannot verify the item or its parent folders. Review any incomplete copies in this window before confirming **Clear history**.
 
-Press **Ctrl+F**. Choose **All drives** or **Folder + subfolders**, or use the arrow to pick a drive, favorite or folder. All scopes use the local index. FileSkiff flags unindexed locations.
+In the file list, press **Ctrl+F**. Choose **All drives** or **Folder + subfolders**, or use the arrow to pick a drive, favorite or folder. All scopes use the local index. FileSkiff flags unindexed locations.
 
 Type `Summry`. If there is no literal match in the current scope, FileSkiff waits about 200 ms before looking for close matches such as `Summary`. These results are labeled and start with nothing selected. Click a spelling suggestion to search again with the same filters.
 
