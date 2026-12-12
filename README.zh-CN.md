@@ -1,10 +1,10 @@
 # 青屿文件管理器 · FileSkiff
 
-[English](README.md) · [下载 Windows x64 版](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.12/FileSkiff.exe) · [版本说明与校验值](https://github.com/shuimowang/FileSkiff/releases)
+[English](README.md) · [下载 Windows x64 版](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.13/FileSkiff.exe) · [版本说明与校验值](https://github.com/shuimowang/FileSkiff/releases)
 
 青屿是一款用 Rust 开发的 Windows 文件管理器。你可以在全盘搜索里找到文件，按**空格**查看内容，再把它拖到另一栏已经打开的文件夹里。
 
-**2.0.0-preview.12** 新增「设置 → 关于」，可查看当前版本并检查更新。从 [Quicker 动作](https://getquicker.net/Sharedaction?code=8203df46-3205-4466-a393-944edd208461) 启动时，青屿会直接最大化打开。
+**2.0.0-preview.13** 新增[局域网互传](#局域网互传)。两台 Windows 电脑可以直接互传文件，电脑和 Android 手机之间则沿用 [Quicker Link](https://getquicker.net/Sharedaction?code=b02b2732-f087-4e45-416d-08deee3e76ba) 的配对和发送队列。
 
 ![地址栏星标亮起，当前目录已加入左侧常用位置，右侧显示图片预览](docs/screenshots/zh-preview.png)
 
@@ -14,14 +14,14 @@
 2. 打开**设置 → 语言**，选择 **简体中文** 或 **English**。切换立即生效，下次启动会记住你的选择。[查看语言设置](docs/screenshots/zh-settings.png)
 3. 按 **Ctrl+F** 搜索文件名。首次运行时，青屿会在后台建立本机索引，结果会逐步出现。下次启动直接使用已保存的索引。可以试试 `报告 ext:pdf` 或 `folder: 设计`。[查看全盘搜索](docs/screenshots/zh-search.png)
 
-应用面向 64 位 Windows，使用 [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) 和 [Visual C++ x64 运行库](https://aka.ms/vs/17/release/vc_redist.x64.exe)。界面已打包进 EXE。日常使用可以直接运行，只有在文件夹监控中选择联动 Quicker 动作时才需要安装并启动 Quicker。
+应用面向 64 位 Windows，使用 [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) 和 [Visual C++ x64 运行库](https://aka.ms/vs/17/release/vc_redist.x64.exe)。界面已打包进 EXE。日常使用和电脑间互传都可直接运行。手机互传和文件夹监控中的动作联动需要安装并启动 Quicker。
 
 ## 检查更新
 
 打开「设置 → 关于」，可以查看当前版本、打开或复制 GitHub 开源地址。点击「检查更新」后，预览版会同时检查正式版和预发布版。[查看关于页面](docs/screenshots/zh-about.png)
 
 - **直接下载 EXE**　发现新版后点击「下载并更新」。青屿会按 GitHub 发布记录校验文件大小和 SHA-256，再替换原位置的程序。关闭并重新打开即可生效。使用 preview.11 或更早版本的用户，需要先从 Releases 手动升级一次。
-- **通过 Quicker 启动**　发现新版后按提示打开动作页更新。首次下载完成或再次从缓存启动时，青屿都会直接最大化打开。
+- **通过 Quicker 启动**　发现新版后按提示打开[青屿动作页](https://getquicker.net/Sharedaction?code=8203df46-3205-4466-a393-944edd208461)更新。首次下载完成或再次从缓存启动时，青屿都会直接最大化打开。
 
 双击 EXE 仍按普通窗口打开。想让快捷方式也默认最大化，可以在程序路径后添加 `--maximized`。也可以同时指定目录，例如 `FileSkiff.exe --maximized "D:\工作资料"`。
 
@@ -43,6 +43,27 @@
 | 批量重命名 | 多选后按 **F2**，设置查找替换、前后缀和编号，预览结果后再应用。 |
 | 解散文件夹 | 在右键菜单选「解散文件夹」，将内容移到上一级。同名项自动编号，源文件夹清空后才会删除。 |
 | 监控文件夹 | 右键选择「监控文件夹…」，在青屿运行期间记录新建、修改、重命名和删除事件。 |
+
+## 局域网互传
+
+### 两台 Windows 电脑互传
+
+两台电脑连到同一局域网，各自运行青屿 2.0.0-preview.13 或更高版本。直接使用 EXE 即可。
+
+1. 接收方点击「互传 → 电脑接收」，选好保存目录，点击「开启接收」。六位接收码在 3 分钟内有效。
+2. 发送方选中文件，右键选择「局域网发送…」，选中附近的接收端并填写接收码。未发现设备时可手动填写接收方显示的 IP 和端口。
+3. 接收方在 90 秒内核对发送方 IP、文件名和大小，选择「接收」或「拒绝」。确认接收后才开始传输。文件加密直传，逐个校验并保存，遇到同名文件会自动编号，保留原件。
+
+每批最多 **128 个本机普通文件**，发送文件夹请先压缩。关闭面板仍可传输，退出青屿会中止传输。设备发现使用局域网 IPv4 广播，只有在开启接收后才回应附近设备。接收码只告诉预期的发送方。
+
+### 电脑与 Android 手机互传
+
+在电脑端的 Quicker 中启用安全 WebSocket，允许其他设备连接，并安装或更新 [Quicker Link 动作](https://getquicker.net/Sharedaction?code=b02b2732-f087-4e45-416d-08deee3e76ba)。首次配对时，手机和电脑连到同一局域网，在青屿中点击「互传 → 手机互传 → 打开配对」，用手机上的 Quicker Link 扫码。
+
+- **电脑发到手机**　选中文件，点击「互传 → 手机互传 → 加入发送队列」。**所有已连接的手机都可以接收邀请**，请先核对设备，再到 Quicker Link 中确认发送。队列最多容纳 **32 个文件**，单个文件上限 **256 MiB**，文件名最长 120 个字符。
+- **手机传回电脑**　在 Android 分享菜单选择「Quicker Link」。电脑端的配对页可以设置接收目录。
+
+![青屿手机互传面板，准备将旅行手册、视频和照片加入 Quicker Link 发送队列](docs/screenshots/zh-lan.png)
 
 ## 预览、压缩与本机数据
 
