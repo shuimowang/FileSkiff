@@ -1,10 +1,12 @@
 # 青屿文件管理器 · FileSkiff
 
-[English](README.md) · [下载 Windows x64 版](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.10/FileSkiff.exe) · [版本说明与校验值](https://github.com/shuimowang/FileSkiff/releases)
+[English](README.md) · [下载 Windows x64 版](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.11/FileSkiff.exe) · [版本说明与校验值](https://github.com/shuimowang/FileSkiff/releases)
 
 青屿是一款用 Rust 开发的 Windows 文件管理器。你可以在全盘搜索里找到文件，按**空格**查看内容，再把它拖到另一栏已经打开的文件夹里。
 
-![青屿浅色界面，展示多标签、图片缩略图和右侧预览](docs/screenshots/zh-preview.png)
+**2.0.0-preview.11 新增地址栏收藏。** 点击地址栏右侧、复制路径按钮左边的空心星标，就能把当前文件夹加入「常用位置」。收藏后星标变成金色实心，再点一次即可取消，也可以按 **Ctrl+D** 切换。下次启动会恢复收藏和排列顺序。
+
+![地址栏星标亮起，当前目录已加入左侧常用位置，右侧显示图片预览](docs/screenshots/zh-preview.png)
 
 ## 开始使用
 
@@ -18,7 +20,9 @@
 
 点击**双栏**，用 **F6** 切换当前操作的窗格。左右两栏可以分别打开目录、选择文件、设置排序和视图。跨栏拖动默认复制，按住 **Shift** 拖放可移动文件。标签页可以拖动排序，误关后按 **Ctrl+Shift+T** 恢复。
 
-![青屿深色双栏视图，同时打开两个文件夹并选中两张图片](docs/screenshots/zh-split.png)
+切换标签页或左右栏时，星标会跟随当前目录。即使选中了目录里的文件，点击星标收藏的也是当前文件夹。
+
+![青屿深色双栏视图，地址栏星标显示当前操作栏的收藏状态](docs/screenshots/zh-split.png)
 
 | 想做什么 | 怎么操作 |
 | --- | --- |

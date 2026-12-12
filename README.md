@@ -1,10 +1,12 @@
 # FileSkiff · 青屿
 
-[简体中文](README.zh-CN.md) · [Download for Windows x64](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.10/FileSkiff.exe) · [Release notes and checksums](https://github.com/shuimowang/FileSkiff/releases)
+[简体中文](README.zh-CN.md) · [Download for Windows x64](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.11/FileSkiff.exe) · [Release notes and checksums](https://github.com/shuimowang/FileSkiff/releases)
 
 FileSkiff is a Windows file manager built with Rust. Find a file across your drives, press **Space** to check its contents, then drag it into the folder open in the other pane.
 
-![FileSkiff in English with tabs, image thumbnails and the preview pane](docs/screenshots/en-preview.png)
+**New in 2.0.0-preview.11** — Click the star next to **Copy folder path** in the address bar to add the current folder to **Favorites**. The star turns gold. Click it again to remove the shortcut, or press **Ctrl+D** to toggle it. Your favorites and their order are saved between sessions.
+
+![A starred folder in Favorites, with image thumbnails and a preview on the right](docs/screenshots/en-preview.png)
 
 ## Get started
 
@@ -18,7 +20,9 @@ The app targets 64-bit Windows and uses the [Microsoft Edge WebView2 Runtime](ht
 
 Open **Split** and press **F6** to change the active pane. Each pane has its own location, selection, sort order and view. Drag between panes to copy, or hold **Shift** while dropping to move. Drag tabs to reorder them, or press **Ctrl+Shift+T** to reopen a closed tab.
 
-![Two folders open side by side in dark mode with two images selected](docs/screenshots/en-split.png)
+The star follows the active tab and pane. Selecting a file inside a folder still lets you favorite the folder itself.
+
+![Two folders open in dark mode, with the star showing the active pane’s favorite status](docs/screenshots/en-split.png)
 
 | Task | How |
 | --- | --- |
