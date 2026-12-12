@@ -287,7 +287,7 @@ impl Model {
             "browse" => self.browser.browse(req),
             "page" | "locate_item" => self.browser.snapshot_query(a, req.command == "locate_item"),
             "preview" | "preview_transcode" | "preview_compat" | "preview_assets"
-            | "picture_detail" | "picture_export" => {
+            | "picture_detail" | "picture_export" | "pdf_page" | "pdf_find" | "pdf_text" => {
                 previews::worker::request(&req.command, a, self.hwnd, cancelled)
             }
             "preview_save_text" => previews::save_text(
@@ -784,6 +784,7 @@ fn desktop() -> Result<(), String> {
                     include_str!("../ui/preview.css"),
                     include_str!("../ui/picture.css"),
                     include_str!("../ui/picture_editor.css"),
+                    include_str!("../ui/pdf.css"),
                     include_str!("../ui/recycle.css"),
                     include_str!("../ui/archive.css"),
                     include_str!("../ui/batch_rename.css"),
@@ -808,6 +809,7 @@ fn desktop() -> Result<(), String> {
                 include_str!("../ui/recycle.js"),
                 include_str!("../ui/picture_editor.js"),
                 include_str!("../ui/picture.js"),
+                include_str!("../ui/pdf.js"),
                 include_str!("../ui/preview.js"),
                 include_str!("../ui/archive.js"),
                 include_str!("../ui/batch_rename.js"),
@@ -937,7 +939,7 @@ fn desktop() -> Result<(), String> {
             let writing= writes_files(&req);
             if writing { queued.fetch_add(1,Ordering::AcqRel); }
             let queue=match req.command.as_str() {
-                "preview"|"preview_transcode"|"preview_compat"|"preview_assets"|"picture_detail"|"picture_export"|
+                "preview"|"preview_transcode"|"preview_compat"|"preview_assets"|"picture_detail"|"picture_export"|"pdf_page"|"pdf_find"|"pdf_text"|
                 "archive_preview"|"archive_list"|"archive_unlock"=>&preview_jobs,
                 _=>&jobs,
             };
@@ -949,7 +951,10 @@ fn desktop() -> Result<(), String> {
         .with_drag_drop_handler(move |event| {
             if let DragDropEvent::Drop {paths,position} = event {
                 let paths:Vec<String>=paths.iter().map(|p| clean_path(p)).collect();
-                let _=drop_proxy.send_event(DesktopEvent::ExternalDrop(json!({"paths":paths,"x":position.0,"y":position.1})));
+                use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL};
+                // Read the modifier while processing the drop, before the WebView callback.
+                let copy_here=unsafe { GetKeyState(VK_CONTROL as i32) } < 0;
+                let _=drop_proxy.send_event(DesktopEvent::ExternalDrop(json!({"paths":paths,"x":position.0,"y":position.1,"ctrlKey":copy_here})));
             }
             true
         })
@@ -1095,6 +1100,9 @@ mod activity_tests {
             "integration",
             "operations",
             "copy_failures",
+            "pdf_page",
+            "pdf_find",
+            "pdf_text",
             "shelf",
             "lan",
             "preview",

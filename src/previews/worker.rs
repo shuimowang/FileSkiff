@@ -32,6 +32,22 @@ const MAX_TRANSCODE: Duration = Duration::from_secs(25);
 
 #[derive(Serialize, Deserialize)]
 enum Work {
+    PdfPage {
+        path: String,
+        stamp: String,
+        page: u32,
+        edge: u32,
+    },
+    PdfFind {
+        path: String,
+        stamp: String,
+        query: String,
+    },
+    PdfText {
+        path: String,
+        stamp: String,
+        page: u32,
+    },
     Picture {
         path: String,
         stamp: String,
@@ -133,6 +149,19 @@ pub(crate) fn serve() -> io::Result<()> {
     let mut bytes = Vec::new();
     let picture = matches!(work, Work::Picture { .. });
     let result = match work {
+        Work::PdfPage {
+            path,
+            stamp,
+            page,
+            edge,
+        } => super::local_pdf_page(
+            Path::new(&path),
+            page,
+            super::native::PdfView::Page { edge },
+            Some(&stamp),
+        ),
+        Work::PdfFind { path, stamp, query } => super::search_pdf(Path::new(&path), &stamp, &query),
+        Work::PdfText { path, stamp, page } => super::pdf_page_text(Path::new(&path), &stamp, page),
         Work::Picture {
             path,
             stamp,
@@ -380,6 +409,49 @@ fn execute(work: Work, payload: Vec<u8>, stop: &dyn Fn() -> bool) -> Result<Valu
     }
 }
 
+// Do not accept a missing, negative or fractional page as a request for
+// page zero. The host owns cancellation slots; they do not enter the worker.
+fn pdf_work(cmd: &str, args: &Value) -> Result<Work, String> {
+    let path = crate::text(args, "path")?;
+    let stamp = crate::text(args, "stamp")?;
+    super::check_pdf_request(Path::new(path), stamp)?;
+    let number = |field: &str| {
+        args[field]
+            .as_u64()
+            .and_then(|n| u32::try_from(n).ok())
+            .ok_or_else(failed)
+    };
+    match cmd {
+        "pdf_page" => {
+            let edge = number("edge")?;
+            if !super::native::pdf_edge(edge) {
+                return Err(failed());
+            }
+            Ok(Work::PdfPage {
+                path: path.into(),
+                stamp: stamp.into(),
+                page: number("page")?,
+                edge,
+            })
+        }
+        "pdf_text" => Ok(Work::PdfText {
+            path: path.into(),
+            stamp: stamp.into(),
+            page: number("page")?,
+        }),
+        "pdf_find" => {
+            let query = crate::text(args, "query")?.trim();
+            super::pdf_find::validate_query(query)?;
+            Ok(Work::PdfFind {
+                path: path.into(),
+                stamp: stamp.into(),
+                query: query.into(),
+            })
+        }
+        _ => Err(failed()),
+    }
+}
+
 pub(crate) fn request(
     cmd: &str,
     args: &Value,
@@ -390,6 +462,7 @@ pub(crate) fn request(
     let path = text(args, "path")?;
     let page = number(args, "page", 0).min(u32::MAX as u64) as u32;
     let work = match cmd {
+        "pdf_page" | "pdf_find" | "pdf_text" => pdf_work(cmd, args)?,
         "picture_detail" | "picture_export" => {
             let export = cmd == "picture_export";
             Work::Picture {
@@ -480,6 +553,63 @@ pub(crate) fn member(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn pdf_requests_validate_the_transport_without_touching_the_file() {
+        let args = json!({"path":r"C:\QA\夏日.pdf", "page":0, "edge":760,
+            "query":"  准备  ", "stamp":"ab".repeat(32), "slot":"may-cancel"});
+        for cmd in ["pdf_page", "pdf_find", "pdf_text"] {
+            let work = pdf_work(cmd, &args).unwrap();
+            let encoded = serde_json::to_string(&work).unwrap();
+            assert!(!encoded.contains("may-cancel"));
+            let decoded = serde_json::from_str::<Work>(&encoded).unwrap();
+            match decoded {
+                Work::PdfPage { page, edge, .. } => assert_eq!((page, edge), (0, 760)),
+                Work::PdfFind { query, .. } => assert_eq!(query, "准备"),
+                Work::PdfText { page, .. } => assert_eq!(page, 0),
+                _ => panic!("unexpected PDF operation"),
+            }
+            assert_eq!(request(cmd, &args, 0, &|| true).unwrap_err(), cancelled());
+            for (key, rejected) in [
+                ("path", json!("relative.pdf")),
+                ("path", json!(r"C:\QA\other.txt")),
+                ("stamp", json!("abcd")),
+                ("stamp", json!("x".repeat(64))),
+            ] {
+                let mut invalid = args.clone();
+                invalid[key] = rejected;
+                assert!(pdf_work(cmd, &invalid).is_err());
+            }
+        }
+        for edge in [760, 1200, 1750, 2400] {
+            let mut valid = args.clone();
+            valid["edge"] = json!(edge);
+            assert!(pdf_work("pdf_page", &valid).is_ok());
+        }
+        for (key, rejected) in [
+            ("edge", json!(0)),
+            ("edge", json!(1201)),
+            ("edge", json!(u64::MAX)),
+            ("page", json!(null)),
+            ("page", json!(1.5)),
+            ("page", json!(-1)),
+            ("page", json!(4294967296u64)),
+            ("query", json!("  ")),
+            ("query", json!("字".repeat(129))),
+        ] {
+            let mut invalid = args.clone();
+            invalid[key] = rejected;
+            let cmd = if key == "query" {
+                "pdf_find"
+            } else {
+                "pdf_page"
+            };
+            assert!(pdf_work(cmd, &invalid).is_err());
+            if key == "page" {
+                assert!(pdf_work("pdf_text", &invalid).is_err());
+            }
+        }
+    }
+
     #[test]
     fn edited_picture_request_keeps_destination_out_of_the_decoder() {
         let edit = super::super::picture::Edit::parse(&json!({

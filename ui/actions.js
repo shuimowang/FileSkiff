@@ -646,9 +646,14 @@
 
   q.drop=(paths,event,pane,item)=>{
     const destination=item?.isDir ? item.path : pane?.path;
-    if (!destination || !paths.length) return;
-    const move = event?.shiftKey===true && !event?.ctrlKey;
-    perform('transfer',{path:destination,paths,move},move?t('已移动选中的项目', 'Selected items moved'):t('已复制选中的项目', 'Selected items copied'),true).catch(error=>liveToast(error.message || String(error),true));
+    if (!destination || !paths.length || paths.some(path=>q.same(path,destination))) return;
+    // Returning to the same folder after a slight movement is a no-op.
+    // Ctrl explicitly requests duplicates. Ordinary paste remains unchanged.
+    const copyHere = event?.ctrlKey===true;
+    const picked = copyHere ? paths : paths.filter(path=>!q.same(q.parentOf(path),destination));
+    if (!picked.length) return;
+    const move = event?.shiftKey===true && !copyHere;
+    perform('transfer',{path:destination,paths:picked,move},move?t('已移动选中的项目', 'Selected items moved'):t('已复制选中的项目', 'Selected items copied'),true).catch(error=>liveToast(error.message || String(error),true));
   };
   document.addEventListener('pointerdown',event=>{if(openMenu&&!ui.contains(event.target)&&!menuAnchor?.contains(event.target))hideMenu();});
   document.addEventListener('contextmenu',event=>event.preventDefault());
@@ -670,6 +675,11 @@
       }
       return;
     }
+    // This handler runs in capture. Never let navigation or destructive
+    // file commands intercept input meant for the inline PDF reader.
+    if (event.target.closest?.('.pdf-reader') &&
+        !(event.altKey && key.toLowerCase()==='p') && key!=='F5' &&
+        !(event.ctrlKey && ['l','t','tab'].includes(key.toLowerCase()))) return;
     // Do not send Delete, Space or Enter from filter controls to a selected result.
     if (q.searchOpen() && event.target.closest?.('#searchFilterArea, #searchScopes, .search-kinds, #toggleSearchFilters, #searchMatchMode, #matchHint')
         && key !== 'Escape' && !(event.ctrlKey && key.toLowerCase()==='f')) return;

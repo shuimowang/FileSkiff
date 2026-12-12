@@ -1763,6 +1763,7 @@
     if (!g || event.pointerId !== g.id) return;
     g.x = event.clientX; g.y = event.clientY;
     g.move = event.shiftKey && !event.ctrlKey;
+    g.copyHere = event.ctrlKey;
     if (!g.started && Math.hypot(g.x - g.startX, g.y - g.startY) < 6) return;
     if (!g.started) {
       g.started = true;
@@ -1838,11 +1839,15 @@
 
     const node = document.elementFromPoint(g.x, g.y);
     const drop = g.kind === "files" ? dropTarget(node) : null;
-    const target = g.kind === "files" ? drop?.node : node?.closest(".place-row[data-favorite]");
+    let target = g.kind === "files" ? drop?.node : node?.closest(".place-row[data-favorite]");
     if (g.kind === "files") {
-      const destination = drop?.item?.isDir ? drop.item.path : drop?.pane?.path;
+      let destination = drop?.item?.isDir ? drop.item.path : drop?.pane?.path;
+      if (drop?.item?.isDir && g.pane.selected.has(destination)) destination=null;
+      const stay=destination && !g.copyHere && same(g.pane.path,destination);
+      if(!drop?.shelf && (!destination || stay)) target=null;
       const action = g.move ? t("移动到 ", "Move to ") : t("复制到 ", "Copy to ");
       g.overlay.textContent = drop?.shelf ? t("加入暂存清单", "Add to file shelf") + " · " + itemCount(g.paths.length)
+        : stay ? t("同一文件夹，按住 Ctrl 创建副本","Same folder. Hold Ctrl to make a copy.")
         : destination ? action + basename(destination) + " · " + itemCount(g.paths.length) : t("请选择目标文件夹", "Choose a destination folder");
     }
     if (g.hint !== target) {
@@ -1961,7 +1966,7 @@
     // Manual refresh still reads text again, even when its metadata matches.
     if (!force && state.prefs.preview && item && !item.isDir && previous?.dataset.entry === key &&
         (previous.dataset.pending || previous.querySelector(".preview-player, .picture-viewer.ready") ||
-         (fromWatch && previous.querySelector(".preview-source")))) return;
+         (fromWatch && previous.querySelector(".preview-source, .pdf-reader")))) return;
     clearTimeout(previewTimer);
     const epoch = ++previewEpoch;
     const preview = window.QingyuPreview;

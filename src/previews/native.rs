@@ -3,7 +3,7 @@ use crate::i18n::t;
 use serde_json::{Value, json};
 use std::{os::windows::ffi::OsStrExt, path::Path};
 use windows::{
-    Data::Pdf::{PdfDocument, PdfPageRenderOptions},
+    Data::Pdf::{PdfDocument, PdfPage, PdfPageRenderOptions},
     Foundation::TimeSpan,
     Media::{
         MediaProperties::{AudioEncodingQuality, MediaEncodingProfile, VideoEncodingQuality},
@@ -43,9 +43,8 @@ impl Drop for Apartment {
     }
 }
 
-pub fn pdf(bytes: &[u8], page: u32, expanded: bool) -> Result<Value, String> {
-    render_pdf(bytes, page, expanded)
-        .map_err(|e| crate::i18n::fmt!("无法预览 PDF：{e}", "Could not preview the PDF: {e}"; e))
+fn pdf_error(e: windows::core::Error) -> String {
+    crate::i18n::fmt!("无法预览 PDF：{e}", "Could not preview the PDF: {e}"; e)
 }
 
 pub fn transcode(path: &str, video: bool, start: u64) -> Result<(Vec<u8>, u64), String> {
@@ -114,24 +113,95 @@ pub fn transcode(path: &str, video: bool, start: u64) -> Result<(Vec<u8>, u64), 
     })
 }
 
-fn render_pdf(bytes: &[u8], page: u32, expanded: bool) -> windows::core::Result<Value> {
-    let _apartment = Apartment::open()?;
-    let source = InMemoryRandomAccessStream::new()?;
-    let writer = DataWriter::CreateDataWriter(&source.GetOutputStreamAt(0)?)?;
-    writer.WriteBytes(bytes)?;
-    writer.StoreAsync()?.join()?;
-    writer.DetachStream()?;
-    source.Seek(0)?;
-    let document = PdfDocument::LoadFromStreamAsync(&source)?.join()?;
-    let count = document.PageCount()?;
-    if count == 0 {
-        return Ok(external(t(
-            "PDF 文件没有可显示的页面。",
-            "This PDF has no pages to display.",
-        )));
-    }
-    let page = page.min(count - 1);
-    let sheet = document.GetPage(page)?;
+#[derive(Clone, Copy)]
+pub(super) enum PdfView {
+    Member,
+    Preview { expanded: bool },
+    Page { edge: u32 },
+}
+
+pub(super) fn pdf_edge(edge: u32) -> bool {
+    matches!(edge, 760 | 1200 | 1750 | 2400)
+}
+
+// Keep the apartment and backing stream alive through the requested operation.
+// In particular, a count for text search never opens or rasterizes a page.
+fn with_document<T>(
+    bytes: &[u8],
+    read: impl FnOnce(&PdfDocument, u32) -> Result<T, String>,
+) -> Result<T, String> {
+    let _apartment = Apartment::open().map_err(pdf_error)?;
+    let source = InMemoryRandomAccessStream::new().map_err(pdf_error)?;
+    let load = || -> windows::core::Result<_> {
+        let writer = DataWriter::CreateDataWriter(&source.GetOutputStreamAt(0)?)?;
+        writer.WriteBytes(bytes)?;
+        writer.StoreAsync()?.join()?;
+        writer.DetachStream()?;
+        source.Seek(0)?;
+        let document = PdfDocument::LoadFromStreamAsync(&source)?.join()?;
+        let count = document.PageCount()?;
+        Ok((document, count))
+    };
+    let (document, count) = load().map_err(pdf_error)?;
+    read(&document, count)
+}
+
+fn no_pages() -> &'static str {
+    t(
+        "PDF 文件没有可显示的页面。",
+        "This PDF has no pages to display.",
+    )
+}
+
+pub(super) fn pdf_count(bytes: &[u8]) -> Result<u32, String> {
+    with_document(bytes, |_, count| {
+        (count != 0)
+            .then_some(count)
+            .ok_or_else(|| no_pages().into())
+    })
+}
+
+pub(super) fn pdf(bytes: &[u8], page: u32, view: PdfView) -> Result<Value, String> {
+    let edge = match view {
+        PdfView::Member | PdfView::Preview { expanded: true } => 1750,
+        PdfView::Preview { expanded: false } => 760,
+        PdfView::Page { edge } if pdf_edge(edge) => edge,
+        PdfView::Page { .. } => return Err(super::worker::failed()),
+    };
+    with_document(bytes, |document, count| {
+        let exact = matches!(view, PdfView::Page { .. });
+        if count == 0 {
+            return if exact {
+                Err(no_pages().into())
+            } else {
+                Ok(external(no_pages()))
+            };
+        }
+        if exact && page >= count {
+            return Err(t("PDF 页码超出范围。", "PDF page out of range.").into());
+        }
+        let page = page.min(count - 1);
+        let sheet = document.GetPage(page).map_err(pdf_error)?;
+        let rendered = render_pdf(&sheet, edge, !matches!(view, PdfView::Member));
+        let closed = sheet.Close();
+        let mut result = rendered.map_err(pdf_error)?;
+        closed.map_err(pdf_error)?;
+        if result["kind"] != "pdf" {
+            if exact {
+                return Err(result["note"]
+                    .as_str()
+                    .map(str::to_owned)
+                    .unwrap_or_else(super::worker::failed));
+            }
+            return Ok(result);
+        }
+        result["page"] = page.into();
+        result["pageCount"] = count.into();
+        Ok(result)
+    })
+}
+
+fn render_pdf(sheet: &PdfPage, edge: u32, local: bool) -> windows::core::Result<Value> {
     let size = sheet.Size()?;
     if !size.Width.is_finite()
         || !size.Height.is_finite()
@@ -140,10 +210,10 @@ fn render_pdf(bytes: &[u8], page: u32, expanded: bool) -> windows::core::Result<
     {
         return Ok(external(t("PDF 页面尺寸无效。", "Invalid PDF page size.")));
     }
-    let edge = if expanded { 1750.0 } else { 760.0 };
-    let scale = edge / size.Width.max(size.Height);
-    let width = (size.Width * scale).round().max(1.0) as u32;
-    let height = (size.Height * scale).round().max(1.0) as u32;
+    // Compute in f64 even for subnormal but positive page dimensions.
+    let scale = f64::from(edge) / f64::from(size.Width.max(size.Height));
+    let width = (f64::from(size.Width) * scale).round().max(1.0) as u32;
+    let height = (f64::from(size.Height) * scale).round().max(1.0) as u32;
     let output = InMemoryRandomAccessStream::new()?;
     let options = PdfPageRenderOptions::new()?;
     options.SetDestinationWidth(width)?;
@@ -153,7 +223,7 @@ fn render_pdf(bytes: &[u8], page: u32, expanded: bool) -> windows::core::Result<
         .RenderWithOptionsToStreamAsync(&output, &options)?
         .join()?;
     let len = output.Size()?;
-    if len > 16 * 1024 * 1024 {
+    if len == 0 || len > 16 * 1024 * 1024 {
         return Ok(external(t(
             "PDF 页面超出预览范围。",
             "This PDF page is too large to preview.",
@@ -161,11 +231,24 @@ fn render_pdf(bytes: &[u8], page: u32, expanded: bool) -> windows::core::Result<
     }
     let reader = DataReader::CreateDataReader(&output.GetInputStreamAt(0)?)?;
     let actual = reader.LoadAsync(len as u32)?.join()?;
+    if u64::from(actual) != len {
+        return Ok(external(&super::worker::failed()));
+    }
     let mut image = vec![0; actual as usize];
     reader.ReadBytes(&mut image)?;
-    let result =
-        json!({"kind":"pdf","uri":data_uri("image/png",&image),"page":page,"pageCount":count});
-    sheet.Close()?;
+    let mut result = json!({"kind":"pdf"});
+    if local {
+        // Report actual pixels separately from DIPs, without decoding the bitmap again.
+        let mut decoder = png::Decoder::new(image.as_slice());
+        let Ok(info) = decoder.read_header_info() else {
+            return Ok(external(&super::worker::failed()));
+        };
+        result["width"] = info.width.into();
+        result["height"] = info.height.into();
+        result["pageWidth"] = size.Width.into();
+        result["pageHeight"] = size.Height.into();
+    }
+    result["uri"] = data_uri("image/png", &image).into();
     Ok(result)
 }
 

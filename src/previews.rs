@@ -1,6 +1,7 @@
 mod compatibility;
 mod media;
 mod native;
+mod pdf_find;
 mod picture;
 mod text;
 
@@ -63,11 +64,7 @@ pub fn read(
         return register_stream(file, size, &ext);
     }
     match ext.as_str() {
-        "pdf" => native::pdf(
-            &get_bytes(open()?, PDF_CAP, t("PDF 文件", "PDF"))?,
-            page,
-            expanded,
-        ),
+        "pdf" => local_pdf_page(path, page, native::PdfView::Preview { expanded }, None),
         "docx" | "docm" => text::word(open()?),
         "lnk" => native::shortcut(path),
         "zip" => text::zip_listing(open()?),
@@ -84,6 +81,69 @@ pub fn read(
             "Open this file in its default app.",
         ))),
     }
+}
+
+fn check_pdf_request(path: &Path, stamp: &str) -> Result<(), String> {
+    if !path.is_absolute()
+        || extension(path) != "pdf"
+        || stamp.len() != 64
+        || !stamp
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+    {
+        return Err(worker::failed());
+    }
+    Ok(())
+}
+
+// Both WinRT and the optional text filter see the exact bytes that were
+// hashed. Never reopen the source between verification and decoding.
+fn pdf_source(path: &Path, expected: Option<&str>) -> Result<(Vec<u8>, String), String> {
+    if let Some(stamp) = expected {
+        check_pdf_request(path, stamp)?;
+    }
+    let file = File::open(path).map_err(|e| e.to_string())?;
+    let bytes = get_bytes(file, PDF_CAP, t("PDF 文件", "PDF"))?;
+    let stamp = picture::fingerprint(&bytes);
+    if expected.is_some_and(|s| s != stamp) {
+        return Err(t(
+            "PDF 已变化，请重新预览。",
+            "The PDF changed. Reopen the preview.",
+        )
+        .into());
+    }
+    Ok((bytes, stamp))
+}
+
+fn local_pdf_page(
+    path: &Path,
+    page: u32,
+    view: native::PdfView,
+    expected: Option<&str>,
+) -> Result<Value, String> {
+    let (bytes, stamp) = pdf_source(path, expected)?;
+    let mut result = native::pdf(&bytes, page, view)?;
+    if result["kind"] == "pdf" {
+        result["pdfStamp"] = stamp.into();
+    }
+    Ok(result)
+}
+
+fn pdf_text_source(path: &Path, expected: &str) -> Result<(Vec<u8>, u32), String> {
+    let (bytes, _) = pdf_source(path, Some(expected))?;
+    let count = native::pdf_count(&bytes)?;
+    Ok((bytes, count))
+}
+
+fn search_pdf(path: &Path, expected: &str, query: &str) -> Result<Value, String> {
+    pdf_find::validate_query(query)?;
+    let (bytes, count) = pdf_text_source(path, expected)?;
+    pdf_find::search(&bytes, query, count)
+}
+
+fn pdf_page_text(path: &Path, expected: &str, page: u32) -> Result<Value, String> {
+    let (bytes, count) = pdf_text_source(path, expected)?;
+    pdf_find::page_text(&bytes, page, count)
 }
 
 fn register_stream(file: File, size: u64, ext: &str) -> Result<Value, String> {
@@ -111,7 +171,7 @@ pub fn read_member(name: &str, data: Vec<u8>, page: u32) -> Result<Value, String
         return media::register_bytes(data, mime, video);
     }
     match ext.as_str() {
-        "pdf" => native::pdf(&data, page, true),
+        "pdf" => native::pdf(&data, page, native::PdfView::Member),
         "docx" | "docm" => text::word(Cursor::new(data)),
         "zip" => text::zip_listing(Cursor::new(data)),
         _ if is_text(path, &ext) => {
@@ -688,14 +748,13 @@ mod tests {
         assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
     }
 
-    #[test]
-    fn pdf_pages_render_to_png_using_windows() {
+    fn two_page_pdf() -> Vec<u8> {
         let mut pdf = b"%PDF-1.4\n".to_vec();
         let objects = [
             "<< /Type /Catalog /Pages 2 0 R >>",
             "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>",
             "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 180 120] /Contents 5 0 R >>",
-            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 180 120] /Contents 5 0 R >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 120 240] /Contents 5 0 R >>",
             "<< /Length 23 >>\nstream\n1 0 0 rg 2 2 60 15 re f\nendstream",
         ];
         let mut offset = vec![0];
@@ -714,11 +773,98 @@ mod tests {
             offset.len()
         )
         .unwrap();
-        let result = read_member("旅行手册.pdf", pdf, 1).unwrap();
+        pdf
+    }
+
+    #[test]
+    fn pdf_pages_render_to_png_using_windows() {
+        let result = read_member("旅行手册.pdf", two_page_pdf(), 1).unwrap();
         assert_eq!(result["kind"], "pdf");
         assert_eq!(result["page"], 1);
         assert_eq!(result["pageCount"], 2);
+        assert!(result.get("pdfStamp").is_none());
+        assert!(result.get("pageWidth").is_none());
         assert_png(&result);
+    }
+
+    #[test]
+    fn local_pdf_pages_report_their_own_dips_pixels_and_source_stamp() {
+        let fixture = Fixture::new();
+        let path = fixture.0.join("尺寸不同的页面.PDF");
+        let pdf = two_page_pdf();
+        fs::write(&path, &pdf).unwrap();
+        let stamp = picture::fingerprint(&pdf);
+        assert_eq!(native::pdf_count(&pdf).unwrap(), 2);
+        let mut previews = [0u32; 2];
+        for (page, edge, expanded) in [
+            (0, 760, Some(false)),
+            (1, 1750, Some(true)),
+            (0, 1200, None),
+            (1, 2400, None),
+        ] {
+            let result = match expanded {
+                Some(expand) => read(path.to_str().unwrap(), false, page, expand, false, false),
+                None => local_pdf_page(&path, page, native::PdfView::Page { edge }, Some(&stamp)),
+            }
+            .unwrap();
+            assert_eq!(result["kind"], "pdf");
+            assert_eq!(result["pdfStamp"], stamp);
+            assert_eq!(result["page"], page);
+            assert_eq!(result["pageCount"], 2);
+            let (w, h) = if page == 0 {
+                (240.0, 160.0)
+            } else {
+                (160.0, 320.0)
+            };
+            assert!((result["pageWidth"].as_f64().unwrap() - w).abs() < 0.5);
+            assert!((result["pageHeight"].as_f64().unwrap() - h).abs() < 0.5);
+            let payload = result["uri"]
+                .as_str()
+                .unwrap()
+                .strip_prefix("data:image/png;base64,")
+                .unwrap();
+            let bytes = STANDARD.decode(payload).unwrap();
+            let mut decoder = png::Decoder::new(bytes.as_slice());
+            let info = decoder.read_header_info().unwrap();
+            assert_eq!(result["width"], info.width);
+            assert_eq!(result["height"], info.height);
+            // WinRT's destination edge is measured in DIPs. At 125% display
+            // scaling a 760-DIP request can produce a 950-pixel PNG.
+            let side = info.width.max(info.height);
+            let preview = &mut previews[page as usize];
+            if expanded.is_some() {
+                *preview = side;
+            } else {
+                assert!(side > *preview && *preview > 0);
+            }
+            assert!((f64::from(info.width) / f64::from(info.height) - w / h).abs() < 0.01);
+        }
+        assert!(
+            local_pdf_page(&path, 2, native::PdfView::Page { edge: 760 }, Some(&stamp)).is_err()
+        );
+        assert_eq!(fs::read(&path).unwrap(), pdf);
+    }
+
+    #[test]
+    fn page_and_find_reject_an_equal_size_replacement_before_decoding() {
+        let fixture = Fixture::new();
+        let file = fixture.0.join("verified.pdf");
+        let mut bytes = two_page_pdf();
+        fs::write(&file, &bytes).unwrap();
+        let stamp = picture::fingerprint(&bytes);
+        let i = bytes.windows(8).position(|s| s == b"1 0 0 rg").unwrap();
+        bytes[i] = b'0';
+        fs::write(&file, &bytes).unwrap();
+        let expected = t(
+            "PDF 已变化，请重新预览。",
+            "The PDF changed. Reopen the preview.",
+        );
+        let error = local_pdf_page(&file, 0, native::PdfView::Page { edge: 760 }, Some(&stamp))
+            .unwrap_err();
+        assert_eq!(error, expected);
+        assert_eq!(search_pdf(&file, &stamp, "sample").unwrap_err(), expected);
+        assert_eq!(pdf_page_text(&file, &stamp, 0).unwrap_err(), expected);
+        assert_eq!(fs::read(file).unwrap(), bytes);
     }
 
     #[test]

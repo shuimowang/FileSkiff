@@ -183,7 +183,7 @@
         else resolve(data);
       }
       q.rpc("preview", {
-        path: entry.path, isDir: !!entry.isDir, page, expanded, slot,
+        path: entry.path, isDir: !!entry.isDir, page: page || window.FileSkiffPDF.pageFor(entry), expanded, slot,
         showHidden: !!q.state.prefs.showHidden,
         showProtected: !!q.state.prefs.showProtected
       }).then(data => finish(data), error => finish(null, error));
@@ -217,6 +217,10 @@
       case "image":
       case "pdf":
         if (imageUri(data.uri)) {
+          if (data.kind === "pdf" && data.pdfStamp && entry?.path) {
+            state.picture = window.FileSkiffPDF.mount(container, data, entry, !!options.expanded);
+            break;
+          }
           if (data.pageCount > 1 && options.onPage) controls(container, data, options);
           state.picture = window.FileSkiffPicture.mount(container, data, entry, options.expanded, notify);
           break;
@@ -979,6 +983,7 @@
     if (!dialog.open) {
       pausePlayback();
       dialog.showModal();
+      window.FileSkiffPDF.overlay(true);
     }
     dialog.focus({ preventScroll: true });
     return load(0, rapid);
@@ -997,6 +1002,7 @@
     clear(body);
     dialog.classList.remove("picture-wide");
     dialog.close();
+    window.FileSkiffPDF.overlay(false);
     item = lastData = modalOptions = null;
     return true;
   }
@@ -1007,6 +1013,8 @@
     const writing = /^(TEXTAREA|INPUT|SELECT)$/.test(event.target.tagName);
     const media = /^(AUDIO|VIDEO)$/.test(event.target.tagName);
     const key = event.key, ctrl = event.ctrlKey || event.metaKey;
+    const picture = context.get(body)?.picture;
+    if (picture?.pdf && picture.handle(event)) return;
     if (key === "Escape") {
       event.preventDefault();
       if (event.target.matches(".preview-find")) dialog.focus({ preventScroll: true });
@@ -1039,7 +1047,7 @@
       return;
     }
     if (event.altKey) return;
-    if (context.get(body)?.picture?.handle(event)) return;
+    if (!picture?.pdf && picture?.handle(event)) return;
     if ([" ", "Enter"].includes(key) && !event.target.closest("button")) {
       event.preventDefault();
       if (event.repeat) return;
