@@ -275,6 +275,125 @@ impl Menu<'_> {
     }
 }
 
+// An installation may share the menu namespace with another copy.
+// Keep the exact set of checked entries in the plan. Never use update(false)
+// here: settings intentionally allows removing registrations for older EXEs.
+#[derive(Clone)]
+pub(crate) struct Cleanup {
+    exe: String,
+    mask: u8,
+}
+
+impl Menu<'_> {
+    fn uninstall_entry(
+        &self,
+        class: &str,
+        argument: &str,
+        tx: Option<&Transaction>,
+    ) -> Result<Entry> {
+        let path = self.path(class);
+        let Some(verb) = Key::open(&path, tx)? else {
+            return Ok(Entry::Missing);
+        };
+        let Some(command) = Key::open(&format!(r"{path}\command"), tx)? else {
+            return Ok(Entry::Conflict);
+        };
+        // An interface language change can legitimately change the label. The
+        // two owner markers, executable path, arguments and key shape must agree.
+        let mut label = [0u16; 512];
+        let mut size = size_of_val(&label) as u32;
+        let mut kind = 0;
+        let result = unsafe {
+            RegQueryValueExW(
+                verb.0,
+                wide("MUIVerb").as_ptr(),
+                null(),
+                &mut kind,
+                label.as_mut_ptr().cast(),
+                &mut size,
+            )
+        };
+        if result != ERROR_SUCCESS || kind != REG_SZ || size < 4 || size % 2 != 0 {
+            return Ok(Entry::Conflict);
+        }
+        let Some(label) = String::from_utf16(&label[..size as usize / 2 - 1])
+            .ok()
+            .filter(|s| !s.trim().is_empty() && !s.contains('\0'))
+        else {
+            return Ok(Entry::Conflict);
+        };
+        let icon = format!(r#""{}",0"#, self.exe);
+        let fields = [
+            ("MUIVerb", label.as_str()),
+            ("Icon", icon.as_str()),
+            ("NeverDefault", ""),
+        ];
+        if verb.inspect(&fields, 1)? == Entry::Current
+            && command.inspect(&[("", &self.command(argument))], 0)? == Entry::Current
+        {
+            Ok(Entry::Current)
+        } else {
+            Ok(Entry::Conflict)
+        }
+    }
+
+    fn cleanup_mask(&self, tx: Option<&Transaction>) -> Result<(u8, bool)> {
+        let mut mask = 0;
+        let mut skipped = false;
+        for (i, (class, arg)) in TARGETS.iter().enumerate() {
+            match self.uninstall_entry(class, arg, tx)? {
+                Entry::Current => mask |= 1 << i,
+                Entry::Missing => {}
+                _ => skipped = true,
+            }
+        }
+        Ok((mask, skipped))
+    }
+
+    fn stage_cleanup(&self, mask: u8, tx: &Transaction) -> Result<()> {
+        for (i, (class, arg)) in TARGETS.iter().enumerate() {
+            if mask & (1 << i) == 0 {
+                continue;
+            }
+            if self.uninstall_entry(class, arg, Some(tx))? != Entry::Current {
+                return Err(crate::integration_cleanup::changed());
+            }
+            let path = self.path(class);
+            Key::delete(&format!(r"{path}\command"), tx)?;
+            Key::delete(&path, tx)?;
+        }
+        Ok(())
+    }
+}
+
+pub(crate) fn cleanup(exe: &std::path::Path) -> Result<(Option<Cleanup>, bool)> {
+    let exe = exe
+        .to_str()
+        .ok_or_else(crate::integration_cleanup::changed)?;
+    let (mask, skipped) = Menu { root: CLASSES, exe }.cleanup_mask(None)?;
+    Ok((
+        (mask != 0).then(|| Cleanup {
+            exe: exe.to_string(),
+            mask,
+        }),
+        skipped,
+    ))
+}
+
+impl Cleanup {
+    pub(crate) fn stage(&self, tx: &Transaction) -> Result<()> {
+        Menu {
+            root: CLASSES,
+            exe: &self.exe,
+        }
+        .stage_cleanup(self.mask, tx)
+    }
+}
+
+pub(crate) fn notify() {
+    unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED as i32, SHCNF_IDLIST, null(), null()) };
+}
+
 fn application() -> Result<String> {
     let path = std::env::current_exe().map_err(failure)?;
     path.into_os_string().into_string().map_err(|_| {
@@ -302,7 +421,7 @@ pub fn set(enabled: bool) -> Result<Value> {
         exe: &exe,
     };
     if menu.update(enabled)? {
-        unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED as i32, SHCNF_IDLIST, null(), null()) };
+        notify();
     }
     menu.status()
 }
@@ -348,6 +467,75 @@ mod tests {
             );
             assert!(Key::open(&self.0, None).unwrap().is_none());
         }
+    }
+
+    #[test]
+    fn cleanup_menu_preserves_other_installations_and_unexpected_values() {
+        let scratch = format!("{TEST_PREFIX}{:016x}", getrandom::u64().unwrap());
+        let tx = Transaction::begin().unwrap();
+        let first = Menu {
+            root: &scratch,
+            exe: EXE,
+        };
+        let other = Menu {
+            root: &scratch,
+            exe: r"C:\Elsewhere\FileSkiff.exe",
+        };
+        for (i, (class, arg)) in TARGETS.iter().enumerate() {
+            let writer = if i == 2 { &other } else { &first };
+            writer.entry(class, arg, Some((&tx, true))).unwrap();
+        }
+        let lease = Some(&tx);
+        assert_eq!(first.cleanup_mask(lease).unwrap(), (3, true));
+        let changed = format!(r"{}\command", first.path("Directory"));
+        Key::open(&changed, lease)
+            .unwrap()
+            .unwrap()
+            .set("extra", "unrelated")
+            .unwrap();
+        assert_eq!(first.cleanup_mask(lease).unwrap(), (1, true));
+        let label = first.path(TARGETS[0].0);
+        Key::open(&label, lease)
+            .unwrap()
+            .unwrap()
+            .set("MUIVerb", "Ordner öffnen")
+            .unwrap();
+        assert_eq!(first.cleanup_mask(lease).unwrap(), (1, true));
+        first.stage_cleanup(1, &tx).unwrap();
+        assert!(Key::open(&label, lease).unwrap().is_none());
+        assert_eq!(other.cleanup_mask(lease).unwrap(), (4, true));
+        assert!(
+            Key::open(&changed, lease)
+                .unwrap()
+                .unwrap()
+                .matches("extra", "unrelated")
+                .unwrap()
+                .unwrap()
+        );
+        // Never commit. The real Classes tree is not touched.
+        drop(tx);
+        assert!(Key::open(&scratch, None).unwrap().is_none());
+    }
+
+    #[test]
+    fn cleanup_menu_refuses_a_retargeted_command_even_if_its_owner_is_unchanged() {
+        let root = format!("{TEST_PREFIX}{:016x}", getrandom::u64().unwrap());
+        let tx = Transaction::begin().unwrap();
+        let menu = Menu {
+            root: &root,
+            exe: EXE,
+        };
+        menu.entry("Directory", "%1", Some((&tx, true))).unwrap();
+        let mask = menu.cleanup_mask(Some(&tx)).unwrap().0;
+        assert_eq!(mask, 2);
+        let command = Key::open(&format!(r"{}\command", menu.path("Directory")), Some(&tx))
+            .unwrap()
+            .unwrap();
+        command.set("", r#""D:\Other.exe" "%1""#).unwrap();
+        drop(command);
+        assert!(menu.stage_cleanup(mask, &tx).is_err());
+        drop(tx);
+        assert!(Key::open(&root, None).unwrap().is_none());
     }
 
     #[test]

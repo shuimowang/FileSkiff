@@ -62,6 +62,7 @@ input::placeholder { color: var(--subtle); }
   grid-template-rows: auto minmax(0,1fr) 28px;
 }
 .rail {
+  container: rail / inline-size;
   grid-area: 1/1/-1/2; display: flex; flex-direction: column; min-height: 0;
   position: relative; width: min(29vw,var(--railWidth,clamp(170px,16vw,218px)));
   background: var(--sidebar); border-right: 1px solid var(--border);
@@ -119,6 +120,7 @@ input::placeholder { color: var(--subtle); }
   justify-content: start; border-radius: 8px; box-shadow: 0 1px 2px #15243207;
 }
 .search-button .icon { color: var(--accent); }
+.search-button span:not(.icon) { min-width: 0; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
 .search-button kbd { margin-left: auto; font: 11px "Segoe UI", sans-serif; color: var(--muted); }
 .rail-bottom { justify-content: space-between; margin: 0 9px; padding: 7px 0; border-top: 1px solid var(--border); }
 .rail-bottom .tool-button { justify-content: start; flex: 1; gap: 9px; }
@@ -529,11 +531,52 @@ body.resizing, body.resizing * { cursor: col-resize; }
 .name-editor .field-error { color: var(--danger); line-height: 1.6; margin-top: 6px; }
 .dialog .name-editor input { color: var(--ink); background: var(--chrome); }
 
-:lang(en) .operation-group .tool-button { padding-inline: 5px; }
-:lang(en) .menu-quick button { min-width: 68px; }
-:lang(en) .preview-header .tool-button { padding-inline: 3px; }
-:lang(en) .sidebar .place-row { gap: 6px; }
-:lang(en) .filter-field { min-width: 154px; }
+:is(:lang(en),:lang(fr),:lang(de),:lang(es),:lang(pt)) .operation-group .tool-button { padding-inline: 5px; }
+:is(:lang(en),:lang(fr),:lang(de),:lang(es),:lang(pt)) .menu-quick button { min-width: 68px; }
+:is(:lang(en),:lang(fr),:lang(de),:lang(es),:lang(pt)) .preview-header .tool-button { padding-inline: 3px; }
+:is(:lang(en),:lang(fr),:lang(de),:lang(es),:lang(pt)) .sidebar .place-row { gap: 6px; }
+:is(:lang(en),:lang(fr),:lang(de),:lang(es),:lang(pt)) .filter-field { min-width: 154px; }
 @media (max-width: 1100px) {
-  :lang(en) .view-operations .tool-button > span + span { display: none; }
+  :is(:lang(en),:lang(fr),:lang(de),:lang(es),:lang(pt)) .view-operations .tool-button > span + span { display: none; }
+}
+
+/* React to the usable width, including a resized or collapsed sidebar. */
+.operation-bar { container-type: inline-size; container-name: commands; }
+@container commands (max-width: 1060px) {
+  .operation-group:not(.view-operations):not(:lang(zh)) .tool-button > span + span { display: none; }
+}
+@container commands (max-width: 820px) {
+  .operation-group:not(.view-operations) .tool-button > span + span,
+  .view-operations:not(:lang(zh)) .tool-button > span + span { display: none; }
+}
+@container commands (max-width: 620px) {
+  .view-operations .tool-button > span + span { display: none; }
+  .operation-group { gap: 0; }
+  .operation-group .tool-button { padding-inline: 4px; }
+}
+/* Use the longest action as the intrinsic track size, including translated
+   labels. The popover is measured again by the menu positioning code. */
+.context-menu:has(.menu-quick) { width: max-content; }
+.context-menu .menu-quick { display: grid; grid-template-columns: repeat(4, minmax(max-content, 1fr)); }
+.context-menu .menu-quick button { min-width: 54px; width: auto; padding-inline: 7px; }
+.context-menu .menu-quick button span:not(.icon) { max-width: 100%; }
+
+.drive-name { display: inline-flex; align-items: baseline; gap: 4px; }
+.drive-kind { overflow: hidden; text-overflow: ellipsis; }
+.drive-letter, .place-space { flex: none; }
+.drive-letter::before { content: "("; }
+.drive-letter::after { content: ")"; }
+@container rail (max-width: 219px) {
+  .drive-name:not(:lang(zh)) .drive-kind, .drive-name:not(:lang(zh)) .drive-letter::before,
+  .drive-name:not(:lang(zh)) .drive-letter::after { display: none; }
+  .drive-name:not(:lang(zh)) .drive-letter { font-weight: 550; }
+}
+@container rail (max-width: 185px) {
+  .search-button:not(:lang(zh)) kbd { display: none; }
+  .sidebar-heading { gap: 3px; flex-wrap: wrap; }
+  .drive-kind, .drive-letter::before, .drive-letter::after { display: none; }
+}
+@container rail (max-width: 151px) {
+  .place-row:has(.drive-name) { gap: 4px; padding-inline: 4px; }
+  .place-row:has(.drive-name) .place-icon { display: none; }
 }

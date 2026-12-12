@@ -45,7 +45,7 @@ impl Drop for Apartment {
 
 pub fn pdf(bytes: &[u8], page: u32, expanded: bool) -> Result<Value, String> {
     render_pdf(bytes, page, expanded)
-        .map_err(|e| crate::i18n::fmt!("无法预览 PDF：{e}", "Could not preview the PDF: {e}"))
+        .map_err(|e| crate::i18n::fmt!("无法预览 PDF：{e}", "Could not preview the PDF: {e}"; e))
 }
 
 pub fn transcode(path: &str, video: bool, start: u64) -> Result<(Vec<u8>, u64), String> {
@@ -172,7 +172,7 @@ fn render_pdf(bytes: &[u8], page: u32, expanded: bool) -> windows::core::Result<
 pub fn image(bytes: &[u8], edge: u32, page: u32) -> Result<Value, String> {
     let (pixels, width, height, source_width, source_height, page, pages) =
         decode_image(bytes, edge, page).map_err(|e| {
-            crate::i18n::fmt!("无法解码此图片：{e}", "Could not decode this image: {e}")
+            crate::i18n::fmt!("无法解码此图片：{e}", "Could not decode this image: {e}"; e)
         })?;
     let mut png = Vec::new();
     {
@@ -268,7 +268,7 @@ fn decode_image(bytes: &[u8], edge: u32, page: u32) -> Result<DecodedImage, Stri
 
 pub fn shortcut(path: &Path) -> Result<Value, String> {
     read_shortcut(path)
-        .map_err(|e| crate::i18n::fmt!("无法读取快捷方式：{e}", "Could not read the shortcut: {e}"))
+        .map_err(|e| crate::i18n::fmt!("无法读取快捷方式：{e}", "Could not read the shortcut: {e}"; e))
 }
 
 fn read_shortcut(path: &Path) -> windows::core::Result<Value> {

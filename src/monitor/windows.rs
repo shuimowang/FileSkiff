@@ -97,7 +97,7 @@ thread_local! {
 
 pub(super) struct Tray {
     data: NOTIFYICONDATAW,
-    english: bool,
+    language: &'static str,
 }
 
 impl Tray {
@@ -149,7 +149,7 @@ impl Tray {
             fill(&mut data.szTip, label());
             let mut tray = Self {
                 data,
-                english: crate::i18n::is_english(),
+                language: crate::i18n::tag(),
             };
             tray.add()?;
             Ok(tray)
@@ -189,12 +189,12 @@ impl Tray {
                 DispatchMessageW(&event);
             }
         }
-        let english = crate::i18n::is_english();
-        if self.english != english {
+        let language = crate::i18n::tag();
+        if self.language != language {
             fill(&mut self.data.szTip, label());
             self.data.uFlags = NIF_TIP;
             unsafe { Shell_NotifyIconW(NIM_MODIFY, &self.data) };
-            self.english = english;
+            self.language = language;
         }
         if RESTORE.with(|restore| restore.replace(false)) {
             let _ = self.add();

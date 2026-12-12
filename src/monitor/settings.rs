@@ -269,7 +269,7 @@ pub(super) fn save(path: &Path, rules: &[Rule]) -> Result<(), String> {
         .map_err(|error| {
             crate::i18n::fmt!(
                 "无法创建规则临时文件：{error}",
-                "Could not create a temporary rules file: {error}"
+                "Could not create a temporary rules file: {error}"; error
             )
         })?;
     let wrote = file
@@ -281,7 +281,7 @@ pub(super) fn save(path: &Path, rules: &[Rule]) -> Result<(), String> {
         let _ = fs::remove_file(&scratch);
         return Err(crate::i18n::fmt!(
             "无法保存监控规则：{error}",
-            "Could not save monitoring rules: {error}"
+            "Could not save monitoring rules: {error}"; error
         ));
     }
     Ok(())

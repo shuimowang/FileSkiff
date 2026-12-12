@@ -3,7 +3,7 @@
   "use strict";
 
   const q = window.Qingyu;
-  const { t, onChange } = window.FileSkiffI18n;
+  const { t, onChange, quantity } = window.FileSkiffI18n;
   const context = new WeakMap();
   let item, modalOptions, lastData, epoch = 0, stepping = false, editor = null;
   let feedbackTimer;
@@ -378,8 +378,8 @@
       container.append(list);
     }
     if (data.count !== undefined) {
-      const count = data.count + t(" 个条目", data.count === 1 ? " entry" : " entries");
-      const shown = t(" · 显示前 " + files.length + " 项", " · Showing the first " + files.length);
+      const count = quantity(data.count, "entry");
+      const shown = " · " + t("显示前 {n} 项", "Showing the first {n}", {n:files.length});
       container.append(note(count + (data.more ? shown : "")));
     }
     if (entry?.path && !browse) {
@@ -725,7 +725,7 @@
       [dismiss, t("关闭快速预览", "Close Quick Look"), "Esc"]
     ]) {
       control.setAttribute("aria-label", label);
-      control.title = label + t("（" + shortcut + "）", " (" + shortcut + ")");
+      control.title = label + " (" + shortcut + ")";
     }
   }
   localizeHeader();

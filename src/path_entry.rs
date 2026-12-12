@@ -47,7 +47,7 @@ fn conflict() -> String {
 fn error(e: io::Error) -> String {
     crate::i18n::fmt!(
         "无法设置 fileskiff 命令：{e}",
-        "Cannot configure the fileskiff command: {e}"
+        "Cannot configure the fileskiff command: {e}"; e
     )
 }
 
@@ -624,23 +624,165 @@ pub(crate) fn follow_quicker_update() {
     }
 }
 
+// Unlike the interactive settings switch, uninstall never takes over a
+// different installation's launcher, even when the old target is missing.
+#[derive(Clone)]
+pub(crate) struct Cleanup {
+    exe: PathBuf,
+    directory: PathBuf,
+    config: crate::integration_cleanup::CheckedFile,
+    helper: Option<crate::integration_cleanup::CheckedFile>,
+}
+
+pub(crate) struct StagedCleanup {
+    _lock: ChangeLock,
+    config: fs::File,
+    helper: Option<fs::File>,
+    directory: Option<fs::File>,
+}
+
+impl Registration {
+    fn cleanup_plan(&self, key_path: &str, tx: Option<&Transaction>) -> Result<Option<Cleanup>> {
+        use crate::integration_cleanup::CheckedFile;
+        let _lock = ChangeLock::acquire(&self.dir)?;
+        let state = self.inspect()?;
+        if state.conflict {
+            return Err(conflict());
+        }
+        if state.origin.is_none() {
+            return Ok(None);
+        }
+        if state.target.as_ref() != Some(&self.exe) {
+            return Err(conflict());
+        }
+        let (config, _config_lock) = CheckedFile::inspect(&self.dir.join(CONFIG))?;
+        let helper = state
+            .has_launcher
+            .then(|| CheckedFile::inspect(&self.dir.join(ALIAS)))
+            .transpose()?;
+        let verified = self.inspect()?;
+        if verified.conflict
+            || verified.target != state.target
+            || verified.has_launcher != state.has_launcher
+        {
+            return Err(conflict());
+        }
+        let key = Key::open(key_path, tx)?.ok_or_else(bad_path)?;
+        PathValue::read(&key)?;
+        Ok(Some(Cleanup {
+            exe: self.exe.clone(),
+            directory: self.dir.clone(),
+            config,
+            helper: helper.map(|v| v.0),
+        }))
+    }
+}
+
+pub(crate) fn cleanup(exe: &Path) -> Result<Option<Cleanup>> {
+    registration(exe)?.cleanup_plan("Environment", None)
+}
+
+impl Cleanup {
+    pub(crate) fn stage(&self, tx: &Transaction) -> Result<StagedCleanup> {
+        let reg = registration(&self.exe)?;
+        self.stage_at(&reg, "Environment", tx)
+    }
+
+    fn stage_at(
+        &self,
+        reg: &Registration,
+        key_path: &str,
+        tx: &Transaction,
+    ) -> Result<StagedCleanup> {
+        use crate::integration_cleanup::{CheckedFile, changed};
+        use windows_sys::Win32::Storage::FileSystem::{DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE};
+        if reg.dir != self.directory || reg.exe != self.exe {
+            return Err(changed());
+        }
+        let lock = ChangeLock::acquire(&reg.dir)?;
+        let config = self.config.pin()?;
+        let helper = self.helper.as_ref().map(CheckedFile::pin).transpose()?;
+        let state = reg.inspect()?;
+        if state.conflict
+            || state.has_launcher != helper.is_some()
+            || state.target.as_ref() != Some(&self.exe)
+        {
+            return Err(changed());
+        }
+        let origin = state.origin.ok_or_else(changed)?;
+        let key = Key::open(key_path, Some(tx))?.ok_or_else(bad_path)?;
+        let mut value = PathValue::read(&key)?;
+        let dir = self.directory.to_str().ok_or_else(bad_path)?;
+        if origin != Origin::External && segments(&value.text).any(|token| token == dir) {
+            remove(&mut value, dir, origin);
+            value.write(&key)?;
+        }
+        // Preserve directories that predated registration or are still
+        // referenced by user-written PATH tokens, including expanded forms.
+        let retain = origin == Origin::External
+            || !state.created
+            || segments(&value.text).any(|part| {
+                normalized(part, value.kind == REG_EXPAND_SZ) == normalized(dir, false)
+            });
+        let directory = if retain {
+            None
+        } else {
+            crate::files::identity::open(&reg.dir, DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE)
+                .ok()
+                .filter(|dir| {
+                    crate::files::identity::stable(dir).is_some()
+                        && dir.metadata().is_ok_and(|meta| meta.is_dir())
+                })
+        };
+        Ok(StagedCleanup {
+            _lock: lock,
+            config,
+            helper,
+            directory,
+        })
+    }
+}
+
+impl StagedCleanup {
+    pub(crate) fn finish(self) -> Result<()> {
+        notify();
+        self.remove_files()
+    }
+    fn remove_files(self) -> Result<()> {
+        use crate::integration_cleanup::dispose;
+        if let Some(helper) = self.helper {
+            dispose(helper)?;
+        }
+        dispose(self.config)?;
+        // Directory disposition is non-recursive. Any late-arriving file keeps it intact.
+        if let Some(folder) = self.directory {
+            let _ = dispose(folder);
+        }
+        Ok(())
+    }
+}
+
+fn notify() {
+    std::thread::spawn(|| unsafe {
+        SendMessageTimeoutW(
+            HWND_BROADCAST,
+            WM_SETTINGCHANGE,
+            0,
+            w!("Environment") as isize,
+            SMTO_ABORTIFHUNG,
+            200,
+            std::ptr::null_mut(),
+        );
+    });
+}
+
 pub(crate) fn request(exe: &Path, change: Option<bool>) -> Result<Value> {
     let registration = registration(exe)?;
     let _guard = ChangeLock::acquire(&registration.dir)?;
     let state = registration.apply("Environment", change);
     if change.is_some() {
         // Notify Explorer so terminals started after this change see the new PATH.
-        std::thread::spawn(|| unsafe {
-            SendMessageTimeoutW(
-                HWND_BROADCAST,
-                WM_SETTINGCHANGE,
-                0,
-                w!("Environment") as isize,
-                SMTO_ABORTIFHUNG,
-                200,
-                std::ptr::null_mut(),
-            );
-        });
+        notify();
     }
     state
 }

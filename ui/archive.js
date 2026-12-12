@@ -1,9 +1,9 @@
 (() => {
   'use strict';
   const q = window.Qingyu;
-  const { t } = window.FileSkiffI18n;
-  const itemCount = count => t(count + ' 个项目', count + (count === 1 ? ' item' : ' items'));
-  const selectedCount = count => t('已选择 ' + count + ' 项', itemCount(count) + ' selected');
+  const { t, quantity } = window.FileSkiffI18n;
+  const itemCount = count => quantity(count);
+  const selectedCount = count => t('已选择 {n} 项', '{n} selected', {n:count});
   const pageSize = 240;
   let jobCounter = 0;
   const newJob = () => Date.now().toString(36) + '-' + (++jobCounter).toString(36);
@@ -74,7 +74,7 @@
     const job = newJob();
     const {dialog, close} = modal('archive-small', t('正在压缩', 'Creating archive'));
     close.hidden = true;
-    const status = node('p', t('正在压缩 ' + items.length + ' 项…', 'Compressing ' + itemCount(items.length) + '…'), 'archive-status');
+    const status = node('p', t('正在压缩 {items}…', 'Compressing {items}…', {items:itemCount(items.length)}), 'archive-status');
     status.setAttribute('role', 'status');
     const actions = node('div', undefined, 'dialog-actions');
     const stop = button(t('取消压缩', 'Cancel compression'), () => cancelJob(job,status,stop));
@@ -87,7 +87,7 @@
       q.refresh(true);
       q.toast(result.paths.length === 1
         ? t('已创建 ', 'Created ') + q.basename(result.paths[0])
-        : t('已创建 ' + result.paths.length + ' 个压缩包', 'Created ' + result.paths.length + ' archives'));
+        : t('已创建 {n} 个压缩包', 'Created {n} archives', {n:result.paths.length}));
     } finally {
       dialog.close();
     }
@@ -336,7 +336,7 @@
         ? (selected.size || filtering ? t('解压所选到另一栏', 'Extract selection to other pane') : t('解压全部到另一栏', 'Extract all to other pane'))
         : (selected.size || filtering ? t('解压所选到此处', 'Extract selection here') : t('解压全部到此处', 'Extract all here'));
       if (filtering) {
-        found.textContent = t(matches.length + ' 个匹配文件', matches.length + (matches.length === 1 ? ' match' : ' matches')) +
+        found.textContent = quantity(matches.length, 'match') +
           (selected.size ? ' · ' + selectedCount(selected.size) : '');
         reveal.disabled = !enabled || selected.size !== 1;
         selectMatches.disabled = !enabled || !matches.length;
@@ -587,7 +587,7 @@
           filterFiles();
         } else navigate(groups.has(folder) ? folder : '');
         const note = unlocking ? (savedPassword ? t('密码已保存。 ', 'Password saved. ') : t('已解锁。 ', 'Unlocked. ')) : '';
-        const count = t(entries.length + ' 个条目', entries.length + (entries.length === 1 ? ' entry' : ' entries'));
+        const count = quantity(entries.length, 'entry');
         say(note + count + (result.warning ? ' · ' + result.warning : ''));
       }, true);
       if (initialMember && loaded && dialog.open) {

@@ -1,7 +1,7 @@
 (() => {
   "use strict";
   const q = window.Qingyu;
-  const { t, isEnglish, onChange } = window.FileSkiffI18n;
+  const { t, locale, onChange } = window.FileSkiffI18n;
   const dialog = document.createElement("dialog");
   dialog.id = "monitor-panel";
   dialog.className = "dialog";
@@ -11,7 +11,9 @@
     [4, "Changed", "修改"], [8, "Renamed", "重命名"]
   ];
   const eventNames = new Map(events.map(([, kind, label]) => [kind, label]));
-  const date = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
+  const clock = () => new Intl.DateTimeFormat(locale(), { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
+  let date = clock();
+  onChange(() => { date = clock(); });
   const request = (action, args = {}) => q.rpc("monitor", { action, ...args });
   const node = (tag, className, text) => {
     const item = document.createElement(tag);
@@ -149,8 +151,8 @@
     const ui = current.ui;
     ui.status.textContent = current.error || data?.problem || (data
       ? data.control
-        ? t(`正在监控 ${data.active} 个文件夹 · 关闭此窗口后继续监控`,
-            `Watching ${data.active} ${data.active === 1 ? "folder" : "folders"} · Monitoring continues when you close this panel`)
+        ? t("正在监控 {n} 个文件夹 · 关闭此窗口后继续监控",
+            "Folders monitored: {n} · Monitoring continues after closing this window", {n:data.active})
         : t("监控由另一个青屿窗口管理。", "Another FileSkiff window is managing these rules.")
       : t("正在读取规则…", "Loading rules…"));
     ui.status.classList.toggle("error", Boolean(current.error || data?.problem));
@@ -269,12 +271,12 @@
     if (session !== current || current.polling || current.saving || !dialog.open) return;
     current.polling = true;
     try {
-      const english = isEnglish();
-      const version = current.english === english ? current.data?.version : undefined;
+      const language = locale();
+      const version = current.language === language ? current.data?.version : undefined;
       const data = await request("status", { version });
-      if (session === current && english === isEnglish() && Array.isArray(data.rules) &&
+      if (session === current && language === locale() && Array.isArray(data.rules) &&
           (!current.data || data.version >= current.data.version)) {
-        current.english = english;
+        current.language = language;
         current.data = data;
         current.error = "";
         paint(current);

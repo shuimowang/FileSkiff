@@ -278,11 +278,14 @@ impl Browser {
             .snapshots
             .iter()
             .find(|(key, _)| *key == id)
-            .map(|(_, view)| Arc::clone(view))
-            .ok_or(t(
-                "目录视图已更新，请刷新。",
-                "The folder view has changed. Refresh the folder.",
-            ))?;
+            .map(|(_, view)| Arc::clone(view));
+        if view.is_none() && !locate {
+            return Ok(json!({"stale": true}));
+        }
+        let view = view.ok_or(t(
+            "目录视图已更新，请刷新。",
+            "The folder view has changed. Refresh the folder.",
+        ))?;
         if locate {
             Ok(json!(view.position(text(args, "path")?)))
         } else {

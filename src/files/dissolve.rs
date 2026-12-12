@@ -63,14 +63,14 @@ pub fn dissolve(path: &str) -> Result<DissolveOutcome, String> {
     .map_err(|error| {
         crate::i18n::fmt!(
             "无法访问上一级目录：{error}",
-            "Could not access the parent folder: {error}"
+            "Could not access the parent folder: {error}"; error
         )
     })?;
     let parent_handle =
         open_entry(&parent, FILE_TRAVERSE.0, SHARE_WITHOUT_DELETE).map_err(|error| {
             crate::i18n::fmt!(
                 "无法打开上一级目录：{error}",
-                "Could not open the parent folder: {error}"
+                "Could not open the parent folder: {error}"; error
             )
         })?;
     check_directory(&parent_handle)?;
@@ -82,7 +82,7 @@ pub fn dissolve(path: &str) -> Result<DissolveOutcome, String> {
     let source_handle = open_entry(&source_path, DELETE.0, FILE_SHARE_READ.0).map_err(|error| {
         crate::i18n::fmt!(
             "无法打开所选文件夹：{error}",
-            "Could not open the selected folder: {error}"
+            "Could not open the selected folder: {error}"; error
         )
     })?;
     check_directory(&source_handle)?;
@@ -96,7 +96,7 @@ pub fn dissolve(path: &str) -> Result<DissolveOutcome, String> {
         .map_err(|error| {
             crate::i18n::fmt!(
                 "无法列出全部子项：{error}",
-                "Could not list all items in the folder: {error}"
+                "Could not list all items in the folder: {error}"; error
             )
         })?;
     names.sort_unstable();
@@ -112,7 +112,7 @@ pub fn dissolve(path: &str) -> Result<DissolveOutcome, String> {
                 outcome.error = Some(crate::i18n::fmt!(
                     "移动「{}」失败：{error}",
                     "Could not move “{}”: {error}",
-                    name.to_string_lossy()
+                    name.to_string_lossy(); error
                 ));
                 return Ok(outcome);
             }
@@ -148,7 +148,7 @@ pub fn dissolve(path: &str) -> Result<DissolveOutcome, String> {
         Err(error) => {
             outcome.error = Some(crate::i18n::fmt!(
                 "无法移除原文件夹：{error}",
-                "Could not remove the source folder: {error}"
+                "Could not remove the source folder: {error}"; error
             ));
         }
     }

@@ -94,3 +94,6 @@
 .shelf-notice button { flex:none; }
 .dialog.shelf #shelfExclude { min-height:24px; color:var(--ink); background:var(--white); }
 .shelf-size { overflow-wrap:anywhere; }
+
+.shelf-bytes { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+@media (max-width: 960px) { #shelfButton .shelf-bytes { display:none; } }

@@ -7,15 +7,19 @@ mod files;
 mod i18n;
 mod index;
 mod infotip;
+mod integration_cleanup;
 mod lan;
 mod launch;
 mod monitor;
+mod packages;
 mod path_entry;
 mod previews;
+mod profile_cleanup;
 mod quicker;
 mod shelf;
 mod shell_menu;
 mod thumbnails;
+mod uninstall;
 mod update;
 mod user_registry;
 mod window_context;
@@ -55,6 +59,7 @@ enum DesktopEvent {
     PickFolder(u64, String),
     PreviewCompat(u64, String),
     MonitorOpen,
+    StartUninstall(u64),
 }
 
 #[derive(Deserialize)]
@@ -223,10 +228,8 @@ impl Model {
             .ok()
             .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
             .unwrap_or(Value::Null);
-        match state["prefs"]["language"].as_str() {
-            Some("en") => i18n::set_english(true),
-            Some("zh-CN") => i18n::set_english(false),
-            _ => {}
+        if let Some(saved) = state["prefs"]["language"].as_str() {
+            i18n::select(saved);
         }
         let defaults = files::locations();
         let path = self
@@ -243,7 +246,7 @@ impl Model {
             .unwrap_or_else(|| "C:\\".into());
         let imported = import_favorites(&defaults, &self.scopes);
         json!({"path": path, "launch": self.initial, "state": state, "favorites": imported,
-            "language": if i18n::is_english() { "en" } else { "zh-CN" },
+            "language": i18n::tag(), "locale": i18n::ui(),
             "locations": defaults, "about": self.updater.about()})
     }
 
@@ -289,7 +292,7 @@ impl Model {
             let _ = fs::remove_file(&scratch);
             return Err(i18n::fmt!(
                 "无法保存窗口状态：{error}",
-                "Could not save window settings: {error}"
+                "Could not save window settings: {error}"; error
             ));
         }
         *last = request.id;
@@ -312,6 +315,8 @@ impl Model {
         let path = || text(a, "path");
         let result = match req.command.as_str() {
             "load_state" => Ok(self.load_state()),
+            "packages_list" => packages::list().map(|items| json!(items)),
+            "packages_remove" => packages::remove(&strings(a, "ids")?).map(|report| json!(report)),
             "integration" => launch::integration(a, self.hwnd),
             "operations" => files::operations(a),
             "shelf" => shelf::request(a),
@@ -419,7 +424,7 @@ fn text<'a>(a: &'a Value, key: &str) -> Result<&'a str, String> {
     a.get(key)
         .and_then(Value::as_str)
         .filter(|s| !s.contains('\0'))
-        .ok_or_else(|| i18n::fmt!("缺少参数 {key}。", "Missing parameter: {key}."))
+        .ok_or_else(|| i18n::fmt!("缺少参数 {key}。", "Missing parameter: {key}."; key))
 }
 
 fn flag(a: &Value, key: &str) -> bool {
@@ -434,7 +439,7 @@ fn strings(a: &Value, key: &str) -> Result<Vec<String>, String> {
     let values = a
         .get(key)
         .and_then(Value::as_array)
-        .ok_or_else(|| i18n::fmt!("缺少参数 {key}。", "Missing parameter: {key}."))?;
+        .ok_or_else(|| i18n::fmt!("缺少参数 {key}。", "Missing parameter: {key}."; key))?;
     if values.len() > 20_000 {
         return Err(t(
             "操作超过 20,000 个项目。",
@@ -542,7 +547,7 @@ unsafe extern "system" {
 
 fn main() {
     // The primary language ID occupies the low ten bits of a Windows LANGID.
-    i18n::set_english(unsafe { GetUserDefaultUILanguage() } & 0x03ff != 0x04);
+    i18n::select(i18n::system_language(unsafe { GetUserDefaultUILanguage() }));
     let mut arguments = std::env::args().skip(1);
     let command = arguments.next();
     if command.as_deref() == Some("--query") {
@@ -563,7 +568,12 @@ fn main() {
         }
         return;
     }
-    if let Err(error) = desktop() {
+    let result = if command.as_deref() == Some("--uninstall") && arguments.next().is_none() {
+        uninstall::run()
+    } else {
+        desktop()
+    };
+    if let Err(error) = result {
         #[link(name = "user32")]
         unsafe extern "system" {
             fn MessageBoxW(h: isize, text: *const u16, title: *const u16, flags: u32) -> i32;
@@ -596,12 +606,45 @@ pub fn clean_path(path: &Path) -> String {
     name.strip_prefix(r"\\?\").unwrap_or(&name).to_owned()
 }
 
+fn writes_files(req: &Request) -> bool {
+    matches!(
+        req.command.as_str(),
+        "preview_save_text"
+            | "archive_create"
+            | "archive_extract"
+            | "update_install"
+            | "new_folder"
+            | "rename"
+            | "batch_rename_apply"
+            | "dissolve"
+            | "paste"
+            | "recycle"
+            | "transfer"
+            | "integration"
+            | "packages_remove"
+    ) || (req.command == "shelf" && req.args["action"] == "copy")
+        || (req.command == "operations" && req.args["action"] != "list")
+        || (req.command == "lan"
+            && !matches!(req.args["action"].as_str(), Some("status" | "discover")))
+}
+
 fn desktop() -> Result<(), String> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let _session = uninstall::Guard::desktop()?;
+    let mut arguments = std::env::args().skip(1).peekable();
+    let managed_hash = if arguments.peek().map(String::as_str) == Some("--quicker-sha256") {
+        arguments.next();
+        arguments
+            .next()
+            .filter(|s| s.len() == 64 && s.bytes().all(|x| x.is_ascii_hexdigit()))
+    } else {
+        None
+    };
     let launch::Launch {
         tabs: initial,
         roots,
         maximized,
-    } = launch::parse(std::env::args().skip(1))?;
+    } = launch::parse(arguments)?;
     // Only an already enrolled, newer build within the very same Quicker
     // action may advance the command. Index scopes do not affect that binding.
     path_entry::follow_quicker_update();
@@ -638,7 +681,7 @@ fn desktop() -> Result<(), String> {
         .with_maximized(maximized)
         .with_window_icon(ico)
         .build(&event_loop)
-        .map_err(|e| i18n::fmt!("无法打开窗口：{e}", "Could not open window: {e}"))?;
+        .map_err(|e| i18n::fmt!("无法打开窗口：{e}", "Could not open window: {e}"; e))?;
     if maximized {
         // Let Windows apply the maximized state on the first visible frame.
         window.set_visible(true);
@@ -654,7 +697,9 @@ fn desktop() -> Result<(), String> {
     let (jobs, pending) = mpsc::sync_channel::<Request>(80);
     let pending = Arc::new(Mutex::new(pending));
     let newest = Arc::new(Mutex::new(HashMap::<String, u64>::new()));
+    let writing = Arc::new(AtomicUsize::new(0));
     for _ in 0..4 {
+        let writing = Arc::clone(&writing);
         let pending = Arc::clone(&pending);
         let model = Arc::clone(&model);
         let newest = Arc::clone(&newest);
@@ -681,7 +726,14 @@ fn desktop() -> Result<(), String> {
                 } else {
                     model.dispatch(&req)
                 };
-                let _ = events.send_event(DesktopEvent::Reply(response(req.id, result)));
+                if writes_files(&req) {
+                    writing.fetch_sub(1, Ordering::AcqRel);
+                }
+                let mut reply = response(req.id, result);
+                if stale {
+                    reply["code"] = json!("superseded");
+                }
+                let _ = events.send_event(DesktopEvent::Reply(reply));
             }
         });
     }
@@ -733,6 +785,8 @@ fn desktop() -> Result<(), String> {
         );
     let mut context = WebContext::new(Some(storage.join("WebView")));
     let drop_proxy = proxy.clone();
+    let queued = Arc::clone(&writing);
+    let managed_hash = Mutex::new(managed_hash);
     let thumbnails = thumbnails::ThumbnailService::new();
     let web=WebViewBuilder::new_with_web_context(&mut context)
         .with_autoplay(true)
@@ -764,6 +818,19 @@ fn desktop() -> Result<(), String> {
                     return;
                 }
             };
+            if req.command == "uninstall" {
+                let _ = proxy.send_event(DesktopEvent::StartUninstall(req.id));
+                return;
+            }
+            if req.command == "ready" {
+                if let Some(hash)=managed_hash.lock().ok().and_then(|mut value|value.take()) {
+                    let _=std::thread::Builder::new().name("fileskiff-update-cleanup".into()).spawn(move || {
+                        let _ = packages::after_start(Some(&hash));
+                    });
+                }
+                let _ = proxy.send_event(DesktopEvent::Reply(response(req.id, Ok(Value::Null))));
+                return;
+            }
             if req.command == "thumbnails" {
                 let id = req.id;
                 let preview_proxy = proxy.clone();
@@ -791,12 +858,12 @@ fn desktop() -> Result<(), String> {
                 return;
             }
             if req.command == "language" {
-                match req.args["language"].as_str() {
-                    Some("en") => i18n::set_english(true),
-                    Some("zh-CN") => i18n::set_english(false),
-                    _ => return,
-                }
-                let _ = proxy.send_event(DesktopEvent::Reply(response(req.id, Ok(Value::Null))));
+                let result = if req.args["language"].as_str().is_some_and(i18n::select) {
+                    Ok(i18n::ui())
+                } else {
+                    Err(t("语言", "Language").to_owned())
+                };
+                let _ = proxy.send_event(DesktopEvent::Reply(response(req.id, result)));
                 return;
             }
             if req.command == "appearance" {
@@ -818,7 +885,10 @@ fn desktop() -> Result<(), String> {
                 if let Ok(mut current)=newest.lock() { current.insert(slot.to_owned(),req.id); }
             }
             let id=req.id;
+            let writing= writes_files(&req);
+            if writing { queued.fetch_add(1,Ordering::AcqRel); }
             if jobs.try_send(req).is_err() {
+                if writing {queued.fetch_sub(1,Ordering::AcqRel);}
                 let _=proxy.send_event(DesktopEvent::Reply(response(id,Err(t("文件操作较多，请稍后重试。", "Too many file operations. Try again shortly.").into()))));
             }
         })
@@ -829,7 +899,7 @@ fn desktop() -> Result<(), String> {
             }
             true
         })
-        .build(&window).map_err(|e| i18n::fmt!("无法初始化 Windows WebView2：{e}", "Could not initialize WebView2: {e}"))?;
+        .build(&window).map_err(|e| i18n::fmt!("无法初始化 Windows WebView2：{e}", "Could not initialize WebView2: {e}"; e))?;
     let mut native_player = None;
     event_loop.run(move |event, _, flow| {
         *flow = ControlFlow::Wait;
@@ -837,7 +907,27 @@ fn desktop() -> Result<(), String> {
             Event::WindowEvent {
                 event: WindowEvent::CloseRequested,
                 ..
-            } => {
+            }
+            | Event::UserEvent(DesktopEvent::StartUninstall(_)) => {
+                let task_active = writing.load(Ordering::Acquire) != 0 || model.lan.is_active();
+                if let Event::UserEvent(DesktopEvent::StartUninstall(id)) = event {
+                    let result = if task_active {
+                        Err(t(
+                            "请先完成或取消正在进行的操作。",
+                            "Finish or cancel active tasks first.",
+                        )
+                        .into())
+                    } else {
+                        uninstall::open()
+                    };
+                    if let Err(error) = result {
+                        let reply = response(id, Err(error));
+                        let _ = web.evaluate_script(&format!("window.qingyuReceive?.({reply})"));
+                        return;
+                    }
+                } else if task_active && !uninstall::confirm_close(window.hwnd()) {
+                    return;
+                }
                 let _ = model.publish_context(u64::MAX, None);
                 model.lan.shutdown();
                 model.updater.cancel();

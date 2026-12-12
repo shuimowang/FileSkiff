@@ -80,7 +80,7 @@ pub fn list_directory(
     let listing = fs::read_dir(path).map_err(|error| {
         crate::i18n::fmt!(
             "无法读取文件夹：{error}",
-            "Could not read the folder: {error}"
+            "Could not read the folder: {error}"; error
         )
     })?;
     let mut rows = Vec::new();
@@ -277,7 +277,7 @@ pub fn locations() -> Vec<Place> {
         let path = format!("{volume}\\");
         let fixed = unsafe { GetDriveTypeW(wide(&path).as_ptr()) } == 3;
         result.push(Place {
-            name: crate::i18n::fmt!("磁盘 ({volume})", "Drive ({volume})"),
+            name: crate::i18n::fmt!("磁盘 ({volume})", "Drive ({volume})"; volume),
             path,
             kind,
             fixed,
@@ -358,7 +358,7 @@ pub(crate) fn shell_open(target: &OsStr, parent: Option<&Path>) -> Result<(), St
     } else {
         Err(crate::i18n::fmt!(
             "Windows 无法打开该项目（{result}）。",
-            "Windows could not open this item (code {result})."
+            "Windows could not open this item (code {result})."; result
         ))
     }
 }
@@ -470,7 +470,7 @@ pub fn open_terminal(path: &str, kind: &str) -> Result<(), String> {
                 return launched.map(|_| ()).map_err(|error| {
                     crate::i18n::fmt!(
                         "无法打开 Windows Terminal：{error}",
-                        "Could not open Windows Terminal: {error}"
+                        "Could not open Windows Terminal: {error}"; error
                     )
                 });
             }
@@ -514,7 +514,7 @@ pub fn open_terminal(path: &str, kind: &str) -> Result<(), String> {
     process.map(|_| ()).map_err(|error| {
         crate::i18n::fmt!(
             "无法打开终端：{error}",
-            "Could not open the terminal: {error}"
+            "Could not open the terminal: {error}"; error
         )
     })
 }
@@ -652,14 +652,14 @@ fn name_error(operation: &str, error: io::Error) -> String {
         .into(),
         io::ErrorKind::PermissionDenied => crate::i18n::fmt!(
             "没有权限在此处{operation}，请检查文件夹权限。",
-            "You do not have permission to {operation} here. Check the folder permissions."
+            "You do not have permission to {operation} here. Check the folder permissions."; operation
         ),
         _ if error.raw_os_error() == Some(32) => t(
             "项目正在使用中，请先关闭占用它的程序。",
             "This item is in use. Close the app that is using it first.",
         )
         .into(),
-        _ => crate::i18n::fmt!("无法{operation}：{error}", "Could not {operation}: {error}"),
+        _ => crate::i18n::fmt!("无法{operation}：{error}", "Could not {operation}: {error}"; operation, error),
     }
 }
 
@@ -687,7 +687,7 @@ fn selection(paths: &[String]) -> Result<Vec<&Path>, String> {
             fs::symlink_metadata(path).map_err(|error| {
                 crate::i18n::fmt!(
                     "所选项目已变化或无法访问：{error}",
-                    "A selected item changed or is inaccessible: {error}"
+                    "A selected item changed or is inaccessible: {error}"; error
                 )
             })?;
             rows.push(path);
@@ -738,7 +738,7 @@ fn transfer_items(
     let destination_real = fs::canonicalize(destination).map_err(|error| {
         crate::i18n::fmt!(
             "找不到目标文件夹：{error}",
-            "Could not find the destination folder: {error}"
+            "Could not find the destination folder: {error}"; error
         )
     })?;
     if !destination_real.is_dir() {
@@ -910,7 +910,7 @@ impl Clipboard {
         unsafe { DestroyWindow(window) };
         Err(crate::i18n::fmt!(
             "剪贴板当前被占用：{error}",
-            "The clipboard is in use: {error}"
+            "The clipboard is in use: {error}"; error
         ))
     }
 
@@ -1501,9 +1501,10 @@ fn check(code: i32) -> Result<(), String> {
             io::Error::from_raw_os_error((hr & 0xffff) as i32)
         ));
     }
+    let hr = format!("{hr:08X}");
     Err(crate::i18n::fmt!(
-        "Windows 文件操作失败（0x{hr:08X}）。",
-        "Windows file operation failed (0x{hr:08X})."
+        "Windows 文件操作失败（0x{hr}）。",
+        "Windows file operation failed (0x{hr})."; hr
     ))
 }
 

@@ -43,8 +43,8 @@
 .dialog .batch-rename-options input.batch-rename-digits { width: 50px; }
 .batch-rename-options input:disabled { opacity: .55; }
 .batch-rename-options select { max-width: 117px; }
-.batch-rename-dialog:lang(en) { width: min(836px, calc(100vw - 32px)); }
-.batch-rename-options:lang(en) select { max-width: 136px; }
+.batch-rename-dialog:is(:lang(en),:lang(fr),:lang(de),:lang(es),:lang(pt)) { width: min(836px, calc(100vw - 32px)); }
+.batch-rename-options:is(:lang(en),:lang(fr),:lang(de),:lang(es),:lang(pt)) select { max-width: 136px; }
 .batch-rename-scroll {
   max-height: min(350px, 37vh);
   min-height: 105px;

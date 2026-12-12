@@ -78,7 +78,13 @@
   function general(host, controls, context) {
     const language = node('select');
     language.id = 'language';
-    language.append(new Option('简体中文', 'zh-CN'), new Option('English', 'en'));
+    language.setAttribute('aria-label', t('语言', 'Language'));
+    for (const [tag, name] of window.FileSkiffI18n.choices()) {
+      const option = new Option(name, tag);
+      option.lang = tag;
+      language.append(option);
+    }
+    language.lang = q.state.prefs.language;
     language.value = q.state.prefs.language;
     language.addEventListener('change', async () => {
       language.disabled = true;
@@ -193,11 +199,94 @@
     };
   }
 
+  function maintenance(host, tools, context) {
+    const managed = q.state.about.managed;
+    const current = node('section', 'pref-group maintenance-card');
+    const title = node('div', 'maint-title');
+    const version = node('span', 'maint-tag', q.state.about.version);
+    title.append(icon('archive'), node('strong', '', t('旧版安装包', 'Old versions')), version);
+    const summary = node('p', 'pref-note', managed
+      ? t('新版启动后，自动清理此动作中已验证且不再使用的旧版。', 'After startup, the app removes verified, unused older copies from this action.')
+      : t('独立版更新后，下次启动时自动移除已验证的旧程序。', 'Portable updates remove the verified previous copy on the next launch.'));
+    const feedback = node('p', 'maint-result');
+    feedback.setAttribute('role','status');
+    current.append(title, summary);
+    const exit = node('section', 'pref-group maintenance-card');
+    const heading = node('div', 'maint-title');
+    heading.append(icon('recycle'), node('strong', '', t('卸载青屿', 'Uninstall FileSkiff')));
+    const hint = node('p', 'pref-note', t('关闭此窗口后打开卸载向导。可保留个人设置，也可清除设置、监控规则和密码。', 'This window will close. The wizard lets you keep preferences or erase them along with monitor rules and passwords.'));
+    const start = button('uninstallButton', t('打开卸载向导', 'Open uninstall wizard'), async () => {
+      start.disabled = true;
+      try { await q.rpc('uninstall'); }
+      catch (error) { context.error(error.message); start.disabled = false; }
+    }, 'maint-uninstall');
+    exit.append(heading, hint);
+    if (managed) exit.append(node('p','pref-note',t('会保留 Quicker 动作，再次运行动作将重新下载。','The Quicker action stays installed. Running it downloads the app again.')));
+    exit.append(start);
+    host.append(current, exit);
+    if (!managed) return;
+    const rows = node('div','maint-list');
+    const controls = node('div','maint-actions');
+    const refresh = button('scanPackages', t('刷新','Refresh'), scan);
+    const clean = button('cleanPackages', t('清理所选','Remove selected'), remove);
+    controls.append(refresh,clean);
+    current.append(rows, feedback, controls);
+    const chosen = () => [...rows.querySelectorAll('input:checked')];
+    function count() {
+      clean.disabled = !chosen().length;
+      const bytes = chosen().reduce((n,el)=>n+Number(el.dataset.size),0);
+      clean.textContent = t('清理所选', 'Remove selected') + (bytes ? ' · ' + q.formatSize(bytes) : '');
+    }
+    async function scan(note = '') {
+      rows.replaceChildren();
+      refresh.disabled = clean.disabled = true;
+      feedback.textContent = t('正在读取…','Loading…');
+      try {
+        const items = await q.rpc('packages_list');
+        const labels = {busy:t('正在使用','In use'),referenced:t('仍有引用','Referenced'),
+          unverified:t('未验证','Unverified'),protected:t('已保护','Protected')};
+        for (const item of items) {
+          const row = node('label','maint-package');
+          const checkbox = node('input');
+          checkbox.type='checkbox';
+          checkbox.value=item.id;
+          checkbox.dataset.size=item.bytes;
+          checkbox.disabled=!item.eligible;
+          checkbox.addEventListener('change',count);
+          row.title=item.path;
+          const hash = item.name.match(/-([0-9a-f]{8})\.exe$/i)?.[1];
+          const display = 'FileSkiff ' + item.version + (hash ? '  ·  ' + hash : '');
+          checkbox.setAttribute('aria-label',item.name);
+          row.append(checkbox,node('span','',display),node('small','',item.eligible?q.formatSize(item.bytes):labels[item.reason]||labels.protected));
+          rows.append(row);
+        }
+        feedback.textContent = typeof note === 'string' && note ? note : items.length
+          ? t('仅可清理已验证且无引用的旧版。','Only verified, unreferenced copies can be removed.')
+          : t('没有旧版安装包。','No older copies found.');
+        count();
+      } catch(error) {feedback.textContent=error.message;}
+      finally {refresh.disabled=false;}
+    }
+    async function remove() {
+      const ids=chosen().map(item=>item.value);
+      if(!ids.length)return;
+      clean.disabled=refresh.disabled=start.disabled=true;
+      for(const el of rows.querySelectorAll('input'))el.disabled=true;
+      try {
+        const result=await q.rpc('packages_remove',{ids});
+        await scan(t('已清理','Removed')+' '+q.formatSize(result.bytes)+(result.skipped?' · '+t('保留','Keep')+' '+result.skipped:''));
+      } catch(error){await scan(error.message);}
+      finally {start.disabled=false;}
+    }
+    scan();
+  }
+
   const pages = () => [
     ['general', 'generalButton', 'settings', t('常规', 'General'), general],
     ['files', 'filesButton', 'preview', t('文件与预览', 'Files & preview'), fileOptions],
     ['phone', 'phoneSettingsButton', 'lan-phone', t('手机互传', 'Phone transfers'), phone],
     ['integration', 'integrationButton', 'monitor', t('系统集成', 'System integration'), window.FileSkiffIntegration.mount],
+    ['maintenance', 'maintenanceButton', 'history', t('清理与卸载', 'Cleanup & uninstall'), maintenance],
     ['about', 'aboutButton', 'info', t('关于', 'About'), window.FileSkiffAbout.mount],
   ];
 

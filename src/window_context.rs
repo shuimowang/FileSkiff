@@ -63,7 +63,7 @@ fn failure() -> String {
     let error = io::Error::last_os_error();
     crate::i18n::fmt!(
         "无法访问窗口状态：{error}",
-        "Cannot access window status: {error}"
+        "Cannot access window status: {error}"; error
     )
 }
 

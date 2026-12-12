@@ -2,6 +2,10 @@ use crate::i18n::t;
 mod codecs;
 mod job;
 mod password;
+
+pub(crate) fn owns_password(home: &std::path::Path, key: &str) -> bool {
+    matches!(password::Vault::new(home).load(key), Ok(Some(_)))
+}
 #[cfg(test)]
 mod tests;
 
@@ -148,7 +152,7 @@ impl Index {
                     {
                         return Err(crate::i18n::fmt!(
                             "压缩包包含重复或冲突的路径：{path}",
-                            "Duplicate or conflicting path in archive: {path}"
+                            "Duplicate or conflicting path in archive: {path}"; path
                         ));
                     }
                     id
@@ -299,7 +303,7 @@ fn validate_name(name: &str) -> Result<()> {
     {
         return Err(crate::i18n::fmt!(
             "Windows 无法安全保存此名称：{name}",
-            "Windows cannot safely save this name: {name}"
+            "Windows cannot safely save this name: {name}"; name
         ));
     }
     Ok(())
@@ -738,7 +742,7 @@ fn archive_roots(group: &[PathBuf], number_duplicates: bool) -> Result<Vec<Strin
         if !number_duplicates {
             return Err(crate::i18n::fmt!(
                 "所选项目含有相同的顶层名称：{name}",
-                "Selected items have the same top-level name: {name}"
+                "Selected items have the same top-level name: {name}"; name
             ));
         }
         let stem = if source.is_dir() {
@@ -837,7 +841,7 @@ fn create(args: &Value, job: &job::Job) -> Result<Value> {
         if Format::of(target) != Some(format) {
             return Err(crate::i18n::fmt!(
                 "请使用 {suffix} 扩展名。",
-                "Use the {suffix} extension."
+                "Use the {suffix} extension."; suffix
             ));
         }
         if fs::symlink_metadata(target).is_ok() {
@@ -1061,7 +1065,7 @@ fn write_zone(path: &Path, zone: u8) -> Result<()> {
     let mut file = File::create(zone_path(path)).map_err(|error| {
         crate::i18n::fmt!(
             "无法保留下载文件的安全区域标记。{error}",
-            "Could not preserve the security zone marker on the downloaded file. {error}"
+            "Could not preserve the security zone marker on the downloaded file. {error}"; error
         )
     })?;
     write!(file, "[ZoneTransfer]\r\nZoneId={}\r\n", char::from(zone)).map_err(display)

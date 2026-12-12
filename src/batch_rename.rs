@@ -141,13 +141,13 @@ fn parse(args: &Value) -> Result<Request, String> {
     let request: Request = serde_json::from_value(args.clone()).map_err(|error| {
         crate::i18n::fmt!(
             "批量重命名参数无效：{error}",
-            "Invalid batch rename settings: {error}"
+            "Invalid batch rename settings: {error}"; error
         )
     })?;
     if request.paths.is_empty() || request.paths.len() > MAX_ITEMS {
         return Err(crate::i18n::fmt!(
             "请一次选择 1 至 {MAX_ITEMS} 个文件或文件夹。",
-            "Select between 1 and {MAX_ITEMS} files or folders at a time."
+            "Select between 1 and {MAX_ITEMS} files or folders at a time."; MAX_ITEMS
         ));
     }
     if !(1..=9).contains(&request.rules.digits)
@@ -322,20 +322,20 @@ fn capture(text: &str) -> Result<Source, String> {
         .map_err(|error| {
             crate::i18n::fmt!(
                 "无法访问项目所在位置：{error}",
-                "Could not access the item's folder: {error}"
+                "Could not access the item's folder: {error}"; error
             )
         })?
         .join(leaf);
     let file = open(&path, false).map_err(|error| {
         crate::i18n::fmt!(
             "无法打开源项目：{error}",
-            "Could not open the source item: {error}"
+            "Could not open the source item: {error}"; error
         )
     })?;
     let identity = identity(&file).map_err(|error| {
         crate::i18n::fmt!(
             "无法读取源项目标识：{error}",
-            "Could not read the source item ID: {error}"
+            "Could not read the source item ID: {error}"; error
         )
     })?;
     Ok(Source { path, identity })
@@ -455,7 +455,7 @@ fn plan(request: &Request) -> Plan {
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(error) => rows[index].reject(crate::i18n::fmt!(
                 "无法核对是否重名：{error}",
-                "Could not check for duplicate names: {error}"
+                "Could not check for duplicate names: {error}"; error
             )),
         }
     }
@@ -640,7 +640,7 @@ pub fn apply(args: &Value) -> Result<Value, String> {
                 .map_err(|error| {
                     crate::i18n::fmt!(
                         "无法锁定所在文件夹：{error}",
-                        "Could not lock the parent folder: {error}"
+                        "Could not lock the parent folder: {error}"; error
                     )
                 })?;
             entry.insert(handle);
@@ -649,7 +649,7 @@ pub fn apply(args: &Value) -> Result<Value, String> {
             crate::i18n::fmt!(
                 "无法打开“{}”以重命名：{error}",
                 "Could not open “{}” for renaming: {error}",
-                row.old_name
+                row.old_name; error
             )
         })?;
         if identity(&file).map_err(|error| error.to_string())? != source.identity {
@@ -690,7 +690,7 @@ pub fn apply(args: &Value) -> Result<Value, String> {
         };
         return Ok(json!({
             "applied": false, "changed": 0, "failures": recovery,
-            "message": crate::i18n::fmt!("“{}”更名失败：{error}。{suffix}", "Could not rename “{}”: {error}. {suffix}",plan.rows[index].old_name),
+            "message": crate::i18n::fmt!("“{}”更名失败：{error}。{suffix}", "Could not rename “{}”: {error}. {suffix}",plan.rows[index].old_name; error, suffix),
         }));
     }
     Ok(json!({

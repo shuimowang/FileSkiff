@@ -1,11 +1,11 @@
 (() => {
   'use strict';
   const q = window.Qingyu;
-  const { t } = window.FileSkiffI18n;
+  const { t, quantity } = window.FileSkiffI18n;
   const rpc = (action, args = {}) => q.rpc('lan', { action, ...args });
   const active = state => ['waiting', 'connecting', 'confirm', 'awaiting', 'transferring'].includes(state.phase);
   const isFinished = state => ['done', 'error', 'cancelled'].includes(state.phase);
-  const count = n => t(n + ' 个文件', n + (n === 1 ? ' file' : ' files'));
+  const count = n => quantity(n, 'file');
   const node = (tag, cls, text) => {
     const el = document.createElement(tag);
     if (cls) el.className = cls;
@@ -525,8 +525,8 @@
         dialog.close();
         if (!args.paths.length) q.toast(t('已打开 Quicker Link 配对页。', 'Opened Quicker Link pairing.'));
         else if (reply.count) q.toast(t(
-          '已加入 ' + count(reply.count) + '，请在 Quicker Link 中确认发送。',
-          'Added ' + count(reply.count) + '. Confirm the transfer in Quicker Link.'));
+          '已加入 {files}，请在 Quicker Link 中确认发送。',
+          'Added {files}. Confirm the transfer in Quicker Link.', {files:count(reply.count)}));
         else q.toast(t('文件已在列表中，请在 Quicker Link 中确认发送。',
           'Files already listed. Confirm the transfer in Quicker Link.'));
       }
@@ -608,7 +608,7 @@
       action('lanCancel', t('取消传输', 'Cancel transfer'), () => run('cancel', { id }));
     } else {
       const received = files.filter(f => f.saved).length;
-      feedback(message || t('已保存 ' + count(received), count(received) + ' saved'), phase === 'error');
+      feedback(message || t('已保存 {files}', '{files} saved', {files:count(received)}), phase === 'error');
       if (receive && received) action('lanOpenFolder', t('打开接收目录', 'Open folder'), () => {
         const path = snapshot.folder;
         dialog.close();
@@ -687,6 +687,11 @@
     else if (mode === 'receive') receiveForm();
     else sendForm();
   }
+
+  // Phone settings can be opened on top of this dialog.
+  window.FileSkiffI18n.onChange(() => {
+    if (dialog.open && mode === 'phone' && snapshot.phase === 'idle' && !busy) render();
+  });
 
   function markTransfer() {
     const entry = document.querySelector('.operation-bar [data-action="lan"]');

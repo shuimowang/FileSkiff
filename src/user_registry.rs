@@ -20,7 +20,7 @@ pub(crate) fn wide(value: &str) -> Vec<u16> {
 pub(crate) fn failure(error: io::Error) -> String {
     crate::i18n::fmt!(
         "无法访问用户注册表：{error}",
-        "Unable to access the user registry: {error}"
+        "Unable to access the user registry: {error}"; error
     )
 }
 

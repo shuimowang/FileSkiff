@@ -33,7 +33,7 @@ enum Mode {
 fn unsupported(arg: &str) -> String {
     crate::i18n::fmt!(
         "不支持的启动参数或虚拟目录：{arg}\n请使用 --open 或 --select 和文件系统路径。",
-        "Unsupported argument or virtual folder: {arg}\nUse --open or --select with a filesystem path."
+        "Unsupported argument or virtual folder: {arg}\nUse --open or --select with a filesystem path."; arg
     )
 }
 
@@ -128,7 +128,7 @@ impl Launch {
     fn add(&mut self, raw: &str, mode: Mode) -> Result<(), String> {
         let path = resolve(raw)?;
         let meta = fs::symlink_metadata(&path).map_err(|err| {
-            crate::i18n::fmt!("无法访问“{raw}”：{err}", "Cannot access “{raw}”: {err}")
+            crate::i18n::fmt!("无法访问“{raw}”：{err}", "Cannot access “{raw}”: {err}"; raw, err)
         })?;
         let folder = meta.file_attributes() & 0x10 != 0;
         let select = mode != Mode::Browse || !folder;
@@ -189,7 +189,7 @@ pub(crate) fn parse(input: impl IntoIterator<Item = String>) -> Result<Launch, S
             if token == "--index-root" {
                 let root = args.next().ok_or_else(missing)?;
                 let path = fs::canonicalize(&root).map_err(|e| {
-                    crate::i18n::fmt!("索引范围不可用：{e}", "Index folder unavailable: {e}")
+                    crate::i18n::fmt!("索引范围不可用：{e}", "Index folder unavailable: {e}"; e)
                 })?;
                 if !path.is_dir() {
                     return Err(t("索引范围需要文件夹。", "Select a folder to index.").into());
@@ -360,6 +360,8 @@ pub(crate) fn print_usage(version_only: bool) {
             "\n\n--open <目录>    打开目录\n--select <路径>...    定位文件或文件夹\n/select,<路径>    兼容资源管理器定位\n--preview <路径>    快速预览\n--maximized    最大化打开\n--query <窗口句柄>    读取已授权窗口的 JSON 信息\n\n路径含空格时请加双引号。直接传文件路径只定位，不会执行文件。",
             "\n\n--open <folder>    Open a folder\n--select <path>...    Reveal files or folders\n/select,<path>    Explorer-style selection\n--preview <path>    Quick Look\n--maximized    Maximize the window\n--query <HWND>    Read an opted-in window as JSON\n\nQuote paths containing spaces. Passing a file path selects it without execution."
         ));
+        message.push_str("\n\n--uninstall    ");
+        message.push_str(t("打开卸载向导", "Open uninstall wizard"));
     }
     // The release EXE is a Windows GUI application. Scripts may redirect the
     // standard output stream, while Win+R needs visible help.

@@ -67,6 +67,99 @@ impl Drop for Fixture {
 }
 
 #[test]
+fn cleanup_command_only_removes_the_owned_target_and_path_segment() {
+    use windows_sys::Win32::System::Registry::{
+        KEY_READ, REG_OPTION_NON_VOLATILE, RegCreateKeyTransactedW,
+    };
+    for origin in [Origin::Appended, Origin::External] {
+        let tmp = tempfile::tempdir().unwrap();
+        let reg = Registration {
+            exe: tmp.path().join("FileSkiff.exe"),
+            dir: tmp.path().join("Local").join("Commands"),
+        };
+        fs::create_dir_all(&reg.dir).unwrap();
+        let dir = reg.dir.to_str().unwrap();
+        let config = reg.dir.join(CONFIG);
+        let helper = reg.dir.join(ALIAS);
+        let content = format!(
+            "{OWNER}\n{}\n{}\n{}\n{dir}\n1\n",
+            reg.exe.display(),
+            hash(LAUNCHER),
+            origin.code()
+        );
+        fs::write(&config, &content).unwrap();
+        fs::write(&helper, LAUNCHER).unwrap();
+
+        // Never open Environment or commit this transaction. It contains a
+        // unique, otherwise invisible test key for the complete round trip.
+        let name = format!("{PREFIX}{:016x}", getrandom::u64().unwrap());
+        let tx = Transaction::begin().unwrap();
+        let mut raw = null_mut();
+        let mut disposition = 0;
+        check(unsafe {
+            RegCreateKeyTransactedW(
+                HKEY_CURRENT_USER,
+                wide(&name).as_ptr(),
+                0,
+                null(),
+                REG_OPTION_NON_VOLATILE,
+                KEY_READ | KEY_WRITE,
+                null(),
+                &mut raw,
+                &mut disposition,
+                tx.0,
+                null(),
+            )
+        })
+        .unwrap();
+        let key = Key(raw);
+        assert_eq!(disposition, REG_CREATED_NEW_KEY);
+        let before = format!(r#"%USERPROFILE%\tool;;"C:\extra;data";{dir};D:\After"#);
+        PathValue {
+            kind: REG_EXPAND_SZ,
+            text: before.clone(),
+        }
+        .write(&key)
+        .unwrap();
+        let other = Registration {
+            exe: tmp.path().join("Other.exe"),
+            dir: reg.dir.clone(),
+        };
+        assert!(other.cleanup_plan(&name, Some(&tx)).is_err());
+        let stale = reg.cleanup_plan(&name, Some(&tx)).unwrap().unwrap();
+        let saved = tmp.path().join("saved");
+        fs::rename(&helper, &saved).unwrap();
+        fs::copy(&saved, &helper).unwrap();
+        assert!(stale.stage_at(&reg, &name, &tx).is_err());
+        assert_eq!(PathValue::read(&key).unwrap().text, before);
+        let plan = reg.cleanup_plan(&name, Some(&tx)).unwrap().unwrap();
+        let extra = reg.dir.join("other.txt");
+        fs::write(&extra, b"preserve").unwrap();
+        assert!(plan.stage_at(&reg, &name, &tx).is_err());
+        assert!(reg.cleanup_plan(&name, Some(&tx)).is_err());
+        assert_eq!(fs::read_to_string(&extra).unwrap(), "preserve");
+        fs::rename(&extra, tmp.path().join("other.txt")).unwrap();
+        let stage = plan.stage_at(&reg, &name, &tx).unwrap();
+        let after = PathValue::read(&key).unwrap();
+        assert_eq!(after.kind, REG_EXPAND_SZ);
+        assert_eq!(
+            after.text,
+            if origin == Origin::External {
+                before
+            } else {
+                r#"%USERPROFILE%\tool;;"C:\extra;data";D:\After"#.to_string()
+            }
+        );
+        drop(key);
+        stage.remove_files().unwrap();
+        assert!(!config.exists() && !helper.exists());
+        assert_eq!(reg.dir.exists(), origin == Origin::External);
+        drop(tx);
+        assert!(Key::open(&name, None).unwrap().is_none());
+    }
+}
+
+#[test]
 fn round_trip_raw_path_and_type() {
     for (kind, before) in [
         (0, ""),

@@ -126,7 +126,7 @@ impl Target {
             .map_err(|e| {
                 crate::i18n::fmt!(
                     "无法在程序目录中下载更新：{e}",
-                    "Cannot stage the update in the application folder: {e}"
+                    "Cannot stage the update in the application folder: {e}"; e
                 )
             })
     }
@@ -136,7 +136,7 @@ impl Target {
         result.map_err(|e| {
             crate::i18n::fmt!(
                 "无法替换程序文件：{e}",
-                "Could not replace the executable: {e}"
+                "Could not replace the executable: {e}"; e
             )
         })
     }
@@ -167,7 +167,7 @@ impl Target {
                 let path = retired.display();
                 return Err(io::Error::other(crate::i18n::fmt!(
                     "已保留原程序，请从此处恢复：{path}",
-                    "The original application is preserved for recovery at {path}"
+                    "The original application is preserved for recovery at {path}"; path
                 )));
             }
             let _ = remove_by_handle(&guard);

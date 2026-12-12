@@ -451,7 +451,7 @@ impl Worker {
                 Err(error) => {
                     self.problem = Some(crate::i18n::fmt!(
                         "无法读取监控规则 · {error}",
-                        "Could not read monitoring rules · {error}"
+                        "Could not read monitoring rules · {error}"; error
                     ));
                     self.version += 1;
                 }
@@ -459,7 +459,7 @@ impl Worker {
             Err(error) => {
                 let reason = crate::i18n::fmt!(
                     "无法取得文件夹监控权限 · {error}",
-                    "Could not acquire control of folder monitoring · {error}"
+                    "Could not acquire control of folder monitoring · {error}"; error
                 );
                 if self.problem.as_ref() != Some(&reason) {
                     self.problem = Some(reason);
@@ -642,7 +642,7 @@ impl Worker {
                 Some(&folder),
                 crate::i18n::fmt!(
                     "监控暂不可用，期间可能遗漏变化 · {error}",
-                    "Monitoring paused. Some changes may be missed · {error}"
+                    "Monitoring paused. Some changes may be missed · {error}"; error
                 ),
             );
         } else if was_active {
@@ -771,7 +771,7 @@ impl Worker {
                 None,
                 crate::i18n::fmt!(
                     "变化过密，监控队列略过 {lost} 条事件。",
-                    "Too many changes at once. Events skipped: {lost}."
+                    "Too many changes at once. Events skipped: {lost}."; lost
                 ),
             );
         }
@@ -828,7 +828,7 @@ impl Worker {
         } else {
             crate::i18n::fmt!(
                 "{count} 条文件变化，点击查看记录。",
-                "{count} file changes. Click to view the log."
+                "{count} file changes. Click to view the log."; count
             )
         };
         let result = (|| {
@@ -848,7 +848,7 @@ impl Worker {
                     None,
                     crate::i18n::fmt!(
                         "Windows 通知未送达 · {error}",
-                        "Windows notification failed · {error}"
+                        "Windows notification failed · {error}"; error
                     ),
                 );
             }
@@ -894,7 +894,7 @@ impl Worker {
                 Some(&folder),
                 crate::i18n::fmt!(
                     "Quicker 联动未完成 · {error}",
-                    "Could not run the Quicker action · {error}"
+                    "Could not run the Quicker action · {error}"; error
                 ),
             );
         }

@@ -350,7 +350,7 @@ fn get_bytes(reader: impl Read, cap: u64, label: &str) -> Result<Vec<u8>, String
         let limit = cap / (1024 * 1024);
         return Err(crate::i18n::fmt!(
             "{label}超过 {limit} MiB，请用默认程序打开。",
-            "{label} exceeds {limit} MiB. Open it in its default app."
+            "{label} exceeds {limit} MiB. Open it in its default app."; label, limit
         ));
     }
     Ok(bytes)

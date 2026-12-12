@@ -115,7 +115,7 @@ impl IndexService {
                 state.building = false;
                 state.error = Some(crate::i18n::fmt!(
                     "无法启动本机索引：{error}",
-                    "Could not start the local index: {error}"
+                    "Could not start the local index: {error}"; error
                 ));
             }
         }
@@ -347,7 +347,7 @@ impl Worker {
                     s.building = false;
                     s.error = Some(crate::i18n::fmt!(
                         "索引目录不可用：{error}",
-                        "Index folder unavailable: {error}"
+                        "Index folder unavailable: {error}"; error
                     ));
                 });
                 return None;

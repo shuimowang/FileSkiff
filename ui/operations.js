@@ -123,7 +123,7 @@
     const name = el('strong');
     name.append(el('bdi', '', item.source ? q.basename(item.source) : label(item.kind)));
     if (item.count > 1) {
-      name.append(el('span', 'ops-count', t('等 ' + item.count + ' 项', '+ ' + (item.count - 1) + ' more')));
+      name.append(el('span', 'ops-count', t('另有 {n} 项', '+ {n} more', {n:item.count-1})));
     }
     const route = el('span', 'ops-route');
     const kind = label(item.kind);

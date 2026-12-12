@@ -36,7 +36,7 @@ pub fn call(starter: &Path, arg: &str, seconds: u64, live: &AtomicBool) -> Resul
         .map_err(|error| {
             crate::i18n::fmt!(
                 "无法启动 QuickerStarter：{error}",
-                "Could not start QuickerStarter: {error}"
+                "Could not start QuickerStarter: {error}"; error
             )
         })?;
     let (reply, output) = mpsc::sync_channel(1);

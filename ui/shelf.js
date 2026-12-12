@@ -1,7 +1,7 @@
 (() => {
   'use strict';
   const q = window.Qingyu;
-  const {t, onChange} = window.FileSkiffI18n;
+  const {t, onChange, quantity} = window.FileSkiffI18n;
   const rpc = (action, data = {}) => q.rpc('shelf', {action, ...data});
   const el = (tag, cls = '', text = '') => {
     const item = document.createElement(tag);
@@ -28,7 +28,6 @@
     return b;
   }
   const name = () => t('暂存清单', 'File shelf');
-  const quantity = n => t(n + ' 项', n + (n === 1 ? ' item' : ' items'));
   const checked = new Set();
   let state = {revision: 0, items: []};
   let busy = false, destination = '', confirm = null, anchorId = null;
@@ -48,11 +47,15 @@
   document.getElementById('searchLocate').before(searchAdd, searchEntry);
   function badges() {
     const n = state.items.length;
+    const plain = state.items.filter(item => !item.isDir && !item.issue);
+    const size = plain.length ? q.formatSize(plain.reduce((sum,item)=>sum+(item.size||0),0)) : '';
+    const sizeLabel = size ? (plain.length < n ? t('文件合计 ', 'Files: ') : '') + size : '';
     for (const b of [entry,searchEntry]) {
       b.replaceChildren(icon('shelf'), el('span','shelf-label',t('暂存','Shelf')));
       if (n) b.append(el('span','shelf-count',String(n)));
       b.classList.toggle('loaded', n > 0);
-      b.title = name() + ' · ' + quantity(n) + ' (Ctrl+Shift+S)';
+      if (b === entry && sizeLabel) b.append(el('span','shelf-bytes',sizeLabel));
+      b.title = [name(),quantity(n),sizeLabel].filter(Boolean).join(' · ') + ' (Ctrl+Shift+S)';
       b.setAttribute('aria-label', b.title);
       b.setAttribute('aria-haspopup','dialog');
     }
@@ -156,9 +159,9 @@
       const next = await rpc('add', {paths,revision:state.revision});
       update(next);
       const parts = [];
-      if (next.added) parts.push(t('已暂存 '+quantity(next.added), 'Added '+quantity(next.added)+' to the shelf'));
-      if (next.duplicates) parts.push(t(quantity(next.duplicates)+' 已收录或已包含在文件夹中',quantity(next.duplicates)+' already included'));
-      if (next.merged) parts.push(t('合并了 '+quantity(next.merged)+' 子项','Merged '+quantity(next.merged)+' into folders'));
+      if (next.added) parts.push(t('已暂存 {items}', 'Added {items} to the shelf', {items:quantity(next.added)}));
+      if (next.duplicates) parts.push(t('{items} 已收录或已包含在文件夹中', '{items} already included', {items:quantity(next.duplicates)}));
+      if (next.merged) parts.push(t('合并了 {items} 子项', 'Merged {items} into folders', {items:quantity(next.merged)}));
       say(parts.join(' · '));
     });
   }
@@ -184,9 +187,9 @@
     titleCount.textContent = quantity(total);
     all.indeterminate = n>0 && n<total;
     all.checked = n>0 && n===total;
-    summary.textContent = t('已选 '+n+' / '+total, n+' of '+total+' selected')
+    summary.textContent = t('已选 {n} / {total}', '{n} of {total} selected', {n,total})
       + (n>folders?'  ·  '+q.formatSize(bytes):'')
-      + (folders?t('  ·  '+folders+' 个文件夹','  ·  '+folders+(folders===1?' folder':' folders')):'');
+      + (folders?'  ·  '+quantity(folders,'folder'):'');
     for (const row of list.querySelectorAll('[data-shelf-id]')) {
       const active=checked.has(+row.dataset.shelfId);
       row.querySelector('input').checked=active;
@@ -198,7 +201,7 @@
     controls.phone.disabled = !n || !!folders || problems>0;
     notice.classList.toggle('invalid',problems>0);
     const hint = problems
-      ? t('有 '+problems+' 项已变化或无法读取。请核对来源，或取消勾选。',problems+' changed or unavailable. Review or uncheck them.')
+      ? t('有 {n} 项已变化或无法读取。请核对来源，或取消勾选。','{n} changed or unavailable. Review or uncheck these items.', {n:problems})
       : folders ? t('文件夹按当前内容复制或压缩。发送前请先压缩。','Folders use their current contents. Archive folders before sending.')
       : n>128 ? t('发到电脑每批最多 128 个文件，可在发送前精简清单。','Reduce the list to 128 files in the PC transfer dialog.')
       : duplicates ? t('不同目录有同名文件。复制或合包时自动编号，原件不变。',
@@ -283,7 +286,7 @@
         el('p','',t('在文件夹或搜索结果中按 Alt+S 添加，也可以拖到状态栏的「暂存」。',
           'Press Alt+S in a folder or search results, or drag items to Shelf in the status bar.')));
       const picked=q.selection().map(i=>i.path);
-      if(picked.length)empty.append(button('shelfAddSelected','add',t('加入选中的 '+quantity(picked.length),'Add '+quantity(picked.length)),()=>add(picked)));
+      if(picked.length)empty.append(button('shelfAddSelected','add',t('加入选中的 {items}','Add {items}', {items:quantity(picked.length)}),()=>add(picked)));
       list.append(empty);
     }
     const rows = document.createDocumentFragment();
@@ -353,7 +356,7 @@
         q.refresh(true).catch(()=>{});
         const done=result.outputs?.length||0;
         const partial=done!==ids.length;
-        say(t('已复制 '+done+' / '+ids.length+' 项到 ', 'Copied '+done+' of '+ids.length+' to ')+dest,partial);
+        say(t('已复制 {n} / {total} 项到 {path}', 'Copied {n} of {total} to {path}', {n:done,total:ids.length,path:dest}),partial);
         return;
       }
       dialog.close();
@@ -367,7 +370,7 @@
       update(await rpc('check'));
       const n=state.items.filter(i=>i.issue).length;
       if(n)list.querySelector('.invalid')?.scrollIntoView({block:'nearest'});
-      say(n && !selected().some(item=>item.issue) ? t('清单中有 '+n+' 项异常。',n+' unavailable items on the shelf.'):'',n>0);
+      say(n && !selected().some(item=>item.issue) ? t('清单中有 {n} 项异常。','Unavailable items on the shelf: {n}', {n}):'',n>0);
     });
   }
 

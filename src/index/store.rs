@@ -92,7 +92,7 @@ impl Store {
             std::fs::create_dir_all(parent).map_err(|e| {
                 crate::i18n::fmt!(
                     "无法创建本机索引目录：{e}",
-                    "Could not create the local index folder: {e}"
+                    "Could not create the local index folder: {e}"; e
                 )
             })?;
         }
@@ -435,7 +435,7 @@ impl Store {
 }
 
 fn db_error(error: rusqlite::Error) -> String {
-    crate::i18n::fmt!("本机索引数据库：{error}", "Local index database: {error}")
+    crate::i18n::fmt!("本机索引数据库：{error}", "Local index database: {error}"; error)
 }
 
 fn database_identity(db: &Connection) -> rusqlite::Result<(i64, i64)> {

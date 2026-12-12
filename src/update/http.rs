@@ -51,7 +51,7 @@ fn network_error() -> String {
         .into(),
         _ => crate::i18n::fmt!(
             "无法连接 GitHub，请检查网络或代理设置（错误 {code}）。",
-            "Cannot reach GitHub. Check your connection or proxy settings (error {code})."
+            "Cannot reach GitHub. Check your connection or proxy settings (error {code})."; code
         ),
     }
 }
@@ -208,7 +208,7 @@ pub(super) fn get(
             _ => {
                 return Err(crate::i18n::fmt!(
                     "GitHub 请求失败（HTTP {status}）。",
-                    "GitHub returned HTTP {status}."
+                    "GitHub returned HTTP {status}."; status
                 ));
             }
         }

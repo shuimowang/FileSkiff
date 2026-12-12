@@ -2,7 +2,7 @@
   "use strict";
 
   const q = window.Qingyu;
-  const { t, onChange } = window.FileSkiffI18n;
+  const { t, onChange, quantity } = window.FileSkiffI18n;
   const workspace = document.getElementById("workspace");
   const menu = document.getElementById("menu");
   const tip = document.createElement("div");
@@ -12,14 +12,13 @@
   tip.setAttribute("role", "tooltip");
   document.body.append(tip);
 
-  let date, integer;
+  let date;
   function formatters() {
-    const locale = t("zh-CN", "en-US");
+    const locale = window.FileSkiffI18n.locale();
     date = new Intl.DateTimeFormat(locale, {
       year: "numeric", month: "2-digit", day: "2-digit",
       hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23"
     });
-    integer = new Intl.NumberFormat(locale);
   }
   formatters();
   onChange(() => { hide(); formatters(); });
@@ -76,8 +75,8 @@
     const total = folders + files;
     if (partial && !total) return;
     const counts = [];
-    if (folders) counts.push(folders + t(" 个文件夹", folders === 1 ? " folder" : " folders"));
-    if (files) counts.push(files + t(" 个文件", files === 1 ? " file" : " files"));
+    if (folders) counts.push(quantity(folders, "folder"));
+    if (files) counts.push(quantity(files, "file"));
     field(details, t("内容", "Contents"), total ? (partial ? t("至少 ", "At least ") : "") + counts.join(" · ") : t("没有可见项目", "No visible items"));
     if (names.length) {
       const samples = text("div", names.join(t("、", ", ")) + (partial || total > names.length ? "…" : ""));
@@ -98,7 +97,7 @@
 
     const details = document.createElement("dl");
     const flags = entry.attributes;
-    const kind = entry.isDir ? t("文件夹", "Folder") : entry.extension ? entry.extension.toUpperCase() + t(" 文件", " file") : t("文件", "File");
+    const kind = q.typeOf(entry);
     const tags = [kind];
     if (flags & 2) tags.push(t("隐藏", "Hidden"));
     if (flags & 4) tags.push(t("系统", "System"));
@@ -107,7 +106,7 @@
     if (flags & 0x1000) tags.push(t("脱机", "Offline"));
     field(details, t("类型", "Type"), tags.join(" · "));
     if (!entry.isDir && Number.isFinite(entry.size)) {
-      const bytes = entry.size >= 1024 ? t("（", " (") + integer.format(entry.size) + t(" 字节）", " bytes)") : "";
+      const bytes = entry.size >= 1024 ? " (" + quantity(entry.size, "byte") + ")" : "";
       field(details, t("大小", "Size"), q.formatSize(entry.size) + bytes);
     }
     if (Number.isFinite(entry.modified)) field(details, t("修改时间", "Modified"), date.format(entry.modified));

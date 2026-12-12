@@ -243,7 +243,7 @@ impl Updater {
             self.check_cancelled()?;
             let file = staged.as_mut().ok_or_else(busy)?;
             file.write_all(part).map_err(|e| {
-                crate::i18n::fmt!("无法写入更新文件：{e}", "Failed to write update: {e}")
+                crate::i18n::fmt!("无法写入更新文件：{e}", "Failed to write update: {e}"; e)
             })?;
             hash.update(part);
             received += part.len() as u64;
@@ -264,7 +264,7 @@ impl Updater {
         verify(package, received, hash)?;
         file.as_file()
             .sync_all()
-            .map_err(|e| crate::i18n::fmt!("无法保存更新：{e}", "Could not save update: {e}"))?;
+            .map_err(|e| crate::i18n::fmt!("无法保存更新：{e}", "Could not save update: {e}"; e))?;
         self.check_cancelled()?;
         target.commit(file)?;
         *candidate = None;

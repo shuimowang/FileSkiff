@@ -1,29 +1,201 @@
-//! Process-wide UI language shared by the WebView host and its worker threads.
-use std::sync::atomic::{AtomicBool, Ordering};
+//! The WebView and native workers share a single language choice and catalog.
+//! Keys are English message templates, never rendered text or file names.
+use std::{
+    collections::BTreeMap,
+    fmt::{Display, Write},
+    sync::{
+        OnceLock,
+        atomic::{AtomicUsize, Ordering},
+    },
+};
 
-static ENGLISH: AtomicBool = AtomicBool::new(false);
+type Catalog = BTreeMap<String, String>;
 
-pub(crate) fn set_english(english: bool) {
-    ENGLISH.store(english, Ordering::Relaxed);
+struct Language {
+    tag: &'static str,
+    name: &'static str,
+    data: &'static [u8],
+    strings: OnceLock<Catalog>,
 }
 
-pub(crate) fn is_english() -> bool {
-    ENGLISH.load(Ordering::Relaxed)
+macro_rules! pack {
+    ($tag:literal, $name:literal, $data:expr) => {
+        Language {
+            tag: $tag,
+            name: $name,
+            data: $data,
+            strings: OnceLock::new(),
+        }
+    };
+    ($tag:literal, $name:literal) => {
+        pack!(
+            $tag,
+            $name,
+            include_bytes!(concat!(env!("OUT_DIR"), "/", $tag, ".z"))
+        )
+    };
+}
+
+static LANGUAGES: [Language; 9] = [
+    pack!("zh-CN", "简体中文", &[]),
+    pack!("en", "English", &[]),
+    pack!("zh-TW", "繁體中文"),
+    pack!("ja", "日本語"),
+    pack!("ko", "한국어"),
+    pack!("de", "Deutsch"),
+    pack!("es", "Español"),
+    pack!("fr", "Français"),
+    pack!("pt-BR", "Português (Brasil)"),
+];
+
+impl Language {
+    fn catalog(&self) -> &Catalog {
+        self.strings.get_or_init(|| {
+            if self.data.is_empty() {
+                return Catalog::new();
+            }
+            let input = flate2::read::ZlibDecoder::new(self.data);
+            serde_json::from_reader(input).unwrap_or_default()
+        })
+    }
+}
+
+static ACTIVE: AtomicUsize = AtomicUsize::new(0);
+
+fn current() -> &'static Language {
+    &LANGUAGES[ACTIVE.load(Ordering::Relaxed)]
+}
+
+pub(crate) fn tag() -> &'static str {
+    current().tag
+}
+
+pub(crate) fn select(tag: &str) -> bool {
+    let Some(index) = LANGUAGES.iter().position(|lang| lang.tag == tag) else {
+        return false;
+    };
+    ACTIVE.store(index, Ordering::Relaxed);
+    true
+}
+
+pub(crate) fn system_language(id: u16) -> &'static str {
+    match id & 0x03ff {
+        0x04 if matches!(id >> 10, 1 | 3 | 5 | 31) => "zh-TW",
+        0x04 => "zh-CN",
+        0x07 => "de",
+        0x0a => "es",
+        0x0c => "fr",
+        0x11 => "ja",
+        0x12 => "ko",
+        0x16 => "pt-BR",
+        _ => "en",
+    }
+}
+
+pub(crate) fn ui() -> serde_json::Value {
+    let language = current();
+    let choices: Vec<_> = LANGUAGES.iter().map(|l| (l.tag, l.name)).collect();
+    serde_json::json!({"tag":language.tag, "choices":choices, "strings":language.catalog()})
 }
 
 pub(crate) fn t(zh: &'static str, en: &'static str) -> &'static str {
-    if is_english() { en } else { zh }
+    let lang = current();
+    match lang.tag {
+        "zh-CN" => zh,
+        "en" => en,
+        _ => lang.catalog().get(en).map(String::as_str).unwrap_or(en),
+    }
 }
 
-// Both translations are checked by format! at compile time. Arguments are
-// evaluated once, in the selected branch, including named captures.
-macro_rules! fmt {
-    ($zh:literal, $en:literal $(, $arg:expr)* $(,)?) => {
-        if $crate::i18n::is_english() {
-            format!($en $(, $arg)*)
+// Values are inserted in a single pass. Braces in user paths and error
+// messages are literal, even when they resemble another placeholder.
+pub(crate) fn render(
+    template: &str,
+    positional: &[&dyn Display],
+    named: &[(&str, &dyn Display)],
+) -> String {
+    let mut output = String::with_capacity(template.len());
+    let mut parts = template.split('{');
+    output.push_str(parts.next().unwrap_or_default());
+    let mut next = positional.iter().copied();
+    for part in parts {
+        let Some((key, rest)) = part.split_once('}') else {
+            output.push('{');
+            output.push_str(part);
+            continue;
+        };
+        let value = if key.is_empty() {
+            next.next()
         } else {
-            format!($zh $(, $arg)*)
+            named.iter().find(|(name, _)| *name == key).map(|(_, v)| *v)
+        };
+        if let Some(value) = value {
+            let _ = write!(output, "{value}");
+        } else {
+            let _ = write!(output, "{{{key}}}");
         }
-    };
+        output.push_str(rest);
+    }
+    output
+}
+
+// Both source templates stay compile-time checked, including named arguments.
+// The translated branch receives values, never a format string assembled from user input.
+macro_rules! fmt {
+    ($zh:literal, $en:literal $(, $arg:expr)* $(,)? $(; $($name:ident),+ )?) => {{
+        let template = $crate::i18n::t($zh, $en);
+        match template {
+            $zh => format!($zh $(, $arg)* $($(, $name = $name)+)?),
+            $en => format!($en $(, $arg)* $($(, $name = $name)+)?),
+            _ => $crate::i18n::render(template, &[$(&$arg),*], &[$($((stringify!($name), &$name)),+)?]),
+        }
+    }};
 }
 pub(crate) use fmt;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolves_windows_language_regions() {
+        for (id, expected) in [
+            (0x0804, "zh-CN"),
+            (0x1004, "zh-CN"),
+            (0x0404, "zh-TW"),
+            (0x0c04, "zh-TW"),
+            (0x1404, "zh-TW"),
+            (0x0411, "ja"),
+            (0x0412, "ko"),
+            (0x0407, "de"),
+            (0x0c0a, "es"),
+            (0x0c0c, "fr"),
+            (0x0416, "pt-BR"),
+            (0x0408, "en"),
+        ] {
+            assert_eq!(system_language(id), expected);
+        }
+    }
+
+    #[test]
+    fn embedded_catalogs_decode_and_preserve_literals() {
+        for lang in &LANGUAGES[2..] {
+            let catalog = lang.catalog();
+            assert!(catalog.len() > 1100, "{}", lang.tag);
+            for key in [
+                "Settings",
+                "Language",
+                "The folder view has changed. Refresh the folder.",
+                "The operation timed out. Please try again.",
+                "Missing parameter: {key}.",
+            ] {
+                assert!(catalog.contains_key(key), "{} - {key}", lang.tag);
+            }
+        }
+        assert_eq!(
+            render("“{}” {error}", &[&"a{error}.txt"], &[("error", &"{}")]),
+            "“a{error}.txt” {}"
+        );
+        assert!(!select("../default"));
+    }
+}

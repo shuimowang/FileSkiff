@@ -1,7 +1,7 @@
 (() => {
   'use strict';
   const q = window.Qingyu;
-  const { t, isEnglish } = window.FileSkiffI18n;
+  const { t, isChinese, quantity } = window.FileSkiffI18n;
   const ui = document.querySelector('#menu');
   const dialog = document.querySelector('#dialog');
   let menuEpoch = 0;
@@ -129,14 +129,14 @@
   const monitor = (path, edit = false) => window.QingyuMonitor.show(path, edit);
   const pathsOf = items => items.map(item => item.path);
   function fileCount(count) {
-    return count + t(' 项', count === 1 ? ' item' : ' items');
+    return quantity(count);
   }
   const copy = (items, cut = false) => items.length && perform('copy_files',
     {paths:pathsOf(items),cut}, (cut ? t('已剪切 ','Cut ') : t('已复制 ','Copied '))+fileCount(items.length));
   const copyPath = items => items.length && perform('copy_text',{text:pathsOf(items).join('\r\n')},
-    t('已复制 '+items.length+' 个路径', 'Copied '+items.length+(items.length === 1 ? ' path' : ' paths')));
+    t('已复制 {n} 个路径', items.length === 1 ? 'Copied 1 path' : 'Copied {n} paths', {n:items.length}));
   const recycle = items => items.length && perform('recycle',{paths:pathsOf(items)},
-    t('已将 '+fileCount(items.length)+'移到回收站', 'Moved '+fileCount(items.length)+' to the Recycle Bin'),true);
+    t('已将 {items} 移到回收站', 'Moved {items} to the Recycle Bin', {items:fileCount(items.length)}),true);
   const locate = (item, newTab) => q.locateSearchItem(item, newTab);
   const pin = path => {
     if (!path) return;
@@ -225,8 +225,8 @@
   async function dissolve(item) {
     const result = await q.rpc('dissolve', {path:item.path});
     q.refresh(true);
-    const moved = t('已移出 '+result.moved+' 项', 'Items moved: '+result.moved);
-    const numbered = result.renamed ? t('，其中 '+result.renamed+' 项同名自动编号', '. Name conflicts resolved: '+result.renamed) : '';
+    const moved = t('已移出 {n} 项', 'Items moved: {n}', {n:result.moved});
+    const numbered = result.renamed ? ' · ' + t('{n} 项同名自动编号', 'Name conflicts resolved: {n}', {n:result.renamed}) : '';
     if (result.sourceRemoved) {
       liveToast(moved+numbered+t('，已删除空文件夹', '. Empty folder removed.'));
     } else {
@@ -281,7 +281,7 @@
       const quick = e('div','menu-quick');
       const quickAction = (label, glyph, key, fn) => {
         const control = add(label,glyph,'',fn);
-        control.title = label + (isEnglish() ? ' ('+key+')' : '（'+key+'）');
+        control.title = label + (!isChinese() ? ' ('+key+')' : '（'+key+'）');
         control.setAttribute('aria-label',label);
         quick.append(control);
       };
@@ -319,7 +319,7 @@
       if (!q.searchOpen()) {
         const archive = window.QingyuArchive;
         const name = archive.suggestedName(items,pane.path);
-        add(t('压缩为「'+name+'」', 'Compress to “'+name+'”'),'archive','',()=>archive.quick(items,pane.path));
+        add(t('压缩为「{name}」', 'Compress to “{name}”', {name}),'archive','',()=>archive.quick(items,pane.path));
         if(items.length>1) add(t('分别压缩为 ZIP', 'Create separate ZIPs'),'archive','',()=>archive.quick(items,pane.path,true));
         add(t('新建压缩包…', 'Create archive…'),'archive','',()=>archive.create(items,pane.path));
       }

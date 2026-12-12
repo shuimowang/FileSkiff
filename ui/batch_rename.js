@@ -173,10 +173,9 @@
         control.result.title = control.result.textContent;
         control.changed.setAttribute("aria-invalid", String(Boolean(error)));
       }
-      status.textContent = t(
-        `已选 ${paths.length} 项，${result.changed} 项可更名` + (result.errors ? `，${result.errors} 项待处理。` : "。"),
-        `${paths.length} selected · ${result.changed} ready` + (result.errors ? ` · ${result.errors} unresolved` : "")
-      );
+      status.textContent = t("已选 {n} 项，可更名 {changed} 项", "Selected: {n} · To rename: {changed}",
+        {n: paths.length, changed: result.changed}) +
+        (result.errors ? " · " + t("{n} 项待处理", "Errors: {n}", {n:result.errors}) : "");
     }
 
     async function requestPreview(cycle) {
@@ -240,7 +239,7 @@
         const result = await q.rpc("batch_rename_apply", { ...approved.input, token: approved.token });
         if (result.applied) {
           modal.close();
-          q.toast(t(`已重命名 ${result.changed} 项`, result.changed === 1 ? "Renamed 1 item" : `Renamed ${result.changed} items`));
+          q.toast(t("已重命名 {n} 项", result.changed === 1 ? "Renamed 1 item" : "Renamed {n} items", {n:result.changed}));
         } else {
           status.textContent = result.message;
           for (const item of result.failures || []) {

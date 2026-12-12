@@ -99,7 +99,7 @@ fn read_message(channel: &mut Channel) -> Result<Message> {
 }
 
 fn socket_error(error: io::Error) -> String {
-    crate::i18n::fmt!("局域网连接失败：{error}", "LAN connection failed: {error}")
+    crate::i18n::fmt!("局域网连接失败：{error}", "LAN connection failed: {error}"; error)
 }
 
 fn prepare_socket(job: &Job, stream: &TcpStream) -> Result<()> {
@@ -209,7 +209,7 @@ fn sources(paths: Vec<String>, job: &Job) -> Result<(Vec<FileInfo>, Vec<File>)> 
             .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT.0)
             .open(path)
             .map_err(|e| {
-                crate::i18n::fmt!("无法读取“{name}”：{e}", "Could not read “{name}”: {e}")
+                crate::i18n::fmt!("无法读取“{name}”：{e}", "Could not read “{name}”: {e}"; name, e)
             })?;
         let meta = file.metadata().map_err(|e| e.to_string())?;
         if !meta.is_file() || meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0 {

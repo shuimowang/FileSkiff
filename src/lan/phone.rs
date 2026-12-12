@@ -27,7 +27,7 @@ pub(super) fn hold_outgoing(args: &Value) -> Result<Option<crate::shelf::Guard>>
     if paths.len() > limit {
         return Err(crate::i18n::fmt!(
             "每批最多发送 {limit} 个文件。",
-            "Send at most {limit} files at a time."
+            "Send at most {limit} files at a time."; limit
         ));
     }
     crate::shelf::hold(args, &paths).map(Some)

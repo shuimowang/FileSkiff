@@ -317,6 +317,14 @@ impl Service {
         })
     }
 
+    pub(crate) fn is_active(&self) -> bool {
+        self.active.try_lock().map_or(true, |active| {
+            active
+                .as_ref()
+                .is_some_and(|run| !run.job.lock().view.finished())
+        })
+    }
+
     pub fn shutdown(&self) {
         self.shutting_down.store(true, Ordering::Release);
         let mut active = self.active.lock().unwrap_or_else(|p| p.into_inner());

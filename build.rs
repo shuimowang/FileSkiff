@@ -20,7 +20,60 @@ fn build_launcher() -> io::Result<()> {
     Ok(())
 }
 
+// Keep language packs inside the portable EXE. Only the selected one is
+// inflated by the host. The web view receives that same catalog via RPC.
+fn build_languages() -> io::Result<()> {
+    use flate2::{Compression, write::ZlibEncoder};
+    use std::{collections::BTreeMap, fs, io::Write};
+    println!("cargo:rerun-if-changed=locales");
+    let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    let mut keys = None;
+    for file in fs::read_dir("locales")? {
+        let path = file?.path();
+        if path.extension().is_none_or(|e| e != "json") {
+            continue;
+        }
+        let strings: BTreeMap<String, String> = serde_json::from_slice(&fs::read(&path)?)?;
+        let current: Vec<_> = strings.keys().cloned().collect();
+        assert_eq!(
+            &current,
+            keys.get_or_insert_with(|| current.clone()),
+            "Mismatched keys in {path:?}"
+        );
+        for (key, value) in &strings {
+            assert!(
+                !value.trim().is_empty(),
+                "Empty translation for {key} in {path:?}"
+            );
+            let tokens = |s: &str| {
+                s.split('{')
+                    .skip(1)
+                    .map(|rest| {
+                        rest.split_once('}')
+                            .expect("Unmatched placeholder")
+                            .0
+                            .to_owned()
+                    })
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(
+                tokens(key),
+                tokens(value),
+                "Placeholder mismatch for {key} in {path:?}"
+            );
+        }
+        let mut encoder = ZlibEncoder::new(Vec::new(), Compression::best());
+        encoder.write_all(&serde_json::to_vec(&strings)?)?;
+        fs::write(
+            out.join(path.file_name().unwrap()).with_extension("z"),
+            encoder.finish()?,
+        )?;
+    }
+    Ok(())
+}
+
 fn main() -> io::Result<()> {
+    build_languages()?;
     println!("cargo:rerun-if-changed=assets/FileSkiff.ico");
     println!("cargo:rerun-if-changed=assets/app.manifest");
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {

@@ -222,7 +222,7 @@ pub fn save_text(name: &str, expected: &str, value: &str) -> Result<(), String> 
         .map_err(|e| {
             crate::i18n::fmt!(
                 "无法锁定原文件：{e}",
-                "Could not lock the original file: {e}"
+                "Could not lock the original file: {e}"; e
             )
         })?;
     let original = read_prefix(&file, EDIT_CAP)?;
@@ -272,7 +272,7 @@ pub fn save_text(name: &str, expected: &str, value: &str) -> Result<(), String> 
                 None,
             )
         }
-        .map_err(|e| crate::i18n::fmt!("保存失败：{e}", "Could not save changes: {e}"))
+        .map_err(|e| crate::i18n::fmt!("保存失败：{e}", "Could not save changes: {e}"; e))
     });
     drop(file);
     if outcome.is_err() {
@@ -375,7 +375,7 @@ fn word_text(markup: &[u8]) -> Result<(String, bool), String> {
         match doc.read_event_into(&mut event).map_err(|e| {
             crate::i18n::fmt!(
                 "Word 正文 XML 无法读取：{e}",
-                "Could not read the Word document XML: {e}"
+                "Could not read the Word document XML: {e}"; e
             )
         })? {
             Event::Start(node) => {

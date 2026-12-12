@@ -1,7 +1,7 @@
 (() => {
   "use strict";
 
-  const { t, isEnglish, setLanguage } = window.FileSkiffI18n;
+  const { t, quantity, choices, locale, onChange, setLanguage } = window.FileSkiffI18n;
   const byId = id => document.getElementById(id);
   const el = (tag, cls, text) => {
     const node = document.createElement(tag);
@@ -56,7 +56,7 @@
   function rpc(command, args = {}) {
     const task = new Promise((resolve, reject) => {
       const id = ++nextRequest;
-      const waitsForUserOrDisk = command === "shelf" || ["update_install", "update_check", "transfer", "paste", "recycle", "pick_folder", "archive_create", "archive_extract", "archive_list", "archive_unlock", "batch_rename_apply", "dissolve"].includes(command)
+      const waitsForUserOrDisk = command === "packages_list" || command === "packages_remove" || command === "shelf" || ["update_install", "update_check", "transfer", "paste", "recycle", "pick_folder", "archive_create", "archive_extract", "archive_list", "archive_unlock", "batch_rename_apply", "dissolve"].includes(command)
         || (command === "monitor" && args.action === "choose");
       const timer = waitsForUserOrDisk ? undefined : setTimeout(() => {
         waiters.delete(id);
@@ -83,7 +83,7 @@
     if (!request) return;
     waiters.delete(reply.id);
     clearTimeout(request.timer);
-    if (reply.error) request.reject(new Error(reply.error));
+    if (reply.error) request.reject(Object.assign(new Error(reply.error), {code:reply.code}));
     else request.resolve(reply.data);
   };
 
@@ -96,14 +96,18 @@
     const index = value.lastIndexOf("\\");
     return index < 0 ? null : value.slice(0, index + (index === 2 ? 1 : 0));
   };
-  const fmtInt = new Intl.NumberFormat("zh-CN");
-  const fmtDate = new Intl.DateTimeFormat("zh-CN", { year: "numeric", month: "2-digit",
-    day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false });
-  function itemCount(count) {
-    return fmtInt.format(count) + t(" 项", count === 1 ? " item" : " items");
+  let fmtInt, fmtDate, fmtSize;
+  function refreshFormats() {
+    fmtInt = new Intl.NumberFormat(locale());
+    fmtSize = new Intl.NumberFormat(locale(), {maximumFractionDigits:1});
+    fmtDate = new Intl.DateTimeFormat(locale(), { year: "numeric", month: "2-digit",
+      day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
   }
+  refreshFormats();
+  onChange(refreshFormats);
+  const itemCount = count => quantity(count);
   function selectedCount(count) {
-    return isEnglish() ? fmtInt.format(count) + " selected" : "已选 " + fmtInt.format(count) + " 项";
+    return t("已选 {n} 项", "{n} selected", { n:count });
   }
   function formatSize(value) {
     if (value === null || value === undefined || !Number.isFinite(Number(value))) return "—";
@@ -111,18 +115,18 @@
     let number = Number(value);
     let unit = 0;
     while (number >= 1024 && unit + 1 < units.length) { number /= 1024; ++unit; }
-    return (unit ? number.toFixed(number >= 100 ? 0 : 1).replace(/\.0$/, "") : fmtInt.format(number)) + " " + units[unit];
+    return (unit ? fmtSize.format(number >= 100 ? Math.round(number) : number) : fmtInt.format(number)) + " " + units[unit];
   }
   function date(item) {
     const stamp = item?.modified ?? item?.modifiedUnixMs;
     return typeof stamp === "number" && stamp && Number.isFinite(stamp)
-      ? fmtDate.format(new Date(stamp)).replaceAll("/", "-") : "—";
+      ? fmtDate.format(new Date(stamp)) : "—";
   }
   function nameOf(item) {
     if (state.prefs.showExtensions || item.isDir || !item.name.includes(".") || item.name.lastIndexOf(".") === 0) return item.name;
     return item.name.slice(0, item.name.lastIndexOf("."));
   }
-  const typeOf = item => item.isDir ? t("文件夹", "Folder") : item.extension ? item.extension.toUpperCase() + t(" 文件", " file") : t("文件", "File");
+  const typeOf = item => item.isDir ? t("文件夹", "Folder") : item.extension ? t("{ext} 文件", "{ext} file", {ext: item.extension.toUpperCase()}) : t("文件", "File");
   const currentTab = () => state.tabs.find(tab => tab.id === state.activeTab);
   const activePane = () => currentTab()?.[currentTab().active];
   const viewMode = () => activePane()?.viewMode ?? state.prefs.viewMode;
@@ -263,7 +267,7 @@
   function addTab(path = activePane()?.path || state.defaultPath, revealed) {
     if (!path) return;
     if (state.tabs.length >= MAX_TABS) {
-      toast(t("已达到 " + MAX_TABS + " 个标签页。", "Limit of " + MAX_TABS + " tabs reached."), true);
+      toast(t("已达到 {n} 个标签页。", "Limit of {n} tabs reached.", {n: MAX_TABS}), true);
       return;
     }
     const tab = tabObject(path);
@@ -530,7 +534,14 @@
         row.dataset.path = place.path;
         row.title = place.path;
         row.setAttribute("aria-current", String(same(place.path, pane?.path)));
-        row.append(placeIcon(place), el("span", "place-name", placeName(place)));
+        const name = el("span", "place-name", placeName(place));
+        if (!isFavorites) {
+          // The letter, unlike the generic drive label, must always stay visible.
+          name.classList.add("drive-name");
+          name.replaceChildren(el("span", "drive-kind", t("磁盘", "Disk")),
+            el("span", "drive-letter", place.path.slice(0, 2)));
+        }
+        row.append(placeIcon(place), name);
         row.addEventListener("click", () => navigate(place.path));
         row.addEventListener("auxclick", e => { if (e.button === 1) addTab(place.path); });
         row.addEventListener("contextmenu", e => {
@@ -1019,6 +1030,11 @@
     const work = rpc("page", { key, offset, limit: PAGE })
       .then(items => {
         if (pane.epoch === epoch && pane.key === key) {
+          // The bounded host cache may have evicted a background tab.
+          if (items?.stale) {
+            browse(pane, pane.path, { retain: true });
+            return [];
+          }
           remember(pane, offset, Array.isArray(items) ? items : []);
           queueRows(pane);
         }
@@ -1026,9 +1042,7 @@
       })
       .catch(error => {
         if (pane.epoch === epoch && pane.key === key && pane.viewport?.isConnected) {
-          // This can happen when a background tab was evicted from the bounded host cache.
-          if (/已更新|folder view has changed/i.test(error.message)) browse(pane, pane.path, { retain: true });
-          else if (!pane.error) { pane.error = error.message; updateStatus(); }
+          if (!pane.error) { pane.error = error.message; updateStatus(); }
         }
         return [];
       })
@@ -1249,7 +1263,7 @@
       }
       return true;
     } catch (error) {
-      if (pane.epoch === ticket && !/已取消|cancelled/i.test(error.message)) {
+      if (pane.epoch === ticket && error.code !== "superseded") {
         if (pane.key === null) pane.error = error.message;
         else { if (pane === activePane()) dom.address.value = pane.path; }
         report(error);
@@ -1876,7 +1890,7 @@
     dom.searchStatus.hidden = !total && !search.offset;
     const start = fmtInt.format(search.offset + 1), end = fmtInt.format(search.offset + total);
     const range = search.offset || search.more ? start + "–" + end : end;
-    byId("searchCount").textContent = (total ? range + t(" 项", total === 1 && !search.offset ? " item" : " items") : t("本页无结果", "No results on this page")) +
+    byId("searchCount").textContent = (total ? quantity(total + search.offset, "item", range) : t("本页无结果", "No results on this page")) +
       (count > 1 ? "　" + selectedCount(count) : "");
     byId("searchPrev").disabled = !search.offset;
     byId("searchNext").disabled = !search.more;
@@ -1994,7 +2008,7 @@
         const hit = match && match.exec(name);
         if (hit) label.replaceChildren(name.slice(0, hit.index), el("mark", "", hit[0]), name.slice(hit.index + hit[0].length));
         const size = el("span", "search-size", item.isDir ? "—" : formatSize(item.size));
-        if (!item.isDir) size.title = fmtInt.format(item.size) + t(" 字节", item.size === 1 ? " byte" : " bytes");
+        if (!item.isDir) size.title = quantity(item.size, "byte");
         row.append(fileIcon(item), label, el("span", "search-path", parentOf(item.path) || item.path), size);
         fragment.append(row);
       });
@@ -2006,10 +2020,10 @@
   }
 
   async function changeLanguage(language) {
-    if (!["en", "zh-CN"].includes(language) || language === state.prefs.language) return;
-    await rpc("language", { language });
+    if (!choices().some(([code]) => code === language) || language === state.prefs.language) return;
+    const pack = await rpc("language", { language });
     state.prefs.language = language;
-    setLanguage(language);
+    setLanguage(pack);
     applyAppearance();
     setupViewShortcuts();
     for (const tab of state.tabs) {
@@ -2104,7 +2118,7 @@
   }
   const api = window.Qingyu = { rpc, toast, state, fileIcon, scheduleIcons, setWindowSharing, searchPane: search, locateSearchItem, setTheme, toggleSidebar, activePane, otherPane, selection, navigate, refresh, open, addTab, closeTab,
     switchTab, cycleTab, reopenTab, sortBy, get headerColumns() { return headerColumns(); }, changeLanguage, revealPath, isPinned, same, toggleSplit, togglePreview, viewMode, setViewMode, showSearch, closeSearch, searchOpen, save, saveNow, renderSidebar, select, selectAll,
-    moveSelection, history, up, focusAddress, formatSize, parentOf, basename, repaint: () => {
+    moveSelection, history, up, focusAddress, formatSize, typeOf, parentOf, basename, repaint: () => {
       for (const pane of [currentTab()?.left, currentTab()?.right].filter(Boolean)) queueRows(pane);
       renderChrome(); paintPreview(); renderSidebar();
     } };
@@ -2260,8 +2274,8 @@
   async function boot() {
     try {
       const result = await rpc("load_state");
-      state.prefs.language = result.language === "en" ? "en" : "zh-CN";
-      setLanguage(state.prefs.language);
+      state.prefs.language = result.locale.tag;
+      setLanguage(result.locale);
       state.about = result.about;
       state.defaultPath = result.path;
       const old = result.state || {};
@@ -2269,7 +2283,7 @@
       state.favorites = (Array.isArray(old.favorites) ? old.favorites : result.favorites || [])
         .filter(place => typeof place?.path === "string" && typeof place?.name === "string").slice(0, 500);
       for (const key of Object.keys(state.prefs)) {
-        if (typeof old.prefs?.[key] === "boolean") state.prefs[key] = old.prefs[key];
+        if (typeof state.prefs[key] === "boolean" && typeof old.prefs?.[key] === "boolean") state.prefs[key] = old.prefs[key];
       }
       state.prefs.viewMode = validViewMode(old.prefs?.viewMode) ? old.prefs.viewMode : "details";
       if (old.prefs?.phone && typeof old.prefs.phone === "object") state.prefs.phone = old.prefs.phone;
@@ -2305,6 +2319,8 @@
           else if (search.status !== data.status) { search.status = data.status; search.building = data.building; syncSearchTools(); }
         } catch (_) { /* An explicit search surfaces any connection error. */ }
       }, 400);
+      // The Quicker copy has loaded the UI and restored the session.
+      requestAnimationFrame(() => rpc("ready").catch(() => {}));
     } catch (error) {
       dom.workspace.replaceChildren(el("p", "empty", error.message));
       report(error);

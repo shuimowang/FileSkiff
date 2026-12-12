@@ -86,8 +86,43 @@
   };
   const listeners = new Set();
   let language = "zh-CN";
-  const isEnglish = () => language === "en";
-  const t = (zh, en) => isEnglish() ? en : zh;
+  let catalog = Object.create(null);
+  let options = [];
+  let integer = new Intl.NumberFormat(language);
+  let plurals = new Intl.PluralRules(language);
+  const isChinese = () => language.startsWith("zh");
+  const choices = () => options;
+  const locale = () => language;
+  // Only look up source templates. Values (including paths and braces) are
+  // inserted once, after translation, and never interpreted as markup.
+  function t(zh, en, values) {
+    let text = zh;
+    if (language !== "zh-CN") {
+      text = en;
+      if (language !== "en") {
+        const key = en.trim();
+        const translated = catalog[key];
+        if (translated) {
+          text = en.slice(0, en.indexOf(key)) + translated + en.slice(en.indexOf(key) + key.length);
+        }
+      }
+    }
+    if (!values) return text;
+    return text.replace(/\{(\w+)\}/g, (token, name) => Object.hasOwn(values, name)
+      ? (typeof values[name] === "number" ? integer.format(values[name]) : values[name]) : token);
+  }
+  function quantity(n, unit = "item", display = n) {
+    const singular = plurals.select(n) === "one";
+    const values = { n: display };
+    switch (unit) {
+      case "file": return t("{n} 个文件", singular ? "{n} file" : "{n} files", values);
+      case "folder": return t("{n} 个文件夹", singular ? "{n} folder" : "{n} folders", values);
+      case "entry": return t("{n} 个条目", singular ? "{n} entry" : "{n} entries", values);
+      case "byte": return t("{n} 字节", singular ? "{n} byte" : "{n} bytes", values);
+      case "match": return t("{n} 个匹配文件", singular ? "{n} match" : "{n} matches", values);
+      default: return t("{n} 项", singular ? "{n} item" : "{n} items", values);
+    }
+  }
   const onChange = fn => {
     listeners.add(fn);
     return () => listeners.delete(fn);
@@ -103,10 +138,14 @@
       if (Object.hasOwn(labels, zh)) onChange(() => { node.nodeValue = t(zh, labels[zh]); });
     }
   }
-  function setLanguage(value) {
-    language = value === "en" ? "en" : "zh-CN";
+  function setLanguage(pack) {
+    options = pack.choices;
+    language = pack.tag;
+    catalog = Object.assign(Object.create(null), pack.strings);
+    integer = new Intl.NumberFormat(language);
+    plurals = new Intl.PluralRules(language);
     document.documentElement.lang = language;
     for (const update of listeners) update();
   }
-  window.FileSkiffI18n = { isEnglish, t, onChange, setLanguage };
+  window.FileSkiffI18n = { isChinese, locale, choices, t, quantity, onChange, setLanguage };
 })();

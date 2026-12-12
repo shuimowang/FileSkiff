@@ -84,7 +84,7 @@ impl ThumbnailService {
         if entries.len() > MAX_BATCH {
             return Err(crate::i18n::fmt!(
                 "每批最多请求 {MAX_BATCH} 个缩略图。",
-                "Request up to {MAX_BATCH} thumbnails per batch."
+                "Request up to {MAX_BATCH} thumbnails per batch."; MAX_BATCH
             ));
         }
         let side = match args["size"].as_u64() {
