@@ -1,10 +1,12 @@
 # 青屿文件管理器 · FileSkiff
 
-[English](README.md) · [下载 Windows x64 版](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.22/FileSkiff.exe) · [版本说明与校验值](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.22)
+[English](README.md) · [下载 Windows x64 版](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.23/FileSkiff.exe) · [版本说明与校验值](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.23)
 
 青屿是一款用 Rust 开发的 Windows 文件管理器。**双击 `FileSkiff.exe` 即可独立运行，无需安装 Quicker。** 本机搜索、文件预览、压缩解压、文件夹监控和两台 Windows 电脑之间的互传都能直接使用。
 
-**2.0.0-preview.22** 优化了地址栏和工具栏。路径过长时，点「…」可以打开收起的上级目录。按 **Ctrl+L** 可查看或复制完整路径。独立版优先显示电脑互传，外部程序也可以按窗口授权读取当前目录和选择项。
+**2.0.0-preview.23** 新增[新手向导](#新手向导)。第一次打开即可选择语言和外观，按需启用 `fileskiff` 命令。已有用户从「设置 → 常规」打开向导。
+
+路径过长时，点「…」可以打开收起的上级目录。按 **Ctrl+L** 可查看或复制完整路径。独立版优先显示电脑互传，外部程序也可以按窗口授权读取当前目录和选择项。
 
 **组合筛选** 按 **Ctrl+F** 搜索「海边市集」，同时选中「图片」和「视频」，再选「近 7 天」，把大小设为 2–40 MB，排除「初稿」，就能从多个目录里找出这次市集的照片和视频。不记得文件名也可以把搜索框留空。
 
@@ -16,13 +18,21 @@
 
 ## 开始使用
 
-1. 从 [2.0.0-preview.22 发布页](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.22) 下载 `FileSkiff.exe`，放到准备长期使用的目录，双击运行即可。预览版 EXE 未签名，发布页提供 `SHA256SUMS.txt` 供校验。
+1. 从 [2.0.0-preview.23 发布页](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.23) 下载 `FileSkiff.exe`，放到准备长期使用的目录，双击运行即可。预览版 EXE 未签名，发布页提供 `SHA256SUMS.txt` 供校验。
 2. 在「设置 → 常规 → 语言」选择简体中文、English、繁體中文、日本語或 한국어。首次启动时，青屿会匹配支持的 Windows 显示语言。手动切换立即生效，下次启动会记住你的选择。[查看常规设置](docs/screenshots/zh-settings.png)
 3. 按 **Ctrl+F** 搜索文件名。试试输入 `报告 file:` 找文件，或输入 `报告 folder:` 找文件夹。首次运行时，青屿会在后台建立本机索引，结果会逐步出现。下次启动直接使用已保存的索引。[查看搜索示例](docs/screenshots/zh-search.png)
 
 应用面向 64 位 Windows，使用 [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) 和 [Visual C++ x64 运行库](https://aka.ms/vs/17/release/vc_redist.x64.exe)。界面已打包进 EXE。
 
 独立版可直接在「设置 → 关于」里检查更新。只有使用动作启动青屿、与 [Android 手机互传](#电脑与-android-手机互传)或在文件夹变化时触发 Quicker 动作等联动功能，才需要安装并启动 Quicker。
+
+### 新手向导
+
+第一次正常打开青屿时，可以选择语言、外观，以及是否将 `fileskiff` 加入用户 PATH。勾选该选项并点击「开始使用」，重开终端后运行 `fileskiff --open .` 即可打开当前目录。点击「跳过」、按 Esc 或关闭向导，都不会更改 PATH。语言和外观选择立即生效。
+
+已有用户可从「设置 → 常规 → 新手向导」重新打开。外部程序指定打开目录或定位文件时，向导会延后显示。已有命令的管理、修复与移除仍在「设置 → 系统集成」中进行。
+
+![青屿新手向导中的主题选择和可选的用户 PATH 设置](docs/screenshots/zh-welcome.png)
 
 ## 检查更新
 

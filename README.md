@@ -1,10 +1,12 @@
 # FileSkiff · 青屿
 
-[简体中文](README.zh-CN.md) · [Download for Windows x64](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.22/FileSkiff.exe) · [Release notes and checksums](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.22)
+[简体中文](README.zh-CN.md) · [Download for Windows x64](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.23/FileSkiff.exe) · [Release notes and checksums](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.23)
 
 FileSkiff is a Windows file manager built with Rust. **Run `FileSkiff.exe` directly. Quicker is optional.** Local search, previews, archives, folder monitoring and transfers between Windows PCs all work on their own.
 
-**2.0.0-preview.22** keeps long paths readable. Click **…** to open a hidden parent folder or press **Ctrl+L** to see the entire path. Standalone copies start with PC transfers. External tools can now query a window with your permission.
+**2.0.0-preview.23** adds [Quick setup](#quick-setup). Pick a language and theme on first launch and optionally enable the `fileskiff` command. Existing users can open the guide in **Settings → General**.
+
+FileSkiff keeps long paths readable. Click **…** to open a hidden parent folder or press **Ctrl+L** to see the entire path. Standalone copies start with PC transfers. External tools can now query a window with your permission.
 
 **Visual filters** are available with **Ctrl+F**. Search for “Harbor Market”, select **Images** and **Videos**, choose **Last 7 days**, set a custom range of **2–40 MB** and exclude “Draft”. Leave the search box empty if you don’t remember the name.
 
@@ -16,13 +18,21 @@ Switch files or close Quick Look to stop a slow preview. Long text opens in page
 
 ## Get started
 
-1. Download `FileSkiff.exe` from [2.0.0-preview.22](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.22), save it in a folder you plan to keep, and run it as your regular Windows user. The preview build is unsigned. You can check its SHA-256 against `SHA256SUMS.txt` on the release page.
+1. Download `FileSkiff.exe` from [2.0.0-preview.23](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.23), save it in a folder you plan to keep, and run it as your regular Windows user. The preview build is unsigned. You can check its SHA-256 against `SHA256SUMS.txt` on the release page.
 2. Open **Settings → General → Language** to choose 简体中文, English, 繁體中文, 日本語 or 한국어. FileSkiff uses the Windows display language on first launch when supported. A manual selection takes effect immediately and is saved for future sessions. [See General settings](docs/screenshots/en-settings.png)
 3. Press **Ctrl+F** to search by name. Try `report file:` for files or `report folder:` for folders. FileSkiff builds its own local index in the background and reuses it on subsequent launches. Results appear as indexing progresses. [See search in action](docs/screenshots/en-search.png)
 
 The app targets 64-bit Windows and uses the [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) and the [Visual C++ x64 runtime](https://aka.ms/vs/17/release/vc_redist.x64.exe). The interface is bundled into the executable.
 
 To update a standalone copy, use **Settings → About**. Install Quicker only if you want its optional integrations, such as launching FileSkiff from an action, [transferring files to and from Android](#between-a-pc-and-an-android-phone) or running actions when a folder changes.
+
+### Quick setup
+
+On your first regular launch, choose a language and theme. To open the current folder from a terminal, select **Add fileskiff to your PATH**, click **Get started**, then reopen the terminal and run `fileskiff --open .`. **Skip**, **Esc** and **×** leave PATH unchanged. Language and theme changes take effect immediately.
+
+Existing users can open **Settings → General → Quick setup**. Opening a specific folder or file from another app defers setup, so the requested item stays in focus. Use **Settings → System integration** to manage an existing command or resolve a conflict.
+
+![FileSkiff quick setup with the optional PATH checkbox](docs/screenshots/en-welcome.png)
 
 ## Check for updates
 
