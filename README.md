@@ -2,11 +2,17 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[Download for Windows x64 · 10.03 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.31/FileSkiff.exe) · [Release notes and checksums](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.31)
+[Download for Windows x64 · 10.23 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.32/FileSkiff.exe) · [Release notes and checksums](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.32)
 
 FileSkiff is a Windows file manager built with Rust. **Run `FileSkiff.exe` directly. Quicker is optional.** Local search, previews, archives, folder monitoring and transfers between Windows PCs all work on their own.
 
-**2.0.0-preview.31** adds [read-only Excel and Word previews](#preview-excel-and-word-files). Select a file and press **Space** to check an order total, find a passage or copy a few cells. FileSkiff can also preview these documents directly inside a ZIP, without starting Office.
+**2.0.0-preview.32** adds [folder comparison and selective sync](#compare-folders-and-sync-selected-items). Open your workspace and a portable drive in **Split** view, then choose **Compare**. Review the differences before copying anything. Files found only at the destination stay there.
+
+![FileSkiff comparing Workspace and Portable drive with three items selected and Keep both enabled](docs/screenshots/en-compare.png)
+
+The two copies of `Reading list.csv` have different dates. **Compare contents** shows that their bytes match, so you can skip that file.
+
+**[Preview Excel and Word files](#preview-excel-and-word-files)** in read-only mode. Select a file and press **Space** to check an order total, find a passage or copy a few cells. FileSkiff can also preview these documents directly inside a ZIP, without starting Office.
 
 ![Excel preview showing cell G6, the saved order total and its formula](docs/screenshots/en-excel.png)
 
@@ -23,18 +29,18 @@ In this order sheet, enter `G6` in the address box and press **Enter**. The form
 - **Keep your Explorer menu after a Quicker update.** If you enabled **Open in FileSkiff**, FileSkiff can update verified menu entries to point to the new EXE. [How menu updates work](#quicker-and-windows-explorer)
 - **Search even if you mistype a name.** In the file list, press **Ctrl+F** and try `Summry`. You can also [filter by type, size and date](#file-history-and-search) without entering a name.
 
-[Get started](#get-started) · [Excel and Word](#preview-excel-and-word-files) · [PDF reader](#read-and-search-pdfs) · [Crop and resize](#crop-and-resize) · [Copy recovery](#recover-interrupted-copies) · [Search](#file-history-and-search) · [Folder navigation](#organize-files-side-by-side) · [File shelf](#file-shelf) · [Previews and archives](#previews-archives-and-local-data) · [LAN transfers](#lan-transfers) · [System integration](#system-integration-and-launch-arguments) · [Cleanup and uninstall](#cleanup-and-uninstall)
+[Compare folders](#compare-folders-and-sync-selected-items) · [Get started](#get-started) · [Excel and Word](#preview-excel-and-word-files) · [PDF reader](#read-and-search-pdfs) · [Crop and resize](#crop-and-resize) · [Copy recovery](#recover-interrupted-copies) · [Search](#file-history-and-search) · [Folder navigation](#organize-files-side-by-side) · [File shelf](#file-shelf) · [Previews and archives](#previews-archives-and-local-data) · [LAN transfers](#lan-transfers) · [System integration](#system-integration-and-launch-arguments) · [Cleanup and uninstall](#cleanup-and-uninstall)
 
 ## Get started
 
-1. Download `FileSkiff.exe` from [2.0.0-preview.31](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.31), save it in a folder you plan to keep, and run it as your regular Windows user. The preview build is unsigned. You can check its SHA-256 against `SHA256SUMS.txt` on the release page.
+1. Download `FileSkiff.exe` from [2.0.0-preview.32](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.32), save it in a folder you plan to keep, and run it as your regular Windows user. The preview build is unsigned. You can check its SHA-256 against `SHA256SUMS.txt` on the release page.
 2. Open **Settings → General → Language** to choose 简体中文, English, 繁體中文, 日本語 or 한국어. FileSkiff uses the Windows display language on first launch when supported. A manual selection takes effect immediately and is saved for future sessions. [See General settings](docs/screenshots/en-settings.png)
 3. In the file list, press **Ctrl+F** to search by name. Try `report file:` for files or `report folder:` for folders. FileSkiff builds its own local index in the background and reuses it on subsequent launches. Results appear as indexing progresses. [See search in action](docs/screenshots/en-search.png)
 
 <details>
-<summary>Verify the Windows x64 download (10.03 MiB, 10,516,992 bytes)</summary>
+<summary>Verify the Windows x64 download (10.23 MiB, 10,724,864 bytes)</summary>
 
-From the download folder, run `Get-FileHash .\FileSkiff.exe -Algorithm SHA256` in PowerShell. The SHA-256 for `2.0.0-preview.31` is `ECAF3F10CF116B182FC75F0F502A765CF00E2FF7E07CC6DEF243C27C41E0A14A`.
+From the download folder, run `Get-FileHash .\FileSkiff.exe -Algorithm SHA256` in PowerShell. The SHA-256 for `2.0.0-preview.32` is `E30209114906E0E05E252E551FD636E334B3326A988C66D77F4AD399941671B8`.
 
 </details>
 
@@ -58,6 +64,23 @@ Existing users can open **Settings → General → Quick setup**. Opening a spec
 - **Resume browsing.** Each pane remembers scroll anchors, filters and small selections for up to 32 recent visits in memory. Two visits to the same directory can restore different positions. Selections over 64 items or 16,384 total path characters are skipped. Closing the window clears this history.
 - **Search in smaller windows.** Filters start collapsed. Searches wait for the input method to finish composing. When there are no results, you can clear the visual filters and keep the search scope and text, including typed operators.
 - **Save across windows.** Independent changes to preferences and favorites are merged. When two windows edit the same preference, the last successful write wins. If FileSkiff cannot read your settings file, the window displays a read-only notice and leaves the original file untouched.
+
+### Compare folders and sync selected items
+
+1. In **Split** view, open a different local folder in each pane. Choose **Compare** to match relative paths across subfolders. The scan respects your hidden-file settings. Press **Ctrl+F** in the dialog to filter paths.
+2. Quick comparison checks size and modification time. Equal sizes stay **Unchecked** even when the dates match. **Compare contents** reads same-size pairs byte by byte. You can cancel the scan at any time.
+3. Choose **L → R** or **R → L** and select files or empty folders. Selections survive paging. The header checkbox selects eligible items across the current filter. Clearing a filter can reveal earlier selections, so check the count before continuing.
+4. Choose **Review sync** to check both paths, the direction, the item list and the total size. **Start sync** runs that plan once. There is no automatic schedule. Deleting a file on one side leaves the other copy in place.
+
+| Existing files | What happens at the destination |
+| --- | --- |
+| **Missing only** (default) | Add missing items and leave existing files alone. |
+| **Keep both** | Keep the existing file and give the incoming copy a numbered name. |
+| **Update and keep old** | Give the old file a numbered name and put the incoming copy under the original name. |
+
+The last two choices apply to files marked **Different**. FileSkiff rechecks each item before copying. If a file changed or is in use, check its result and compare again. Other items can still finish. Cancelling leaves completed copies and any folders already created in place.
+
+Use separate local NTFS or ReFS folders. Neither may contain the other. Type and case conflicts, reparse points and items that cannot be read safely are blocked. The scan limit is 100,000 entries and the selection limit is 5,000 items. Long paths and deep folder trees can hit limits sooner.
 
 ### Preview Excel and Word files
 
