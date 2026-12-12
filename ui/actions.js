@@ -77,6 +77,63 @@
     return b;
   }
 
+  // This history is local to the focused pane and never written to disk.
+  const back = document.querySelector('[data-action="back"]');
+  const forward = document.querySelector('[data-action="forward"]');
+  function historyMenu(anchor) {
+    const pane = q.activePane();
+    if (!pane || q.searchOpen() || pane.history.length < 2) return;
+    const at = pane.historyAt;
+    const current = pane.path;
+    const direction = anchor === forward ? 1 : -1;
+    const total = direction > 0 ? pane.history.length - at - 1 : at;
+    if (!total) return;
+    beginMenu();
+    menuAnchor = anchor;
+    anchor.setAttribute('aria-expanded','true');
+    const heading = direction > 0 ? t('前进','Forward') : t('后退','Back');
+    ui.setAttribute('aria-label',heading);
+    ui.append(e('div','nav-visits-title',heading));
+    for (let step=1; step<=Math.min(total, 32); step++) {
+      const offset = direction * step;
+      const path = pane.history[at + offset];
+      const row = add('', 'folder', '', () => {
+        // A late directory load can replace a forward branch while the menu is open.
+        if (q.activePane() === pane && pane.historyAt === at && pane.path === current &&
+            pane.history[at + offset] === path) return q.history(offset);
+      });
+      row.className = 'nav-visit';
+      row.title = path;
+      const text = row.lastElementChild;
+      text.append(e('strong','',q.basename(path)));
+      const parent = q.parentOf(path);
+      if (parent) text.append(e('small','',parent));
+      row.addEventListener('auxclick', event => {
+        if (event.button !== 1) return;
+        event.preventDefault();
+        hideMenu();
+        q.addTab(path);
+      });
+    }
+    const rect = anchor.getBoundingClientRect();
+    endMenu(rect.left, rect.bottom + 4);
+  }
+  for (const control of [back,forward]) {
+    control.setAttribute('aria-haspopup','menu');
+    control.addEventListener('contextmenu', event => {
+      event.preventDefault();
+      if (!control.disabled) historyMenu(control);
+    });
+    control.addEventListener('click', () => {
+      if (menuAnchor === control) hideMenu();
+    });
+  }
+  FileSkiffI18n.onChange(() => {
+    const note = t('右键查看浏览记录','Right-click for folder history');
+    back.title = t('后退（Alt+←）','Back (Alt+←)') + ' · ' + note;
+    forward.title = t('前进（Alt+→）','Forward (Alt+→)') + ' · ' + note;
+  });
+
   q.openCrumbMenu = (anchor, parentPath, currentChildPath = '') => {
     if (openMenu && menuAnchor === anchor) return hideMenu();
     const pane = q.activePane();
@@ -627,6 +684,15 @@
     else if (ctrl&&!alt&&lower==='l'&&!q.searchOpen()) run=()=>q.focusAddress();
     else if (ctrl&&!alt&&lower==='t'&&!q.searchOpen()) run=shift ? q.reopenTab : ()=>q.addTab(activePath());
     else if (ctrl&&!alt&&key==='Tab'&&!q.searchOpen()) run=()=>q.cycleTab(shift ? -1 : 1);
+    else if (ctrl&&!alt&&!shift&&!typing&&!q.searchOpen()&&/^[1-9]$/.test(key)) {
+      const tab = key === '9' ? q.state.tabs.at(-1) : q.state.tabs[Number(key)-1];
+      if (tab) run=()=>{
+        q.switchTab(tab.id);
+        q.activePane()?.viewport?.focus({preventScroll:true});
+      };
+    }
+    else if (alt&&!shift&&!ctrl&&key==='ArrowDown'&&!typing&&!q.searchOpen())
+      run=()=>historyMenu(back.disabled ? forward : back);
     else if (ctrl&&!alt&&lower==='b'&&!q.searchOpen()&&!typing) run=q.toggleSidebar;
     else if (alt&&!ctrl&&lower==='p'&&!q.searchOpen()) run=q.togglePreview;
     else if (ctrl&&!alt&&lower==='k'&&!q.searchOpen()) run=()=>{

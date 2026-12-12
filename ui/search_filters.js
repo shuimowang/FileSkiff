@@ -68,12 +68,36 @@
     const toggle=byId("toggleSearchFilters"), reset=byId("resetSearchFilters");
     const summary=byId("filterSummary"), exclude=byId("filterExclude");
     summary.setAttribute("aria-live", "polite");
-    let selected=state(), editing="", expanded=true, renderedKind;
+    const compact = matchMedia("(max-height: 650px), (max-width: 820px)");
+    let selected=state(), editing="", expanded=!compact.matches, manual=false, renderedKind;
     let rows = [], groups = {}, custom = {};
     const kind = () => {
       const typed = getKind(input.value);
       return typed === "" ? selected.kind : typed;
     };
+    // Keep every condition reachable without taking another row from the results.
+    const strip=el("div","sf-strip");
+    summary.before(strip);
+    function step(direction) {
+      const b=button("","icon-button");
+      b.append(glyph(direction<0?"back":"forward"));
+      b.setAttribute("aria-controls",summary.id);
+      b.addEventListener("click",()=>summary.scrollBy(direction*Math.max(1,summary.clientWidth-40),0));
+      b.hidden=true;
+      return b;
+    }
+    const back=step(-1), forward=step(1);
+    strip.append(back,summary,forward);
+    function edges() {
+      back.disabled=summary.scrollLeft<=1;
+      forward.disabled=summary.scrollLeft+summary.clientWidth>=summary.scrollWidth-1;
+    }
+    function measure() {
+      back.hidden=forward.hidden=summary.scrollWidth<=strip.clientWidth+1;
+      edges();
+    }
+    new ResizeObserver(measure).observe(strip);
+    summary.addEventListener("scroll",edges);
     const option = (name, key, label, onClick) => {
       const b=button(label,"sf-option");
       b.dataset[name]=key;
@@ -99,6 +123,9 @@
     }
     function build() {
       dismiss();panel.replaceChildren();rows=[];groups={};custom={};
+      back.title=t("上一项","Previous");
+      forward.title=t("下一项","Next");
+      for (const b of [back,forward]) b.setAttribute("aria-label",b.title);
       toggle.replaceChildren(glyph("filter"),el("span","",t("筛选","Filters")),el("b","sf-number"),glyph("down"));
       toggle.setAttribute("aria-label",t("筛选","Filters"));
       reset.textContent=t("清空筛选","Reset filters");
@@ -152,6 +179,12 @@
       if(selected.period) Object.assign(result,rangeFor(selected.period,selected.dates));
       if(selected.exclude.length)result.excludeWords=selected.exclude.slice();
       return result;
+    }
+    function canReset() {
+      // A typed file:/folder: clause survives resetting the point-and-click filters.
+      return Boolean(selected.period || selected.exclude.length ||
+        (selected.kind && getKind(input.value)==="") ||
+        (kind()!=="folder:" && (selected.categories.size || selected.suffixes.length || selected.volume)));
     }
 
     function sync(force = false) {
@@ -216,9 +249,11 @@
       byId("fileFilterPause").textContent=t("仅在搜索文件时生效","Applies to files only");
       byId("fileFilterPause").hidden=!onlyFolders||!count||
         !(selected.categories.size||selected.suffixes.length||selected.volume);
+      requestAnimationFrame(measure);
     }
 
     function dismiss() {
+      if(!manual)expanded=!compact.matches;
       editing="";editor.hidden=true;editor.onsubmit=null;editor.replaceChildren();
     }
     function commit() {
@@ -226,7 +261,8 @@
     }
     function edit(name) {
       if(editing===name) {dismiss();sync(true);input.focus();return;}
-      dismiss();editing=name;expanded=true;
+      dismiss();editing=name;
+      if(name!=="exclude")expanded=true;
       const controls=el("div","sf-fields"),error=el("span","sf-error");
       editor.setAttribute("aria-label",name==="exclude"?exclude.textContent:custom[name].getAttribute("aria-label"));
       error.setAttribute("role","alert");
@@ -293,18 +329,24 @@
     }
 
     function togglePanel(){
+      manual=true;
       dismiss();expanded=!expanded;sync(true);
       area.scrollTop=0;
       input.focus({preventScroll:true});
     }
     function resetAll(){selected=state();commit();}
+    compact.addEventListener("change",()=>{
+      if(manual || editing)return;
+      expanded=!compact.matches;
+      sync(true);
+    });
     toggle.addEventListener("click",togglePanel);
     reset.addEventListener("click",resetAll);
     exclude.addEventListener("click",()=>edit("exclude"));
     build();
     onChange(build);
     return {
-      payload, sync, dismiss(){dismiss();sync(true);},
+      payload, sync, canReset, resetAll, dismiss(){dismiss();sync(true);},
       setKind(value){selected.kind=value;dismiss();sync(true);},
       escape(){
         if(!editing)return false;

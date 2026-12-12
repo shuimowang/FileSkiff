@@ -297,7 +297,7 @@
     return { id, kind: "directory", path: path || state.defaultPath, parent: null, sort, viewMode,
       descending: !!value?.descending, filter: "", selected: new Map(),
       key: null, total: 0, omitted: 0, pages: new Map(), loadingPages: new Map(),
-      history: [path || state.defaultPath], historyAt: 0, cursor: -1, anchor: -1,
+      history: [path || state.defaultPath], historyAt: 0, visits: new Map(), cursor: -1, anchor: -1,
       epoch: 0, revision: 0, selectionSerial: 0, io: null, error: "", loading: false, milliseconds: 0,
       frame: 0, signature: "", layout: null, viewport: null };
   }
@@ -336,7 +336,6 @@
   function cycleTab(delta) {
     const i = state.tabs.indexOf(currentTab());
     switchTab(state.tabs[(i + delta + state.tabs.length) % state.tabs.length].id);
-    activePane()?.viewport.focus({ preventScroll: true });
   }
   function closeTab(id = state.activeTab) {
     const index = state.tabs.findIndex(tab => tab.id === id);
@@ -359,7 +358,10 @@
     const changed = state.activeTab && state.activeTab !== id;
     state.activeTab = id;
     renderPanes();
-    if (changed) transition(dom.workspace, "translateY(3px)");
+    if (changed) {
+      focusDirectory(activePane());
+      transition(dom.workspace, "translateY(3px)");
+    }
     renderTabs();
     renderSidebar();
     renderChrome();
@@ -477,6 +479,7 @@
       tab.right.path = old.path;
       tab.right.history = [old.path];
       tab.right.historyAt = 0;
+      tab.right.visits.clear();
       tab.right.viewMode = old.viewMode;
     }
     switchTab(tab.id);
@@ -545,11 +548,16 @@
     }
   }
   new ResizeObserver(fitBreadcrumb).observe(dom.crumbs);
+  let chromePane;
   function renderChrome() {
     const pane = activePane();
     if (!pane) return;
-    if (document.activeElement !== dom.address) dom.address.value = pane.path;
-    if (document.activeElement !== dom.filter) dom.filter.value = pane.filter;
+    // The shared inputs belong to a single pane, including during Ctrl+Tab.
+    const changed = chromePane !== pane.id;
+    if (changed) clearTimeout(filterTimer);
+    chromePane = pane.id;
+    if (changed || document.activeElement !== dom.address) dom.address.value = pane.path;
+    if (changed || document.activeElement !== dom.filter) dom.filter.value = pane.filter;
     const copy = dom.addressForm.querySelector(".copy-address");
     copy.disabled = !pane.key;
     const fragments = document.createDocumentFragment();
@@ -1180,13 +1188,24 @@
       viewport.scrollLeft = 0;
     }
     const { perLine, lineSize, rowHeight, width, thumbnail, overscan, compact, horizontal } = geometry;
-    if (anchor === undefined && previous?.mode === pane.viewMode &&
+    const available = horizontal ? viewport.clientWidth : viewport.clientHeight;
+    // Apply the saved position after measuring the new extent, even if this
+    // navigation completed while its tab was detached.
+    if (pane.resume) {
+      const { first, fraction, reveal } = pane.resume;
+      pane.resume = null;
+      scroll = (Math.floor(first / perLine) + fraction) * lineSize;
+      if (reveal && pane.cursor >= 0) {
+        const target = Math.floor(pane.cursor / perLine) * lineSize;
+        if (target + lineSize <= scroll || target >= scroll + available)
+          scroll = Math.max(0, target - Math.floor(available / (3 * lineSize)) * lineSize);
+      }
+    } else if (anchor === undefined && previous?.mode === pane.viewMode &&
       (previous.perLine !== perLine || previous.lineSize !== lineSize)) {
       anchor = Math.floor(scroll / previous.lineSize) * previous.perLine;
     }
     if (anchor !== undefined) scroll = Math.floor(anchor / perLine) * lineSize;
     pane.renderedGeometry = { ...geometry, mode: pane.viewMode };
-    const available = horizontal ? viewport.clientWidth : viewport.clientHeight;
     const offset = Math.min(scroll, Math.max(0, length - available));
     if (viewport[scrolling] !== offset) viewport[scrolling] = offset;
     viewport.setAttribute("aria-rowcount", String(pane.total));
@@ -1271,6 +1290,30 @@
     if (thumbnail) scheduleThumbnails();
   }
 
+  // Each history entry can revisit the same path with a different filter and
+  // scroll position. Keep a small set of recent snapshots in memory only.
+  function rememberVisit(pane) {
+    if (pane.key === null || !pane.viewport?.isConnected) return;
+    const layout = pane.renderedGeometry || paneGeometry(pane);
+    const pos = (layout.horizontal ? pane.viewport.scrollLeft : pane.viewport.scrollTop) / layout.lineSize;
+    const first = Math.floor(pos) * layout.perLine;
+    // Never restore just part of a large selection.
+    const selected = pane.selected.size <= 64 ? [...pane.selected.keys()] : [];
+    if (selected.reduce((n, path) => n + path.length, 0) > 16_384) selected.length = 0;
+    const visits = pane.visits;
+    visits.delete(pane.historyAt);
+    visits.set(pane.historyAt, {
+      first, fraction: pos - Math.floor(pos), top: at(pane, first)?.path, filter: pane.filter,
+      selected, cursor: at(pane, pane.cursor)?.path, anchor: at(pane, pane.anchor)?.path,
+    });
+    if (visits.size > 32) visits.delete(visits.keys().next().value);
+  }
+
+  function focusDirectory(pane) {
+    if (pane === activePane() && pane.viewport?.isConnected && !searchOpen() && !document.querySelector("dialog:modal"))
+      pane.viewport.focus({ preventScroll: true });
+  }
+
   async function browse(pane, path, options = {}) {
     if (!pane || typeof path !== "string" || !path.trim()) return false;
     const target = path.trim();
@@ -1278,14 +1321,28 @@
     pane.loading = true;
     pane.error = "";
     const startup = pane.startup && same(pane.startup.folder, target) ? pane.startup : null;
-    const wanted = startup?.selection ?? (options.retain ? [...pane.selected.keys()] : []);
-    const cursorPath = at(pane, pane.cursor)?.path;
     const scrollTop = pane.viewport?.scrollTop || 0;
     const scrollLeft = pane.viewport?.scrollLeft || 0;
     const originalMode = pane.viewMode;
-    const replacing = !same(target, pane.path);
+    const replacing = !same(target, pane.path) || (options.historyAt !== undefined && options.historyAt !== pane.historyAt);
     const previousPath = pane.path, previousHistoryAt = pane.historyAt;
-    const searchFilter = replacing ? "" : pane.filter;
+    const returning = replacing && !options.skipReveal && same(parentOf(previousPath), target);
+    let visit = pane.visits.get(options.historyAt);
+    if (returning && options.historyAt === undefined) {
+      for (const [index, saved] of pane.visits) {
+        if (same(pane.history[index], target)) visit = saved;
+      }
+      // An address-bar jump can bypass a parent's filter.
+      if (visit?.filter && !basename(previousPath).toLowerCase().includes(visit.filter.trim().toLowerCase())) visit = null;
+    }
+    const searchFilter = replacing ? visit?.filter ?? "" : pane.filter;
+    const source = returning ? previousPath.replaceAll("/", "\\").replace(/\\+$/, "") : null;
+    const restore = source ? [source] : visit?.selected;
+    const wanted = startup?.selection ?? (options.retain ? [...pane.selected.keys()] : restore ? [...restore] : []);
+    const cursorPath = visit?.cursor ?? at(pane, pane.cursor)?.path;
+    const topOnly = visit?.top && !wanted.includes(visit.top) ? visit.top : null;
+    if (topOnly) wanted.push(topOnly);
+    if (replacing) rememberVisit(pane);
     const pending = rpc("browse", { path: target, reveal: replacing ? [] : pane.revealed, showHidden: !!state.prefs.showHidden,
       showProtected: !!state.prefs.showProtected, sort: pane.sort,
       descending: pane.descending, filter: searchFilter, retain: wanted, refresh: !!options.refresh, slot: "browse/" + pane.id });
@@ -1310,10 +1367,15 @@
       pane.loadingPages.clear();
       ++pane.selectionSerial;
       pane.anchor = pane.cursor = -1;
+      let first = visit?.first ?? 0;
       for (const [position, item] of page.retained) {
+        if (item.path === visit?.top) first = position;
+        if (item.path === topOnly || (returning && !item.isDir)) continue;
         pane.selected.set(item.path, item);
-        if (pane.cursor === -1 || item.path === cursorPath) pane.anchor = pane.cursor = position;
+        if (pane.cursor === -1 || item.path === cursorPath) pane.cursor = position;
+        if (item.path === visit?.anchor) pane.anchor = position;
       }
+      if (pane.anchor < 0) pane.anchor = pane.cursor;
       remember(pane, 0, page.first || []);
       // The snapshot is ready. Rendering a target beyond the first page must
       // be allowed to request its rows before the first frame is committed.
@@ -1321,8 +1383,13 @@
       if (options.historyAt !== undefined) pane.historyAt = options.historyAt;
       else if (!same(pane.history[pane.historyAt], page.path)) {
         pane.history.splice(pane.historyAt + 1);
+        for (const index of pane.visits.keys()) if (index > pane.historyAt) pane.visits.delete(index);
         pane.history.push(page.path);
         pane.historyAt = pane.history.length - 1;
+      }
+      if (replacing) {
+        if (pane.layout) delete pane.layout.savedOffset;
+        pane.resume = { first, fraction: visit?.fraction || 0, reveal: returning };
       }
       if (pane.viewport) {
         if (replacing || options.reset) {
@@ -1335,7 +1402,6 @@
       }
       if (pane.ui) paneTitle(pane);
       if (pane === activePane()) {
-        if (replacing) dom.filter.value = "";
         renderTabs(); renderSidebar(); renderChrome(); paintPreview();
       }
       syncWatch();
@@ -1363,12 +1429,9 @@
       if (replacing && pane === activePane()) {
         const goingBack = options.historyAt !== undefined && options.historyAt < previousHistoryAt;
         pane.enterDirection = goingBack || same(parentOf(previousPath), pane.path) ? -1 : 1;
-        if (!options.skipReveal && same(parentOf(previousPath), pane.path)) {
-          requestAnimationFrame(() => {
-            if (pane.epoch === ticket && pane === activePane() && !pane.selected.size)
-              revealPath(pane, previousPath).catch(report);
-          });
-        }
+        // Retention is exact. A manually entered path can have different casing.
+        if (source && !pane.selected.size)
+          revealPath(pane, source, { sourceFolder: true }).catch(report);
       }
       return true;
     } catch (error) {
@@ -1391,9 +1454,10 @@
 
   function navigate(path, pane = activePane()) {
     if (!pane || pane.kind !== "directory") return Promise.resolve(false);
+    focusDirectory(pane);
     return browse(pane, path, { reset: !same(path, pane.path) });
   }
-  async function revealPath(pane, path) {
+  async function revealPath(pane, path, { sourceFolder = false } = {}) {
     if (!pane?.key || !path || !pane.viewport?.isConnected || pane !== activePane() || searchOpen()) return false;
     const { key, epoch, selectionSerial } = pane;
     const current = () => pane.epoch === epoch && pane.key === key &&
@@ -1402,23 +1466,25 @@
     if (!Number.isInteger(position) || position < 0 || !current()) return false;
     const page = await loadPage(pane, position);
     const item = page[position % PAGE];
-    if (!current() || !item || !same(item.path, path)) return false;
+    if (!current() || !item || !same(item.path, path) || (sourceFolder && !item.isDir)) return false;
     const { perLine, lineSize, horizontal } = paneGeometry(pane);
     const span = horizontal ? pane.viewport.clientWidth : pane.viewport.clientHeight;
     const linesBefore = Math.max(0, Math.floor(span / lineSize / 3));
     renderRows(pane, Math.max(0, position - linesBefore * perLine));
     select(pane, item, {}, position);
-    pane.viewport.focus({ preventScroll: true });
+    if (!sourceFolder) pane.viewport.focus({ preventScroll: true });
     return true;
   }
   function history(delta) {
     const pane = activePane();
-    if (!pane) return;
+    if (!pane || searchOpen() || !Number.isInteger(delta) || !delta) return;
     const index = pane.historyAt + delta;
     if (index < 0 || index >= pane.history.length) return;
-    browse(pane, pane.history[index], { historyAt: index, reset: true });
+    focusDirectory(pane);
+    return browse(pane, pane.history[index], { historyAt: index, reset: true });
   }
   function up() {
+    if (searchOpen()) return;
     const pane = activePane();
     const path = pane && (pane.parent || parentOf(pane.path));
     if (path) return navigate(path, pane);
@@ -1910,6 +1976,7 @@
     previewTimer = setTimeout(load, 70);
   }
 
+  let searchComposing = false;
   function showSearch() {
     if (!searchOpen()) {
       window.QingyuPreview.pausePlayback();
@@ -1929,6 +1996,7 @@
   }
   function closeSearch() {
     if (!searchOpen()) return;
+    searchComposing = false;
     searchFilters.dismiss();
     search.text = dom.searchInput.value.trim();
     ++search.epoch;
@@ -2082,7 +2150,7 @@
     byId("searchLocate").disabled = byId("searchOpen").disabled = count !== 1;
   }
   function requestSearch(options) {
-    if (!searchOpen()) return;
+    if (!searchOpen() || searchComposing) return;
     clearTimeout(searchTimer);
     const job = searchPending = { epoch: ++search.epoch };
     job.done = runSearch(job.epoch, options);
@@ -2168,6 +2236,13 @@
       } else if (message || search.hasCriteria) {
         empty.textContent = message || (search.building ? t("索引正在更新，暂时没有匹配项。", "The index is updating. No matches yet.") : t("没有匹配的文件或文件夹。", "No matching files or folders."));
       }
+      if (!message && search.hasCriteria && search.covered && searchFilters.canReset()) {
+        const reset = button(search.text
+          ? t("清空筛选，保留搜索词", "Reset filters and keep search text")
+          : t("清空筛选", "Reset filters"), "tool-button sf-reset-empty");
+        reset.addEventListener("click", searchFilters.resetAll);
+        empty.append(reset);
+      }
       fragment.append(empty);
     } else {
       const term = searchParts(search.text).highlight;
@@ -2240,16 +2315,39 @@
     await saveNow();
   }
 
+  let sessionReady = false, settingsError = "";
+  function sessionSnapshot() {
+    return { prefs: state.prefs, favorites: state.favorites,
+      tabs: state.tabs.map(tabSnapshot), active: state.tabs.findIndex(tab => tab.id === state.activeTab) };
+  }
   function save() {
-    if (!state.tabs.length) return;
+    if (!sessionReady || settingsError || !state.tabs.length) return;
     clearTimeout(saveTimer);
     saveTimer = setTimeout(saveNow, 180);
   }
   function saveNow({ propagateError = false } = {}) {
-    const tabs = state.tabs.map(tabSnapshot);
-    const saved = rpc("save_state", { prefs: state.prefs, favorites: state.favorites, tabs,
-      active: state.tabs.findIndex(tab => tab.id === state.activeTab) });
+    clearTimeout(saveTimer);
+    saveTimer = 0;
+    if (!sessionReady || !state.tabs.length) return Promise.resolve();
+    const saved = settingsError ? Promise.reject(new Error(settingsError)) : rpc("save_state", sessionSnapshot());
     return propagateError ? saved : saved.catch(report);
+  }
+  // A Windows close request can arrive between an edit and the debounce.
+  // Return the current state synchronously, while the WebView is still alive.
+  window.qingyuBeforeClose = () => {
+    clearTimeout(saveTimer);
+    return sessionReady && !settingsError && state.tabs.length ? sessionSnapshot() : null;
+  };
+  function protectSettings(message) {
+    settingsError = message;
+    const alert = button("", "settings-readonly");
+    alert.title = message;
+    alert.addEventListener("click", () => toast(message, true));
+    const label = () => { alert.textContent = t("设置只读", "Read-only settings"); };
+    onChange(label);
+    label();
+    byId("status").after(alert);
+    toast(message, true);
   }
   function focusAddress() { dom.address.focus(); dom.address.select(); }
   let contextTimer = 0, sharingRevision = 0;
@@ -2358,8 +2456,17 @@
       browse(pane, pane.path, { reset: true });
     }, 70);
   }
+  dom.searchInput.addEventListener("compositionstart", () => {
+    if (!searchOpen()) return;
+    // A timer from the preceding keystroke would read the uncommitted IME text.
+    searchComposing = true;
+    invalidateSearch();
+  });
   dom.searchInput.addEventListener("input", event => { if (!event.isComposing) searchNow(); });
-  dom.searchInput.addEventListener("compositionend", searchNow);
+  dom.searchInput.addEventListener("compositionend", () => {
+    searchComposing = false;
+    searchNow();
+  });
   document.addEventListener("keydown", event => {
     if (!searchOpen() || event.isComposing || event.defaultPrevented || event.key !== "Escape" ||
         document.querySelector("dialog:modal")) return;
@@ -2368,7 +2475,7 @@
       event.stopImmediatePropagation();
     }
   },true);
-  function searchNow() {
+  function invalidateSearch() {
     clearTimeout(searchTimer);
     ++search.epoch;
     search.offset = 0;
@@ -2378,6 +2485,10 @@
     search.items = [];
     search.anchor = search.cursor = -1;
     dom.searchResults.inert = dom.searchStatus.inert = true;
+  }
+  function searchNow() {
+    if (!searchOpen() || searchComposing) return;
+    invalidateSearch();
     syncSearchTools();
     searchTimer = setTimeout(() => requestSearch(), 75);
   }
@@ -2436,7 +2547,7 @@
   });
   dom.searchPanel.addEventListener("click", e => { if (e.target === dom.searchPanel) closeSearch(); });
   dom.searchInput.addEventListener("keydown", async e => {
-    if (e.isComposing || e.altKey || e.metaKey || e.repeat) return;
+    if (searchComposing || e.isComposing || e.altKey || e.metaKey || e.repeat) return;
     if (!["ArrowUp", "ArrowDown", "Enter"].includes(e.key)) return;
     e.preventDefault();
     // Flush a pending debounce once. An in-flight query already owns the
@@ -2478,7 +2589,7 @@
       else if (activePane()) clearSelection(activePane());
     }
   });
-  window.addEventListener("pagehide", () => { if (state.tabs.length) saveNow(); });
+  window.addEventListener("pagehide", () => { if (saveTimer && !settingsError) saveNow(); });
 
   async function boot() {
     try {
@@ -2491,10 +2602,10 @@
       const old = result.state || {};
       // Older profiles have no onboarding flag and should open as usual.
       // An explicit launch target defers setup to the next ordinary window.
-      state.prefs.setupPending = result.state == null;
+      state.prefs.setupPending = !result.stateError && result.state == null;
       state.locations = Array.isArray(result.locations) ? result.locations : [];
       state.favorites = (Array.isArray(old.favorites) ? old.favorites : result.favorites || [])
-        .filter(place => typeof place?.path === "string" && typeof place?.name === "string").slice(0, 500);
+        .filter(place => typeof place?.path === "string" && typeof place?.name === "string");
       for (const key of Object.keys(state.prefs)) {
         if (typeof state.prefs[key] === "boolean" && typeof old.prefs?.[key] === "boolean") state.prefs[key] = old.prefs[key];
       }
@@ -2520,6 +2631,14 @@
         state.tabs = pages.length ? pages.map(tab => tabObject(state.defaultPath, tab)) : [tabObject(state.defaultPath)];
         switchTab(state.tabs[Math.min(state.tabs.length - 1, Math.max(0, Number(old.active) || 0))].id);
       }
+      // Startup normalization is a baseline, never an edit to a different window.
+      // IPC serializes the first snapshot synchronously before any later edits.
+      if (result.stateError) {
+        protectSettings(result.stateError);
+      } else {
+        rpc("save_state", { ...sessionSnapshot(), initial: true }).catch(report);
+      }
+      sessionReady = true;
       rpc("search", { action: "status", slot: "index-status" }).then(data => {
         if (!data || search.epoch) return;
         search.status = data.status; search.version = data.version; search.building = data.building;

@@ -1221,5 +1221,9 @@
   "Skip": "スキップ",
   "Space": "スペース",
   "The fileskiff command is ready. Reopen your terminal.": "fileskiff コマンドを有効にしました。ターミナルを開き直してください。",
-  "Welcome to FileSkiff": "FileSkiff へようこそ"
+  "Welcome to FileSkiff": "FileSkiff へようこそ",
+  "Could not read settings. The original file is unchanged. Changes in this window will not be saved.": "設定を読み込めません。元のファイルはそのまま残ります。このウィンドウでの変更は保存されません。",
+  "Read-only settings": "設定は読み取り専用",
+  "Reset filters and keep search text": "検索語を残して絞り込みを解除",
+  "Right-click for folder history": "右クリックでフォルダー履歴を表示"
 }

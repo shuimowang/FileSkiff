@@ -1221,5 +1221,9 @@
   "Skip": "略過",
   "Space": "空白鍵",
   "The fileskiff command is ready. Reopen your terminal.": "已啟用 fileskiff 命令，請重新開啟終端機。",
-  "Welcome to FileSkiff": "歡迎使用青嶼"
+  "Welcome to FileSkiff": "歡迎使用青嶼",
+  "Could not read settings. The original file is unchanged. Changes in this window will not be saved.": "無法讀取設定。已保留原始檔案，此視窗的變更將不會儲存。",
+  "Read-only settings": "設定唯讀",
+  "Reset filters and keep search text": "清除篩選，保留搜尋文字",
+  "Right-click for folder history": "按右鍵查看瀏覽記錄"
 }

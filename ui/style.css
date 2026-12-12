@@ -637,3 +637,21 @@ body.resizing, body.resizing * { cursor: col-resize; }
 #address, #filter { padding-bottom: 2px; }
 .chrome .icon:not(.icon-sidebar, .icon-split)::before { position: relative; top: .5px; }
 .chrome .new-tab .icon::before { top: 1px; }
+.status-bar .settings-readonly {
+  flex: none; color: var(--danger); font-size: 12px; font-weight: 600;
+  padding: 2px 6px; border-radius: 4px;
+}
+.settings-readonly:hover { background: var(--row-over); }
+.context-menu:has(.nav-visit) {
+  width: min(334px, calc(100vw - 20px)); max-height: min(434px, calc(100vh - 120px));
+  overscroll-behavior: contain; scroll-padding-block: 38px 6px;
+}
+.nav-visits-title {
+  position: sticky; top: -5px; z-index: 1; padding: 7px 10px;
+  background: var(--white); font-size: 12px; color: var(--muted); font-weight: 600;
+}
+.context-menu .nav-visit { padding-block: 7px; min-height: 38px; }
+.nav-visit strong, .nav-visit small { display: block; overflow: hidden; text-overflow: ellipsis; }
+.nav-visit strong { font-size: 13px; font-weight: 520; }
+.nav-visit small { color: var(--muted); font-size: 11px; margin-top: 1px; }
+.nav-visit:focus-visible { background: var(--accent-soft); }

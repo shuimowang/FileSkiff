@@ -14,6 +14,7 @@ mod launch;
 mod monitor;
 mod packages;
 mod path_entry;
+mod preferences;
 mod preview_reply;
 mod previews;
 mod profile_cleanup;
@@ -153,11 +154,10 @@ impl ActiveWatches {
 }
 
 struct Model {
-    storage: PathBuf,
+    preferences: Arc<preferences::Preferences>,
     initial: Vec<launch::Target>,
     scopes: Vec<String>,
     browser: Arc<Browser>,
-    prefs_guard: Mutex<u64>,
     active_watches: Mutex<Option<ActiveWatches>>,
     monitor: monitor::Monitor,
     archive_home: PathBuf,
@@ -205,7 +205,10 @@ impl Model {
             storage.clone()
         };
         Self {
-            storage,
+            preferences: Arc::new(preferences::Preferences::new(
+                storage,
+                scopes.is_empty() && !initial.is_empty(),
+            )),
             initial,
             monitor,
             archive_home,
@@ -221,16 +224,12 @@ impl Model {
             ),
             scopes,
             browser,
-            prefs_guard: Mutex::new(0),
             active_watches: Mutex::new(watcher),
         }
     }
 
     fn load_state(&self) -> Value {
-        let state = fs::read(self.storage.join("settings.json"))
-            .ok()
-            .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
-            .unwrap_or(Value::Null);
+        let (state, state_error) = self.preferences.load();
         if let Some(saved) = state["prefs"]["language"].as_str() {
             i18n::select(saved);
         }
@@ -248,58 +247,9 @@ impl Model {
             .or_else(|| defaults.first().map(|p| p.path.clone()))
             .unwrap_or_else(|| "C:\\".into());
         let imported = import_favorites(&defaults, &self.scopes);
-        json!({"path": path, "launch": self.initial, "state": state, "favorites": imported,
+        json!({"path": path, "launch": self.initial, "state": state, "stateError": state_error, "favorites": imported,
             "language": i18n::tag(), "locale": i18n::ui(),
             "locations": defaults, "previewFormats": previews::formats(), "about": self.updater.about()})
-    }
-
-    fn persist(&self, request: &Request) -> Result<Value, String> {
-        let mut last = self
-            .prefs_guard
-            .lock()
-            .map_err(|_| t("设置正忙。", "Settings are busy."))?;
-        if request.id <= *last {
-            return Ok(Value::Null);
-        }
-        // Opening a location from another app must not replace the user's
-        // saved session with a single temporary tab.
-        let file = self.storage.join("settings.json");
-        let mut next = request.args.clone();
-        if self.scopes.is_empty()
-            && !self.initial.is_empty()
-            && let Some(previous) = fs::read(&file)
-                .ok()
-                .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
-            && previous["tabs"]
-                .as_array()
-                .is_some_and(|tabs| !tabs.is_empty())
-        {
-            next["tabs"] = previous["tabs"].clone();
-            next["active"] = previous["active"].clone();
-        }
-        let data = serde_json::to_vec(&next).map_err(|e| e.to_string())?;
-        if data.len() > 262_144 {
-            return Err(t(
-                "窗口状态超过保存上限。",
-                "Window settings exceed the size limit.",
-            )
-            .into());
-        }
-        let scratch = self.storage.join(format!(
-            ".settings-{}-{}.tmp",
-            std::process::id(),
-            request.id
-        ));
-        let saved = fs::write(&scratch, data).and_then(|_| fs::rename(&scratch, &file));
-        if let Err(error) = saved {
-            let _ = fs::remove_file(&scratch);
-            return Err(i18n::fmt!(
-                "无法保存窗口状态：{error}",
-                "Could not save window settings: {error}"; error
-            ));
-        }
-        *last = request.id;
-        Ok(Value::Null)
     }
 
     fn publish_context(&self, id: u64, snapshot: Option<&Value>) -> Result<(), String> {
@@ -329,7 +279,7 @@ impl Model {
             "update_install" => self.updater.install(text(a, "version")?),
             "update_cancel" => Ok(unit(self.updater.cancel())),
             "project_page" => update::open_page(text(a, "page")?).map(unit),
-            "save_state" => self.persist(req),
+            "save_state" => self.preferences.save(req.id, a),
             "browse" => self.browser.browse(req),
             "page" | "locate_item" => self.browser.snapshot_query(a, req.command == "locate_item"),
             "preview" | "preview_transcode" | "preview_compat" | "preview_assets" => {
@@ -850,6 +800,7 @@ fn desktop() -> Result<(), String> {
     let drop_proxy = proxy.clone();
     let shutdown_proxy = proxy.clone();
     let ipc_closing = closing.clone();
+    let ipc_preferences = Arc::clone(&model.preferences);
     let queued = Arc::clone(&writing);
     let managed_hash = Mutex::new(managed_hash);
     let thumbnails = thumbnails::ThumbnailService::new();
@@ -885,6 +836,7 @@ fn desktop() -> Result<(), String> {
                     return;
                 }
             };
+            if req.command == "save_state" { ipc_preferences.note(req.id, &req.args); }
             if req.command == "uninstall" {
                 let _ = proxy.send_event(DesktopEvent::StartUninstall(req.id));
                 return;
@@ -1008,6 +960,14 @@ fn desktop() -> Result<(), String> {
                     return;
                 }
                 closing.store(true, Ordering::Release);
+                // Collect even edits whose debounce timer has yet to fire.
+                let (snapshot, final_state) = mpsc::channel();
+                let _ = web.evaluate_script_with_callback(
+                    "window.qingyuBeforeClose?.() ?? null",
+                    move |value| {
+                        let _ = snapshot.send(value);
+                    },
+                );
                 model.index.request_stop();
                 previews::worker::stop_player();
                 // Let an update already committing its verified file finish.
@@ -1018,6 +978,7 @@ fn desktop() -> Result<(), String> {
                     .name("fileskiff-shutdown".into())
                     .spawn(move || {
                         let _ = worker.publish_context(u64::MAX, None);
+                        worker.preferences.finish(final_state);
                         worker.lan.shutdown();
                         worker.monitor.shutdown();
                         let _ = finished.send_event(DesktopEvent::ShutdownComplete);
