@@ -8,11 +8,16 @@ mod i18n;
 mod index;
 mod infotip;
 mod lan;
+mod launch;
 mod monitor;
+mod path_entry;
 mod previews;
 mod quicker;
+mod shell_menu;
 mod thumbnails;
 mod update;
+mod user_registry;
+mod window_context;
 
 use base64::Engine;
 use browser::Browser;
@@ -139,7 +144,7 @@ impl ActiveWatches {
 
 struct Model {
     storage: PathBuf,
-    initial: Option<String>,
+    initial: Vec<launch::Target>,
     scopes: Vec<String>,
     browser: Arc<Browser>,
     prefs_guard: Mutex<u64>,
@@ -149,13 +154,17 @@ struct Model {
     index: index::IndexService,
     updater: update::Updater,
     lan: lan::Service,
+    hwnd: isize,
+    context: window_context::Context,
+    context_order: Mutex<u64>,
 }
 
 impl Model {
     fn new(
         storage: PathBuf,
-        initial: Option<String>,
+        initial: Vec<launch::Target>,
         scopes: Vec<String>,
+        hwnd: isize,
         proxy: EventLoopProxy<DesktopEvent>,
     ) -> Self {
         let home = get_profile();
@@ -192,6 +201,9 @@ impl Model {
             archive_home,
             updater,
             lan: lan::Service::default(),
+            hwnd,
+            context: window_context::Context::new(hwnd),
+            context_order: Mutex::new(0),
             index: index::IndexService::new(
                 index_database(&scopes),
                 scopes.iter().map(PathBuf::from).collect(),
@@ -217,7 +229,8 @@ impl Model {
         let defaults = files::locations();
         let path = self
             .initial
-            .clone()
+            .first()
+            .map(|target| target.folder.clone())
             .or_else(|| {
                 defaults
                     .iter()
@@ -227,7 +240,7 @@ impl Model {
             .or_else(|| defaults.first().map(|p| p.path.clone()))
             .unwrap_or_else(|| "C:\\".into());
         let imported = import_favorites(&defaults, &self.scopes);
-        json!({"path": path, "explicitPath": self.initial.is_some(), "state": state, "favorites": imported,
+        json!({"path": path, "launch": self.initial, "state": state, "favorites": imported,
             "language": if i18n::is_english() { "en" } else { "zh-CN" },
             "locations": defaults, "about": self.updater.about()})
     }
@@ -240,7 +253,23 @@ impl Model {
         if request.id <= *last {
             return Ok(Value::Null);
         }
-        let data = serde_json::to_vec(&request.args).map_err(|e| e.to_string())?;
+        // Opening a location from another app must not replace the user's
+        // saved session with a single temporary tab.
+        let file = self.storage.join("settings.json");
+        let mut next = request.args.clone();
+        if self.scopes.is_empty()
+            && !self.initial.is_empty()
+            && let Some(previous) = fs::read(&file)
+                .ok()
+                .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+            && previous["tabs"]
+                .as_array()
+                .is_some_and(|tabs| !tabs.is_empty())
+        {
+            next["tabs"] = previous["tabs"].clone();
+            next["active"] = previous["active"].clone();
+        }
+        let data = serde_json::to_vec(&next).map_err(|e| e.to_string())?;
         if data.len() > 262_144 {
             return Err(t(
                 "窗口状态超过保存上限。",
@@ -248,7 +277,6 @@ impl Model {
             )
             .into());
         }
-        let file = self.storage.join("settings.json");
         let scratch = self.storage.join(format!(
             ".settings-{}-{}.tmp",
             std::process::id(),
@@ -266,11 +294,24 @@ impl Model {
         Ok(Value::Null)
     }
 
+    fn publish_context(&self, id: u64, snapshot: Option<&Value>) -> Result<(), String> {
+        // Jobs can finish out of order. Revocation and window close must win
+        // against an earlier selection update still queued on another worker.
+        let mut last = self.context_order.lock().unwrap_or_else(|p| p.into_inner());
+        if id <= *last {
+            return Ok(());
+        }
+        *last = id;
+        self.context.update(snapshot)
+    }
+
     fn dispatch(&self, req: &Request) -> Result<Value, String> {
         let a = &req.args;
         let path = || text(a, "path");
         let result = match req.command.as_str() {
             "load_state" => Ok(self.load_state()),
+            "integration" => launch::integration(a, self.hwnd),
+            "window_context" => self.publish_context(req.id, a.get("snapshot")).map(unit),
             "lan" => self.lan.request(a),
             "update_check" => self.updater.check(),
             "update_install" => self.updater.install(text(a, "version")?),
@@ -496,7 +537,19 @@ fn main() {
     // The primary language ID occupies the low ten bits of a Windows LANGID.
     i18n::set_english(unsafe { GetUserDefaultUILanguage() } & 0x03ff != 0x04);
     let mut arguments = std::env::args().skip(1);
-    if arguments.next().as_deref() == Some("--index-worker") {
+    let command = arguments.next();
+    if command.as_deref() == Some("--query") {
+        launch::print_query(arguments);
+        return;
+    }
+    if matches!(
+        command.as_deref(),
+        Some("--help" | "-h" | "/?" | "--version")
+    ) {
+        launch::print_usage(command.as_deref() == Some("--version"));
+        return;
+    }
+    if command.as_deref() == Some("--index-worker") {
         if let Err(error) = index::serve(arguments) {
             println!("{}", json!({"error":error}));
             std::process::exit(1);
@@ -516,6 +569,7 @@ fn main() {
         unsafe {
             MessageBoxW(0, details.as_ptr(), welcome.as_ptr(), 0x10);
         }
+        std::process::exit(1);
     }
 }
 
@@ -527,45 +581,6 @@ fn index_database(scopes: &[String]) -> PathBuf {
     root.join("files.db")
 }
 
-fn arguments(
-    mut input: impl Iterator<Item = String>,
-) -> Result<(Option<String>, Vec<String>, bool), String> {
-    let mut initial = None;
-    let mut roots = Vec::new();
-    let mut maximized = false;
-    while let Some(value) = input.next() {
-        if value == "--maximized" {
-            maximized = true;
-        } else if value == "--index-root" {
-            let root = input.next().ok_or(t(
-                "--index-root 后需要文件夹路径。",
-                "--index-root requires a folder path.",
-            ))?;
-            let path = fs::canonicalize(root)
-                .map_err(|e| i18n::fmt!("索引范围不可用：{e}", "Index folder unavailable: {e}"))?;
-            if !path.is_dir() {
-                return Err(t("索引范围需要文件夹。", "Select a folder to index.").into());
-            }
-            roots.push(clean_path(&path));
-        } else if initial.is_none() {
-            if value.starts_with("--") {
-                return Err(t("不支持的启动参数。", "Unsupported command-line option.").into());
-            }
-            initial = Some(value);
-        } else {
-            return Err(t(
-                "只能指定一个起始文件夹。",
-                "Specify only one starting folder.",
-            )
-            .into());
-        }
-    }
-    if initial.is_none() {
-        initial = roots.first().cloned();
-    }
-    Ok((initial, roots, maximized))
-}
-
 pub fn clean_path(path: &Path) -> String {
     let name = path.to_string_lossy();
     if let Some(unc) = name.strip_prefix(r"\\?\UNC\") {
@@ -575,7 +590,11 @@ pub fn clean_path(path: &Path) -> String {
 }
 
 fn desktop() -> Result<(), String> {
-    let (initial, roots, maximized) = arguments(std::env::args().skip(1))?;
+    let launch::Launch {
+        tabs: initial,
+        roots,
+        maximized,
+    } = launch::parse(std::env::args().skip(1))?;
     let mut storage = get_profile().join("Rust");
     if !roots.is_empty() {
         storage = storage.join("Scopes").join(scope_key(&roots));
@@ -614,7 +633,13 @@ fn desktop() -> Result<(), String> {
         // Let Windows apply the maximized state on the first visible frame.
         window.set_visible(true);
     }
-    let model = Arc::new(Model::new(storage.clone(), initial, roots, proxy.clone()));
+    let model = Arc::new(Model::new(
+        storage.clone(),
+        initial,
+        roots,
+        window.hwnd(),
+        proxy.clone(),
+    ));
     model.monitor.set_owner_window(window.hwnd());
     let (jobs, pending) = mpsc::sync_channel::<Request>(80);
     let pending = Arc::new(Mutex::new(pending));
@@ -665,6 +690,7 @@ fn desktop() -> Result<(), String> {
                     include_str!("../ui/batch_rename.css"),
                     include_str!("../ui/monitor.css"),
                     include_str!("../ui/lan.css"),
+                    include_str!("../ui/integration.css"),
                 ]
                 .join("\n")
             ),
@@ -680,6 +706,7 @@ fn desktop() -> Result<(), String> {
                 include_str!("../ui/monitor.js"),
                 include_str!("../ui/about.js"),
                 include_str!("../ui/lan.js"),
+                include_str!("../ui/integration.js"),
                 include_str!("../ui/actions.js"),
                 include_str!("../ui/infotip.js"),
             ]
@@ -794,6 +821,7 @@ fn desktop() -> Result<(), String> {
                 event: WindowEvent::CloseRequested,
                 ..
             } => {
+                let _ = model.publish_context(u64::MAX, None);
                 model.lan.shutdown();
                 model.updater.cancel();
                 native_player.take();

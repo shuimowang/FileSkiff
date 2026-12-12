@@ -40,6 +40,9 @@
     "searchStatus", "toast", "menu", "dialog"].map(id => [id, byId(id)]));
   const state = { tabs: [], activeTab: "", favorites: [], locations: [], defaultPath: "",
     prefs: { language: "zh-CN", showHidden: false, showProtected: false, showExtensions: true, preview: false, restoreTabs: true, reduceMotion: false, sidebarHidden: false, theme: "system", viewMode: "details" } };
+  // Window sharing is permission for this one running window only. Neither
+  // settings serialization nor the generic preference loader sees this flag.
+  Object.defineProperty(state.prefs, "shareWindow", { value: false, writable: true });
   const search = { kind: "search", items: [], selected: new Map(), total: 0, more: false, offset: 0,
     text: "", anchor: -1, cursor: -1, selectionSerial: 0, epoch: 0, status: "", version: null, building: true };
   const iconCache = new Map(), iconMisses = new Map(), tabNodes = new Map(), waiters = new Map();
@@ -354,6 +357,7 @@
   }
 
   function renderTabs() {
+    queueContext();
     for (const [id, node] of tabNodes)
       if (!state.tabs.some(tab => tab.id === id)) { node.remove(); tabNodes.delete(id); }
     for (const tab of state.tabs) {
@@ -1144,7 +1148,8 @@
     const ticket = ++pane.epoch;
     pane.loading = true;
     pane.error = "";
-    const wanted = options.retain ? [...pane.selected.keys()] : [];
+    const startup = pane.startup && same(pane.startup.folder, target) ? pane.startup : null;
+    const wanted = startup?.selection ?? (options.retain ? [...pane.selected.keys()] : []);
     const cursorPath = at(pane, pane.cursor)?.path;
     const scrollTop = pane.viewport?.scrollTop || 0;
     const scrollLeft = pane.viewport?.scrollLeft || 0;
@@ -1152,7 +1157,7 @@
     const replacing = !same(target, pane.path);
     const previousPath = pane.path, previousHistoryAt = pane.historyAt;
     const searchFilter = replacing ? "" : pane.filter;
-    const pending = rpc("browse", { path: target, showHidden: !!state.prefs.showHidden,
+    const pending = rpc("browse", { path: target, reveal: replacing ? [] : pane.revealed, showHidden: !!state.prefs.showHidden,
       showProtected: !!state.prefs.showProtected, sort: pane.sort,
       descending: pane.descending, filter: searchFilter, retain: wanted, refresh: !!options.refresh, slot: "browse/" + pane.id });
     pane.io = pending;
@@ -1161,6 +1166,8 @@
     try {
       const page = await pending;
       if (pane.epoch !== ticket || !page) return false;
+      pane.startup = null;
+      if (replacing) pane.revealed = null;
       pane.path = page.path;
       pane.parent = page.parent;
       pane.total = page.total;
@@ -1179,6 +1186,9 @@
         if (pane.cursor === -1 || item.path === cursorPath) pane.anchor = pane.cursor = position;
       }
       remember(pane, 0, page.first || []);
+      // The snapshot is ready. Rendering a target beyond the first page must
+      // be allowed to request its rows before the first frame is committed.
+      pane.loading = false;
       if (options.historyAt !== undefined) pane.historyAt = options.historyAt;
       else if (!same(pane.history[pane.historyAt], page.path)) {
         pane.history.splice(pane.historyAt + 1);
@@ -1201,6 +1211,23 @@
       }
       syncWatch();
       if (replacing || options.historyAt !== undefined) save();
+      if (startup && pane === activePane() && pane.viewport?.isConnected) {
+        if (pane.cursor >= 0) {
+          const { perLine, lineSize, horizontal } = paneGeometry(pane);
+          const span = horizontal ? pane.viewport.clientWidth : pane.viewport.clientHeight;
+          renderRows(pane, Math.max(0, pane.cursor - Math.floor(span / (3 * lineSize)) * perLine));
+        }
+        pane.viewport.focus({ preventScroll: true });
+        if (pane.selected.size < wanted.length) {
+          toast(t("部分目标已移动或无法读取。", "Some items moved or could not be read."), true);
+        } else if (startup.preview && pane.selected.size === 1) {
+          const item = pane.selected.values().next().value;
+          requestAnimationFrame(() => {
+            if (pane.epoch === ticket && pane === activePane() && pane.selected.has(item.path))
+              window.QingyuPreview.show(item).catch(report);
+          });
+        }
+      }
       if (options.reset && options.retain && pane.cursor >= 0 && pane === activePane()) {
         renderRows(pane, pane.cursor);
       }
@@ -1429,6 +1456,7 @@
     }
   }
   function updateStatus() {
+    queueContext();
     const pane = activePane();
     if (!pane) return;
     const picked = pane.selected.size;
@@ -1788,6 +1816,7 @@
     status.dataset.building = search.building;
   }
   function syncSearchSelection() {
+    queueContext();
     const count = search.selected.size;
     const total = search.items.length;
     const row = dom.searchResults.children[search.cursor];
@@ -1962,7 +1991,55 @@
     return propagateError ? saved : saved.catch(report);
   }
   function focusAddress() { dom.address.focus(); dom.address.select(); }
-  const api = window.Qingyu = { rpc, toast, state, searchPane: search, locateSearchItem, setTheme, toggleSidebar, activePane, otherPane, selection, navigate, refresh, open, addTab, closeTab,
+  let contextTimer = 0, sharingRevision = 0;
+  function windowSnapshot() {
+    const pane = activePane();
+    const snapshot = { schema: 1, path: pane?.path ?? null,
+      view: searchOpen() ? "search" : "directory",
+      activeTab: state.tabs.indexOf(currentTab()),
+      tabs: state.tabs.map(tab => ({ left: tab.left.path, right: tab.split ? tab.right.path : null, active: tab.active })),
+      selection: selection().map(item => item.path) };
+    // Do not leave an old selection visible if the new one exceeds the
+    // bounded snapshot. Indicate that callers cannot use it as a full list.
+    snapshot.selectionCount = snapshot.selection.length;
+    snapshot.truncated = false;
+    if (new TextEncoder().encode(JSON.stringify(snapshot)).length > 1000000) {
+      snapshot.selection = [];
+      snapshot.truncated = true;
+    }
+    return snapshot;
+  }
+  function queueContext() {
+    if (!state.prefs.shareWindow || contextTimer) return;
+    const revision = sharingRevision;
+    contextTimer = setTimeout(() => {
+      contextTimer = 0;
+      if (!state.prefs.shareWindow || revision !== sharingRevision) return;
+      rpc("window_context", { snapshot: windowSnapshot() }).catch(async error => {
+        if (revision !== sharingRevision) return;
+        try { await setWindowSharing(false); } catch (_) {}
+        report(error);
+      });
+    }, 24);
+  }
+  async function setWindowSharing(enabled) {
+    clearTimeout(contextTimer);
+    contextTimer = 0;
+    const revision = ++sharingRevision;
+    const old = state.prefs.shareWindow;
+    state.prefs.shareWindow = false;
+    try {
+      await rpc("window_context", enabled ? { snapshot: windowSnapshot() } : {});
+      if (revision === sharingRevision) {
+        state.prefs.shareWindow = enabled;
+        if (enabled) queueContext();
+      }
+    } catch (err) {
+      if (revision === sharingRevision) state.prefs.shareWindow = old;
+      throw err;
+    }
+  }
+  const api = window.Qingyu = { rpc, toast, state, setWindowSharing, searchPane: search, locateSearchItem, setTheme, toggleSidebar, activePane, otherPane, selection, navigate, refresh, open, addTab, closeTab,
     switchTab, cycleTab, reopenTab, sortBy, get headerColumns() { return headerColumns(); }, changeLanguage, revealPath, isPinned, same, toggleSplit, togglePreview, viewMode, setViewMode, showSearch, closeSearch, searchOpen, save, saveNow, renderSidebar, select, selectAll,
     moveSelection, history, up, focusAddress, formatSize, parentOf, basename, repaint: () => {
       for (const pane of [currentTab()?.left, currentTab()?.right].filter(Boolean)) queueRows(pane);
@@ -2132,9 +2209,21 @@
       applyAppearance();
       installResizeHandles(old.prefs);
       setupViewShortcuts();
-      const pages = !result.explicitPath && state.prefs.restoreTabs && Array.isArray(old.tabs) ? old.tabs.slice(0, MAX_TABS) : [];
-      state.tabs = pages.length ? pages.map(tab => tabObject(state.defaultPath, tab)) : [tabObject(state.defaultPath)];
-      switchTab(state.tabs[Math.min(state.tabs.length - 1, Math.max(0, Number(old.active) || 0))].id);
+      const launch = result.launch || [];
+      if (launch.length) {
+        // Lazy tabs consume their own requested selection on their first browse.
+        state.tabs = launch.map(target => {
+          const tab = tabObject(target.folder);
+          tab.left.startup = target;
+          tab.left.revealed = target.hidden;
+          return tab;
+        });
+        switchTab(state.tabs[0].id);
+      } else {
+        const pages = state.prefs.restoreTabs && Array.isArray(old.tabs) ? old.tabs.slice(0, MAX_TABS) : [];
+        state.tabs = pages.length ? pages.map(tab => tabObject(state.defaultPath, tab)) : [tabObject(state.defaultPath)];
+        switchTab(state.tabs[Math.min(state.tabs.length - 1, Math.max(0, Number(old.active) || 0))].id);
+      }
       rpc("search", { action: "status", slot: "index-status" }).then(data => {
         if (!data) return; search.status = data.status; search.version = data.version; search.building = data.building;
       }).catch(() => {});

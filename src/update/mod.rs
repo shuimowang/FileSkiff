@@ -97,15 +97,20 @@ fn package(version: Version, release: Release) -> Option<Package> {
     })
 }
 
-fn managed_path(path: &Path) -> bool {
+pub(crate) fn managed_path(path: &Path) -> bool {
     // Quicker pins a versioned executable and validates its hash on every run.
-    let mut components = path.components().rev().skip(1);
-    let matches = |value: Option<std::path::Component<'_>>, name: &str| {
-        value.is_some_and(|part| part.as_os_str().eq_ignore_ascii_case(name))
-    };
-    components.next().is_some()
-        && matches(components.next(), "action-data")
-        && matches(components.next(), "Quicker")
+    // Both direct caches and version subfolders belong to Quicker.
+    path.parent()
+        .into_iter()
+        .flat_map(Path::ancestors)
+        .skip(1)
+        .any(|p| {
+            p.file_name()
+                .is_some_and(|name| name.eq_ignore_ascii_case("action-data"))
+                && p.parent()
+                    .and_then(Path::file_name)
+                    .is_some_and(|name| name.eq_ignore_ascii_case("Quicker"))
+        })
 }
 
 fn busy() -> String {
@@ -330,6 +335,12 @@ mod tests {
     fn quicker_cache_is_managed_separately() {
         assert!(managed_path(Path::new(
             r"D:\Data\Quicker\action-data\123\青屿文件管理器.exe"
+        )));
+        assert!(managed_path(Path::new(
+            r"D:\Quicker\action-data\345\2.0.0-preview.14\FileSkiff.exe"
+        )));
+        assert!(!managed_path(Path::new(
+            r"D:\NotQuicker\action-data\345\FileSkiff.exe"
         )));
         assert!(!managed_path(Path::new(r"D:\Downloads\FileSkiff.exe")));
     }

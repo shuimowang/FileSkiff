@@ -235,11 +235,22 @@ impl Browser {
         let path = text(args, "path")?;
         let hidden = flag(args, "showHidden");
         let protected = flag(args, "showProtected");
-        let scan = self
-            .lock()?
-            .scan(path, hidden, protected, flag(args, "refresh"));
+        let reveal: HashSet<_> = args["reveal"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect();
+        let scan = if reveal.is_empty() {
+            self.lock()?
+                .scan(path, hidden, protected, flag(args, "refresh"))
+        } else {
+            // A hidden item requested by name is visible only in this pane.
+            // Do not populate the ordinary directory cache with that exception.
+            Arc::new(OnceLock::new())
+        };
         let result = scan.get_or_init(|| {
-            files::list_directory(path, hidden, protected).map(|data| {
+            files::list_directory(path, hidden, protected, &reveal).map(|data| {
                 Arc::new(Listing {
                     data,
                     orders: Default::default(),

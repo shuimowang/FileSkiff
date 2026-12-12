@@ -69,6 +69,7 @@ pub fn list_directory(
     path: &str,
     show_hidden: bool,
     show_protected: bool,
+    revealed: &HashSet<&str>,
 ) -> Result<Directory, String> {
     let path = absolute(path)?;
     let listing = fs::read_dir(path).map_err(|error| {
@@ -91,6 +92,7 @@ pub fn list_directory(
         let attributes = meta.file_attributes();
         if attributes & ATTR_HIDDEN != 0
             && (!show_hidden || (!show_protected && attributes & ATTR_SYSTEM != 0))
+            && !row.path().to_str().is_some_and(|p| revealed.contains(p))
         {
             continue;
         }
@@ -277,6 +279,12 @@ pub fn locations() -> Vec<Place> {
         });
     }
     result
+}
+
+// FOLDERID_LocalAppData. Persistent command registrations must never use
+// an environment override or the temporary fallback used by test profiles.
+pub(crate) fn local_app_data() -> Option<PathBuf> {
+    known_folder(&guid(0xf1b32785,0x6fba,0x4fcf,[0x9d,0x55,0x7b,0x8e,0x7f,0x15,0x70,0x91])).map(PathBuf::from)
 }
 
 fn known_folder(id: &Guid) -> Option<String> {

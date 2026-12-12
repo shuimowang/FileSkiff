@@ -1,0 +1,262 @@
+use super::*;
+use std::process::Command;
+use std::ptr::null_mut;
+use windows_sys::Win32::System::Registry::{
+    HKEY_CURRENT_USER, KEY_WRITE, REG_CREATED_NEW_KEY, RegCreateKeyExW, RegDeleteKeyW,
+};
+
+const PREFIX: &str = r"Software\FileSkiff.Command.Test.";
+struct Fixture {
+    name: String,
+    root: tempfile::TempDir,
+    app: Registration,
+}
+impl Fixture {
+    fn new() -> Self {
+        let name = format!("{PREFIX}{:016x}", getrandom::u64().unwrap());
+        let mut raw = null_mut();
+        let mut disposition = 0;
+        check(unsafe {
+            RegCreateKeyExW(
+                HKEY_CURRENT_USER,
+                wide(&name).as_ptr(),
+                0,
+                null(),
+                0,
+                KEY_WRITE,
+                null(),
+                &mut raw,
+                &mut disposition,
+            )
+        })
+        .unwrap();
+        drop(Key(raw));
+        assert_eq!(disposition, REG_CREATED_NEW_KEY);
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("测试 目录").join("Commands");
+        let app = Registration {
+            exe: std::env::current_exe().unwrap(),
+            dir,
+        };
+        Self { name, root, app }
+    }
+    fn read(&self) -> PathValue {
+        PathValue::read(&Key::open(&self.name, None).unwrap().unwrap()).unwrap()
+    }
+    fn set(&self, kind: u32, text: &str) {
+        let tx = Transaction::begin().unwrap();
+        let key = Key::open(&self.name, Some(&tx)).unwrap().unwrap();
+        PathValue {
+            kind,
+            text: text.into(),
+        }
+        .write(&key)
+        .unwrap();
+        drop(key);
+        tx.commit().unwrap();
+    }
+    fn apply(&self, change: Option<bool>) -> Result<Value> {
+        self.app.apply(&self.name, change)
+    }
+}
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        assert!(self.name.starts_with(PREFIX));
+        check(unsafe { RegDeleteKeyW(HKEY_CURRENT_USER, wide(&self.name).as_ptr()) }).unwrap();
+    }
+}
+
+#[test]
+fn round_trip_raw_path_and_type() {
+    for (kind, before) in [
+        (0, ""),
+        (REG_SZ, ""),
+        (REG_SZ, "C:\\A;C:\\B;"),
+        (
+            REG_EXPAND_SZ,
+            r#"%USERPROFILE%\bin;;"C:\quoted;folder";D:\Apps "#,
+        ),
+    ] {
+        let f = Fixture::new();
+        if kind != 0 {
+            f.set(kind, before);
+        }
+        let original = f.read();
+        assert_eq!(f.apply(None).unwrap()["enabled"], false);
+        assert!(!f.app.dir.exists());
+        assert_eq!(f.apply(Some(true)).unwrap()["enabled"], true);
+        let enabled = f.read();
+        assert!(enabled.text.starts_with(before));
+        assert_eq!(enabled.kind, if kind == 0 { REG_EXPAND_SZ } else { kind });
+        f.apply(Some(true)).unwrap();
+        assert_eq!(f.read(), enabled);
+        f.apply(Some(false)).unwrap();
+        f.apply(Some(false)).unwrap();
+        assert_eq!(f.read(), original);
+        assert!(!f.app.dir.exists());
+    }
+}
+
+#[test]
+fn keep_manual_path_and_later_edits() {
+    let f = Fixture::new();
+    let original = format!(
+        r#"C:\First;"{}\";D:\Last"#,
+        f.app.dir.display().to_string().to_uppercase()
+    );
+    f.set(REG_EXPAND_SZ, &original);
+    assert_eq!(f.apply(None).unwrap()["external"], true);
+    assert_eq!(f.apply(Some(true)).unwrap()["external"], true);
+    f.apply(Some(false)).unwrap();
+    assert_eq!(f.read().text, original);
+    f.set(REG_SZ, "C:\\Existing");
+    f.apply(Some(true)).unwrap();
+    f.set(REG_SZ, &format!(r"F:\New;{};G:\Other", f.read().text));
+    f.apply(Some(false)).unwrap();
+    assert_eq!(f.read().text, r"F:\New;C:\Existing;G:\Other");
+}
+
+#[test]
+fn repair_relocation_and_missing_helper_without_duplicates() {
+    let mut f = Fixture::new();
+    f.apply(Some(true)).unwrap();
+    let before = f.read();
+    let exe = f.root.path().join("青屿 管理器-测试版.exe");
+    fs::write(&exe, b"fixture only").unwrap();
+    f.app.exe = exe;
+    assert_eq!(f.apply(None).unwrap()["stale"], true);
+    f.apply(Some(true)).unwrap();
+    assert_eq!(f.read(), before);
+    assert!(
+        fs::read_to_string(f.app.dir.join(CONFIG))
+            .unwrap()
+            .contains("管理器-测试版")
+    );
+    fs::remove_file(f.app.dir.join(ALIAS)).unwrap();
+    assert_eq!(f.apply(None).unwrap()["stale"], true);
+    assert_eq!(f.apply(Some(true)).unwrap()["enabled"], true);
+    assert_eq!(f.read(), before);
+    f.apply(Some(false)).unwrap();
+}
+
+#[test]
+fn refuse_unknown_data_and_oversized_path() {
+    let f = Fixture::new();
+    f.set(REG_SZ, "C:\\Personal");
+    fs::create_dir_all(&f.app.dir).unwrap();
+    let other = f.app.dir.join(ALIAS);
+    fs::write(&other, b"foreign").unwrap();
+    assert_eq!(f.apply(None).unwrap()["conflict"], true);
+    for change in [true, false] {
+        assert!(f.apply(Some(change)).is_err());
+    }
+    assert_eq!(fs::read(&other).unwrap(), b"foreign");
+    assert_eq!(f.read().text, "C:\\Personal");
+    fs::remove_file(&other).unwrap();
+    f.set(REG_SZ, &"X".repeat(MAX_UNITS - 2));
+    let original = f.read();
+    assert!(f.apply(Some(true)).is_err());
+    assert_eq!(f.read(), original);
+    assert!(!other.exists());
+    f.set(REG_SZ, "C:\\Personal");
+    f.apply(Some(true)).unwrap();
+    fs::write(&other, b"changed").unwrap();
+    assert!(f.apply(Some(false)).is_err());
+    assert_eq!(fs::read(&other).unwrap(), b"changed");
+}
+
+#[test]
+fn external_directory_is_preserved_and_removed_entry_repaired() {
+    let f = Fixture::new();
+    fs::create_dir_all(&f.app.dir).unwrap();
+    f.set(REG_EXPAND_SZ, f.app.dir.to_str().unwrap());
+    f.apply(Some(true)).unwrap();
+    f.apply(Some(false)).unwrap();
+    assert!(f.app.dir.is_dir());
+    assert_eq!(f.read().text, f.app.dir.to_str().unwrap());
+    f.apply(Some(true)).unwrap();
+    f.set(REG_EXPAND_SZ, "%SystemRoot%");
+    assert_eq!(f.apply(None).unwrap()["stale"], true);
+    f.apply(Some(true)).unwrap();
+    f.apply(Some(false)).unwrap();
+    assert_eq!(f.read().text, "%SystemRoot%");
+    assert!(f.app.dir.is_dir());
+    assert_eq!(normalized(r"%SystemRoot%\dir", false), r"%SYSTEMROOT%\DIR");
+    assert_ne!(normalized(r"%SystemRoot%\dir", true), r"%SYSTEMROOT%\DIR");
+}
+
+#[test]
+fn failed_repair_preserves_original_and_user_edits() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let mut f = Fixture::new();
+    f.set(REG_SZ, r"C:\QA");
+    f.apply(Some(true)).unwrap();
+    let target = f.app.dir.join(CONFIG);
+    let initial = fs::read(&target).unwrap();
+    f.app.exe = f.root.path().join("Another.exe");
+    fs::write(&f.app.exe, b"fixture").unwrap();
+    f.set(REG_SZ, "D:\\New");
+    let pinned = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(1)
+        .open(&target)
+        .unwrap();
+    assert!(f.apply(Some(true)).is_err());
+    assert_eq!(f.read().text, "D:\\New");
+    assert_eq!(fs::read(&target).unwrap(), initial);
+    drop(pinned);
+    f.apply(Some(true)).unwrap();
+    f.apply(Some(false)).unwrap();
+    assert_eq!(f.read().text, "D:\\New");
+}
+
+#[test]
+#[ignore = "requires a release EXE in FILESKIFF_COMMAND_TEST_EXE"]
+fn real_command_works_with_a_versioned_path() {
+    let exe = std::env::var_os("FILESKIFF_COMMAND_TEST_EXE")
+        .expect("build FileSkiff and point FILESKIFF_COMMAND_TEST_EXE to the EXE");
+    let mut f = Fixture::new();
+    let root = f
+        .root
+        .path()
+        .join(r"Quicker\action-data\56b2de4f-ccb7-41cb-954b-6ee2af471f9a")
+        .join(env!("CARGO_PKG_VERSION"));
+    fs::create_dir_all(&root).unwrap();
+    f.app.exe = root.join("青屿文件管理器-正式 测试 #&.exe");
+    assert!(crate::update::managed_path(&f.app.exe));
+    fs::copy(exe, &f.app.exe).unwrap();
+    f.apply(Some(true)).unwrap();
+    let run = |input: &str| {
+        Command::new(std::env::var_os("ComSpec").unwrap())
+            .args(["/d", "/c", input])
+            .current_dir(f.root.path())
+            .env("PATH", f.read().text)
+            .output()
+            .unwrap()
+    };
+    let version = run("fileskiff --version");
+    assert!(version.status.success(), "{:?}", version);
+    assert_eq!(
+        String::from_utf8(version.stdout).unwrap().trim(),
+        concat!("FileSkiff ", env!("CARGO_PKG_VERSION"))
+    );
+    let query = run("fileskiff --query 0");
+    assert!(!query.status.success());
+    assert!(serde_json::from_slice::<Value>(&query.stdout).unwrap()["error"].is_string());
+    let cfg = f.app.dir.join(CONFIG);
+    let content = fs::read_to_string(&cfg).unwrap();
+    fs::write(
+        &cfg,
+        content.replace(
+            f.app.exe.to_str().unwrap(),
+            f.app.dir.join("FiLeSkIfF.exe").to_str().unwrap(),
+        ),
+    )
+    .unwrap();
+    assert!(!run("fileskiff --version").status.success());
+    fs::write(&cfg, "bad").unwrap();
+    assert!(!run("fileskiff --version").status.success());
+    fs::write(&cfg, content).unwrap();
+    f.apply(Some(false)).unwrap();
+    assert!(!run("fileskiff --version").status.success());
+}

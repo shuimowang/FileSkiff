@@ -304,11 +304,18 @@
     phone.type='button';
     phone.append(icon('lan-phone'),t('手机互传', 'Phone transfers'));
     phone.addEventListener('click',()=>window.FileSkiffLan.settings());
+    const integration=e('button');
+    integration.id='integrationButton';
+    integration.type='button';
+    integration.append(icon('monitor'),t('系统集成', 'System integration'));
+    integration.addEventListener('click',()=>window.FileSkiffIntegration.show(dialog,settings));
+    const tools=e('div','settings-tools');
+    tools.append(phone,integration);
     const done=e('button','primary',t('完成', 'Done'));
     done.type='button';
     done.addEventListener('click',()=>dialog.close());
-    actions.append(about,phone,done);
-    form.append(actions);
+    actions.append(about,done);
+    form.append(tools,actions);
     dialog.replaceChildren(form);
     if (!dialog.open) dialog.showModal();
   }
