@@ -1,5 +1,5 @@
-//! Quicker Link owns Android pairing, the outbox and delivery receipts.
-//! The local handoff only opens a draft for the user to review.
+//! Quicker Link prepares a draft or opens its pairing screen. A user-selected
+//! action has its own contract and never receives data without an explicit click.
 use super::Result;
 use crate::{files, i18n::t, quicker};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -121,9 +121,135 @@ pub(super) fn draft(paths: Vec<String>) -> Result<Value> {
     decode(&response, paths.len())
 }
 
+// Custom actions are selected by GUID, never by a shell command or an arbitrary URL.
+// Build one argument and pass it to QuickerStarter without a command interpreter.
+fn custom_command(args: &Value) -> Result<String> {
+    let id = quicker::parse_action(crate::text(args, "id")?.trim()).ok_or(t(
+        "请输入有效的 Quicker 动作 ID 或分享 ID。",
+        "Enter a valid Quicker action or share ID.",
+    ))?;
+    let data = match (
+        crate::text(args, "direction")?,
+        crate::text(args, "format")?,
+    ) {
+        ("send", format @ ("paths" | "json")) => {
+            let paths = crate::strings(args, "paths")?;
+            if paths.is_empty() || paths.len() > super::MAX_FILES {
+                return Err(t(
+                    "每批请选择 1 至 128 个文件。",
+                    "Select 1 to 128 files per batch.",
+                )
+                .into());
+            }
+            for raw in &paths {
+                let path = Path::new(raw);
+                if !super::transfer::local_path(path) || !path.is_file() {
+                    return Err(failure("invalid_path"));
+                }
+            }
+            if format == "paths" {
+                paths.join("\r\n")
+            } else {
+                serde_json::to_string(&paths).map_err(|e| e.to_string())?
+            }
+        }
+        ("receive", "none") => String::new(),
+        ("receive", "folder") => {
+            let folder = crate::text(args, "folder")?;
+            let path = Path::new(folder);
+            if !super::transfer::local_path(path) || !path.is_dir() {
+                return Err(t(
+                    "请打开本机文件夹后重试。",
+                    "Open a local folder and try again.",
+                )
+                .into());
+            }
+            folder.to_owned()
+        }
+        _ => {
+            return Err(t(
+                "请重新设置手机收发动作。",
+                "Review the phone action settings.",
+            )
+            .into());
+        }
+    };
+    let mut argument = format!("runaction:{id}");
+    if !data.is_empty() {
+        argument.push('?');
+        argument.push_str(&data);
+    }
+    if quicker::command_line_len(&argument) > 30_000 {
+        return Err(t(
+            "所选路径过长，请分批发送。",
+            "The paths are too long. Split the selection into smaller batches.",
+        )
+        .into());
+    }
+    Ok(argument)
+}
+
+pub(super) fn custom(args: &Value) -> Result<Value> {
+    let command = custom_command(args)?;
+    let starter = quicker::starter()?;
+    quicker::call(&starter, &command, 30, &AtomicBool::new(true)).map_err(|_| t(
+        "未确认动作执行结果，请先查看 Quicker 中的动作和运行记录。",
+        "No confirmation from Quicker. Check the action and its run history before trying again."
+    ))?;
+    Ok(json!({"ok":true}))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn custom_actions_keep_selected_paths_in_order_and_separate_the_directions() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = crate::clean_path(temp.path());
+        let files: Vec<_> = ["中 文+&%.txt", "two#.csv"]
+            .iter()
+            .map(|name| {
+                let path = temp.path().join(name);
+                std::fs::write(&path, []).unwrap();
+                crate::clean_path(&path)
+            })
+            .collect();
+        let id = "6e2254c6-9c01-4341-a819-7a6b276b7ce5";
+        let base = format!("runaction:{id}");
+        let mut args =
+            json!({"direction":"send","id":id,"format":"paths","paths":files,"folder":dir});
+        assert_eq!(
+            custom_command(&args).unwrap(),
+            format!("{base}?{}", files.join("\r\n"))
+        );
+        args["format"] = json!("json");
+        assert_eq!(
+            custom_command(&args).unwrap(),
+            format!("{base}?{}", serde_json::to_string(&files).unwrap())
+        );
+        args["direction"] = json!("receive");
+        assert!(custom_command(&args).is_err());
+        args["format"] = json!("folder");
+        assert_eq!(custom_command(&args).unwrap(), format!("{base}?{dir}"));
+        args["format"] = json!("none");
+        assert_eq!(custom_command(&args).unwrap(), base);
+        args["id"] = json!(format!("{id}?unexpected"));
+        assert!(custom_command(&args).is_err());
+        args["id"] = json!(id);
+        args["direction"] = json!("send");
+        args["format"] = json!("paths");
+        for selection in [
+            vec![],
+            vec![dir.clone()],
+            vec![files[0].clone(); 129],
+            vec![r"\\server\share\a".into()],
+        ] {
+            args["paths"] = json!(selection);
+            assert!(custom_command(&args).is_err());
+        }
+    }
+
     #[test]
     fn draft_is_an_explicit_queue_request_not_a_delivery_receipt() {
         assert!(command(&[]).unwrap().ends_with("fileskiff:draft:v1:W10"));

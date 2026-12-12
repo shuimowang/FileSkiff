@@ -1,4 +1,5 @@
 use crate::i18n::t;
+use crate::quicker::parse_action;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use quick_xml::{
     Reader, XmlVersion,
@@ -129,35 +130,6 @@ fn decode_path(encoded: &str) -> Result<PathBuf, String> {
         .map_err(|error| error.to_string())?;
     let path = String::from_utf8(raw).map_err(|error| error.to_string())?;
     normalize(Path::new(&path))
-}
-
-fn parse_action(id: &str) -> Option<String> {
-    let id = id
-        .strip_prefix('{')
-        .and_then(|p| p.strip_suffix('}'))
-        .or_else(|| id.strip_prefix('(').and_then(|p| p.strip_suffix(')')))
-        .unwrap_or(id);
-    if id.len() != 32
-        && (id.len() != 36 || [8, 13, 18, 23].iter().any(|i| id.as_bytes()[*i] != b'-'))
-    {
-        return None;
-    }
-    let hex: String = id.chars().filter(|c| *c != '-').collect();
-    if hex.len() != 32
-        || !hex.bytes().all(|b| b.is_ascii_hexdigit())
-        || hex.bytes().all(|b| b == b'0')
-    {
-        return None;
-    }
-    let hex = hex.to_ascii_lowercase();
-    Some(format!(
-        "{}-{}-{}-{}-{}",
-        &hex[..8],
-        &hex[8..12],
-        &hex[12..16],
-        &hex[16..20],
-        &hex[20..]
-    ))
 }
 
 pub(super) fn read(path: &Path) -> Result<Vec<Rule>, String> {

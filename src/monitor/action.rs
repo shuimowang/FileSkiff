@@ -1,5 +1,6 @@
 use super::Change;
 use crate::i18n::t;
+use crate::quicker::command_line_len;
 use std::fmt::Write as _;
 use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
@@ -96,24 +97,6 @@ fn wire_path(path: &Path) -> String {
     }
     raw.push('"');
     raw
-}
-
-// Count the UTF-16 size after quoting for Windows, including escaped backslashes.
-fn command_line_len(arg: &str) -> usize {
-    let mut length = 2;
-    let mut slashes = 0;
-    for unit in arg.encode_utf16() {
-        length += 1;
-        match unit {
-            92 => slashes += 1,
-            34 => {
-                length += slashes + 1;
-                slashes = 0;
-            }
-            _ => slashes = 0,
-        }
-    }
-    length + slashes
 }
 
 #[cfg(test)]

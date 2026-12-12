@@ -212,12 +212,18 @@ impl Service {
         match action {
             "discover" => return discovery::discover(),
             "phone_help" => return phone::help(),
-            "phone" => {
-                let _busy = self
-                    .phone_busy
-                    .try_lock()
-                    .map_err(|_| t("正在联动 Quicker Link。", "Quicker Link is busy."))?;
-                return phone::draft(strings(args, "paths")?);
+            "phone" | "custom" => {
+                let _busy = self.phone_busy.try_lock().map_err(|_| {
+                    t(
+                        "正在调用手机互传动作。",
+                        "A phone action is already running.",
+                    )
+                })?;
+                return if action == "custom" {
+                    phone::custom(args)
+                } else {
+                    phone::draft(strings(args, "paths")?)
+                };
             }
             _ => {}
         }

@@ -100,3 +100,50 @@ pub fn call(starter: &Path, arg: &str, seconds: u64, live: &AtomicBool) -> Resul
     }
     Ok(answer.trim_end().to_owned())
 }
+
+pub(crate) fn parse_action(id: &str) -> Option<String> {
+    let id = id
+        .strip_prefix('{')
+        .and_then(|p| p.strip_suffix('}'))
+        .or_else(|| id.strip_prefix('(').and_then(|p| p.strip_suffix(')')))
+        .unwrap_or(id);
+    if id.len() != 32
+        && (id.len() != 36 || [8, 13, 18, 23].iter().any(|i| id.as_bytes()[*i] != b'-'))
+    {
+        return None;
+    }
+    let hex: String = id.chars().filter(|c| *c != '-').collect();
+    if hex.len() != 32
+        || !hex.bytes().all(|b| b.is_ascii_hexdigit())
+        || hex.bytes().all(|b| b == b'0')
+    {
+        return None;
+    }
+    let hex = hex.to_ascii_lowercase();
+    Some(format!(
+        "{}-{}-{}-{}-{}",
+        &hex[..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..]
+    ))
+}
+
+// Count the UTF-16 size after quoting for Windows, including escaped backslashes.
+pub(crate) fn command_line_len(arg: &str) -> usize {
+    let mut length = 2;
+    let mut slashes = 0;
+    for unit in arg.encode_utf16() {
+        length += 1;
+        match unit {
+            92 => slashes += 1,
+            34 => {
+                length += slashes + 1;
+                slashes = 0;
+            }
+            _ => slashes = 0,
+        }
+    }
+    length + slashes
+}

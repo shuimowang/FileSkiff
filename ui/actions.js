@@ -299,10 +299,15 @@
     about.type='button';
     about.append(icon('info'),t('关于', 'About'));
     about.addEventListener('click',()=>window.FileSkiffAbout.show(dialog,settings));
+    const phone=e('button','phone-settings-button');
+    phone.id='phoneSettingsButton';
+    phone.type='button';
+    phone.append(icon('lan-phone'),t('手机互传', 'Phone transfers'));
+    phone.addEventListener('click',()=>window.FileSkiffLan.settings());
     const done=e('button','primary',t('完成', 'Done'));
     done.type='button';
     done.addEventListener('click',()=>dialog.close());
-    actions.append(about,done);
+    actions.append(about,phone,done);
     form.append(actions);
     dialog.replaceChildren(form);
     if (!dialog.open) dialog.showModal();

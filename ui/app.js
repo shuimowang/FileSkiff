@@ -1955,10 +1955,11 @@
     clearTimeout(saveTimer);
     saveTimer = setTimeout(saveNow, 180);
   }
-  function saveNow() {
+  function saveNow({ propagateError = false } = {}) {
     const tabs = state.tabs.map(tabSnapshot);
-    return rpc("save_state", { prefs: state.prefs, favorites: state.favorites, tabs,
-      active: state.tabs.findIndex(tab => tab.id === state.activeTab) }).catch(report);
+    const saved = rpc("save_state", { prefs: state.prefs, favorites: state.favorites, tabs,
+      active: state.tabs.findIndex(tab => tab.id === state.activeTab) });
+    return propagateError ? saved : saved.catch(report);
   }
   function focusAddress() { dom.address.focus(); dom.address.select(); }
   const api = window.Qingyu = { rpc, toast, state, searchPane: search, locateSearchItem, setTheme, toggleSidebar, activePane, otherPane, selection, navigate, refresh, open, addTab, closeTab,
@@ -2125,6 +2126,7 @@
         if (typeof old.prefs?.[key] === "boolean") state.prefs[key] = old.prefs[key];
       }
       state.prefs.viewMode = validViewMode(old.prefs?.viewMode) ? old.prefs.viewMode : "details";
+      if (old.prefs?.phone && typeof old.prefs.phone === "object") state.prefs.phone = old.prefs.phone;
       document.documentElement.classList.toggle("reduce-motion", state.prefs.reduceMotion);
       if (["light", "dark", "system"].includes(old.prefs?.theme)) state.prefs.theme = old.prefs.theme;
       applyAppearance();

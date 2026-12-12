@@ -105,16 +105,16 @@
     return el;
   }
 
-  function fileProblem(file) {
+  function fileProblem(file, link) {
     if (file.isDir) return t('请先压缩文件夹', 'Compress the folder first');
-    if (mode === 'phone') {
+    if (link) {
       if (file.size > 256 * 1024 * 1024) return t('超过 256 MiB', 'Over 256 MiB');
       if (file.name.length > 120) return t('文件名过长', 'Name too long');
     }
     return '';
   }
 
-  function fileList(files, draft = false) {
+  function fileList(files, draft = false, link = false) {
     const section = node('section', 'lan-files');
     const summary = node('div', 'lan-summary');
     const total = files.reduce((sum, file) => sum + (file.size || 0), 0);
@@ -128,7 +128,7 @@
       const name = node('span', 'lan-filename', file.name);
       name.title = file.path || file.name;
       const size = node('span', 'lan-bytes', file.isDir ? '' : q.formatSize(file.size));
-      const state = node('span', 'lan-file-state', draft ? fileProblem(file) : '');
+      const state = node('span', 'lan-file-state', draft ? fileProblem(file, link) : '');
       row.append(icon(file.isDir ? 'folder' : 'lan-file'), name, size, state);
       if (draft) {
         if (state.textContent) row.classList.add('invalid');
@@ -149,19 +149,19 @@
     body.append(section);
   }
 
-  function draftList() {
+  function draftList(link = false) {
     if (!selection.length) {
       body.append(node('p', 'lan-hint', t('请在文件列表中选中要发送的文件，再打开「局域网互传」。',
         'Select files in the file list, then reopen LAN transfer.')));
       return false;
     }
-    const limit = mode === 'phone' ? 32 : 128;
+    const limit = link ? 32 : 128;
     if (selection.length > limit) {
       feedback(t('一次最多发送 ' + limit + ' 个文件，请分批选择。', 'Select up to ' + limit + ' files at a time.'), true);
       return false;
     }
-    fileList(selection, true);
-    if (selection.some(fileProblem)) {
+    fileList(selection, true, link);
+    if (selection.some(file => fileProblem(file, link))) {
       feedback(selection.some(file => file.isDir)
         ? t('请先压缩文件夹，或将其从清单移除。', 'Compress folders first or remove them from the list.')
         : t('请移除不符合要求的文件。', 'Remove the files marked in the list.'), true);
@@ -276,26 +276,221 @@
     start.disabled = !folder;
   }
 
+  const guid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
+  function actionId(raw) {
+    if (typeof raw !== 'string') return '';
+    let id = raw.trim();
+    if (/^https?:\/\//i.test(id)) {
+      try {
+        const url = new URL(id);
+        if (!['getquicker.net', 'www.getquicker.net'].includes(url.hostname) ||
+            url.username || url.password || url.port || !/^\/sharedaction\/?$/i.test(url.pathname)) return '';
+        const codes = [...url.searchParams].filter(([key]) => key.toLowerCase() === 'code');
+        if (codes.length !== 1) return '';
+        id = codes[0][1];
+      } catch { return ''; }
+    }
+    if (id.startsWith('{') && id.endsWith('}')) id = id.slice(1, -1);
+    return guid.test(id) && /[1-9a-f]/i.test(id) ? id.toLowerCase() : '';
+  }
+
+  function phoneRoute(direction) {
+    const stored = q.state.prefs.phone?.[direction];
+    const formats = direction === 'send' ? ['paths', 'json'] : ['none', 'folder'];
+    return {
+      provider: ['link', 'custom', 'off'].includes(stored?.provider) ? stored.provider : 'link',
+      id: actionId(stored?.id),
+      format: formats.includes(stored?.format) ? stored.format : formats[0],
+    };
+  }
+
+  function phoneSettings() {
+    if (document.getElementById('lanSettings')) return;
+    const panel = node('dialog', 'dialog lan-dialog lan-settings');
+    panel.id = 'lanSettings';
+    const heading = node('header', 'lan-header');
+    const caption = node('h2', '', t('手机互传设置', 'Phone transfer settings'));
+    caption.id = 'lanSettingsTitle';
+    panel.setAttribute('aria-labelledby', caption.id);
+    heading.append(icon('lan-phone'), caption);
+    const main = node('div', 'lan-body');
+    main.append(node('p', 'lan-hint', t(
+      '只绑定已安装且信任的 Quicker 动作。保存设置不会执行动作，点击收发按钮后才会运行。',
+      'Choose only installed Quicker actions you trust. Actions run when you click a transfer button.')));
+    function choice(id, label, options, value) {
+      const row = node('label', 'lan-choice', label);
+      const select = node('select');
+      select.id = id;
+      options.forEach(([key, text]) => select.append(new Option(text, key)));
+      select.value = value;
+      row.append(select);
+      return { row, select };
+    }
+    function editor(direction) {
+      const sending = direction === 'send';
+      const prefix = sending ? 'lanSend' : 'lanReceive';
+      const current = phoneRoute(direction);
+      const section = node('section', 'lan-route');
+      const provider = choice(prefix + 'Provider', sending ? t('发送到手机', 'Send to phone') : t('从手机接收', 'Receive from phone'), [
+        ['link', t('Quicker Link（默认）', 'Quicker Link (default)')],
+        ['custom', t('自定义 Quicker 动作', 'Custom Quicker action')],
+        ['off', t('关闭', 'Off')],
+      ], current.provider);
+      const hint = node('div', 'lan-muted', sending
+        ? t('加入 Quicker Link 待发送列表，在那里确认发送。', 'Queue the files in Quicker Link for review before sending.')
+        : t('打开 Quicker Link 配对页，查看或设置接收目录。', 'Open Quicker Link pairing to view or choose the save location.'));
+      const custom = node('div', 'lan-custom');
+      const identifier = field(prefix + 'Id', t('动作 ID 或分享链接', 'Action ID or share link'), current.id,
+        t('本地动作 GUID、分享 GUID 或 Quicker 分享链接', 'Local GUID, share GUID or Quicker share link'));
+      const format = choice(prefix + 'Format', t('传入参数', 'Parameter'), sending ? [
+        ['paths', t('完整路径，每行一个', 'Full paths, one per line')],
+        ['json', t('JSON 字符串数组', 'JSON array of paths')],
+      ] : [
+        ['none', t('不传参数', 'No parameter')],
+        ['folder', t('当前目录的完整路径', 'Current folder path')],
+      ], current.format);
+      custom.append(identifier.label, format.row);
+      function update() {
+        hint.hidden = provider.select.value !== 'link';
+        custom.hidden = provider.select.value !== 'custom';
+        identifier.input.removeAttribute('aria-invalid');
+        message.textContent = '';
+      }
+      provider.select.addEventListener('change', update);
+      identifier.input.addEventListener('input', update);
+      section.append(provider.row, hint, custom);
+      main.append(section);
+      update();
+      return () => {
+        const id = actionId(identifier.input.value);
+        if (provider.select.value === 'custom' && !id) {
+          message.textContent = t('请填写有效的动作 GUID 或 Quicker 分享链接。',
+            'Enter a valid action GUID or Quicker share link.');
+          identifier.input.setAttribute('aria-invalid', 'true');
+          identifier.input.focus();
+          return null;
+        }
+        return { provider: provider.select.value, id, format: format.select.value };
+      };
+    }
+    const bottom = node('footer', 'lan-footer');
+    const message = node('div', 'lan-status error');
+    message.setAttribute('role', 'alert');
+    const send = editor('send'), receive = editor('receive');
+    const actions = node('div', 'lan-actions');
+    const cancel = button('lanCancelSettings', t('取消', 'Cancel'), () => panel.close());
+    const save = button('lanSaveSettings', t('保存', 'Save'), async () => {
+      const outgoing = send();
+      if (!outgoing) return;
+      const incoming = receive();
+      if (!incoming) return;
+      const previous = q.state.prefs.phone;
+      main.inert = actions.inert = true;
+      q.state.prefs.phone = { send: outgoing, receive: incoming };
+      try {
+        await q.saveNow({ propagateError: true });
+      } catch (error) {
+        q.state.prefs.phone = previous;
+        message.textContent = error.message;
+        main.inert = actions.inert = false;
+        return;
+      }
+      panel.close();
+      if (dialog.open && mode === 'phone') render();
+    }, '', 'primary');
+    actions.append(cancel, save);
+    bottom.append(message, actions);
+    panel.append(heading, main, bottom);
+    panel.addEventListener('cancel', event => { if (actions.inert) event.preventDefault(); });
+    panel.addEventListener('close', () => panel.remove(), { once: true });
+    document.body.append(panel);
+    panel.showModal();
+  }
+
+  function customRoute(route, direction, request) {
+    const sending = direction === 'send';
+    const line = node('section', 'lan-route');
+    const detail = node('div', 'lan-section-title');
+    detail.append(node('strong', '', sending ? t('发送到手机', 'Send to phone') : t('从手机接收', 'Receive from phone')),
+      node('span', 'lan-muted', route.id || t('请设置动作 ID', 'Set an action ID')));
+    line.append(detail);
+    const argument = sending
+      ? (route.format === 'json' ? JSON.stringify(request.paths) : request.paths.join('\r\n'))
+      : request.folder;
+    if (argument) {
+      const preview = node('pre', 'lan-argument', argument);
+      preview.tabIndex = 0;
+      preview.setAttribute('aria-label', t('传给动作的参数', 'Action parameter'));
+      line.append(preview);
+    } else {
+      line.append(node('div', 'lan-muted', sending
+        ? t('先在文件列表选中文件，再打开互传。', 'Select files before opening Transfer.')
+        : (route.format === 'none' ? t('不传参数', 'No parameter') : t('当前目录不可用', 'No folder available'))));
+    }
+    body.append(line);
+  }
+
+  async function runCustom(request) {
+    if (busy) return;
+    lock(true);
+    try {
+      const reply = await rpc('custom', request);
+      if (!reply?.ok) throw new Error(t('无法启动动作。', 'Could not start the action.'));
+      dialog.close();
+      q.toast(t('已启动自定义动作，请在动作中确认传输结果。', 'Action started. Check the transfer result in Quicker.'));
+    } catch (error) { feedback(error.message, true); }
+    finally { lock(false); }
+  }
+
   function phoneForm() {
+    const send = phoneRoute('send'), receive = phoneRoute('receive');
+    const link = send.provider === 'link' || receive.provider === 'link';
+    const custom = send.provider === 'custom' || receive.provider === 'custom';
     const intro = node('div', 'lan-phone');
     const text = node('div');
-    text.append(node('strong', '', 'Quicker Link'), node('p', 'lan-hint', t(
-      '同一局域网内扫码配对，在 Quicker Link 中确认发送。所有已连接的手机都可接收，请先核对设备。',
-      'Pair on the same LAN. Check the connected devices before sending in Quicker Link. Every connected phone can accept the offer.')),
-      node('p', 'lan-hint', t(
-        '手机传回电脑时，在 Android 分享菜单选择 Quicker Link。保存位置见配对页。',
-        'To send to your PC, select Quicker Link in the Android share menu. The pairing screen shows the save location.')));
+    const heading = node('div', 'lan-section-title');
+    heading.append(node('strong', '', link && !custom ? 'Quicker Link' : t('手机互传', 'Phone transfers')),
+      button('lanPhoneSettings', t('设置', 'Settings'), phoneSettings, 'settings', 'lan-link'));
+    text.append(heading);
+    if (send.provider === 'link') text.append(node('p', 'lan-hint', t(
+      '在 Quicker Link 中确认发送。所有已连接的手机都可接收，请先核对设备。',
+      'Confirm in Quicker Link after checking devices. Any connected phone can accept the offer.')));
+    if (receive.provider === 'link') text.append(node('p', 'lan-hint', t(
+      '同一局域网内扫码配对。在 Android 分享菜单选择 Quicker Link 传回电脑，保存位置见配对页。',
+      'Pair on the same LAN. Choose Quicker Link in the Android share menu to send to this PC. The pairing screen shows the save location.')));
+    if (!link && !custom) text.append(node('p', 'lan-hint', t('已关闭手机收发，可在设置中启用。', 'Phone transfers are off. Enable them in Settings.')));
     intro.append(icon('lan-phone'), text);
     body.append(intro);
-    const ready = selection.length > 0 && draftList();
-    if (!status.textContent) feedback(t('需安装 Quicker 和 Quicker Link 动作。每批最多 32 个，单个上限 256 MiB。',
-      'Requires Quicker and Quicker Link. Up to 32 files, 256 MiB each.'));
-    action('lanPhoneHelp', t('安装动作', 'Get action'), () => handoff('phone_help'), false, 'external');
-    action('lanPair', t('打开配对', 'Pair phone'), () => handoff('phone', []), !selection.length);
-    if (selection.length) {
+    const ready = send.provider !== 'off' && selection.length > 0 && draftList(send.provider === 'link');
+    if (link) action('lanPhoneHelp', t('安装动作', 'Get action'), () => handoff('phone_help'), false, 'external');
+    if (send.provider === 'custom') {
+      const request = { id: send.id, format: send.format, direction: 'send', paths: ready ? selection.map(f => f.path) : [], folder: '' };
+      customRoute(send, 'send', request);
+      if (selection.length) {
+        const run = action('lanCustomSend', t('运行发送动作', 'Run send action'), () => runCustom(request), true, 'lan-send');
+        run.disabled = !send.id || !ready;
+      }
+    }
+    if (receive.provider === 'custom') {
+      const request = { id: receive.id, format: receive.format, direction: 'receive', paths: [],
+        folder: receive.format === 'folder' ? q.activePane()?.path || '' : '' };
+      customRoute(receive, 'receive', request);
+      const run = action('lanCustomReceive', t('运行接收动作', 'Run receive action'), () => runCustom(request), !ready, 'lan-receive');
+      run.disabled = !receive.id || (receive.format === 'folder' && !request.folder);
+    } else if (receive.provider === 'link') {
+      action('lanPair', t('接收与配对', 'Receive & pair'), () => handoff('phone', []), !selection.length || send.provider === 'off');
+    }
+    if (send.provider === 'link' && selection.length) {
       const hand = action('lanPhone', t('加入发送队列', 'Queue files'),
         () => handoff('phone', selection.map(item => item.path)), true, 'lan-send');
       hand.disabled = !ready;
+    }
+    if (!controls.children.length) action('lanReturn', t('返回', 'Back'), () => dialog.close(), true);
+    if (!status.textContent) {
+      if (custom) feedback(t('青屿只启动自定义动作，无法确认文件是否送达。', 'Custom actions do not report delivery to FileSkiff.'));
+      else if (send.provider === 'link') feedback(t('需安装 Quicker 和 Quicker Link 动作。每批最多 32 个，单个上限 256 MiB。',
+        'Requires Quicker and Quicker Link. Up to 32 files, 256 MiB each.'));
+      else if (link) feedback(t('需安装 Quicker 和 Quicker Link 动作。', 'Requires Quicker and Quicker Link.'));
     }
   }
   async function handoff(action, paths) {
@@ -571,5 +766,5 @@
       code = '';
     }
   });
-  window.FileSkiffLan = { show };
+  window.FileSkiffLan = { show, settings: phoneSettings };
 })();
