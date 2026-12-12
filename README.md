@@ -1,24 +1,24 @@
 # FileSkiff · 青屿
 
-[简体中文](README.zh-CN.md) · [Download for Windows x64](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.17/FileSkiff.exe) · [Release notes and checksums](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.17)
+[简体中文](README.zh-CN.md) · [Download for Windows x64](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.18/FileSkiff.exe) · [Release notes and checksums](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.18)
 
 FileSkiff is a Windows file manager built with Rust. Find a file across your drives, press **Space** to check its contents, then drag it into the folder open in the other pane.
 
-**2.0.0-preview.17** adds seven languages, [cleanup and uninstall options](#cleanup-and-uninstall), file totals on the shelf and a warning when closing a window during active operations.
+**2.0.0-preview.18** includes five interface languages in one EXE. [Search](#file-history-and-search) now keeps the **Files** and **Folders** buttons in sync even when you type `file:` or `folder:` after a keyword. Switch between files and folders without retyping your search.
 
 The [file shelf](#file-shelf) brings together files and folders from different tabs and search results. Add a PDF from one folder, a poster from another and a video from search. Review them together, then copy, archive or send the files in one batch.
 
 Press **Alt+S** to add the selection and **Ctrl+Shift+S** to open the shelf. The shelf keeps references in this window. Your originals stay in place.
 
-[Get started](#get-started) · [System integration](#system-integration-and-launch-arguments) · [History and search](#file-history-and-search) · [LAN transfers](#lan-transfers) · [Archive previews](#previews-archives-and-local-data)
+[Get started](#get-started) · [Cleanup and uninstall](#cleanup-and-uninstall) · [System integration](#system-integration-and-launch-arguments) · [History and search](#file-history-and-search) · [LAN transfers](#lan-transfers) · [Archive previews](#previews-archives-and-local-data)
 
 ![Five files from different folders on the file shelf, ready to copy, archive or send](docs/screenshots/en-shelf.png)
 
 ## Get started
 
-1. Download `FileSkiff.exe` from [2.0.0-preview.17](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.17), save it in a folder you plan to keep, and run it as your regular Windows user. The preview build is unsigned. You can check its SHA-256 against `SHA256SUMS.txt` on the release page.
-2. Open **Settings → General → Language** to choose 简体中文, 繁體中文, English, 日本語, 한국어, Deutsch, Español, Français or Português (Brasil). FileSkiff checks the Windows display language on first launch and remembers your choice. All languages are included in the EXE. [See General settings](docs/screenshots/en-settings.png)
-3. Press **Ctrl+F** to search by name. FileSkiff builds its own local index in the background and reuses it on subsequent launches. Results appear as progress is made. Try `report ext:pdf` or `folder: design`. [See search in action](docs/screenshots/en-search.png)
+1. Download `FileSkiff.exe` from [2.0.0-preview.18](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.18), save it in a folder you plan to keep, and run it as your regular Windows user. The preview build is unsigned. You can check its SHA-256 against `SHA256SUMS.txt` on the release page.
+2. Open **Settings → General → Language** to choose 简体中文, English, 繁體中文, 日本語 or 한국어. FileSkiff uses the Windows display language on first launch when supported. A manual selection takes effect immediately and is saved for future sessions. [See General settings](docs/screenshots/en-settings.png)
+3. Press **Ctrl+F** to search by name. Try `report file:` for files or `report folder:` for folders. FileSkiff builds its own local index in the background and reuses it on subsequent launches. Results appear as indexing progresses. [See search in action](docs/screenshots/en-search.png)
 
 The app targets 64-bit Windows and uses the [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) and the [Visual C++ x64 runtime](https://aka.ms/vs/17/release/vc_redist.x64.exe). The interface is bundled into the executable. PC-to-PC transfers work independently. Quicker is optional for everyday use and required for Android transfers and folder rules that trigger Quicker actions.
 
@@ -126,7 +126,11 @@ Click **History** in the status bar to see the last 100 copy, move, paste, renam
 
 Copies, recycling, batch renames and cross-volume moves cannot be undone here. If **Ctrl+Z** would skip over a newer operation, FileSkiff opens History for you to check the earlier item. It stops if the destination is occupied or it cannot verify the item or its parent folders. **Clear history** removes the records and undo steps while keeping your files.
 
-Press **Ctrl+F**, then choose **All drives** or **Folder + subfolders**. Try `report ext:pdf size:>10mb`. Hover over a size to see the exact byte count. Both scopes use the local index. FileSkiff warns you if the current folder is outside the index.
+Press **Ctrl+F**, then choose **All drives** or **Folder + subfolders**. Both scopes use the local index. FileSkiff warns you if the current folder is outside the index.
+
+- Type `report file:` to select **Files**. Click **Folders** to find folders containing “report”, or **All** to clear the type filter.
+- Use quotes to keep words together, as in `"annual report" folder:`. Switching the type preserves the quoted phrase and other filters.
+- Try `report ext:pdf size:>10mb` to find large PDFs. Size filters apply to files, so choose **Files** or **All**. Hover over a size to see the exact byte count.
 
 ## File shelf
 
@@ -185,7 +189,7 @@ Paste the local ID, share ID or share link of a trusted action you have installe
 
 ## Build from source
 
-For translation changes, run `python tools/check_locales.py` from the repository root. This optional check uses the Python standard library. It compares the source templates with all seven JSON catalogs and checks placeholders and archive error codes. The build packages the catalogs into the executable. Windows dialogs and messages from other programs can follow the system language.
+For translation changes, run `python tools/check_locales.py` from the repository root. This optional check uses the Python standard library. It compares the source templates with the three JSON catalogs for Traditional Chinese, Japanese and Korean and checks placeholders and archive error codes. The build packages the catalogs into the executable. Windows dialogs and messages from other programs can follow the system language.
 
 On Windows x64, install a recent stable [Rust MSVC toolchain](https://rustup.rs/) and Visual Studio Build Tools with **Desktop development with C++** and the Windows SDK. Run these commands in Developer PowerShell.
 

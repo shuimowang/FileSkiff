@@ -1,24 +1,24 @@
 # 青屿文件管理器 · FileSkiff
 
-[English](README.md) · [下载 Windows x64 版](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.17/FileSkiff.exe) · [版本说明与校验值](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.17)
+[English](README.md) · [下载 Windows x64 版](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.18/FileSkiff.exe) · [版本说明与校验值](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.18)
 
 青屿是一款用 Rust 开发的 Windows 文件管理器。你可以在全盘搜索里找到文件，按**空格**查看内容，再把它拖到另一栏已经打开的文件夹里。
 
-**2.0.0-preview.17** 新增七种界面语言，支持在[清理与卸载](#清理与卸载)中检查旧程序和选择卸载范围。暂存清单会显示文件总大小，文件任务进行中关窗会提醒。
+**2.0.0-preview.18** 在一个 EXE 中内置五种界面语言。[搜索](#文件操作记录与搜索)时，即使把 `file:` 或 `folder:` 写在关键词后面，「文件」和「文件夹」按钮也会同步切换。想换个类型查找，点一下按钮即可，无需重输关键词。
 
 [跨目录暂存清单](#跨目录暂存清单)可以帮你从多个目录挑选文件。例如，要交付一套活动资料，可以从策划目录挑出 PDF，从设计目录选中海报，再从搜索结果里找到视频。把它们放进同一张清单，核对后一次复制、压缩或发送。
 
 按 **Alt+S** 加入选中项，按 **Ctrl+Shift+S** 打开清单。清单只在当前窗口保存引用，原件仍留在原处。
 
-[开始使用](#开始使用) · [系统集成](#系统集成与外部调用) · [操作记录与搜索](#文件操作记录与搜索) · [局域网互传](#局域网互传) · [压缩包预览](#预览压缩与本机数据)
+[开始使用](#开始使用) · [清理与卸载](#清理与卸载) · [系统集成](#系统集成与外部调用) · [操作记录与搜索](#文件操作记录与搜索) · [局域网互传](#局域网互传) · [压缩包预览](#预览压缩与本机数据)
 
 ![暂存清单中来自不同目录的五个文件，可批量复制、压缩、发到电脑或手机](docs/screenshots/zh-shelf.png)
 
 ## 开始使用
 
-1. 从 [2.0.0-preview.17 发布页](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.17) 下载 `FileSkiff.exe`，放到准备长期使用的目录，双击运行即可。预览版 EXE 未签名，发布页提供 `SHA256SUMS.txt` 供校验。
-2. 在「设置 → 常规 → 语言」选择简体中文、繁體中文、English、日本語、한국어、Deutsch、Español、Français 或 Português (Brasil)。首次启动匹配 Windows 显示语言，手动更改立即生效并记住选择。所有语言都在 EXE 内。[查看常规设置](docs/screenshots/zh-settings.png)
-3. 按 **Ctrl+F** 搜索文件名。首次运行时，青屿会在后台建立本机索引，结果会逐步出现。下次启动直接使用已保存的索引。可以试试 `报告 ext:pdf` 或 `folder: 设计`。[查看全盘搜索](docs/screenshots/zh-search.png)
+1. 从 [2.0.0-preview.18 发布页](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.18) 下载 `FileSkiff.exe`，放到准备长期使用的目录，双击运行即可。预览版 EXE 未签名，发布页提供 `SHA256SUMS.txt` 供校验。
+2. 在「设置 → 常规 → 语言」选择简体中文、English、繁體中文、日本語或 한국어。首次启动时，青屿会匹配支持的 Windows 显示语言。手动切换立即生效，下次启动会记住你的选择。[查看常规设置](docs/screenshots/zh-settings.png)
+3. 按 **Ctrl+F** 搜索文件名。试试输入 `报告 file:` 找文件，或输入 `报告 folder:` 找文件夹。首次运行时，青屿会在后台建立本机索引，结果会逐步出现。下次启动直接使用已保存的索引。[查看搜索示例](docs/screenshots/zh-search.png)
 
 应用面向 64 位 Windows，使用 [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) 和 [Visual C++ x64 运行库](https://aka.ms/vs/17/release/vc_redist.x64.exe)。界面已打包进 EXE。日常使用和电脑间互传都可直接运行。手机互传和文件夹监控中的动作联动需要安装并启动 Quicker。
 
@@ -130,7 +130,11 @@ fileskiff --preview "D:\工作资料\项目计划.pdf"
 
 复制、删除、批量重命名和跨卷移动不能在这里撤销。如果 **Ctrl+Z** 需要跳过较新的操作，青屿会先打开记录，让你核对可撤销的项目。遇到目标位置被占用、无法核实原项目或父目录等情况，青屿会停止操作。「清空记录」会移除撤销历史，保留文件。
 
-按 **Ctrl+F** 打开搜索，再选择「全盘」或「当前目录及子目录」。可组合使用 `报告 ext:pdf size:>10mb` 等条件，鼠标悬停在大小上可查看完整字节数。两种范围共用本机索引，当前目录未收录时会有提示。
+按 **Ctrl+F** 打开搜索，再选择「全盘」或「当前目录及子目录」。两种范围共用本机索引，当前目录未收录时会有提示。
+
+- 输入 `报告 file:` 会选中「文件」。点击「文件夹」即可查找名称含“报告”的文件夹，点击「全部」可清除类型限制。
+- 词组含空格时可用双引号括起来，例如 `"年度 报告" folder:`。切换类型会保留引号内的词组和其他筛选条件。
+- 输入 `报告 ext:pdf size:>10mb` 查找较大的 PDF。大小筛选仅适用于文件，请选择「文件」或「全部」。鼠标悬停在大小上可查看完整字节数。
 
 ## 跨目录暂存清单
 
@@ -189,7 +193,7 @@ fileskiff --preview "D:\工作资料\项目计划.pdf"
 
 ## 从源码构建
 
-修改译文后，可在仓库根目录运行 `python tools/check_locales.py`，用 Python 标准库核对七套语言包与源码中的文案、占位符和压缩包错误代码。构建时自动把语言包压缩进 EXE。Windows 系统对话框和其他软件返回的消息可能沿用系统语言。
+修改译文后，可在仓库根目录运行 `python tools/check_locales.py`，用 Python 标准库核对繁体中文、日语、韩语三套语言包与源码中的文案、占位符和压缩包错误代码。构建时自动把语言包压缩进 EXE。Windows 系统对话框和其他软件返回的消息可能沿用系统语言。
 
 在 Windows x64 上安装较新的 [Rust MSVC 稳定版工具链](https://rustup.rs/) 和 Visual Studio Build Tools，选择「使用 C++ 的桌面开发」以及 Windows SDK。在开发者 PowerShell 中运行以下命令。
 
