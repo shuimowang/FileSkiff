@@ -1,0 +1,430 @@
+//! One short-lived, read-only decoder per request. Slow filesystem calls,
+//! shell extensions and codecs can outlive a cancelled Future. The host owns
+//! a Windows job and closes it on cancellation, deadline, crash or shutdown.
+use super::{compatibility, extension, media_mime};
+use crate::i18n::{self, t};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{
+    io::{self, Read, Write},
+    os::windows::{
+        io::{AsRawHandle, FromRawHandle, OwnedHandle},
+        process::CommandExt,
+    },
+    path::Path,
+    process::{Child, Command, Stdio},
+    ptr::null,
+    sync::{Mutex, mpsc},
+    time::{Duration, Instant},
+};
+use windows_sys::Win32::System::JobObjects::{
+    AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    JOB_OBJECT_LIMIT_PROCESS_MEMORY, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+    JobObjectExtendedLimitInformation, SetInformationJobObject,
+};
+
+const REQUEST_LIMIT: usize = 1024 * 1024;
+const RESPONSE_LIMIT: usize = 36 * 1024 * 1024;
+const BINARY_LIMIT: usize = 24 * 1024 * 1024;
+const MAX_DECODE: Duration = Duration::from_millis(7500);
+const MAX_TRANSCODE: Duration = Duration::from_secs(25);
+
+#[derive(Serialize, Deserialize)]
+enum Work {
+    Stream {
+        path: String,
+    },
+    File {
+        path: String,
+        folder: bool,
+        page: u32,
+        expanded: bool,
+        hidden: bool,
+        protected: bool,
+    },
+    Assets {
+        path: String,
+        refs: Vec<String>,
+    },
+    Member {
+        name: String,
+        page: u32,
+    },
+    Transcode {
+        path: String,
+        start: u64,
+    },
+    Player {
+        path: String,
+        owner: isize,
+    },
+}
+
+fn failed() -> String {
+    t(
+        "预览未能完成，请重试或用默认程序打开。",
+        "Preview failed. Retry or open the file in its default app.",
+    )
+    .into()
+}
+pub(crate) fn timed_out() -> String {
+    t(
+        "预览超时，可重试或用默认程序打开。",
+        "Preview timed out. Retry or open the file in its default app.",
+    )
+    .into()
+}
+fn cancelled() -> String {
+    t("请求已更新。", "The request was superseded.").into()
+}
+
+fn read_block(input: &mut impl Read, limit: usize) -> io::Result<Vec<u8>> {
+    let mut size = [0; 4];
+    input.read_exact(&mut size)?;
+    let len = u32::from_le_bytes(size) as usize;
+    if len > limit {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    let mut block = vec![0; len];
+    input.read_exact(&mut block)?;
+    Ok(block)
+}
+
+fn write_block(out: &mut impl Write, block: &[u8], limit: usize) -> io::Result<()> {
+    if block.len() > limit {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    out.write_all(&(block.len() as u32).to_le_bytes())?;
+    out.write_all(block)
+}
+
+// There is deliberately no generic dispatch here. This entry point handles
+// one typed read request from a pipe; it cannot perform file operations.
+pub(crate) fn serve() -> io::Result<()> {
+    use windows_sys::Win32::Storage::FileSystem::{FILE_TYPE_PIPE, GetFileType};
+    use windows_sys::Win32::System::Console::{GetStdHandle, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE};
+    unsafe {
+        if GetFileType(GetStdHandle(STD_INPUT_HANDLE)) != FILE_TYPE_PIPE
+            || GetFileType(GetStdHandle(STD_OUTPUT_HANDLE)) != FILE_TYPE_PIPE
+        {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+    }
+    let mut input = io::stdin().lock();
+    let (locale, work): (String, Work) =
+        serde_json::from_slice(&read_block(&mut input, REQUEST_LIMIT)?)?;
+    i18n::select(&locale);
+    let member = read_block(&mut input, BINARY_LIMIT)?;
+    let mut player = None;
+    let mut stream = None;
+    let mut bytes = Vec::new();
+    let result = match work {
+        Work::Stream { path } => {
+            // Keep the read-only file alive until the host has acquired its
+            // own reference. The potentially slow open happens only here.
+            std::fs::File::open(&path)
+                .and_then(|file| {
+                    let meta = file.metadata()?;
+                    if !meta.is_file() {
+                        return Err(io::ErrorKind::InvalidInput.into());
+                    }
+                    let result = json!({"file": file.as_raw_handle() as usize, "size": meta.len()});
+                    stream = Some(file);
+                    Ok(result)
+                })
+                .map_err(|e| e.to_string())
+        }
+        Work::File {
+            path,
+            folder,
+            page,
+            expanded,
+            hidden,
+            protected,
+        } => super::read(&path, folder, page, expanded, hidden, protected),
+        Work::Assets { path, refs } => super::web_assets(&path, &refs),
+        Work::Member { name, page } => super::read_member(&name, member, page),
+        Work::Player { path, owner } => compatibility::CompatPlayer::open(owner, &path).map(|p| {
+            player = Some(p);
+            Value::Null
+        }),
+        Work::Transcode { path, start } => {
+            super::decode_clip(&path, start).map(|(video, clip, duration)| {
+                bytes = clip;
+                json!({"video":video,"duration":duration})
+            })
+        }
+    };
+    let mut out = io::stdout().lock();
+    write_block(&mut out, &serde_json::to_vec(&result)?, RESPONSE_LIMIT)?;
+    write_block(&mut out, &bytes, BINARY_LIMIT)?;
+    out.flush()?;
+    if stream.is_some() {
+        let _ = input.read(&mut [0u8; 1]);
+        drop(stream);
+    }
+    if let Some(player) = player {
+        player.run();
+    }
+    Ok(())
+}
+
+struct Process {
+    // Drop the job first so that even a blocked decoder cannot be orphaned.
+    _job: OwnedHandle,
+    child: Child,
+}
+
+impl Process {
+    fn take_stream(&self, value: &Value, path: &str) -> Result<Value, String> {
+        use windows_sys::Win32::{
+            Foundation::{DUPLICATE_SAME_ACCESS, DuplicateHandle},
+            Storage::FileSystem::{FILE_TYPE_DISK, GetFileType},
+            System::Threading::GetCurrentProcess,
+        };
+        let raw = value["file"].as_u64().ok_or_else(failed)? as usize;
+        let size = value["size"].as_u64().ok_or_else(failed)?;
+        let mut output = std::ptr::null_mut();
+        // Always use the Child we started, never a process ID or handle
+        // supplied by the UI. Only the stream worker can send a file handle.
+        let file = unsafe {
+            if DuplicateHandle(
+                self.child.as_raw_handle(),
+                raw as _,
+                GetCurrentProcess(),
+                &mut output,
+                0,
+                0,
+                DUPLICATE_SAME_ACCESS,
+            ) == 0
+            {
+                return Err(failed());
+            }
+            let owned = OwnedHandle::from_raw_handle(output);
+            if GetFileType(output) != FILE_TYPE_DISK {
+                return Err(failed());
+            }
+            std::fs::File::from(owned)
+        };
+        super::register_stream(file, size, &extension(Path::new(path)))
+    }
+
+    fn start(exe: &Path) -> io::Result<Self> {
+        let job = unsafe {
+            let job = CreateJobObjectW(null(), null());
+            if job.is_null() {
+                return Err(io::Error::last_os_error());
+            }
+            OwnedHandle::from_raw_handle(job)
+        };
+        let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+        info.BasicLimitInformation.LimitFlags =
+            JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_PROCESS_MEMORY;
+        info.ProcessMemoryLimit = 512 * 1024 * 1024;
+        if unsafe {
+            SetInformationJobObject(
+                job.as_raw_handle(),
+                JobObjectExtendedLimitInformation,
+                (&raw const info).cast(),
+                std::mem::size_of_val(&info) as u32,
+            )
+        } == 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        let mut child = Command::new(exe)
+            .arg("--preview-worker")
+            .creation_flags(0x08000000)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()?;
+        // The child cannot begin decoding before we send the first block.
+        if unsafe { AssignProcessToJobObject(job.as_raw_handle(), child.as_raw_handle()) } == 0 {
+            let err = io::Error::last_os_error();
+            let _ = child.kill();
+            return Err(err);
+        }
+        Ok(Self { _job: job, child })
+    }
+}
+
+static PLAYER: Mutex<Option<Process>> = Mutex::new(None);
+
+pub(crate) fn stop_player() {
+    let previous = PLAYER.lock().unwrap_or_else(|e| e.into_inner()).take();
+    drop(previous);
+}
+
+fn execute(work: Work, payload: Vec<u8>, stop: &dyn Fn() -> bool) -> Result<Value, String> {
+    let player = matches!(work, Work::Player { .. });
+    let transcode = matches!(work, Work::Transcode { .. });
+    let timeout = if transcode { MAX_TRANSCODE } else { MAX_DECODE };
+    let deadline = Instant::now() + timeout;
+    if stop() {
+        return Err(cancelled());
+    }
+    let request = serde_json::to_vec(&(i18n::tag(), &work)).map_err(|_| failed())?;
+    let exe = std::env::current_exe().map_err(|_| failed())?;
+    #[cfg(test)]
+    let exe = std::env::var_os("FILESKIFF_COMMAND_TEST_EXE")
+        .map(std::path::PathBuf::from)
+        .unwrap_or(exe);
+    let mut process = Process::start(&exe).map_err(|_| failed())?;
+    let mut input = process.child.stdin.take().ok_or_else(failed)?;
+    let mut output = process.child.stdout.take().ok_or_else(failed)?;
+    let (tx, rx) = mpsc::sync_channel(1);
+    // Pipe reads and writes can both block. Only preview workers enter this
+    // path; the message loop and ordinary RPC pool never wait for the child.
+    std::thread::Builder::new()
+        .name("fileskiff-decoder-pipe".into())
+        .spawn(move || {
+            let exchange =
+                || -> io::Result<(Result<Value, String>, Vec<u8>, std::process::ChildStdin)> {
+                    write_block(&mut input, &request, REQUEST_LIMIT)?;
+                    write_block(&mut input, &payload, BINARY_LIMIT)?;
+                    let result = serde_json::from_slice(&read_block(&mut output, RESPONSE_LIMIT)?)?;
+                    let bytes = read_block(&mut output, if transcode { BINARY_LIMIT } else { 0 })?;
+                    Ok((result, bytes, input))
+                };
+            let _ = tx.send(exchange());
+        })
+        .map_err(|_| failed())?;
+    loop {
+        if stop() {
+            return Err(cancelled());
+        }
+        let remaining = deadline
+            .checked_duration_since(Instant::now())
+            .ok_or_else(timed_out)?;
+        match rx.recv_timeout(remaining.min(Duration::from_millis(25))) {
+            Ok(Ok((result, bytes, _keep_input))) => {
+                let value = result?;
+                if stop() {
+                    return Err(cancelled());
+                }
+                if let Work::Stream { path } = &work {
+                    return process.take_stream(&value, path);
+                }
+                if player {
+                    let mut handle = PLAYER.lock().unwrap_or_else(|e| e.into_inner());
+                    if stop() {
+                        return Err(cancelled());
+                    }
+                    *handle = Some(process);
+                }
+                if let Work::Transcode { start, .. } = work {
+                    let video = value["video"].as_bool().ok_or_else(failed)?;
+                    let duration = value["duration"].as_u64().ok_or_else(failed)?;
+                    return super::register_clip(video, bytes, start, duration);
+                }
+                return Ok(value);
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => continue,
+            _ => return Err(failed()),
+        }
+    }
+}
+
+pub(crate) fn request(
+    cmd: &str,
+    args: &Value,
+    owner: isize,
+    stop: &dyn Fn() -> bool,
+) -> Result<Value, String> {
+    use crate::{flag, number, strings, text};
+    let path = text(args, "path")?;
+    let page = number(args, "page", 0).min(u32::MAX as u64) as u32;
+    let work = match cmd {
+        "preview" => {
+            let folder = flag(args, "isDir");
+            let expanded = flag(args, "expanded");
+            let hidden = flag(args, "showHidden");
+            let protected = flag(args, "showProtected");
+            if !folder && media_mime(&extension(Path::new(path))).is_some() {
+                return execute(Work::Stream { path: path.into() }, Vec::new(), stop);
+            }
+            Work::File {
+                path: path.into(),
+                folder,
+                page,
+                expanded,
+                hidden,
+                protected,
+            }
+        }
+        "preview_assets" => Work::Assets {
+            path: path.into(),
+            refs: strings(args, "refs")?,
+        },
+        "preview_transcode" => Work::Transcode {
+            path: path.into(),
+            start: number(args, "start", 0),
+        },
+        "preview_compat" => Work::Player {
+            path: path.into(),
+            owner,
+        },
+        _ => return Err(failed()),
+    };
+    execute(work, Vec::new(), stop)
+}
+
+pub(crate) fn member(
+    name: &str,
+    bytes: Vec<u8>,
+    page: u32,
+    stop: &dyn Fn() -> bool,
+) -> Result<Value, String> {
+    // Only the host owns streaming tokens. Native image/PDF decoders for
+    // archived files are subject to the same isolation as ordinary files.
+    if stop() {
+        return Err(cancelled());
+    }
+    // A standalone unit test harness has no production command-line entry.
+    #[cfg(test)]
+    if std::env::var_os("FILESKIFF_COMMAND_TEST_EXE").is_none() {
+        return super::read_member(name, bytes, page);
+    }
+    if media_mime(&extension(Path::new(name))).is_some() {
+        return super::read_member(name, bytes, page);
+    }
+    execute(
+        Work::Member {
+            name: name.into(),
+            page,
+        },
+        bytes,
+        stop,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn frames_are_bounded_and_reject_truncation() {
+        assert!(read_block(&mut &u32::MAX.to_le_bytes()[..], RESPONSE_LIMIT).is_err());
+        assert!(read_block(&mut &[3, 0, 0, 0, 1, 2][..], 10).is_err());
+        assert!(write_block(&mut Vec::new(), b"large", 2).is_err());
+        let mut bytes = Vec::new();
+        write_block(&mut bytes, b"ok", 2).unwrap();
+        assert_eq!(read_block(&mut bytes.as_slice(), 2).unwrap(), b"ok");
+    }
+    #[test]
+    fn cancelled_request_never_starts_a_decoder() {
+        let result = execute(
+            Work::File {
+                path: "missing".into(),
+                folder: false,
+                page: 0,
+                expanded: false,
+                hidden: false,
+                protected: false,
+            },
+            vec![],
+            &|| true,
+        );
+        assert_eq!(result.unwrap_err(), cancelled());
+    }
+}

@@ -13,6 +13,7 @@ mod launch;
 mod monitor;
 mod packages;
 mod path_entry;
+mod preview_reply;
 mod previews;
 mod profile_cleanup;
 mod quicker;
@@ -57,7 +58,7 @@ enum DesktopEvent {
     Caption(String),
     Theme(tao::window::Theme),
     PickFolder(u64, String),
-    PreviewCompat(u64, String),
+    Prepared(String, mpsc::Sender<bool>),
     MonitorOpen,
     StartUninstall(u64),
     ShutdownComplete,
@@ -311,7 +312,7 @@ impl Model {
         self.context.update(snapshot)
     }
 
-    fn dispatch(&self, req: &Request) -> Result<Value, String> {
+    fn dispatch(&self, req: &Request, cancelled: &dyn Fn() -> bool) -> Result<Value, String> {
         let a = &req.args;
         let path = || text(a, "path");
         let result = match req.command.as_str() {
@@ -330,14 +331,9 @@ impl Model {
             "save_state" => self.persist(req),
             "browse" => self.browser.browse(req),
             "page" | "locate_item" => self.browser.snapshot_query(a, req.command == "locate_item"),
-            "preview" => previews::read(
-                path()?,
-                flag(a, "isDir"),
-                number(a, "page", 0).min(u32::MAX as u64) as u32,
-                flag(a, "expanded"),
-                flag(a, "showHidden"),
-                flag(a, "showProtected"),
-            ),
+            "preview" | "preview_transcode" | "preview_compat" | "preview_assets" => {
+                previews::worker::request(&req.command, a, self.hwnd, cancelled)
+            }
             "preview_save_text" => previews::save_text(
                 path()?,
                 text(a, "token")?,
@@ -348,8 +344,6 @@ impl Model {
             .map(unit),
             "preview_copy_text" => previews::copy_text(path()?).map(unit),
             "preview_release_media" => Ok(unit(previews::release_media(text(a, "uri")?))),
-            "preview_assets" => previews::web_assets(path()?, &strings(a, "refs")?),
-            "preview_transcode" => previews::transcode_media(path()?, number(a, "start", 0)),
             "icons" => previews::icons(a),
             "drive_space" => files::drive_space(path()?).map(|d| json!(d)),
             "folder_tip" => Ok(infotip::summary(
@@ -562,6 +556,12 @@ fn main() {
         launch::print_usage(command.as_deref() == Some("--version"));
         return;
     }
+    if command.as_deref() == Some("--preview-worker") {
+        if previews::worker::serve().is_err() {
+            std::process::exit(1);
+        }
+        return;
+    }
     if command.as_deref() == Some("--index-worker") {
         if let Err(error) = index::serve(arguments) {
             println!("{}", json!({"error":error}));
@@ -701,13 +701,23 @@ fn desktop() -> Result<(), String> {
         proxy.clone(),
     ));
     model.monitor.set_owner_window(window.hwnd());
+    let closing = Arc::new(AtomicBool::new(false));
     let (jobs, pending) = mpsc::sync_channel::<Request>(80);
+    // Decodes and archive views must not occupy all file management workers.
+    let (preview_jobs, preview_pending) = mpsc::sync_channel::<Request>(8);
+    let preview_pending = Arc::new(Mutex::new(preview_pending));
     let pending = Arc::new(Mutex::new(pending));
     let newest = Arc::new(Mutex::new(HashMap::<String, u64>::new()));
     let writing = Arc::new(AtomicUsize::new(0));
-    for _ in 0..4 {
+    for i in 0..6 {
         let writing = Arc::clone(&writing);
-        let pending = Arc::clone(&pending);
+        let preview_lane = i >= 4;
+        let closing = Arc::clone(&closing);
+        let pending = if preview_lane {
+            Arc::clone(&preview_pending)
+        } else {
+            Arc::clone(&pending)
+        };
         let model = Arc::clone(&model);
         let newest = Arc::clone(&newest);
         let events = proxy.clone();
@@ -718,6 +728,9 @@ fn desktop() -> Result<(), String> {
                     break;
                 };
                 let stale = || {
+                    if closing.load(Ordering::Acquire) && preview_lane {
+                        return true;
+                    }
                     req.args
                         .get("slot")
                         .and_then(Value::as_str)
@@ -734,16 +747,16 @@ fn desktop() -> Result<(), String> {
                 let mut result = if superseded {
                     obsolete()
                 } else {
-                    model.dispatch(&req)
+                    model.dispatch(&req, &stale)
                 };
                 // A slow codec can finish after the selection has moved. Avoid
                 // sending its large result to the UI, and release any media token.
-                if !superseded
-                    && matches!(req.command.as_str(), "preview" | "preview_transcode")
-                    && stale()
-                {
+                if !superseded && preview_lane && stale() {
                     if let Ok(data) = &result {
-                        if let Some(uri) = data["uri"].as_str() {
+                        if let Some(uri) = data["uri"]
+                            .as_str()
+                            .or_else(|| data["preview"]["uri"].as_str())
+                        {
                             previews::release_media(uri);
                         }
                     }
@@ -756,8 +769,23 @@ fn desktop() -> Result<(), String> {
                 let mut reply = response(req.id, result);
                 if superseded {
                     reply["code"] = json!("superseded");
+                } else if preview_lane
+                    && reply["error"].is_string()
+                    && reply["error"] == previews::worker::timed_out()
+                {
+                    reply["code"] = json!("preview_timeout");
                 }
-                let _ = events.send_event(DesktopEvent::Reply(reply));
+                if preview_lane {
+                    preview_reply::deliver(
+                        req.id,
+                        req.command == "preview_assets",
+                        reply,
+                        &events,
+                        &stale,
+                    );
+                } else {
+                    let _ = events.send_event(DesktopEvent::Reply(reply));
+                }
             }
         });
     }
@@ -789,6 +817,7 @@ fn desktop() -> Result<(), String> {
             "<!--QINGYU_SCRIPT-->",
             &[
                 include_str!("../ui/i18n.js"),
+                include_str!("../ui/search_filters.js"),
                 include_str!("../ui/app.js"),
                 include_str!("../ui/preview.js"),
                 include_str!("../ui/archive.js"),
@@ -810,16 +839,16 @@ fn desktop() -> Result<(), String> {
     let mut context = WebContext::new(Some(storage.join("WebView")));
     let drop_proxy = proxy.clone();
     let shutdown_proxy = proxy.clone();
-    let closing = Arc::new(AtomicBool::new(false));
     let ipc_closing = closing.clone();
     let queued = Arc::clone(&writing);
     let managed_hash = Mutex::new(managed_hash);
     let thumbnails = thumbnails::ThumbnailService::new();
+    let media = previews::MediaService::new(Arc::clone(&closing));
     let web=WebViewBuilder::new_with_web_context(&mut context)
         .with_autoplay(true)
         .with_asynchronous_custom_protocol(BROWSER_SCHEME.into(),move |_, request, responder| {
             if request.uri().path().starts_with("/preview-media/") {
-                std::thread::spawn(move || responder.respond(previews::serve_media(&request)));
+                media.submit(request, responder);
                 return;
             }
             let page = request.uri().path()=="/" || request.uri().path()=="/index.html";
@@ -874,17 +903,6 @@ fn desktop() -> Result<(), String> {
                 let _ = proxy.send_event(DesktopEvent::PickFolder(req.id, initial));
                 return;
             }
-            if req.command == "preview_compat" {
-                match text(&req.args, "path") {
-                    Ok(path) => {
-                        let _ = proxy.send_event(DesktopEvent::PreviewCompat(req.id, path.to_owned()));
-                    }
-                    Err(error) => {
-                        let _ = proxy.send_event(DesktopEvent::Reply(response(req.id, Err(error))));
-                    }
-                }
-                return;
-            }
             if req.command == "language" {
                 let result = if req.args["language"].as_str().is_some_and(i18n::select) {
                     Ok(i18n::ui())
@@ -914,13 +932,19 @@ fn desktop() -> Result<(), String> {
             }
             // The new slot ID also invalidates a preview that is still queued.
             if req.command == "preview_cancel" {
+                if req.args["slot"] == "preview-compat" { previews::worker::stop_player(); }
                 let _=proxy.send_event(DesktopEvent::Reply(response(req.id,Ok(Value::Null))));
                 return;
             }
             let id=req.id;
             let writing= writes_files(&req);
             if writing { queued.fetch_add(1,Ordering::AcqRel); }
-            if jobs.try_send(req).is_err() {
+            let queue=match req.command.as_str() {
+                "preview"|"preview_transcode"|"preview_compat"|"preview_assets"|
+                "archive_preview"|"archive_list"|"archive_unlock"=>&preview_jobs,
+                _=>&jobs,
+            };
+            if queue.try_send(req).is_err() {
                 if writing {queued.fetch_sub(1,Ordering::AcqRel);}
                 let _=proxy.send_event(DesktopEvent::Reply(response(id,Err(t("文件操作较多，请稍后重试。", "Too many file operations. Try again shortly.").into()))));
             }
@@ -933,7 +957,6 @@ fn desktop() -> Result<(), String> {
             true
         })
         .build(&window).map_err(|e| i18n::fmt!("无法初始化 Windows WebView2：{e}", "Could not initialize WebView2: {e}"; e))?;
-    let mut native_player = None;
     let mut close_deadline = None;
     event_loop.run(move |event, _, flow| {
         // Keep pumping window messages during shutdown. No new file commands
@@ -976,7 +999,7 @@ fn desktop() -> Result<(), String> {
                 }
                 closing.store(true, Ordering::Release);
                 model.index.request_stop();
-                native_player.take();
+                previews::worker::stop_player();
                 // Let an update already committing its verified file finish.
                 model.updater.cancel();
                 let worker = Arc::clone(&model);
@@ -1022,14 +1045,10 @@ fn desktop() -> Result<(), String> {
                 );
                 let _ = web.evaluate_script(&format!("window.qingyuReceive?.({reply})"));
             }
-            Event::UserEvent(DesktopEvent::PreviewCompat(id, path)) => {
-                native_player.take();
-                let opened = previews::CompatPlayer::open(window.hwnd(), &path).map(|player| {
-                    native_player = Some(player);
-                    Value::Null
+            Event::UserEvent(DesktopEvent::Prepared(script, ack)) => {
+                let _ = web.evaluate_script_with_callback(&script, move |value| {
+                    let _ = ack.send(value == "true");
                 });
-                let reply = response(id, opened);
-                let _ = web.evaluate_script(&format!("window.qingyuReceive?.({reply})"));
             }
             Event::UserEvent(DesktopEvent::MonitorOpen) => {
                 window.set_minimized(false);

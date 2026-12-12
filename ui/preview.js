@@ -55,7 +55,7 @@
   function failure(target, error, retry) {
     clear(target);
     target.append(note(error.message));
-    if (error.previewTimeout) {
+    if (error.previewTimeout || error.code === "preview_timeout") {
       const again = button(t("重试", "Retry"), () => {
         again.disabled = true;
         retry();
@@ -123,6 +123,9 @@
     const state = context.get(container);
     context.delete(container);
     state?.observer?.disconnect();
+    state?.stopAssets?.();
+    if (state?.transcoding) q.rpc("preview_cancel", {slot:"preview-transcode"}).catch(() => {});
+    if (state?.compat) q.rpc("preview_cancel", {slot:"preview-compat"}).catch(() => {});
     if (state?.player) {
       const player = state.player;
       if (activePlayer === player) activePlayer = null;
@@ -130,7 +133,7 @@
       player.removeAttribute("src");
       player.load();
     }
-    if (state) release(state.data);
+    if (state && !state.released) release(state.data);
     container.replaceChildren();
   }
 
@@ -326,7 +329,8 @@
 
   function drawMedia(container, data, entry, options) {
     const player = node(data.kind, "preview-player");
-    context.get(container).player = player;
+    const session = context.get(container);
+    session.player = player;
     player.controls = true;
     player.preload = "metadata";
     player.setAttribute("aria-label", t("播放 ", "Play ") + (entry?.name || t("媒体", "media")));
@@ -340,10 +344,9 @@
     });
     const playOnReady = options.playMedia !== false &&
       (q.state.prefs.autoPlay !== false || options.continuePlayback === true);
-    let requesting = false;
     async function prepare(start, play, status) {
-      if (requesting) return;
-      requesting = true;
+      if (session.transcoding || context.get(container) !== session) return;
+      session.transcoding = true;
       status.textContent = t("正在用 Windows 解码器准备预览…", "Preparing the preview with Windows codecs…");
       try {
         const next = await q.rpc("preview_transcode", { path: entry.path, start, slot: "preview-transcode" });
@@ -357,13 +360,16 @@
       } catch (error) {
         if (context.get(container)?.data === data) status.textContent = error.message;
       } finally {
-        requesting = false;
+        session.transcoding = false;
       }
     }
     player.addEventListener("error", async () => {
       if (context.get(container)?.player !== player || !player.isConnected) return;
       const failure = note(t("当前系统的预览播放器无法解码此文件。", "The preview player cannot decode this file."));
       player.replaceWith(failure);
+      if (activePlayer === player) activePlayer = null;
+      session.released = true;
+      release(data);
       if (data.canTranscode && options.expanded && entry?.path) {
         await prepare(0, playOnReady, failure);
       }
@@ -372,7 +378,8 @@
         const compat = button(t("兼容预览", "Compatibility player"), async () => {
           compat.disabled = true;
           try {
-            await q.rpc("preview_compat", { path: entry.path });
+            session.compat = true;
+            await q.rpc("preview_compat", { path: entry.path, slot: "preview-compat" });
           } catch (error) {
             failure.textContent = error.message;
           } finally {
@@ -489,41 +496,87 @@
     const head = node("div", "preview-controls");
     const code = node("pre", "preview-source");
     code.tabIndex = 0;
-    const selectable = options.expanded;
-    if (!selectable || data.text?.length > 260000 || data.text?.split("\n", 3000).length === 3000) {
-      code.textContent = data.text ?? "";
+    // Display and search use the same line endings and UTF-16 offsets. Editing
+    // and copying still use the complete original text, never the display page.
+    const text = (data.text ?? "").replace(/\r\n?/g, "\n");
+    const starts = [0];
+    let lines = 0, lastBreak = 0, pageStart = 0;
+    for (let i = 0; i < text.length; i++) {
+      if (text.charCodeAt(i) === 10) { lastBreak = i + 1; lines++; }
+      if (lines < 2000 && i + 1 - pageStart < 96 * 1024) continue;
+      let end = lines >= 2000 || lastBreak - pageStart >= 32 * 1024 ? lastBreak : i + 1;
+      if (end < text.length && /[\uD800-\uDBFF]/.test(text[end - 1])) end--;
+      if (end < text.length) starts.push(end);
+      pageStart = end;
+      lines = 0;
+    }
+    let page = 0, previous, next, counter;
+    function show(index, through = 0) {
+      page = index;
+      const start = starts[index];
+      // A result may straddle a page boundary. Include just the matching tail.
+      const end = Math.max(through, starts[index + 1] ?? text.length);
+      if (starts.length > 1) {
+        previous.disabled = index === 0;
+        next.disabled = index + 1 === starts.length;
+        counter.textContent = (index + 1) + " / " + starts.length;
+      }
+      code.textContent = text.slice(start, end);
+      code.scrollTop = code.scrollLeft = 0;
+    }
+    if (starts.length > 1) {
+      const strip = node("div", "preview-pages");
+      previous = iconButton("back", t("上一页", "Previous page"), () => show(page - 1));
+      next = iconButton("forward", t("下一页", "Next page"), () => show(page + 1));
+      counter = node("span", "preview-counter");
+      counter.setAttribute("role", "status");
+      strip.append(previous, counter, next);
+      head.append(strip);
+      show(0);
+    } else if (!options.expanded) {
+      code.textContent = text;
     } else {
-      const lines = (data.text || "").split(/\r\n|\r|\n/);
-      for (let i = 0; i < lines.length; i++) {
+      const rows = text.split("\n");
+      const budget = { tokens: 2400 };
+      for (let i = 0; i < rows.length; i++) {
         const line = node("span", "preview-line");
         line.dataset.number = String(i + 1);
-        decorate(line, lines[i], entry);
-        if (i < lines.length - 1) line.append(document.createTextNode("\n"));
+        decorate(line, rows[i], entry, budget);
+        if (i < rows.length - 1) line.append(document.createTextNode("\n"));
         code.append(line);
       }
     }
-    if (selectable && options.find !== false) {
+    if (options.expanded && options.find !== false) {
       const find = node("input", "preview-find");
       find.type = "search";
+      find.maxLength = 2048;
       find.placeholder = t("查找正文", "Find in text");
       find.setAttribute("aria-label", find.placeholder);
       const hint = node("span", "preview-counter");
       hint.setAttribute("role", "status");
-      let last = -1;
+      let last = -1, haystack;
+      // U+0130 normally lowercases to two code points and shifts every
+      // following match. Keep the folded text aligned with the displayed text.
+      const fold = value => value.replace(/\u0130/g, "I").toLowerCase();
       const go = (backward = false) => {
         const query = find.value;
         if (!query) { find.focus(); return; }
-        const text = code.textContent.toLocaleLowerCase();
-        const needle = query.toLocaleLowerCase();
-        let i = backward ? (last <= 0 ? -1 : text.lastIndexOf(needle, last - 1)) : text.indexOf(needle, last + 1);
-        if (i === -1) i = backward ? text.lastIndexOf(needle) : text.indexOf(needle);
+        haystack ??= fold(text);
+        const needle = fold(query);
+        let i = backward ? (last <= 0 ? -1 : haystack.lastIndexOf(needle, last - 1)) : haystack.indexOf(needle, last + 1);
+        if (i === -1) i = backward ? haystack.lastIndexOf(needle) : haystack.indexOf(needle);
         if (i < 0) {
           hint.textContent = t("无匹配", "No matches");
           return;
         }
         hint.textContent = "";
         last = i;
-        selectRange(code, i, query.length);
+        let index = 0;
+        while (index + 1 < starts.length && starts[index + 1] <= i) index++;
+        if (starts.length > 1 && (page !== index || i + query.length > (starts[index + 1] ?? text.length))) {
+          show(index, i + query.length);
+        }
+        selectRange(code, i - starts[index], query.length);
       };
       find.addEventListener("input", () => { last = -1; hint.textContent = ""; });
       find.addEventListener("keydown", event => {
@@ -554,8 +607,8 @@
     }
   }
 
-  function decorate(line, source, entry) {
-    if (source.length > 1024) {
+  function decorate(line, source, entry, budget) {
+    if (!budget.tokens || source.length > 1024) {
       line.textContent = source;
       return;
     }
@@ -567,7 +620,9 @@
     const tokens = /("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|((?:\/\/|#).*?$)|(\b(?:true|false|null|fn|let|const|if|return|new|class|pub|use|import|def)\b)|(\b\d+(?:\.\d+)?\b)/g;
     let cursor = 0;
     for (const match of source.matchAll(tokens)) {
-      line.append(document.createTextNode(source.slice(cursor, match.index)));
+      if (!budget.tokens) break;
+      budget.tokens--;
+      if (cursor < match.index) line.append(document.createTextNode(source.slice(cursor, match.index)));
       line.append(node("span", "preview-token-" + (match[1] ? "string" : match[2] ? "comment" : match[3] ? "keyword" : "number"), match[0]));
       cursor = match.index + match[0].length;
     }
@@ -642,23 +697,33 @@
     const source = button(t("查看源码", "View source"), () => toggle(true));
     const rendered = button(t("查看网页", "View page"), () => toggle(false));
     head.append(rendered, source);
+    const owner = context.get(container);
+    const slot = options.expanded ? "preview-assets-full" : "preview-assets-inline";
+    let generation = 0;
     function toggle(code) {
       if (body.querySelector(".preview-editor")) {
         if (!canNavigate()) return;
         editor = null;
       }
+      owner.stopAssets?.();
       source.setAttribute("aria-pressed", String(code));
       rendered.setAttribute("aria-pressed", String(!code));
       body.replaceChildren();
+      const revision = ++generation;
       if (code) drawText(body, data, entry, options);
-      else drawFrame(body, data, entry?.path);
+      else drawFrame(body, data, entry?.path, owner, slot).catch(() => {
+        if (generation !== revision || !body.isConnected) return;
+        rendered.disabled = true;
+        toggle(true);
+        body.prepend(note(t("页面内容过大或过于复杂，已切换到源码。", "This page is too large or complex to preview. Showing source.")));
+      });
     }
     container.append(head, body);
     toggle(false);
   }
 
   function assetName(url, folder = "") {
-    if (!url || /^(?:[\/\\#]|[a-z][a-z0-9+.-]*:)/i.test(url)) return null;
+    if (!url || url.length > 2048 || /^(?:[\/\\#]|[a-z][a-z0-9+.-]*:)/i.test(url)) return null;
     try {
       const pieces = decodeURIComponent(url.split(/[?#]/, 1)[0]).replaceAll("\\", "/").split("/");
       const segments = folder ? folder.split("/") : [];
@@ -678,49 +743,91 @@
     }
   }
 
-  const cssUrls = /url\(\s*(?:"([^"]*)"|'([^']*)'|([^'")]+))\s*\)/gi;
+  const cssUrls = /url\((?:\s*"([^"]*)"\s*|\s*'([^']*)'\s*|([^'"()]*))\)/gi;
 
-  async function drawFrame(body, data, path) {
+  async function drawFrame(body, data, path, owner, slot) {
+    const tooLarge = () => { throw new RangeError(); };
+    const markup = data.text || "";
+    if (data.truncated || markup.length > 512 * 1024) tooLarge();
+    // Reject oversized markup before the browser allocates a DOM for it.
+    let tags = 0;
+    for (let i = markup.indexOf("<"); i >= 0; i = markup.indexOf("<", i + 1)) {
+      if (++tags > 6000) tooLarge();
+    }
     const inert = node("template");
-    inert.innerHTML = data.text || "";
+    inert.innerHTML = markup;
+    if (inert.content.querySelectorAll("*").length > 4000) tooLarge();
+    // The native byte budget counts a file once. A data URI is serialized
+    // again for every reference (including repeated CSS images).
+    let remaining = 6 * 1024 * 1024 - markup.length;
+    function reserve(units) {
+      remaining -= units;
+      if (remaining < 0) tooLarge();
+    }
     const loading = note(t("正在读取网页预览…", "Loading web preview…"));
     body.append(loading);
     const assets = new Map();
     const fetch = async names => {
       const refs = [...new Set(names)].filter(value => value && !assets.has(value)).slice(0, 48);
       if (!path || !refs.length) return;
-      const data = await q.rpc("preview_assets", { path, refs }).catch(() => ({}));
+      if (!loading.isConnected) return;
+      let stopped = false;
+      const cancel = () => {
+        stopped = true;
+        q.rpc("preview_cancel", {slot}).catch(() => {});
+      };
+      owner.stopAssets = cancel;
+      const data = await q.rpc("preview_assets", { path, refs, slot }).catch(() => ({}));
+      if (owner.stopAssets === cancel) owner.stopAssets = null;
+      if (stopped || !loading.isConnected) return;
       for (const name of refs) assets.set(name, data?.[name] || {});
     };
-    const links = [...inert.content.querySelectorAll("link[rel~=stylesheet][href]")];
+    const links = new Set(inert.content.querySelectorAll("link[rel~=stylesheet][href]"));
+    if (links.size > 48) tooLarge();
     for (const unsafe of inert.content.querySelectorAll(
       "script,iframe,frame,frameset,object,embed,meta,base,link,form,input,textarea,button,select,applet,portal,template"
-    )) if (!links.includes(unsafe)) unsafe.remove();
+    )) if (!links.has(unsafe)) unsafe.remove();
     const iconAttrs = ["src", "poster", "background"];
-    const names = links.map(link => assetName(link.getAttribute("href")));
+    const names = Array.from(links, link => assetName(link.getAttribute("href")));
     for (const element of inert.content.querySelectorAll("*")) {
       for (const attr of element.attributes) {
         const name = attr.name.toLowerCase();
         if (iconAttrs.includes(name) || (["image", "feImage"].includes(element.localName) && /(?:^|:)href$/.test(name))) {
+          if (names.length >= 2048) tooLarge();
           names.push(assetName(attr.value.trim()));
         }
       }
     }
     await fetch(names);
-    const cssParts = [...inert.content.querySelectorAll("style")].map(element => ({ element, css: element.textContent, folder: "" }));
+    if (!loading.isConnected) return;
+    const cssParts = [];
+    let cssUnits = 0;
+    function addStyle(element, css, folder, attribute = false) {
+      cssUnits += css.length;
+      if (cssUnits > 1024 * 1024) tooLarge();
+      reserve(css.length);
+      cssParts.push({ element, css, folder, attribute });
+    }
+    for (const element of inert.content.querySelectorAll("style")) addStyle(element, element.textContent, "");
     for (const link of links) {
       const path = assetName(link.getAttribute("href"));
       const css = assets.get(path)?.css;
       if (typeof css === "string") {
         const element = node("style");
-        cssParts.push({ element, css, folder: path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "" });
+        addStyle(element, css, path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");
         link.replaceWith(element);
       } else link.remove();
     }
     for (const element of inert.content.querySelectorAll("[style]")) {
-      cssParts.push({ element, css: element.getAttribute("style"), folder: "", attribute: true });
+      addStyle(element, element.getAttribute("style"), "", true);
     }
-    const cssAssets = cssParts.flatMap(part => [...part.css.matchAll(cssUrls)].map(match => assetName((match[1] ?? match[2] ?? match[3]).trim(), part.folder)));
+    const cssAssets = [];
+    for (const part of cssParts) {
+      for (const match of part.css.matchAll(cssUrls)) {
+        if (cssAssets.length >= 2048) tooLarge();
+        cssAssets.push(assetName((match[1] ?? match[2] ?? match[3]).trim(), part.folder));
+      }
+    }
     await fetch(cssAssets);
     if (!loading.isConnected) return;
     for (const part of cssParts) {
@@ -728,7 +835,9 @@
         const value = (double ?? single ?? unquoted).trim();
         if (value.startsWith("data:") || value.startsWith("#")) return whole;
         const asset = assets.get(assetName(value, part.folder))?.uri;
-        return asset ? 'url("' + asset + '")' : "none";
+        if (!asset) return "none";
+        reserve(asset.length);
+        return 'url("' + asset + '")';
       }).replace(/<\/style/gi, "\\3c /style");
       if (part.attribute) part.element.setAttribute("style", css);
       else part.element.textContent = css;
@@ -741,8 +850,10 @@
           const safeImage = /^data:image\/(?:png|jpeg|gif|webp|bmp|avif|svg\+xml);base64,/i;
           if (safeImage.test(value)) continue;
           const asset = assets.get(assetName(value))?.uri;
-          if (safeImage.test(asset || "")) element.setAttribute(attr.name, asset);
-          else element.removeAttribute(attr.name);
+          if (safeImage.test(asset || "")) {
+            reserve(asset.length);
+            element.setAttribute(attr.name, asset);
+          } else element.removeAttribute(attr.name);
           continue;
         }
         if (name.startsWith("on") || ["is", "target", "download", "srcdoc", "srcset", "ping", "action", "formaction"].includes(name)
@@ -758,7 +869,9 @@
     frame.title = data.webType === "svg" ? t("SVG 图像预览", "SVG preview") : t("网页预览", "Web preview");
     frame.setAttribute("sandbox", "");
     frame.referrerPolicy = "no-referrer";
-    frame.srcdoc = "<!doctype html><meta charset=utf-8><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; img-src data:; font-src data:; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'\">" + sheet + inert.innerHTML;
+    const documentText = inert.innerHTML;
+    if (documentText.length > 6 * 1024 * 1024) tooLarge();
+    frame.srcdoc = "<!doctype html><meta charset=utf-8><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; img-src data:; font-src data:; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'\">" + sheet + documentText;
     loading.replaceWith(frame);
   }
 

@@ -93,9 +93,10 @@
       <header class="search-header">
         <div class="search-input-row">
           <span class="icon icon-search" aria-hidden="true"></span>
-          <input id="searchInput" type="text" placeholder="搜索文件名，例如 报告 ext:pdf" aria-controls="searchResults" aria-label="全盘搜索文件名" maxlength="4096" autocomplete="off" spellcheck="false">
+          <input id="searchInput" type="text" placeholder="搜索文件名，或直接选择筛选条件" aria-controls="searchResults" aria-label="全盘搜索文件名" maxlength="4096" autocomplete="off" spellcheck="false">
           <button id="clearSearch" class="icon-button" type="button" title="清空搜索" aria-label="清空搜索" hidden><span class="icon icon-close" aria-hidden="true"></span></button>
         </div>
+        <button class="tool-button sf-toggle" id="toggleSearchFilters" type="button" aria-expanded="true" aria-controls="filterChoices"></button>
         <button class="icon-button" type="button" data-action="rebuildIndex" title="重新核对本机索引" aria-label="重新核对本机索引"><span class="icon icon-refresh" aria-hidden="true"></span></button>
         <button class="icon-button" type="button" data-action="closeSearch" title="关闭搜索（Esc）" aria-label="关闭搜索"><span class="icon icon-close" aria-hidden="true"></span></button>
       </header>
@@ -103,6 +104,10 @@
         <div id="searchScopes" class="search-scopes" role="group" aria-label="搜索范围">
           <button type="button" data-scope="all" aria-pressed="true"><span class="icon icon-search" aria-hidden="true"></span><span>全盘</span></button>
           <button type="button" data-scope="folder" aria-pressed="false"><span class="icon icon-folder" aria-hidden="true"></span><span>当前目录及子目录</span></button>
+          <label class="sf-scope">
+            <span class="icon icon-down" aria-hidden="true"></span>
+            <select id="searchRoot"></select>
+          </label>
         </div>
         <div class="search-kinds" role="group" aria-label="搜索类型">
           <button type="button" data-kind="" aria-pressed="true">全部</button>
@@ -115,6 +120,16 @@
         <span class="icon icon-folder" aria-hidden="true"></span>
         <span><bdi id="searchScopePath"></bdi></span>
       </div>
+      <section id="searchFilterArea">
+        <div id="filterChoices"></div>
+        <form id="filterEditor" hidden novalidate></form>
+        <div id="filterOverview">
+          <span id="fileFilterPause" hidden></span>
+          <div id="filterSummary"></div>
+          <button type="button" id="filterExclude" class="tool-button" aria-controls="filterEditor"></button>
+          <button type="button" id="resetSearchFilters" class="tool-button" hidden></button>
+        </div>
+      </section>
       <div id="searchResults" class="search-results" role="listbox" tabindex="0" aria-multiselectable="true" aria-label="搜索结果"></div>
       <footer id="searchStatus" class="search-status" hidden>
         <span id="searchCount" role="status"></span>

@@ -50,7 +50,7 @@
     "调整预览宽度": "Resize preview",
     "文件预览": "File preview",
     "快速切换视图": "Change view",
-    "搜索文件名，例如 报告 ext:pdf": "Search by name, e.g. report ext:pdf",
+    "搜索文件名，或直接选择筛选条件": "Search by name or choose filters",
     "全盘搜索文件名": "Search all drives by name",
     "清空搜索": "Clear search",
     "重新核对本机索引": "Refresh local index",

@@ -3,8 +3,8 @@ mod media;
 mod native;
 mod text;
 
-pub use compatibility::CompatPlayer;
-pub use media::{release_media, serve_media};
+pub(crate) mod worker;
+pub use media::{MediaService, release_media};
 pub use text::{copy_text, save_text};
 
 use crate::i18n::t;
@@ -46,13 +46,10 @@ pub fn read(
         let bytes = get_bytes(open()?, IMAGE_CAP, t("图片", "Image"))?;
         return image(&ext, &bytes, expanded, page);
     }
-    if let Some((mime, video)) = media_mime(&ext) {
+    if media_mime(&ext).is_some() {
         let file = open()?;
         let size = file.metadata().map_err(|e| e.to_string())?.len();
-        let mut preview = media::register_file(file, size, mime, video)?;
-        preview["canTranscode"] = json!(legacy_media(&ext));
-        preview["canCompatPlay"] = json!(compatibility::supports(&ext));
-        return Ok(preview);
+        return register_stream(file, size, &ext);
     }
     match ext.as_str() {
         "pdf" => native::pdf(
@@ -74,6 +71,14 @@ pub fn read(
             "Open this file in its default app.",
         ))),
     }
+}
+
+fn register_stream(file: File, size: u64, ext: &str) -> Result<Value, String> {
+    let (mime, video) = media_mime(ext).ok_or(t("媒体文件无效。", "Invalid media file."))?;
+    let mut preview = media::register_file(file, size, mime, video)?;
+    preview["canTranscode"] = json!(legacy_media(ext));
+    preview["canCompatPlay"] = json!(compatibility::supports(ext));
+    Ok(preview)
 }
 
 pub fn read_member(name: &str, data: Vec<u8>, page: u32) -> Result<Value, String> {
@@ -297,7 +302,7 @@ fn legacy_media(ext: &str) -> bool {
     )
 }
 
-pub fn transcode_media(path: &str, start: u64) -> Result<Value, String> {
+fn decode_clip(path: &str, start: u64) -> Result<(bool, Vec<u8>, u64), String> {
     let filename = Path::new(path);
     let ext = extension(filename);
     let (_, video) = media_mime(&ext).filter(|_| legacy_media(&ext)).ok_or(t(
@@ -307,14 +312,11 @@ pub fn transcode_media(path: &str, start: u64) -> Result<Value, String> {
     if !filename.is_absolute() || !filename.is_file() || start > (i64::MAX / 10_000_000) as u64 {
         return Err(t("媒体文件无效。", "Invalid media file.").into());
     }
-    static WORKER: Mutex<()> = Mutex::new(());
-    let _permit = WORKER.try_lock().map_err(|_| {
-        t(
-            "正在准备另一段媒体预览，请稍后再试。",
-            "Another media preview is being prepared. Try again in a moment.",
-        )
-    })?;
     let (bytes, duration) = native::transcode(path, video, start)?;
+    Ok((video, bytes, duration))
+}
+
+fn register_clip(video: bool, bytes: Vec<u8>, start: u64, duration: u64) -> Result<Value, String> {
     let mut data =
         media::register_bytes(bytes, if video { "video/mp4" } else { "audio/mp4" }, video)?;
     if duration > MEDIA_SEGMENT {

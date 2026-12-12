@@ -43,7 +43,7 @@
   // Window sharing is permission for this one running window only. Neither
   // settings serialization nor the generic preference loader sees this flag.
   Object.defineProperty(state.prefs, "shareWindow", { value: false, writable: true });
-  const search = { kind: "search", scope: null, covered: true, items: [], selected: new Map(), total: 0, more: false, offset: 0,
+  const search = { kind: "search", scope: null, fixedScope: false, hasCriteria: false, covered: true, items: [], selected: new Map(), total: 0, more: false, offset: 0,
     text: "", anchor: -1, cursor: -1, selectionSerial: 0, epoch: 0, status: "", version: null, building: true };
   const iconCache = new Map(), iconMisses = new Map(), tabNodes = new Map(), waiters = new Map();
   const thumbnailCache = new Map(), thumbnailMisses = new Map();
@@ -59,10 +59,20 @@
       const waitsForUserOrDisk = command === "packages_list" || command === "packages_remove" || command === "shelf" || ["update_install", "update_check", "transfer", "paste", "recycle", "pick_folder", "archive_create", "archive_extract", "archive_list", "archive_unlock", "batch_rename_apply", "dissolve"].includes(command)
         || (command === "monitor" && args.action === "choose");
       const timer = waitsForUserOrDisk ? undefined : setTimeout(() => {
+        clearTimeout(waiters.get(id)?.progressTimer);
         waiters.delete(id);
         reject(new Error(t("等待操作超时，请重试。", "The operation timed out. Please try again.")));
       }, 45000);
-      waiters.set(id, { resolve, reject, timer });
+      // Cancelled archive listings may still have chunks in transit.
+      if (command === "archive_cancel" && args.job) {
+        for (const pending of waiters.values()) {
+          if (pending.job === args.job) {
+            pending.cancelled = true;
+            pending.parts = null;
+          }
+        }
+      }
+      waiters.set(id, { resolve, reject, timer, job: args.job });
       try {
         if (!window.ipc) throw new Error(t("此窗口无法连接文件管理器。", "This window could not connect to FileSkiff."));
         window.ipc.postMessage(JSON.stringify({ id, command, args }));
@@ -78,14 +88,45 @@
       window.FileSkiffOperations?.track(command, args, task);
     return task;
   }
+  window.qingyuAppend = (id, field, chunk, asset) => {
+    const request = waiters.get(id);
+    if (!request || request.cancelled) return false;
+    // Bound stalled transfers even for archive operations that normally
+    // wait for user input. Only start this timer after the first chunk.
+    clearTimeout(request.progressTimer);
+    request.progressTimer = setTimeout(() => {
+      if (!waiters.delete(id)) return;
+      request.reject(new Error(t("等待操作超时，请重试。", "The operation timed out. Please try again.")));
+    }, 15000);
+    const parts = asset === undefined
+      ? (request.parts ??= Object.create(null))
+      : ((request.assets ??= Object.create(null))[asset] ??= Object.create(null));
+    const items = parts[field] ??= [];
+    if (Array.isArray(chunk)) items.push(...chunk);
+    else items.push(chunk);
+    return true;
+  };
   window.qingyuReceive = reply => {
     const request = waiters.get(reply?.id);
     if (!request) {
       if (reply?.data?.uri) window.QingyuPreview?.release(reply.data);
+      if (reply?.data?.preview?.uri) window.QingyuPreview?.release(reply.data.preview);
       return;
     }
     waiters.delete(reply.id);
     clearTimeout(request.timer);
+    clearTimeout(request.progressTimer);
+    if (request.assets && reply.data && !reply.error) {
+      for (const [name, parts] of Object.entries(request.assets)) {
+        if (!Object.hasOwn(reply.data, name)) continue;
+        for (const [field, items] of Object.entries(parts)) reply.data[name][field] = items.join("");
+      }
+    }
+    if (request.parts && reply.data && !reply.error) {
+      const payload = reply.data.preview ?? reply.data;
+      for (const [field, items] of Object.entries(request.parts))
+        payload[field] = Array.isArray(payload[field]) ? items : items.join("");
+    }
     if (reply.error) request.reject(Object.assign(new Error(reply.error), {code:reply.code}));
     else request.resolve(reply.data);
   };
@@ -1818,7 +1859,8 @@
       dom.searchPanel.hidden = false;
       document.querySelector(".app").inert = true;
       dom.searchInput.value = search.text;
-      const scope = search.scope === null ? null : activePane()?.path ?? "";
+      rebuildLocations();
+      const scope = search.fixedScope ? search.scope : search.scope === null ? null : activePane()?.path ?? "";
       if (scope !== search.scope) switchSearchScope(scope);
       else {
         renderSearch();
@@ -1830,6 +1872,8 @@
   }
   function closeSearch() {
     if (!searchOpen()) return;
+    searchFilters.dismiss();
+    search.text = dom.searchInput.value.trim();
     ++search.epoch;
     searchPending = null;
     clearTimeout(searchTimer);
@@ -1878,8 +1922,50 @@
     }
     return { kind, highlight, withoutKind: words.join(" ") };
   }
-  function switchSearchScope(scope) {
-    if (search.scope === scope) return;
+  const searchFilters = window.createSearchFilters({
+    byId, el, button, glyph, input:dom.searchInput,
+    getKind: text => searchParts(text).kind,
+    // Coalesce rapid multi-select clicks just like typing a name.
+    change: searchNow
+  });
+
+  function rebuildLocations() {
+    const control = byId("searchRoot");
+    const title = t("选择驱动器或目录", "Choose a drive or folder");
+    control.title = control.parentNode.title = title;
+    control.setAttribute("aria-label", title);
+    control.replaceChildren(new Option(title, ""));
+    control.firstChild.disabled = true;
+    const locations = state.locations.filter(p => ["systemDrive","drive"].includes(p.kind));
+    for (const [heading, entries] of [[t("驱动器", "Drives"), locations],[t("常用位置", "Favorites"), state.favorites]]) {
+      if (!entries.length) continue;
+      const group = document.createElement("optgroup");
+      group.label = heading;
+      for (const entry of entries) {
+        const opt = new Option(placeName(entry), entry.path);
+        opt.title = entry.path;
+        group.append(opt);
+      }
+      control.append(group);
+    }
+    control.append(new Option(t("选择其他目录…","Browse for a folder…"), "pick"));
+    control.selectedIndex = 0;
+  }
+
+  byId("searchRoot").addEventListener("change",async event => {
+    const control = event.target;
+    let path = control.value;
+    control.selectedIndex = 0;
+    if (path === "pick") {
+      try { path = await rpc("pick_folder",{path:search.scope || activePane()?.path || ""}); }
+      catch(error){report(error);return;}
+    }
+    if (path && searchOpen()) switchSearchScope(path,true);
+  });
+
+  function switchSearchScope(scope, fixed = false) {
+    if (search.scope === scope && search.fixedScope === fixed) return;
+    search.fixedScope = fixed;
     // A narrower query must not leave a stale row available to Enter, drag
     // or preview while the replacement query is in flight.
     search.scope = scope;
@@ -1897,14 +1983,15 @@
   function syncSearchTools() {
     byId("clearSearch").hidden = !dom.searchInput.value;
     const local = search.scope !== null;
+    byId("searchRoot").parentElement.classList.toggle("sf-active",search.fixedScope);
     const all = byId("searchScopes").querySelector('[data-scope="all"]');
     const folder = byId("searchScopes").querySelector('[data-scope="folder"]');
     byId("searchScopes").setAttribute("aria-label", t("搜索范围", "Search scope"));
     all.lastElementChild.textContent = t("全盘", "All drives");
     folder.lastElementChild.textContent = t("当前目录及子目录", "Folder + subfolders");
     all.setAttribute("aria-pressed", String(!local));
-    folder.setAttribute("aria-pressed", String(local));
-    folder.title = local ? search.scope : activePane()?.path ?? "";
+    folder.setAttribute("aria-pressed", String(local && !search.fixedScope));
+    folder.title = activePane()?.path ?? "";
     folder.disabled = !folder.title;
     byId("searchLocation").hidden = !local;
     byId("searchScopePath").textContent = byId("searchLocation").title = search.scope ?? "";
@@ -1912,10 +1999,7 @@
     dom.searchInput.setAttribute("aria-label", local
       ? t("搜索当前目录及子目录", "Search this folder and its subfolders")
       : t("全盘搜索文件名", "Search all drives by name"));
-    dom.searchInput.placeholder = t("搜索文件名，例如 报告 ext:pdf size:>1mb", "Search by name, e.g. report ext:pdf size:>1mb");
-    const { kind } = searchParts(dom.searchInput.value);
-    for (const control of dom.searchPanel.querySelectorAll("[data-kind]"))
-      control.setAttribute("aria-pressed", String(control.dataset.kind === kind));
+    searchFilters.sync();
     const status = byId("indexStatus");
     status.textContent = status.title = search.status;
     status.dataset.building = search.building;
@@ -1949,17 +2033,21 @@
   }
   async function runSearch(epoch, { preserve = false } = {}) {
     const query = dom.searchInput.value.trim();
-    preserve = preserve && query === search.text;
+    const filters = searchFilters.payload();
+    const hasCriteria = !!query || Object.keys(filters).length > 0;
+    search.hasCriteria = hasCriteria;
+    search.showModified = filters.modifiedFrom != null || filters.modifiedBefore != null;
+    preserve = preserve && query === search.text && search.items.length > 0;
     search.text = query;
     dom.searchResults.setAttribute("aria-busy", "true");
     syncSearchTools();
-    if (!preserve || !query) {
+    if (!preserve || !hasCriteria) {
       search.selected.clear();
       search.anchor = search.cursor = -1;
       search.items = [];
       search.more = false;
       dom.searchResults.scrollTop = 0;
-      if (!query) {
+      if (!hasCriteria) {
         search.offset = 0;
         renderSearch();
       } else {
@@ -1969,7 +2057,7 @@
       }
     }
     try {
-      const result = await rpc("search", { action: query ? "search" : "status", query, scope: search.scope, offset: search.offset, limit: searchLimit,
+      const result = await rpc("search", { action: hasCriteria ? "search" : "status", query, filters, scope: search.scope, offset: search.offset, limit: searchLimit,
         showHidden: state.prefs.showHidden, showProtected: state.prefs.showProtected, includeCount: false, slot: "search" });
       if (epoch !== search.epoch || !result) return;
       search.status = result.status || "";
@@ -1982,7 +2070,7 @@
       const cursor = search.items[search.cursor]?.path, anchor = search.items[search.anchor]?.path;
       const unchanged = preserve && items.length && items.length === search.items.length &&
         items.every((item, index) => item.path === search.items[index].path && item.isDir === search.items[index].isDir
-          && item.size === search.items[index].size);
+          && item.size === search.items[index].size && item.modified === search.items[index].modified);
       search.items = items;
       search.total = search.offset + items.length;
       if (preserve) {
@@ -2016,27 +2104,12 @@
     const fragment = document.createDocumentFragment();
     if (message || !search.items.length) {
       const empty = el("div", "search-empty");
-      if (!message && search.text && !search.covered) {
+      if (!message && search.hasCriteria && !search.covered) {
         empty.textContent = search.building
           ? t("正在建立索引，暂时还未收录此目录。", "The index is updating. This folder is not indexed yet.")
           : t("此目录未被本机索引收录。可切换到全盘，搜索已收录的位置。", "This folder is not indexed. Switch to All drives to search indexed locations.");
-      } else if (message || search.text) {
+      } else if (message || search.hasCriteria) {
         empty.textContent = message || (search.building ? t("索引正在更新，暂时没有匹配项。", "The index is updating. No matches yet.") : t("没有匹配的文件或文件夹。", "No matching files or folders."));
-      } else {
-        const examples = el("div", "search-examples");
-        for (const [title, ext] of [[t("文档", "Documents"), "pdf|docx|xlsx|pptx|txt"], [t("图片", "Images"), "jpg|jpeg|png|webp|heic"], [t("视频", "Videos"), "mp4|mov|mkv|avi"]]) {
-          const control = button(title, "tool-button");
-          control.addEventListener("click", () => setSearchQuery("ext:" + ext + " "));
-          examples.append(control);
-        }
-        const large = button(t("大于 100 MB", "Over 100 MB"), "tool-button");
-        large.addEventListener("click", () => setSearchQuery("size:>100mb "));
-        examples.append(large);
-        const hints = el("div", "search-hints");
-        hints.append(t("组合筛选示例　", "Combine filters　"), el("code", "", "ext:mp4|mkv size:>=1gb"),
-          document.createElement("br"), t("大小支持 ", "File sizes support "),
-          el("code", "", ">  >=  =  <  <="), t("，单位为 B、KB、MB、GB、TB。", " in B, KB, MB, GB or TB."));
-        empty.append(t("输入文件名，或选择常用筛选", "Enter a name or choose a filter"), examples, hints);
       }
       fragment.append(empty);
     } else {
@@ -2055,10 +2128,18 @@
         if (hit) label.replaceChildren(name.slice(0, hit.index), el("mark", "", hit[0]), name.slice(hit.index + hit[0].length));
         const size = el("span", "search-size", item.isDir ? "—" : formatSize(item.size));
         if (!item.isDir) size.title = quantity(item.size, "byte");
-        row.append(fileIcon(item), label, el("span", "search-path", parentOf(item.path) || item.path), size);
+        row.append(fileIcon(item), label, el("span", "search-path", parentOf(item.path) || item.path));
+        if (search.showModified) {
+          const modified = el("span", "search-modified", date(item));
+          modified.title = t("修改时间", "Modified") + " · " + modified.textContent;
+          row.append(modified);
+        }
+        row.append(size);
         fragment.append(row);
       });
     }
+    dom.searchResults.classList.toggle("with-date",!!search.showModified);
+    dom.searchResults.hidden = !message && !search.hasCriteria && !search.items.length;
     dom.searchResults.replaceChildren(fragment);
     syncSearchTools();
     syncSearchSelection();
@@ -2097,7 +2178,7 @@
     renderSidebar();
     paintPreview(true);
     search.status = "";
-    if (searchOpen()) requestSearch({ preserve: true });
+    if (searchOpen()) { rebuildLocations(); requestSearch({ preserve: true }); }
     clearTimeout(saveTimer);
     await saveNow();
   }
@@ -2222,6 +2303,14 @@
   }
   dom.searchInput.addEventListener("input", event => { if (!event.isComposing) searchNow(); });
   dom.searchInput.addEventListener("compositionend", searchNow);
+  document.addEventListener("keydown", event => {
+    if (!searchOpen() || event.isComposing || event.defaultPrevented || event.key !== "Escape" ||
+        document.querySelector("dialog:modal")) return;
+    if (searchFilters.escape()) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }
+  },true);
   function searchNow() {
     clearTimeout(searchTimer);
     ++search.epoch;
@@ -2251,8 +2340,17 @@
   }
   for (const button of dom.searchPanel.querySelectorAll("[data-kind]")) {
     button.addEventListener("click", () => {
-      const prefix = button.dataset.kind ? button.dataset.kind + " " : "";
-      setSearchQuery(prefix + searchParts(dom.searchInput.value).withoutKind);
+      const parsed = searchParts(dom.searchInput.value);
+      const selected = button.dataset.kind;
+      if (parsed.kind !== "") {
+        searchFilters.setKind("");
+        setSearchQuery((selected ? selected + " " : "") + parsed.withoutKind);
+      } else {
+        searchFilters.setKind(selected);
+        search.offset = 0;
+        requestSearch();
+        dom.searchInput.focus();
+      }
     });
   }
   async function turnSearchPage(step) {
@@ -2372,7 +2470,7 @@
         try {
           const data = await rpc("search", { action: "status", slot: "index-status" });
           if (!data || epoch !== search.epoch || !searchOpen() || searchPending || floating()) return;
-          if (search.text && (data.version !== search.version || data.building !== search.building)) requestSearch({ preserve: true });
+          if (search.hasCriteria && (data.version !== search.version || data.building !== search.building)) requestSearch({ preserve: true });
           else if (search.status !== data.status) { search.status = data.status; search.building = data.building; syncSearchTools(); }
         } catch (_) { /* An explicit search surfaces any connection error. */ }
       }, 400);

@@ -416,8 +416,6 @@ body.resizing, body.resizing * { cursor: col-resize; }
 #searchOpen { color: var(--accent); background: var(--accent-soft); border-color: var(--border); padding-inline: 13px; }
 #searchOpen:not(:disabled):hover { border-color: var(--accent-focus); }
 .search-empty { display: grid; gap: 9px; justify-items: center; align-content: center; min-height: 100px; color: var(--muted); }
-.search-examples { display: flex; gap: 6px; }
-.search-examples button { border: 1px solid var(--border); font-size: 12px; min-height: 27px; }
 @media (max-width: 670px) {
   .search-status kbd { display: none; }
   .search-results .search-row { grid-template-columns: 19px minmax(0,1fr) minmax(0,.75fr); }

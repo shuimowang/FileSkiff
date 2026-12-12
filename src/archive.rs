@@ -465,7 +465,9 @@ pub fn handle(op: &str, args: &Value, home: &Path) -> Result<Value> {
         "archive_preview" => {
             let member = index.get(&args["id"])?;
             if !member.is_dir && !crate::previews::supports_member(&member.name) {
-                return Ok(json!({"preview":{"kind":"external"},"name":member.name,"path":member.path}));
+                return Ok(
+                    json!({"preview":{"kind":"external"},"name":member.name,"path":member.path}),
+                );
             }
             if member.is_dir || member.size > PREVIEW_LIMIT {
                 return Err(t(
@@ -484,7 +486,18 @@ pub fn handle(op: &str, args: &Value, home: &Path) -> Result<Value> {
                 .as_u64()
                 .and_then(|n| u32::try_from(n).ok())
                 .unwrap_or(0);
-            let preview = crate::previews::read_member(&member.name, bytes, page)?;
+            let preview = crate::previews::worker::member(&member.name, bytes, page, &|| {
+                job.check().is_err()
+            });
+            if let Err(error) = job.check() {
+                if let Ok(data) = &preview {
+                    if let Some(uri) = data["uri"].as_str() {
+                        crate::previews::release_media(uri);
+                    }
+                }
+                return Err(error);
+            }
+            let preview = preview?;
             json!({"preview":preview,"name":member.name,"path":member.path})
         }
         "archive_extract" => {

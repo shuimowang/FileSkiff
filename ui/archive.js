@@ -208,6 +208,89 @@
     dialog.showModal();
     file.select();
   }
+  // Bound work on the WebView thread and yield to user input, not just
+  // promise callbacks. Discard partial results when the view has moved on.
+  async function inSlices(tasks, active) {
+    while (active()) {
+      const deadline = performance.now() + 6;
+      do {
+        const step = tasks.next();
+        if (step.done) return step.value;
+      } while (performance.now() < deadline);
+      // Use a normal task. Repeated boosted continuations can starve the
+      // timers used for typing, keyboard navigation and preview cancellation.
+      if (globalThis.scheduler?.postTask) await globalThis.scheduler.postTask(() => {});
+      else await new Promise(resolve => setTimeout(resolve, 0));
+    }
+    return null;
+  }
+
+  function* indexEntries(entries, collator) {
+    const groups = new Map();
+    let encrypted = false;
+    for (let i = 0; i < entries.length; ++i) {
+      const entry = entries[i];
+      const key = entry.parentPath ?? entry.path.slice(0,Math.max(0,entry.path.lastIndexOf('/')));
+      if (!groups.has(key)) groups.set(key,[]);
+      groups.get(key).push(entry);
+      encrypted ||= !!entry.encrypted;
+      if ((i & 255) === 255) yield;
+    }
+    // Native sort is synchronous. Sort short runs, then merge stably in
+    // bounded chunks. Never reorder entries, whose indices are archive IDs.
+    const compare = (a,b) => Number(b.isDir)-Number(a.isDir) ||
+      collator.compare(a.name || a.path,b.name || b.path);
+    const run = 128;
+    for (const [key, group] of groups) {
+      if (group.length <= run) {
+        if (group.length > 1) group.sort(compare);
+        yield;
+        continue;
+      }
+      let ordered = true;
+      for (let i = 1; i < group.length; ++i) {
+        if (compare(group[i-1],group[i]) > 0) { ordered = false; break; }
+        if ((i & 127) === 127) yield;
+      }
+      if (ordered) continue;
+      let source = group, target = new Array(group.length);
+      for (let start = 0; start < group.length; start += run) {
+        const part = group.slice(start,start+run).sort(compare);
+        for (let i = 0; i < part.length; ++i) source[start+i] = part[i];
+        yield;
+      }
+      for (let width = run; width < group.length; width *= 2) {
+        for (let start = 0; start < group.length; start += 2*width) {
+          const middle = Math.min(start+width,group.length);
+          const end = Math.min(start+2*width,group.length);
+          let left = start, right = middle;
+          for (let i = start; i < end; ++i) {
+            target[i] = right === end || (left < middle && compare(source[left],source[right]) <= 0)
+              ? source[left++] : source[right++];
+            if ((i & 127) === 127) yield;
+          }
+        }
+        [source,target] = [target,source];
+      }
+      groups.set(key,source);
+    }
+    return {groups,encrypted};
+  }
+
+  function* searchEntries(entries, folded, words) {
+    const results = [];
+    for (let i = 0; i < entries.length; ++i) {
+      const entry = entries[i];
+      if (!entry.isDir) {
+        // Cache case-folded paths on first search, not when browsing.
+        const path = folded[i] ??= entry.path.toLowerCase();
+        if (words.every(word => path.includes(word))) results.push(entry);
+      }
+      if ((i & 127) === 127) yield;
+    }
+    return results;
+  }
+
   function show(path, destination, initialMember = '') {
     const {dialog, close} = modal('archive-browser', q.basename(path));
     const find = input('search');
@@ -224,7 +307,10 @@
     const here = button('', () => extract(false, false));
     const all = button(t('解压全部到…', 'Extract all to…'), () => extract(false, true));
     const chosen = button(t('解压所选到…', 'Extract selection to…'), () => extract(true, true));
-    const stop = button(t('取消操作', 'Cancel'), () => cancelJob(job,status,stop));
+    const stop = button(t('取消操作', 'Cancel'), () => {
+      if (reading) dialog.close();
+      else cancelJob(job,status,stop);
+    });
     stop.hidden = true;
     const codec = node('select');
     codec.ariaLabel = t('ZIP 文件名编码', 'ZIP file name encoding');
@@ -269,6 +355,7 @@
         remember.checked = false;
         if (headerEncrypted) {
           entries = [];
+          folded = [];
           groups.clear();
           loaded = false;
           blockedForPassword = true;
@@ -312,7 +399,7 @@
     let entries = [], groups = new Map(), selected = new Set(), rows = new Map(), folder = '', page = 0;
     let savedPassword = false, typedVerified = false, headerEncrypted = false, seenEncryption = false, loaded = false, stamp;
     let busy = false, job, blockedForPassword = false, previewEpoch = 0, previewTimer, anchor = -1, popup;
-    let matches = null, filterTimer;
+    let matches = null, filterTask = null, folded = [], reading = false;
     const currentEntries = () => matches ?? groups.get(folder) ?? [];
     const parent = value => value.includes('/') ? value.slice(0,value.lastIndexOf('/')) : '';
     const say = value => { status.textContent = value; };
@@ -323,7 +410,7 @@
       if (query.password && query.password === password.value && result.passwordVerified) typedVerified = true;
     }
     function controls() {
-      const enabled = loaded && !!entries.length && !busy && !filterTimer;
+      const enabled = loaded && !!entries.length && !busy && !filterTask;
       const filtering = matches !== null;
       find.disabled = !loaded || busy;
       up.disabled = busy || (!folder && !filtering);
@@ -336,7 +423,7 @@
         ? (selected.size || filtering ? t('解压所选到另一栏', 'Extract selection to other pane') : t('解压全部到另一栏', 'Extract all to other pane'))
         : (selected.size || filtering ? t('解压所选到此处', 'Extract selection here') : t('解压全部到此处', 'Extract all here'));
       if (filtering) {
-        found.textContent = quantity(matches.length, 'match') +
+        found.textContent = filterTask ? t('正在搜索…','Searching…') : quantity(matches.length, 'match') +
           (selected.size ? ' · ' + selectedCount(selected.size) : '');
         reveal.disabled = !enabled || selected.size !== 1;
         selectMatches.disabled = !enabled || !matches.length;
@@ -346,8 +433,8 @@
       codec.disabled = busy;
       forget.disabled = busy || !savedPassword;
       unlock.disabled = busy;
-      close.disabled = busy;
-      stop.hidden = !job;
+      close.disabled = busy && !reading;
+      stop.hidden = !job && !reading;
       if (!job) stop.disabled = false;
       lock.hidden = !(seenEncryption || savedPassword || blockedForPassword || headerEncrypted);
     }
@@ -370,7 +457,7 @@
       controls();
       say(title);
       try { await action(); }
-      catch (error) { failed(error); }
+      catch (error) { if (dialog.open) failed(error); }
       finally { job = undefined; busy = false; controls(); }
     }
     const previewJobs = new Map();
@@ -410,7 +497,7 @@
       } else if (selected.size > 1) preview.replaceChildren(node('p',selectedCount(selected.size) + t('。', '.')));
     }
     function pick(entry, index, event) {
-      if (busy || filterTimer) return;
+      if (busy || filterTask) return;
       if (event.shiftKey && anchor >= 0) {
         selected = new Set(currentEntries().slice(Math.min(anchor,index),Math.max(anchor,index)+1).map(item => item.id));
       } else if (event.ctrlKey || event.metaKey) {
@@ -450,7 +537,7 @@
         row.addEventListener('click',event => pick(entry,index,event));
         row.addEventListener('dblclick',() => openEntry(entry));
         row.addEventListener('keydown',event => {
-          if (busy || filterTimer) return;
+          if (busy || filterTask) return;
           if (event.key === 'Enter' && event.ctrlKey && matches) { event.preventDefault(); locate(); return; }
           if (event.key === 'Enter' && !event.ctrlKey) { event.preventDefault(); openEntry(entry); }
           if (event.key === ' ' && !event.ctrlKey) { event.preventDefault(); if (!entry.isDir && !event.repeat) openEntry(entry); }
@@ -476,7 +563,7 @@
       controls();
     }
     function selectAll() {
-      if (busy || filterTimer) return;
+      if (busy || filterTask) return;
       selected = new Set(currentEntries().map(item => item.id));
       anchor = -1;
       renderSelection();
@@ -498,44 +585,62 @@
       const entry = entries[selected.values().next().value];
       navigate(entry.parentPath,entry);
     }
-    function filterFiles() {
-      clearTimeout(filterTimer);
-      filterTimer = undefined;
+    function cancelFilter() {
+      clearTimeout(filterTask?.timer);
+      filterTask = null;
+    }
+    function startFilter(immediate = false) {
+      cancelFilter();
       const words = find.value.toLowerCase().replaceAll('\\','/').trim().split(/\s+/u).filter(Boolean);
       if (!words.length) { navigate(folder); return; }
-      // Search the in-memory paths, not the compressed payloads. Returning only
-      // files keeps selection extraction from silently including whole subtrees.
-      matches = entries.filter(entry => {
-        if (entry.isDir) return false;
-        const path = entry.path.toLowerCase();
-        return words.every(word => path.includes(word));
-      });
+      // Invalidate old results immediately, including hidden selections on other
+      // pages. A pending search must never turn into an extract-all request.
+      const task = filterTask = {words};
+      matches = [];
       anchor = -1;
       selected.clear();
-      page = 0;
-      breadcrumb.replaceChildren(found, selectMatches, reveal, leaveSearch);
+      rows.clear();
       resetPreview();
+      breadcrumb.replaceChildren(found,selectMatches,reveal,leaveSearch);
+      list.replaceChildren();
+      controls();
+      if (immediate) return finishFilter(task);
+      task.timer = setTimeout(() => finishFilter(task), entries.length > 10000 ? 105 : 45);
+    }
+    async function finishFilter(task) {
+      clearTimeout(task.timer);
+      task.timer = undefined;
+      const current = () => dialog.open && task === filterTask;
+      const result = await inSlices(searchEntries(entries,folded,task.words),current);
+      if (!current()) return;
+      filterTask = null;
+      matches = result;
+      page = 0;
       draw();
       list.scrollTop = 0;
+      if (task.first && matches.length && document.activeElement === find) {
+        focusEntry(0);
+        if (task.first === 'locate') locate();
+      }
     }
-    find.addEventListener('input', () => {
-      clearTimeout(filterTimer);
-      filterTimer = setTimeout(filterFiles, entries.length > 10000 ? 105 : 45);
-      controls();
-    });
+    find.addEventListener('input', () => startFilter());
     function archiveKey(event) {
       if (!dialog.open || popup?.open || event.defaultPrevented || event.isComposing || busy || !loaded) return;
       if (event.ctrlKey && event.key.toLowerCase() === 'f') {
         event.preventDefault();
         find.focus();
         find.select();
-      } else if (event.key === 'Escape' && (matches || filterTimer)) {
+      } else if (event.key === 'Escape' && matches) {
         event.preventDefault();
         navigate(folder);
         find.focus();
       } else if (event.target === find && ['Enter','ArrowDown'].includes(event.key)) {
         event.preventDefault();
-        if (filterTimer) filterFiles();
+        if (filterTask) {
+          filterTask.first = event.ctrlKey && event.key === 'Enter' ? 'locate' : 'select';
+          if (filterTask.timer !== undefined) void finishFilter(filterTask);
+          return;
+        }
         if (!currentEntries().length) return;
         focusEntry(0);
         if (event.ctrlKey && event.key === 'Enter') locate();
@@ -546,8 +651,7 @@
     }
     document.addEventListener('keydown',archiveKey);
     function navigate(value, target) {
-      clearTimeout(filterTimer);
-      filterTimer = undefined;
+      cancelFilter();
       find.value = '';
       matches = null;
       folder = value;
@@ -568,32 +672,37 @@
       if (index >= 0) focusEntry(index);
     }
     async function load(unlocking = false) {
+      if (busy || !dialog.open) return;
+      reading = true;
+      cancelFilter();
       await run(t('正在读取压缩包…', 'Reading archive…'),async () => {
         resetPreview();
         const query = args({archiveStamp:undefined,job});
         const result = await q.rpc(unlocking?'archive_unlock':'archive_list',query);
+        job = undefined;
+        if (!dialog.open) return;
+        const index = await inSlices(indexEntries(result.entries,collator),() => dialog.open);
+        if (!index || !dialog.open) return;
         entries = result.entries;
+        groups = index.groups;
+        folded = [];
         loaded = true;
         stamp = result.archiveStamp;
         capturePassword(result,query);
         headerEncrypted = !!result.headerEncrypted;
-        seenEncryption = !!result.encrypted || entries.some(entry => entry.encrypted);
+        seenEncryption = !!result.encrypted || index.encrypted;
         blockedForPassword = false;
-        groups = new Map();
-        for (const entry of entries) {
-          const key = entry.parentPath ?? parent(entry.path);
-          if (!groups.has(key)) groups.set(key,[]);
-          groups.get(key).push(entry);
-        }
-        for (const group of groups.values()) group.sort((a,b) => Number(b.isDir)-Number(a.isDir)||collator.compare(a.name || a.path,b.name || b.path));
         if (find.value.trim()) {
           if (!groups.has(folder)) folder = '';
-          filterFiles();
+          await startFilter(true);
         } else navigate(groups.has(folder) ? folder : '');
         const note = unlocking ? (savedPassword ? t('密码已保存。 ', 'Password saved. ') : t('已解锁。 ', 'Unlocked. ')) : '';
         const count = quantity(entries.length, 'entry');
         say(note + count + (result.warning ? ' · ' + result.warning : ''));
       }, true);
+      reading = false;
+      if (!dialog.open) return;
+      controls();
       if (initialMember && loaded && dialog.open) {
         const relative = initialMember.replaceAll('\\','/').replace(/^(\.\/)+|\/+$/gu,'');
         const target = entries.find(entry => entry.path === relative);
@@ -603,7 +712,7 @@
       if (loaded && dialog.open && !dialog.contains(document.activeElement)) find.focus();
     }
     function openEntry(entry) {
-      if (busy || filterTimer) return;
+      if (busy || filterTask) return;
       if (entry.isDir) { navigate(entry.path); return; }
       if (popup?.open) return;
       if (!window.QingyuPreview.supports(entry, true)) {
@@ -633,6 +742,7 @@
         next.disabled = index+1 >= currentEntries().length;
         const active = ++revision;
         if (entry.isDir) {
+          stopPreview(surface);
           window.QingyuPreview.clear(surface);
           surface.replaceChildren(node('p',t('文件夹', 'Folder')));
         }
@@ -706,7 +816,7 @@
       return showPage();
     }
     async function extract(selection, choose) {
-      if (busy || !loaded || filterTimer || (matches && !selected.size)) return;
+      if (busy || !loaded || filterTask || (matches && !selected.size)) return;
       const ids = (matches || selection || (!choose && selected.size)) ? [...selected] : undefined;
       let root = defaultDirectory;
       await run(choose?t('请选择解压位置。', 'Choose a destination folder.'):t('正在解压…', 'Extracting…'),async () => {
@@ -722,11 +832,20 @@
         q.refresh(true);
       });
     }
-    dialog.addEventListener('cancel',event => { if (busy) { event.preventDefault(); if (job) stop.click(); } });
+    dialog.addEventListener('cancel',event => {
+      if (busy && !reading) { event.preventDefault(); if (job) stop.click(); }
+    });
     dialog.addEventListener('close',() => {
       document.removeEventListener('keydown',archiveKey);
-      clearTimeout(filterTimer);
+      cancelFilter();
+      if (reading && job) q.rpc('archive_cancel',{job}).catch(() => {});
+      if (popup?.open) popup.close();
       resetPreview();
+      entries = folded = [];
+      groups.clear();
+      rows.clear();
+      selected.clear();
+      matches = null;
       password.value = '';
     }, {once:true});
     draw();

@@ -1,4 +1,4 @@
-use super::{Request, ordinal_upper};
+use super::{Filters, Kind, Request, ordinal_upper};
 use crate::files::Entry;
 use crate::i18n::t;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, params, params_from_iter};
@@ -381,7 +381,7 @@ impl Store {
         };
         let page_size = limit.min(2_000);
         let offset = i64::try_from(request.offset).unwrap_or(i64::MAX);
-        let terms = SearchTerms::parse(request.query.trim())?;
+        let terms = SearchTerms::parse(request.query.trim(), &request.filters)?;
         let transaction = self.connection.unchecked_transaction().map_err(db_error)?;
         let scope = if let Some(folder) = &request.scope {
             let Some(bounds) = SearchScope::lookup(&transaction, folder)? else {
@@ -394,7 +394,7 @@ impl Store {
         let Some(terms) = terms else {
             return Ok(empty(true));
         };
-        let plan = SearchPlan::new(terms, request.show_hidden, request.show_protected, scope);
+        let plan = SearchPlan::new(terms, request, scope);
         let mut page = {
             let sql = format!(
                 "SELECT e.name,d.path,e.folder,e.size,e.modified,e.extension,e.attributes
@@ -1022,8 +1022,8 @@ struct SearchTerms {
 }
 
 impl SearchTerms {
-    fn parse(text: &str) -> Result<Option<Self>> {
-        if text.is_empty()
+    fn parse(text: &str, filters: &Filters) -> Result<Option<Self>> {
+        if (text.is_empty() && *filters == Filters::default())
             || text.len() > 16_384
             || text.encode_utf16().count() > 4096
             || text.contains('\0')
@@ -1060,11 +1060,62 @@ impl SearchTerms {
             && result.extensions.is_empty()
             && result.folder.is_none()
             && result.size.is_none();
-        Ok((!result.impossible
-            && !empty
-            && result.words.len() <= 128
-            && result.extensions.len() <= 256)
-            .then_some(result))
+        if result.impossible
+            || (empty && !text.is_empty())
+            || result.words.len() > 128
+            || result.extensions.len() > 256
+        {
+            return Ok(None);
+        }
+        Ok(result.intersect(filters).then_some(result))
+    }
+
+    // Options narrow the complete typed query. In particular, an empty
+    // intersection of two non-empty extension sets must never mean "all".
+    fn intersect(&mut self, filters: &Filters) -> bool {
+        if let Some(kind) = &filters.kind {
+            let folder = *kind == Kind::Folder;
+            if self.folder.is_some_and(|typed| typed != folder) {
+                return false;
+            }
+            self.folder = Some(folder);
+        }
+        if !filters.extensions.is_empty() {
+            let allowed: BTreeSet<_> = filters.extensions.iter().cloned().collect();
+            if self.extensions.is_empty() {
+                self.extensions = allowed;
+            } else {
+                self.extensions.retain(|ext| allowed.contains(ext));
+                if self.extensions.is_empty() {
+                    return false;
+                }
+            }
+        }
+        // SQLite INTEGER is signed. A minimum above its range cannot
+        // match; a larger maximum includes every representable file size.
+        if let Some(min) = filters.min_bytes {
+            let Ok(min) = i64::try_from(min) else {
+                return false;
+            };
+            let range = self.size.get_or_insert_default();
+            range.min = Some(min.max(range.min.unwrap_or(0)));
+        }
+        if let Some(max) = filters.max_bytes {
+            let max = i64::try_from(max).unwrap_or(i64::MAX);
+            let range = self.size.get_or_insert_default();
+            range.max = Some(max.min(range.max.unwrap_or(i64::MAX)));
+        }
+        if self.folder == Some(true) && (self.size.is_some() || !self.extensions.is_empty()) {
+            return false;
+        }
+        if self
+            .size
+            .as_ref()
+            .is_some_and(|s| s.min.unwrap_or(0) > s.max.unwrap_or(i64::MAX))
+        {
+            return false;
+        }
+        !matches!((filters.modified_from, filters.modified_before), (Some(a), Some(b)) if a >= b)
     }
 
     fn add(&mut self, part: &str) -> Result<()> {
@@ -1132,13 +1183,16 @@ struct SearchPlan {
 }
 
 impl SearchPlan {
-    fn new(terms: SearchTerms, hidden: bool, protected: bool, scope: Option<SearchScope>) -> Self {
+    fn new(terms: SearchTerms, request: &Request, scope: Option<SearchScope>) -> Self {
+        let options = &request.filters;
         let has_words = !terms.words.is_empty();
-        let metadata_filter = !hidden
-            || !protected
+        let metadata_filter = !request.show_hidden
+            || !request.show_protected
             || terms.folder.is_some()
             || !terms.extensions.is_empty()
             || terms.size.is_some()
+            || options.modified_from.is_some()
+            || options.modified_before.is_some()
             || scope.is_some();
         let mut filters = Vec::new();
         let mut arguments = Vec::new();
@@ -1151,15 +1205,32 @@ impl SearchPlan {
         } else {
             ""
         };
+        // Quote each literal inside a bound FTS expression. The posted tokens
+        // contain the filename only, with the same ordinal folding as search.
+        let phrase = |word: &String| format!("\"{}\"", pack_tokens(word).replace('"', "\"\""));
+        let excluded = options
+            .exclude_words
+            .iter()
+            .map(phrase)
+            .collect::<Vec<_>>()
+            .join(" OR ");
         if has_words {
             filters.push("postings MATCH ?".to_owned());
-            let match_query = terms
+            let mut match_query = terms
                 .words
                 .iter()
-                .map(|word| format!("\"{}\"", pack_tokens(word).replace('"', "\"\"")))
+                .map(phrase)
                 .collect::<Vec<_>>()
                 .join(" AND ");
+            if !excluded.is_empty() {
+                match_query = format!("({match_query}) NOT ({excluded})");
+            }
             arguments.push(match_query.into());
+        } else if !excluded.is_empty() {
+            // FTS5 NOT needs a positive operand. With metadata-only filters
+            // subtract the excluded rowids before either LIMIT or COUNT.
+            filters.push("i.id NOT IN (SELECT rowid FROM postings WHERE postings MATCH ?)".into());
+            arguments.push(excluded.into());
         }
         if !terms.extensions.is_empty() {
             filters.push(format!(
@@ -1175,7 +1246,8 @@ impl SearchPlan {
             );
         }
         if let Some(folder) = terms.folder {
-            filters.push(format!("{prefix}i.folder={}", u8::from(folder)));
+            filters.push(format!("{prefix}i.folder=?"));
+            arguments.push(i64::from(folder).into());
         }
         if let Some(size) = terms.size {
             // Directories always have NULL size, which excludes them from
@@ -1189,9 +1261,18 @@ impl SearchPlan {
                 arguments.push(max.into());
             }
         }
-        if !hidden {
+        // Both directory scans and journal replay store Unix milliseconds.
+        if let Some(from) = options.modified_from {
+            filters.push("i.modified>=?".into());
+            arguments.push(from.into());
+        }
+        if let Some(before) = options.modified_before {
+            filters.push("i.modified<?".into());
+            arguments.push(before.into());
+        }
+        if !request.show_hidden {
             filters.push(format!("(i.attributes & {HIDDEN})=0"));
-        } else if !protected {
+        } else if !request.show_protected {
             let both = HIDDEN | SYSTEM;
             filters.push(format!("(i.attributes & {both})<>{both}"));
         }
@@ -1237,6 +1318,7 @@ impl SearchPlan {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::{Value, json};
 
     fn catalog() -> Store {
         let connection = Connection::open_in_memory().unwrap();
@@ -1330,6 +1412,177 @@ mod tests {
             let page = search(path, "共同", 0, true);
             assert!(!page.scope_covered && !page.has_more && page.items.is_empty());
             assert_eq!(page.count, Some(0));
+        }
+    }
+
+    #[test]
+    fn combined_filters_apply_before_page_and_count() {
+        let mut store = catalog();
+        let root = Path::new(r"D:\");
+        let base = r"D:\old";
+        let day = 1_700_000_000_000i64;
+        let generation = store.begin_scan(root).unwrap();
+        let mut entries = Vec::new();
+        for (name, size, ms, attrs) in [
+            ("图-HIDDEN.jpg", 101, 1, HIDDEN),
+            ("图-System.png", 101, 1, HIDDEN | SYSTEM),
+            ("图-old.JPG", 100, 0, 0),
+            ("图-临时.png", 101, 1, 0),
+            ("图-a.JPG", 100, 0, 0),
+            ("图-small.jpg", 99, 1, 0),
+            ("图-early.png", 101, -1, 0),
+            ("图-before.png", 101, 3, 0),
+            ("图-large.png", 103, 1, 0),
+            ("图-b.png", 102, 2, 0),
+            ("图-c.jpeg", 101, 1, 0),
+            ("别的.jpg", 101, 1, 0),
+        ] {
+            let mut e = entry(base, name, attrs);
+            e.size = Some(size);
+            e.modified = Some(day + ms);
+            entries.push(e);
+        }
+        let mut other = entry(r"D:\old2", "图-sibling.jpg", 0);
+        other.size = Some(101);
+        other.modified = Some(day);
+        store
+            .apply_snapshots(
+                root,
+                generation,
+                &[snapshot(base, entries), snapshot(r"D:\old2", vec![other])],
+            )
+            .unwrap();
+        let mut request: Request = serde_json::from_value(json!({
+            "query":"file:图 ext:jpg;png;jpeg size:>98",
+            "filters":{
+                "kind":"file", "extensions":["JPG","pnG","jpg","gif"],
+                "minBytes":100, "maxBytes":102,
+                "modifiedFrom":day, "modifiedBefore":day+3,
+                "excludeWords":["OLD","临"]
+            },
+            "scope":base,"includeCount":true
+        }))
+        .unwrap();
+        let page = store.search_request(&request, 1).unwrap();
+        assert_eq!(page.count, Some(2));
+        assert!(page.has_more && page.scope_covered);
+        assert_eq!(page.items[0].name, "图-a.JPG");
+        request.offset = 1;
+        let page = store.search_request(&request, 1).unwrap();
+        assert_eq!(page.count, Some(2));
+        assert!(!page.has_more);
+        assert_eq!(page.items[0].name, "图-b.png");
+        request.offset = 0;
+        request.show_hidden = true;
+        assert_eq!(store.search_request(&request, 10).unwrap().count, Some(3));
+        request.show_protected = true;
+        assert_eq!(store.search_request(&request, 10).unwrap().count, Some(4));
+        request.query = " ".into();
+        assert_eq!(store.search_request(&request, 10).unwrap().count, Some(5));
+        request.scope = Some(r"D:\missing".into());
+        let page = store.search_request(&request, 1).unwrap();
+        assert!(!page.scope_covered && !page.has_more && page.items.is_empty());
+        assert_eq!(page.count, Some(0));
+    }
+
+    #[test]
+    fn filter_only_queries_and_typed_constraints_intersect() {
+        let mut store = catalog();
+        let base = r"D:\Résumé";
+        let root = Path::new(base);
+        let generation = store.begin_scan(root).unwrap();
+        let mut missing = entry(base, "no-date.jpg", 0);
+        missing.modified = None;
+        let mut ancient = entry(base, "OLD.md", 0);
+        ancient.modified = Some(-1);
+        store
+            .apply_snapshots(
+                root,
+                generation,
+                &[snapshot(
+                    base,
+                    vec![
+                        entry(base, "目录", 16),
+                        entry(base, "Résumé.jpg", 0),
+                        entry(base, "临时.JPG", 0),
+                        entry(base, "A COPY.txt", 0),
+                        entry(base, "OR.txt", 0),
+                        missing,
+                        ancient,
+                    ],
+                )],
+            )
+            .unwrap();
+        let count = |query: &str, filters: Value| {
+            let req:Request=serde_json::from_value(json!({
+                "query":query,"filters":filters,"includeCount":true,"showHidden":true,"showProtected":true
+            })).unwrap();
+            store.search_request(&req, 30).unwrap().count.unwrap()
+        };
+        assert_eq!(count("", json!({})), 0);
+        assert_eq!(count(" ", json!({"extensions":[], "excludeWords":[]})), 0);
+        assert_eq!(count("", json!({"kind":"folder"})), 1);
+        assert_eq!(count("", json!({"kind":"file"})), 6);
+        assert_eq!(count("", json!({"maxBytes":u64::MAX})), 6);
+        assert_eq!(count("", json!({"minBytes":u64::MAX})), 0);
+        assert_eq!(count("", json!({"modifiedFrom":-1, "modifiedBefore":0})), 1);
+        assert_eq!(count("", json!({"modifiedFrom":2})), 5);
+        assert_eq!(count("jpg", json!({"modifiedBefore":3})), 2);
+        assert_eq!(
+            count(
+                "",
+                json!({"excludeWords":["résumé","A copy","or","临","x\" OR \"y"]})
+            ),
+            3
+        );
+        assert_eq!(count("txt", json!({"excludeWords":["OR"]})), 1);
+        assert_eq!(count("é", json!({"excludeWords":["É"]})), 0);
+        assert_eq!(count("ext:jpg;txt", json!({"extensions":["jpg","md"]})), 3);
+        assert_eq!(count("file: size:>=14", json!({"maxBytes":14})), 6);
+        for (query, filters) in [
+            ("ext:jpg", json!({"extensions":["txt"]})),
+            ("*.md", json!({"extensions":["txt"]})),
+            ("folder:", json!({"kind":"file"})),
+            ("file:", json!({"kind":"folder"})),
+            ("size:>14", json!({"maxBytes":14})),
+            ("size:<14", json!({"minBytes":14})),
+            ("folder:", json!({"minBytes":0})),
+            ("", json!({"kind":"folder","extensions":["jpg"]})),
+            ("", json!({"minBytes":10,"maxBytes":9})),
+            ("", json!({"modifiedFrom":2,"modifiedBefore":2})),
+        ] {
+            assert_eq!(count(query, filters), 0, "{query}");
+        }
+    }
+
+    #[test]
+    fn invalid_filters_are_rejected_instead_of_widening_the_search() {
+        for invalid in [
+            Value::Null,
+            json!("file"),
+            json!({"kind":"all"}),
+            json!({"ext":"txt"}),
+            json!({"extensions":"jpg"}),
+            json!({"extensions":[".jpg"]}),
+            json!({"extensions":["jpg",""]}),
+            json!({"extensions":["*.jpg"]}),
+            json!({"extensions":["x/y"]}),
+            json!({"extensions":[true]}),
+            json!({"extensions":vec!["a";257]}),
+            json!({"minBytes":-1}),
+            json!({"maxBytes":1.5}),
+            json!({"modifiedBefore":"2"}),
+            json!({"modifiedFrom":u64::MAX}),
+            json!({"excludeWords":["   "]}),
+            json!({"excludeWords":["x\u{1}"]}),
+            json!({"excludeWords":vec!["a";33]}),
+            json!({"excludeWords":["a".repeat(256)]}),
+            json!({"excludeWords":vec!["b".repeat(255);17]}),
+        ] {
+            assert!(
+                serde_json::from_value::<Request>(json!({"query":"x","filters":invalid})).is_err(),
+                "{invalid}"
+            );
         }
     }
 

@@ -23,6 +23,19 @@ pub fn supports(extension: &str) -> bool {
 pub struct CompatPlayer(HWND);
 
 impl CompatPlayer {
+    pub fn run(&self) {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            DispatchMessageW, GetMessageW, IsWindow, MSG, TranslateMessage,
+        };
+        let mut msg = MSG::default();
+        unsafe {
+            while IsWindow(self.0) != 0 && GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+        }
+    }
+
     pub fn open(owner: isize, name: &str) -> Result<Self, String> {
         let path = Path::new(name);
         if !path.is_absolute() || !path.is_file() || !supports(&super::extension(path)) {
@@ -43,10 +56,10 @@ impl CompatPlayer {
         let owner = owner as HWND;
         let property = wide(OsStr::new("Qingyu.CompatPlayer"));
         unsafe {
-            // This is an owned Win32 video window. MCI runs on the application GUI
-            // thread so rendering and the stock play bar use its existing message loop.
+            // Keep MCI on its own process and message loop. The parent
+            // HWND is only used to read coordinates, never as a window owner.
             let player = MCIWndCreateW(
-                owner,
+                null_mut(),
                 GetModuleHandleW(std::ptr::null()),
                 WS_POPUP
                     | WS_CAPTION

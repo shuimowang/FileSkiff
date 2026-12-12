@@ -34,6 +34,8 @@ const FALLBACK_INTERVAL: Duration = Duration::from_secs(180);
 struct Request {
     action: Option<String>,
     query: String,
+    #[serde(deserialize_with = "Filters::checked")]
+    filters: Filters,
     offset: usize,
     limit: Option<usize>,
     show_hidden: bool,
@@ -42,6 +44,60 @@ struct Request {
     // Restricts this query, never the persisted index or the background worker.
     scope: Option<PathBuf>,
     scopes: Option<Vec<PathBuf>>,
+}
+
+#[derive(Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+enum Kind {
+    File,
+    Folder,
+}
+
+#[derive(Deserialize, Default, PartialEq)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+struct Filters {
+    kind: Option<Kind>,
+    extensions: Vec<String>,
+    min_bytes: Option<u64>,
+    max_bytes: Option<u64>,
+    modified_from: Option<i64>,
+    modified_before: Option<i64>,
+    exclude_words: Vec<String>,
+}
+
+impl Filters {
+    fn checked<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Self, D::Error> {
+        let mut filters = Self::deserialize(input)?;
+        // Validate even while the index is being created. Never silently drop
+        // malformed constraints and return a broader search.
+        let mut remaining = 4096usize;
+        let mut valid = |s: &str| {
+            let n = s.encode_utf16().count();
+            if n == 0 || n > 255 || n > remaining || s.chars().any(char::is_control) {
+                return false;
+            }
+            remaining -= n;
+            true
+        };
+        if filters.extensions.len() > 256
+            || filters.exclude_words.len() > 32
+            || filters.extensions.iter().any(|ext| {
+                !valid(ext)
+                    || ext.trim() != ext
+                    || ext.contains(['.', '/', '\\', ':', '*', '?', '"', '<', '>', '|'])
+            })
+            || filters
+                .exclude_words
+                .iter()
+                .any(|word| !valid(word) || word.trim().is_empty())
+        {
+            return Err(serde::de::Error::custom("invalid filters"));
+        }
+        for ext in &mut filters.extensions {
+            *ext = ordinal_upper(ext);
+        }
+        Ok(filters)
+    }
 }
 
 struct State {
@@ -167,7 +223,7 @@ impl IndexService {
             )
             .into());
         }
-        if query.is_empty() {
+        if query.is_empty() && request.filters == Filters::default() {
             return self.status(Vec::new(), false, request.include_count.then_some(0));
         }
         let mut channel = self.reader.lock().map_err(|_| {
@@ -1327,6 +1383,15 @@ mod maintenance_tests {
         fs::write(root.join("final.txt"), "ok").unwrap();
         wait("final.txt", 1);
         wait("noise.txt", 0);
+        let page = service
+            .request(&json!({"query":"  ","filters":{"extensions":["TXT"]},"includeCount":true}))
+            .unwrap();
+        assert_eq!(page["count"], 1);
+        assert_eq!(page["items"][0]["name"], "final.txt");
+        let empty = service
+            .request(&json!({"filters":{},"includeCount":true}))
+            .unwrap();
+        assert_eq!(empty["count"], 0);
         let store = Store::reader(&database).unwrap();
         assert_eq!(store.indexed_count().unwrap(), 1);
         assert!(store.checkpoint(&absent).unwrap().is_none());
