@@ -2,13 +2,17 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[Download for Windows x64 · 9.78 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.30/FileSkiff.exe) · [Release notes and checksums](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.30)
+[Download for Windows x64 · 10.03 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.31/FileSkiff.exe) · [Release notes and checksums](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.31)
 
 FileSkiff is a Windows file manager built with Rust. **Run `FileSkiff.exe` directly. Quicker is optional.** Local search, previews, archives, folder monitoring and transfers between Windows PCs all work on their own.
 
-**2.0.0-preview.30** adds a [continuous PDF reader](#read-and-search-pdfs). Select a local PDF and press **Space**. Scroll through the pages, press **Ctrl+F** to find a phrase and click a result to jump to its page. Open **Page text** to select a passage or copy the whole page.
+**2.0.0-preview.31** adds [read-only Excel and Word previews](#preview-excel-and-word-files). Select a file and press **Space** to check an order total, find a passage or copy a few cells. FileSkiff can also preview these documents directly inside a ZIP, without starting Office.
 
-![FileSkiff PDF reader with continuous pages and matching text in the search results](docs/screenshots/en-pdf-reader.png)
+![Excel preview showing cell G6, the saved order total and its formula](docs/screenshots/en-excel.png)
+
+In this order sheet, enter `G6` in the address box and press **Enter**. The formula bar shows `=E6*F6` and the grid shows the saved total of **$1,488.00**. Switch sheets using the tabs along the bottom.
+
+- **[Read and search PDFs](#read-and-search-pdfs).** Scroll between pages, find a phrase with **Ctrl+F** or select a passage in **Page text**.
 
 - **Drop files back into their folder safely.** A slight drag back to the same folder leaves the files in place. Hold **Ctrl** while dropping to make a copy.
 - **[Crop and resize a local image](#crop-and-resize).** Press **Space**, then **C**. Frame the subject, set the output size and save a separate PNG.
@@ -19,18 +23,18 @@ FileSkiff is a Windows file manager built with Rust. **Run `FileSkiff.exe` direc
 - **Keep your Explorer menu after a Quicker update.** If you enabled **Open in FileSkiff**, FileSkiff can update verified menu entries to point to the new EXE. [How menu updates work](#quicker-and-windows-explorer)
 - **Search even if you mistype a name.** In the file list, press **Ctrl+F** and try `Summry`. You can also [filter by type, size and date](#file-history-and-search) without entering a name.
 
-[Get started](#get-started) · [PDF reader](#read-and-search-pdfs) · [Crop and resize](#crop-and-resize) · [Copy recovery](#recover-interrupted-copies) · [Search](#file-history-and-search) · [Folder navigation](#organize-files-side-by-side) · [File shelf](#file-shelf) · [Previews and archives](#previews-archives-and-local-data) · [LAN transfers](#lan-transfers) · [System integration](#system-integration-and-launch-arguments) · [Cleanup and uninstall](#cleanup-and-uninstall)
+[Get started](#get-started) · [Excel and Word](#preview-excel-and-word-files) · [PDF reader](#read-and-search-pdfs) · [Crop and resize](#crop-and-resize) · [Copy recovery](#recover-interrupted-copies) · [Search](#file-history-and-search) · [Folder navigation](#organize-files-side-by-side) · [File shelf](#file-shelf) · [Previews and archives](#previews-archives-and-local-data) · [LAN transfers](#lan-transfers) · [System integration](#system-integration-and-launch-arguments) · [Cleanup and uninstall](#cleanup-and-uninstall)
 
 ## Get started
 
-1. Download `FileSkiff.exe` from [2.0.0-preview.30](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.30), save it in a folder you plan to keep, and run it as your regular Windows user. The preview build is unsigned. You can check its SHA-256 against `SHA256SUMS.txt` on the release page.
+1. Download `FileSkiff.exe` from [2.0.0-preview.31](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.31), save it in a folder you plan to keep, and run it as your regular Windows user. The preview build is unsigned. You can check its SHA-256 against `SHA256SUMS.txt` on the release page.
 2. Open **Settings → General → Language** to choose 简体中文, English, 繁體中文, 日本語 or 한국어. FileSkiff uses the Windows display language on first launch when supported. A manual selection takes effect immediately and is saved for future sessions. [See General settings](docs/screenshots/en-settings.png)
 3. In the file list, press **Ctrl+F** to search by name. Try `report file:` for files or `report folder:` for folders. FileSkiff builds its own local index in the background and reuses it on subsequent launches. Results appear as indexing progresses. [See search in action](docs/screenshots/en-search.png)
 
 <details>
-<summary>Verify the Windows x64 download (9.78 MiB, 10,258,432 bytes)</summary>
+<summary>Verify the Windows x64 download (10.03 MiB, 10,516,992 bytes)</summary>
 
-From the download folder, run `Get-FileHash .\FileSkiff.exe -Algorithm SHA256` in PowerShell. The SHA-256 for `2.0.0-preview.30` is `34A9BEB9443C74312B228F32986E870F4ECF87A63C83EA213B9B731FE6AE2EED`.
+From the download folder, run `Get-FileHash .\FileSkiff.exe -Algorithm SHA256` in PowerShell. The SHA-256 for `2.0.0-preview.31` is `ECAF3F10CF116B182FC75F0F502A765CF00E2FF7E07CC6DEF243C27C41E0A14A`.
 
 </details>
 
@@ -55,7 +59,42 @@ Existing users can open **Settings → General → Quick setup**. Opening a spec
 - **Search in smaller windows.** Filters start collapsed. Searches wait for the input method to finish composing. When there are no results, you can clear the visual filters and keep the search scope and text, including typed operators.
 - **Save across windows.** Independent changes to preferences and favorites are merged. When two windows edit the same preference, the last successful write wins. If FileSkiff cannot read your settings file, the window displays a read-only notice and leaves the original file untouched.
 
+### Preview Excel and Word files
+
+Press **Space** for Quick Look or **Alt+P** for the preview pane. Inside a ZIP, select the document in the archive browser. Click inside the preview before pressing **Ctrl+F** to search the document. In the file list or archive browser, that shortcut searches file names instead.
+
+FileSkiff reads the document in a separate process. It leaves the original untouched, skips macros and external links, and never recalculates formulas. If the workbook changes while you are browsing, reopen the preview.
+
+#### Excel workbooks
+
+Open an **XLSX** or **XLSM** file and use the tabs to switch worksheets. Hidden sheets, rows and columns are omitted. The remaining cells keep their original addresses.
+
+| Task | Controls |
+| --- | --- |
+| Jump to a cell | Type `G6` or `AB9` in the address box and press **Enter**. **PageUp** and **PageDown** move between batches of 200 rows. |
+| Find a value | Press **Ctrl+F**, enter a name or displayed amount and press **Enter**. Search covers the current worksheet’s previewable cells across batches. Click a match to jump to its address. The list shows up to 500 matching cells. |
+| Select and copy | Click a cell, drag across a rectangle or extend the selection with **Shift+arrow keys**. **Ctrl+C** copies displayed values, with tabs between columns and line breaks between rows. |
+| Adjust a column | Drag the edge of its header. Double-click the edge to reset its width. Each sheet keeps its own column widths while you switch tabs. |
+
+The grid displays the results saved in the workbook. Select a cell to inspect the value or its formula when available. **No cached formula result** means there is no saved value to display. Use Excel to recalculate and save the workbook if you need an up-to-date result.
+
+#### Word documents
+
+![Word preview with the reading club document outline, formatted text and a lighthouse illustration](docs/screenshots/en-word.png)
+
+Open a **DOCX** or **DOCM** file. Choose **Document outline** to jump to a heading. Zoom with **Ctrl+wheel** or **+** and **−**, and press **0** to reset. Select a passage and press **Ctrl+C**, or choose **Copy document text** to copy the previewed text.
+
+**Ctrl+F** finds text in paragraphs and table cells, including phrases that span different text styles. With the find bar open, **Enter** or **F3** moves forward and **Shift+Enter** or **Shift+F3** moves back. **Esc** closes the bar.
+
+#### Office preview limits
+
+- Local files can be up to **48 MiB**. Inside an archive the limit is **24 MiB per entry**. Use a compatible desktop app for legacy DOC and XLS files or password-protected documents.
+- Excel previews cover the first **128 columns (A–DX)**. Complex number formats may fall back to the stored value. Charts, conditional formatting and some merged cells may differ from Excel. Large worksheets or very long cell contents may be truncated.
+- Word reflows the text for reading. It supports headings, lists, tables, common styles and some embedded PNG and JPEG images. Images inside tables, equations, special glyphs and complex layouts may be omitted. The main document XML is limited to **12 MiB**, with up to **512 KiB of UTF-8 text** and **4,096 content blocks** in the preview. Find highlights up to 1,000 matches in the displayed content.
+
 ### Read and search PDFs
+
+![FileSkiff PDF reader with continuous pages and matching text in the search results](docs/screenshots/en-pdf-reader.png)
 
 Select a local PDF and press **Space** for Quick Look, or press **Alt+P** and click a page in the preview pane. Scroll across page boundaries with the mouse wheel. FileSkiff loads nearby pages as you read and remembers the position of the last 32 documents in this window. The pane and Quick Look share the current page and keep separate zoom settings. Closing the window clears those positions.
 
@@ -366,10 +405,10 @@ FileSkiff limits the number of simultaneous previews. It starts short-lived proc
 
 **Slow previews** — If a standard file preview request takes longer than eight seconds, the preview pane or Quick Look offers **Retry**. Switch to another item or press **Esc** to close Quick Look. Late results are discarded. The eight-second limit applies to the preview read. Archive extraction and media conversion can take longer.
 
-- [Preview images](docs/screenshots/en-preview.png), text, PDFs and Word document text. Thumbnails and file icons come from Windows Shell.
+- [Preview images](docs/screenshots/en-preview.png), text, PDFs and [Excel and Word files](#preview-excel-and-word-files). Thumbnails and file icons come from Windows Shell.
 - In [Settings → Files & preview](docs/screenshots/en-files.png), control **Show details on hover** and **Autoplay audio and video** separately. Turn autoplay off to start playback manually in the preview pane, Quick Look and archive previews. Playback depends on the codecs available in Windows.
 - Create ZIP and 7z archives. Browse ZIP, 7z, TAR, TAR.GZ, TAR.BZ2, TAR.XZ and TAR.ZST. Single-file GZ, BZ2, XZ and ZST streams extract directly to a file. Preview up to 24 MiB per archive entry. FileSkiff can remember verified ZIP and 7z passwords using Windows data protection.
-- Inside an archive, **Ctrl+F** searches file names and paths across folders. Select a match to preview it or press **Ctrl+Enter** to reveal it in its folder. **Select results** selects matching files across all pages. **Extract selection to…** extracts only those files and preserves the folder structure. [See a PDF preview inside a ZIP](docs/screenshots/en-archive.png)
+- With the archive file list focused, **Ctrl+F** searches file names and paths across folders. Select a match to preview it or press **Ctrl+Enter** to reveal it in its folder. **Select results** selects matching files across all pages. **Extract selection to…** extracts only those files and preserves the folder structure. [See a PDF preview inside a ZIP](docs/screenshots/en-archive.png)
 - **RAR support depends on Windows.** FileSkiff uses the system archive reader for unencrypted RAR files when available. Encrypted RAR files require another archive application.
 - Settings and the local search index live under `%LOCALAPPDATA%\QingyuExplorer\Rust`. Search uses NTFS metadata and the USN change journal where accessible, with directory scanning as a fallback.
 
