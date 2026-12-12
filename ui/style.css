@@ -124,9 +124,6 @@ input::placeholder { color: var(--subtle); }
 .rail-bottom .tool-button { justify-content: start; flex: 1; gap: 9px; }
 .sidebar { flex: 1; min-height: 0; overflow: auto; padding: 0 9px 10px; }
 .sidebar-heading { margin: 14px 7px 5px; font-weight: 600; font-size: 12px; color: var(--muted); }
-.sidebar-pin { display: grid; place-items: center; border-radius: 4px; }
-.sidebar-pin:hover { color: var(--accent); background: var(--divider); }
-.sidebar-pin .icon::before { font-size: 12px; }
 .place-row {
   position: relative; display: flex; align-items: center; gap: 9px;
   width: 100%; padding: 0 9px; height: 32px; margin: 1px 0; border-radius: 6px;
@@ -519,7 +516,6 @@ body.resizing, body.resizing * { cursor: col-resize; }
 .settings-form input:checked { background: var(--accent); }
 .settings-form input:checked::before { transform: translateX(14px); }
 
-.icon-unpin { --glyph: "\e77a"; }
 .icon-sort { --glyph: "\e8cb"; }
 .sidebar-heading { display: flex; justify-content: space-between; align-items: baseline; }
 .drive-label { font-size: 11px; font-weight: 400; }

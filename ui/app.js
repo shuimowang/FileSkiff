@@ -53,7 +53,7 @@
   function rpc(command, args = {}) {
     return new Promise((resolve, reject) => {
       const id = ++nextRequest;
-      const waitsForUserOrDisk = ["transfer", "paste", "recycle", "pick_folder", "archive_create", "archive_extract", "archive_list", "archive_unlock", "batch_rename_apply", "dissolve"].includes(command)
+      const waitsForUserOrDisk = ["update_install", "update_check", "transfer", "paste", "recycle", "pick_folder", "archive_create", "archive_extract", "archive_list", "archive_unlock", "batch_rename_apply", "dissolve"].includes(command)
         || (command === "monitor" && args.action === "choose");
       const timer = waitsForUserOrDisk ? undefined : setTimeout(() => {
         waiters.delete(id);
@@ -501,30 +501,18 @@
     const content = document.createDocumentFragment(), pane = activePane();
     const drives = state.locations.filter(place => ["drive", "systemDrive"].includes(place.kind));
     const previousScroll = dom.sidebar.scrollTop;
+    const pinned = isPinned(pane?.path);
+    const label = pinned ? t("从常用位置移除当前文件夹", "Remove this folder from favorites") : t("将当前文件夹添加到常用位置", "Add this folder to favorites");
+    const star = dom.addressForm.querySelector(".favorite-address");
+    star.disabled = !pane?.key;
+    star.setAttribute("aria-pressed", String(pinned));
+    star.setAttribute("aria-label", label);
+    star.title = label + t("（Ctrl+D）", " (Ctrl+D)");
     for (const [title, places, isFavorites] of [[t("常用位置", "Favorites"), state.favorites, true], [t("驱动器", "Drives"), drives, false]]) {
       const heading = el("h2", "sidebar-heading", title);
       if (!isFavorites && places.some(place => place.fixed)) {
         const free = el("span", "drive-label", t("可用空间", "Free space"));
         heading.append(free);
-      }
-      if (isFavorites) {
-        heading.style.display = "flex";
-        heading.style.justifyContent = "space-between";
-        heading.style.alignItems = "center";
-        const pin = button("", "sidebar-pin");
-        pin.dataset.action = "pin";
-        const pinned = isPinned(pane?.path);
-        const label = pinned ? t("从常用位置移除当前文件夹", "Remove this folder from favorites") : t("将当前文件夹添加到常用位置", "Add this folder to favorites");
-        const star = dom.addressForm.querySelector(".favorite-address");
-        star.setAttribute("aria-pressed", String(pinned));
-        for (const control of [pin, star]) {
-          control.disabled = !pane?.key;
-          control.title = label + t("（Ctrl+D）", " (Ctrl+D)");
-          control.setAttribute("aria-label", label);
-        }
-        pin.style.cssText = "width:21px;height:21px;padding:2px;margin:0;overflow:visible";
-        pin.append(glyph(pinned ? "unpin" : "add"));
-        heading.append(pin);
       }
       content.append(heading);
       for (const place of places) {
@@ -2127,6 +2115,7 @@
       const result = await rpc("load_state");
       state.prefs.language = result.language === "en" ? "en" : "zh-CN";
       setLanguage(state.prefs.language);
+      state.about = result.about;
       state.defaultPath = result.path;
       const old = result.state || {};
       state.locations = Array.isArray(result.locations) ? result.locations : [];

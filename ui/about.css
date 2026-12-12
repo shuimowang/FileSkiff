@@ -1,0 +1,52 @@
+.icon-info { --glyph: "\e946"; }
+.icon-external { --glyph: "\e8a7"; }
+.icon-download { --glyph: "\e896"; }
+.dialog .about-button, .about-controls button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.dialog .about-button {
+  margin-right: auto;
+  padding-inline: 6px;
+  border-color: transparent;
+  color: var(--muted);
+}
+.about-panel { padding: 1px 4px 4px; }
+.about-header, .about-identity, .about-link-row, .about-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.about-header h2 { flex: 1; }
+.dialog .about-header h2 { margin: 0; font-size: 17px; }
+.dialog .about-panel .icon-button { border-color: transparent; padding: 0; }
+.about-identity { gap: 15px; padding: 20px 4px; }
+.about-identity img { width: 54px; height: 54px; }
+.about-identity strong { font-size: 21px; font-weight: 600; }
+.about-version, .about-caption, .about-note { color: var(--muted); font-size: 12px; }
+.about-version { margin-top: 4px; user-select: text; }
+.about-project { padding: 13px 4px; border-block: 1px solid var(--divider); }
+.about-link-row { justify-content: space-between; }
+.dialog #aboutRepository {
+  color: var(--accent);
+  min-width: 0;
+  background: transparent;
+  border: none;
+  padding: 0;
+  overflow-wrap: anywhere;
+  text-align: left;
+  cursor: pointer;
+}
+.dialog #aboutRepository:hover { text-decoration: underline; }
+.about-feedback { color: var(--accent); font-size: 12px; overflow-wrap: anywhere; }
+.about-updates { padding: 15px 4px 0; line-height: 1.55; }
+.about-updates[data-phase="installed"], .about-updates[data-phase="current"] { color: var(--accent); }
+.about-updates[data-phase="failed"] .about-status { color: var(--danger); }
+.about-status { overflow-wrap: anywhere; }
+.about-note { margin-top: 4px; }
+.about-controls { margin-top: 14px; color: var(--ink); flex-wrap: wrap; }
+.about-controls button:first-child { margin-right: auto; }
+.about-controls .icon::before { font-size: 13px; }
+.about-updates[data-phase="checking"] .icon-refresh { animation: spin 1s linear infinite; }
+#updateProgress { display: block; width: 100%; height: 6px; margin-top: 10px; }

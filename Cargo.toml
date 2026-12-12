@@ -1,6 +1,6 @@
 [package]
 name = "fileskiff"
-version = "2.0.0-preview.11"
+version = "2.0.0-preview.12"
 edition = "2024"
 description = "FileSkiff, a dual-pane Windows file manager with local search and file previews"
 license = "GPL-3.0-only"
@@ -16,6 +16,7 @@ notify = "8.2"
 png = "0.17"
 quick-xml = "0.41"
 rusqlite = { version = "0.37", features = ["bundled"] }
+semver = "1.0"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sevenz-rust2 = { version = "0.27", features = ["deflate", "lz4", "zstd"] }
@@ -24,7 +25,7 @@ windows = { version = "0.62", features = ["Data_Pdf", "Foundation", "Media_Media
 tao = "0.38"
 tar = { version = "0.4", default-features = false }
 tempfile = "3.27"
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Media_Multimedia", "Win32_Security", "Win32_System_Com", "Win32_System_LibraryLoader", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Media_Multimedia", "Win32_Networking_WinHttp", "Win32_Security", "Win32_System_Com", "Win32_System_LibraryLoader", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_WindowsAndMessaging"] }
 wry = { version = "0.58", default-features = false, features = ["os-webview"] }
 zip = { version = "4.6", default-features = false, features = ["deflate", "aes-crypto", "bzip2", "deflate64", "ppmd", "zstd"] }
 

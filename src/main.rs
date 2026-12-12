@@ -10,6 +10,7 @@ mod infotip;
 mod monitor;
 mod previews;
 mod thumbnails;
+mod update;
 
 use base64::Engine;
 use browser::Browser;
@@ -38,6 +39,7 @@ const BROWSER_SCHEME: &str = "qingyu";
 
 enum DesktopEvent {
     Reply(Value),
+    UpdateProgress(u64, u64),
     FilesChanged,
     ExternalDrop(Value),
     Caption(String),
@@ -143,6 +145,7 @@ struct Model {
     monitor: monitor::Monitor,
     archive_home: PathBuf,
     index: index::IndexService,
+    updater: update::Updater,
 }
 
 impl Model {
@@ -156,6 +159,7 @@ impl Model {
         let browser = Arc::new(Browser::default());
         let changed_browser = Arc::clone(&browser);
         let monitor_events = proxy.clone();
+        let updater = update::Updater::new(proxy.clone());
         let watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
             let relevant = event.as_ref().map_or(true, |event| {
                 !matches!(event.kind, notify::EventKind::Access(_))
@@ -183,6 +187,7 @@ impl Model {
             initial,
             monitor,
             archive_home,
+            updater,
             index: index::IndexService::new(
                 index_database(&scopes),
                 scopes.iter().map(PathBuf::from).collect(),
@@ -220,7 +225,7 @@ impl Model {
         let imported = import_favorites(&defaults, &self.scopes);
         json!({"path": path, "explicitPath": self.initial.is_some(), "state": state, "favorites": imported,
             "language": if i18n::is_english() { "en" } else { "zh-CN" },
-            "locations": defaults})
+            "locations": defaults, "about": self.updater.about()})
     }
 
     fn persist(&self, request: &Request) -> Result<Value, String> {
@@ -262,6 +267,10 @@ impl Model {
         let path = || text(a, "path");
         let result = match req.command.as_str() {
             "load_state" => Ok(self.load_state()),
+            "update_check" => self.updater.check(),
+            "update_install" => self.updater.install(text(a, "version")?),
+            "update_cancel" => Ok(unit(self.updater.cancel())),
+            "project_page" => update::open_page(text(a, "page")?).map(unit),
             "save_state" => self.persist(req),
             "browse" => self.browser.browse(req),
             "page" | "locate_item" => self.browser.snapshot_query(a, req.command == "locate_item"),
@@ -513,12 +522,16 @@ fn index_database(scopes: &[String]) -> PathBuf {
     root.join("files.db")
 }
 
-fn arguments() -> Result<(Option<String>, Vec<String>), String> {
-    let mut input = std::env::args().skip(1);
+fn arguments(
+    mut input: impl Iterator<Item = String>,
+) -> Result<(Option<String>, Vec<String>, bool), String> {
     let mut initial = None;
     let mut roots = Vec::new();
+    let mut maximized = false;
     while let Some(value) = input.next() {
-        if value == "--index-root" {
+        if value == "--maximized" {
+            maximized = true;
+        } else if value == "--index-root" {
             let root = input.next().ok_or(t(
                 "--index-root 后需要文件夹路径。",
                 "--index-root requires a folder path.",
@@ -545,7 +558,7 @@ fn arguments() -> Result<(Option<String>, Vec<String>), String> {
     if initial.is_none() {
         initial = roots.first().cloned();
     }
-    Ok((initial, roots))
+    Ok((initial, roots, maximized))
 }
 
 pub fn clean_path(path: &Path) -> String {
@@ -557,7 +570,7 @@ pub fn clean_path(path: &Path) -> String {
 }
 
 fn desktop() -> Result<(), String> {
-    let (initial, roots) = arguments()?;
+    let (initial, roots, maximized) = arguments(std::env::args().skip(1))?;
     let mut storage = get_profile().join("Rust");
     if !roots.is_empty() {
         storage = storage.join("Scopes").join(scope_key(&roots));
@@ -587,9 +600,15 @@ fn desktop() -> Result<(), String> {
         .with_title(t("青屿", "FileSkiff"))
         .with_inner_size(LogicalSize::new(1240.0, 780.0))
         .with_min_inner_size(LogicalSize::new(760.0, 500.0))
+        .with_visible(!maximized)
+        .with_maximized(maximized)
         .with_window_icon(ico)
         .build(&event_loop)
         .map_err(|e| i18n::fmt!("无法打开窗口：{e}", "Could not open window: {e}"))?;
+    if maximized {
+        // Let Windows apply the maximized state on the first visible frame.
+        window.set_visible(true);
+    }
     let model = Arc::new(Model::new(storage.clone(), initial, roots, proxy.clone()));
     model.monitor.set_owner_window(window.hwnd());
     let (jobs, pending) = mpsc::sync_channel::<Request>(80);
@@ -633,6 +652,7 @@ fn desktop() -> Result<(), String> {
                 "<style>{}</style>",
                 [
                     include_str!("../ui/style.css"),
+                    include_str!("../ui/about.css"),
                     include_str!("../ui/grid.css"),
                     include_str!("../ui/infotip.css"),
                     include_str!("../ui/preview.css"),
@@ -652,6 +672,7 @@ fn desktop() -> Result<(), String> {
                 include_str!("../ui/archive.js"),
                 include_str!("../ui/batch_rename.js"),
                 include_str!("../ui/monitor.js"),
+                include_str!("../ui/about.js"),
                 include_str!("../ui/actions.js"),
                 include_str!("../ui/infotip.js"),
             ]
@@ -766,9 +787,15 @@ fn desktop() -> Result<(), String> {
                 event: WindowEvent::CloseRequested,
                 ..
             } => {
+                model.updater.cancel();
                 native_player.take();
                 model.monitor.shutdown();
                 *flow = ControlFlow::Exit;
+            }
+            Event::UserEvent(DesktopEvent::UpdateProgress(received, total)) => {
+                let _ = web.evaluate_script(&format!(
+                    "window.FileSkiffAbout?.progress({received}, {total})"
+                ));
             }
             Event::UserEvent(DesktopEvent::Reply(data)) => {
                 let _ = web.evaluate_script(&format!("window.qingyuReceive?.({data})"));

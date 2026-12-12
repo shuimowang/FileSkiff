@@ -313,10 +313,14 @@ pub fn drive_space(path: &str) -> Result<DriveSpace, String> {
 
 pub fn open(path: &str) -> Result<(), String> {
     let path = absolute(path)?;
+    shell_open(path.as_os_str(), path.parent())
+}
+
+pub(crate) fn shell_open(target: &OsStr, parent: Option<&Path>) -> Result<(), String> {
     let _apartment = Apartment::enter()?;
-    let file = wide(path.as_os_str());
+    let file = wide(target);
     let verb = wide("open");
-    let folder = path.parent().map(|parent| wide(parent.as_os_str()));
+    let folder = parent.map(|dir| wide(dir.as_os_str()));
     let folder_ptr = folder
         .as_ref()
         .map_or(ptr::null(), |folder| folder.as_ptr());

@@ -294,10 +294,15 @@
       form.append(line);
     }
     const actions=e('div','dialog-actions');
+    const about=e('button','about-button');
+    about.id='aboutButton';
+    about.type='button';
+    about.append(icon('info'),t('关于', 'About'));
+    about.addEventListener('click',()=>window.FileSkiffAbout.show(dialog,settings));
     const done=e('button','primary',t('完成', 'Done'));
     done.type='button';
     done.addEventListener('click',()=>dialog.close());
-    actions.append(done);
+    actions.append(about,done);
     form.append(actions);
     dialog.replaceChildren(form);
     if (!dialog.open) dialog.showModal();
