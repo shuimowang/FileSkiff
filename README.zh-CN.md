@@ -1,10 +1,10 @@
 # 青屿文件管理器 · FileSkiff
 
-[English](README.md) · [下载 Windows x64 版](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.23/FileSkiff.exe) · [版本说明与校验值](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.23)
+[English](README.md) · [下载 Windows x64 版](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.24/FileSkiff.exe) · [版本说明与校验值](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.24)
 
 青屿是一款用 Rust 开发的 Windows 文件管理器。**双击 `FileSkiff.exe` 即可独立运行，无需安装 Quicker。** 本机搜索、文件预览、压缩解压、文件夹监控和两台 Windows 电脑之间的互传都能直接使用。
 
-**2.0.0-preview.23** 新增[新手向导](#新手向导)。第一次打开即可选择语言和外观，按需启用 `fileskiff` 命令。已有用户从「设置 → 常规」打开向导。
+**2.0.0-preview.24** 支持在每个窗格里按访问记录恢复位置、筛选和小选区。右键点后退按钮，可以一次回到几步前的文件夹。多个窗口改动不同的设置时会合并保存。
 
 路径过长时，点「…」可以打开收起的上级目录。按 **Ctrl+L** 可查看或复制完整路径。独立版优先显示电脑互传，外部程序也可以按窗口授权读取当前目录和选择项。
 
@@ -18,7 +18,7 @@
 
 ## 开始使用
 
-1. 从 [2.0.0-preview.23 发布页](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.23) 下载 `FileSkiff.exe`，放到准备长期使用的目录，双击运行即可。预览版 EXE 未签名，发布页提供 `SHA256SUMS.txt` 供校验。
+1. 从 [2.0.0-preview.24 发布页](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.24) 下载 `FileSkiff.exe`，放到准备长期使用的目录，双击运行即可。预览版 EXE 未签名，发布页提供 `SHA256SUMS.txt` 供校验。
 2. 在「设置 → 常规 → 语言」选择简体中文、English、繁體中文、日本語或 한국어。首次启动时，青屿会匹配支持的 Windows 显示语言。手动切换立即生效，下次启动会记住你的选择。[查看常规设置](docs/screenshots/zh-settings.png)
 3. 按 **Ctrl+F** 搜索文件名。试试输入 `报告 file:` 找文件，或输入 `报告 folder:` 找文件夹。首次运行时，青屿会在后台建立本机索引，结果会逐步出现。下次启动直接使用已保存的索引。[查看搜索示例](docs/screenshots/zh-search.png)
 
@@ -33,6 +33,15 @@
 已有用户可从「设置 → 常规 → 新手向导」重新打开。外部程序指定打开目录或定位文件时，向导会延后显示。已有命令的管理、修复与移除仍在「设置 → 系统集成」中进行。
 
 ![青屿新手向导中的主题选择和可选的用户 PATH 设置](docs/screenshots/zh-welcome.png)
+
+### 浏览记录和多窗口保存
+
+![在当前窗格的浏览记录中直接跳转](docs/screenshots/zh-visits.png)
+
+- **回到刚才的位置**　右键点后退或前进按钮，可以按目录名和上级路径选择历史位置。中键点其中一项可以在新标签页打开。文件列表中按 **Alt+↓** 打开后退记录，没有后退记录时显示前进记录。按 **Ctrl+1** 到 **Ctrl+8** 切换标签，**Ctrl+9** 跳到最后一个标签。
+- **每个窗格分别记忆**　每个窗格在内存里保留最近 32 个位置的滚动锚点、筛选和小选区。同一目录的不同访问记录分别保存。单次选区超过 64 项或路径总长度超过 16,384 个字符时，跳过选区恢复。关闭窗口后这些记录随之清除。
+- **小窗口搜索**　首次打开时自动收起筛选面板。输入法组字期间暂停搜索。没有结果时，可清空点选的筛选条件，保留原有范围、关键词与手输语法。
+- **多窗口保存**　不同窗口对设置和收藏的改动会合并。同一个偏好以最后成功写入的值为准。遇到无法读取的设置文件时，界面提示「设置只读」，当前窗口保留原文件，所作设置更改不会保存。
 
 ## 检查更新
 

@@ -1,10 +1,10 @@
 # FileSkiff · 青屿
 
-[简体中文](README.zh-CN.md) · [Download for Windows x64](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.23/FileSkiff.exe) · [Release notes and checksums](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.23)
+[简体中文](README.zh-CN.md) · [Download for Windows x64](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.24/FileSkiff.exe) · [Release notes and checksums](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.24)
 
 FileSkiff is a Windows file manager built with Rust. **Run `FileSkiff.exe` directly. Quicker is optional.** Local search, previews, archives, folder monitoring and transfers between Windows PCs all work on their own.
 
-**2.0.0-preview.23** adds [Quick setup](#quick-setup). Pick a language and theme on first launch and optionally enable the `fileskiff` command. Existing users can open the guide in **Settings → General**.
+**2.0.0-preview.24** restores your position, filters and small selections for each visit. Right-click Back to jump several folders at once. FileSkiff merges separate preference changes made in different windows.
 
 FileSkiff keeps long paths readable. Click **…** to open a hidden parent folder or press **Ctrl+L** to see the entire path. Standalone copies start with PC transfers. External tools can now query a window with your permission.
 
@@ -18,7 +18,7 @@ Switch files or close Quick Look to stop a slow preview. Long text opens in page
 
 ## Get started
 
-1. Download `FileSkiff.exe` from [2.0.0-preview.23](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.23), save it in a folder you plan to keep, and run it as your regular Windows user. The preview build is unsigned. You can check its SHA-256 against `SHA256SUMS.txt` on the release page.
+1. Download `FileSkiff.exe` from [2.0.0-preview.24](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.24), save it in a folder you plan to keep, and run it as your regular Windows user. The preview build is unsigned. You can check its SHA-256 against `SHA256SUMS.txt` on the release page.
 2. Open **Settings → General → Language** to choose 简体中文, English, 繁體中文, 日本語 or 한국어. FileSkiff uses the Windows display language on first launch when supported. A manual selection takes effect immediately and is saved for future sessions. [See General settings](docs/screenshots/en-settings.png)
 3. Press **Ctrl+F** to search by name. Try `report file:` for files or `report folder:` for folders. FileSkiff builds its own local index in the background and reuses it on subsequent launches. Results appear as indexing progresses. [See search in action](docs/screenshots/en-search.png)
 
@@ -33,6 +33,15 @@ On your first regular launch, choose a language and theme. To open the current f
 Existing users can open **Settings → General → Quick setup**. Opening a specific folder or file from another app defers setup, so the requested item stays in focus. Use **Settings → System integration** to manage an existing command or resolve a conflict.
 
 ![FileSkiff quick setup with the optional PATH checkbox](docs/screenshots/en-welcome.png)
+
+### Folder history and multiple windows
+
+![Jump directly to a folder in the active pane’s history](docs/screenshots/en-visits.png)
+
+- **Return to a folder.** Right-click Back or Forward to pick an entry by folder name and parent path. Middle-click an entry to open it in a new tab. From the file list, **Alt+Down** opens the back list, or the forward list when you cannot go back. **Ctrl+1** through **Ctrl+8** select tabs by position. **Ctrl+9** selects the last tab.
+- **Resume browsing.** Each pane remembers scroll anchors, filters and small selections for up to 32 recent visits in memory. Two visits to the same directory can restore different positions. Selections over 64 items or 16,384 total path characters are skipped. Closing the window clears this history.
+- **Search in smaller windows.** Filters start collapsed. Searches wait for the input method to finish composing. When there are no results, you can clear the visual filters and keep the search scope and text, including typed operators.
+- **Save across windows.** Independent changes to preferences and favorites are merged. When two windows edit the same preference, the last successful write wins. If FileSkiff cannot read your settings file, the window displays a read-only notice and leaves the original file untouched.
 
 ## Check for updates
 
