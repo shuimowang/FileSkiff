@@ -170,21 +170,14 @@ fn render_pdf(bytes: &[u8], page: u32, expanded: bool) -> windows::core::Result<
 }
 
 pub fn image(bytes: &[u8], edge: u32, page: u32) -> Result<Value, String> {
-    let (pixels, width, height, source_width, source_height, page, pages) =
-        decode_image(bytes, edge, page).map_err(|e| {
-            crate::i18n::fmt!("无法解码此图片：{e}", "Could not decode this image: {e}"; e)
-        })?;
-    let mut png = Vec::new();
-    {
-        let mut encoder = png::Encoder::new(&mut png, width, height);
-        encoder.set_color(png::ColorType::Rgba);
-        encoder.set_depth(png::BitDepth::Eight);
-        encoder.set_compression(png::Compression::Fast);
-        let mut writer = encoder.write_header().map_err(|e| e.to_string())?;
-        writer
-            .write_image_data(&pixels)
-            .map_err(|e| e.to_string())?;
-    }
+    let (pixels, width, height, source_width, source_height, page, pages) = decode_image(
+        bytes, edge, page,
+    )
+    .map_err(|e| crate::i18n::fmt!("无法解码此图片：{e}", "Could not decode this image: {e}"; e))?;
+    let (pixels, width, height) = super::picture::transform(pixels, width, height, bytes, 0, false);
+    let (source_width, source_height) =
+        super::picture::oriented_size(bytes, source_width, source_height);
+    let png = super::picture::encode(&pixels, width, height)?;
     Ok(json!({
         "kind":"image","uri":data_uri("image/png",&png),
         "width":source_width,"height":source_height,"page":page,"pageCount":pages
@@ -193,7 +186,7 @@ pub fn image(bytes: &[u8], edge: u32, page: u32) -> Result<Value, String> {
 
 type DecodedImage = (Vec<u8>, u32, u32, u32, u32, u32, u32);
 
-fn decode_image(bytes: &[u8], edge: u32, page: u32) -> Result<DecodedImage, String> {
+pub(super) fn decode_image(bytes: &[u8], edge: u32, page: u32) -> Result<DecodedImage, String> {
     let _apartment = Apartment::open().map_err(|e| e.to_string())?;
     // WIC holds the borrowed byte buffer only while the decoder and its child interfaces live.
     unsafe {
@@ -221,7 +214,10 @@ fn decode_image(bytes: &[u8], edge: u32, page: u32) -> Result<DecodedImage, Stri
         frame
             .GetSize(&mut source_width, &mut source_height)
             .map_err(|e| e.to_string())?;
-        if source_width == 0
+        if (edge == super::picture::MAX_SIDE
+            && (source_width.max(source_height) > edge
+                || source_width as u64 * source_height as u64 > super::picture::MAX_PIXELS))
+            || source_width == 0
             || source_height == 0
             || source_width as u64 * source_height as u64 > 180_000_000
         {
@@ -267,8 +263,9 @@ fn decode_image(bytes: &[u8], edge: u32, page: u32) -> Result<DecodedImage, Stri
 }
 
 pub fn shortcut(path: &Path) -> Result<Value, String> {
-    read_shortcut(path)
-        .map_err(|e| crate::i18n::fmt!("无法读取快捷方式：{e}", "Could not read the shortcut: {e}"; e))
+    read_shortcut(path).map_err(
+        |e| crate::i18n::fmt!("无法读取快捷方式：{e}", "Could not read the shortcut: {e}"; e),
+    )
 }
 
 fn read_shortcut(path: &Path) -> windows::core::Result<Value> {

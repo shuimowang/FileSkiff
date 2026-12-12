@@ -4,6 +4,7 @@ use serde::Serialize;
 mod dissolve;
 mod history;
 pub(crate) mod identity;
+pub(crate) mod recycling;
 pub use dissolve::dissolve;
 #[cfg(test)]
 pub(crate) use history::TEST_LOCK as HISTORY_TEST_LOCK;
@@ -95,28 +96,31 @@ pub fn list_directory(
             continue;
         };
         let attributes = meta.file_attributes();
-        if attributes & ATTR_HIDDEN != 0
-            && (!show_hidden || (!show_protected && attributes & ATTR_SYSTEM != 0))
-            && !row.path().to_str().is_some_and(|p| revealed.contains(p))
-        {
+        let hidden = attributes & ATTR_HIDDEN != 0
+            && (!show_hidden || (!show_protected && attributes & ATTR_SYSTEM != 0));
+        if hidden && revealed.is_empty() {
             continue;
         }
-        let full_path = row.path();
+        // DirEntry::path already contains the leaf. Reuse its owned buffer
+        // instead of making another full path and requesting the name twice.
         // The JSON/GUI transport represents Unicode. Skip an undecodable name rather
         // than presenting a lossy path that might select a different file.
-        let Some(path_text) = full_path.to_str() else {
+        let Ok(path_text) = row.path().into_os_string().into_string() else {
             omitted += 1;
             continue;
         };
-        let name = row
+        if hidden && !revealed.contains(path_text.as_str()) {
+            continue;
+        }
+        let name = Path::new(&path_text)
             .file_name()
-            .into_string()
-            .map_err(|_| t("无法读取文件名。", "Could not read the file name."))?;
+            .and_then(OsStr::to_str)
+            .ok_or_else(|| t("无法读取文件名。", "Could not read the file name."))?;
         let is_dir = attributes & ATTR_DIRECTORY != 0;
         let extension = if is_dir {
             String::new()
         } else {
-            full_path
+            Path::new(name)
                 .extension()
                 .and_then(OsStr::to_str)
                 .unwrap_or("")
@@ -126,8 +130,8 @@ pub fn list_directory(
         rows.push((
             key,
             Entry {
-                name,
-                path: path_text.to_owned(),
+                name: name.to_owned(),
+                path: path_text,
                 is_dir,
                 size: if is_dir { None } else { Some(meta.len()) },
                 modified: meta.modified().ok().and_then(timestamp_millis),
@@ -659,7 +663,9 @@ fn name_error(operation: &str, error: io::Error) -> String {
             "This item is in use. Close the app that is using it first.",
         )
         .into(),
-        _ => crate::i18n::fmt!("无法{operation}：{error}", "Could not {operation}: {error}"; operation, error),
+        _ => {
+            crate::i18n::fmt!("无法{operation}：{error}", "Could not {operation}: {error}"; operation, error)
+        }
     }
 }
 
@@ -794,17 +800,11 @@ fn transfer_items(
     {
         entry.prepare(source, &destination.join(leaf));
     }
-    shell_operation(&paths, Some(destination), move_files, entry)
+    shell_operation(&paths, Some(destination), move_files, entry, None)
 }
 
-pub fn recycle(paths: &[String]) -> Result<(), String> {
-    history::track(
-        "recycle",
-        paths.first().map_or("", String::as_str),
-        "",
-        paths.len(),
-        |entry| shell_operation(&selection(paths)?, None, false, entry).map(|_| ()),
-    )
+pub fn recycle(paths: &[String], retry: Option<&[String]>) -> Result<serde_json::Value, String> {
+    recycling::run(paths, retry)
 }
 
 pub fn copy_text(text: &str) -> Result<(), String> {
@@ -1150,6 +1150,7 @@ fn shell_operation(
     destination: Option<&Path>,
     move_files: bool,
     entry: &mut history::Entry,
+    incomplete: Option<&mut HashSet<String>>,
 ) -> Result<Vec<String>, String> {
     entry.count = paths.len();
     if let Some(source) = paths.first() {
@@ -1198,6 +1199,7 @@ fn shell_operation(
         first_error: AtomicI32::new(0),
         targets: Mutex::new(Vec::new()),
         pending: Mutex::new(paths.iter().map(|p| path_key(p)).collect()),
+        deleting: Mutex::new(std::collections::HashMap::new()),
     })));
     let mut cookie = 0;
     check(unsafe { (operation.advise)(raw, sink.0.cast(), &mut cookie) })?;
@@ -1252,6 +1254,9 @@ fn shell_operation(
     let report = unsafe { &*sink.0 };
     if let Ok(pending) = report.pending.lock() {
         entry.completed = paths.len().saturating_sub(pending.len());
+        if let Some(target) = incomplete {
+            target.clone_from(&pending);
+        }
     }
     if let Some(destination) = destination
         && let Ok(targets) = report.targets.lock()
@@ -1284,6 +1289,7 @@ struct Sink {
     first_error: AtomicI32,
     targets: Mutex<Vec<String>>,
     pending: Mutex<HashSet<String>>,
+    deleting: Mutex<std::collections::HashMap<usize, PathBuf>>,
 }
 
 struct SinkRef(*mut Sink);
@@ -1409,12 +1415,20 @@ unsafe fn observe(this: Ptr, status: i32, created: Ptr) -> i32 {
     }
     0
 }
-unsafe extern "system" fn sink_pre_delete(this: Ptr, flags: u32, _: Ptr) -> i32 {
+unsafe extern "system" fn sink_pre_delete(this: Ptr, flags: u32, source: Ptr) -> i32 {
     let sink = unsafe { &*this.cast::<Sink>() };
     // TSF_DELETE_RECYCLE_IF_POSSIBLE must be set on every shell deletion.
     if sink.recycle_only && flags & 0x80 == 0 {
         sink.refused.store(true, AtomicOrdering::Relaxed);
         return 0x80004004_u32 as i32;
+    }
+    // After recycling, GetDisplayName can fail or identify the $Recycle.Bin
+    // destination. Remember the source while it still exists.
+    if sink.recycle_only
+        && let Some(name) = unsafe { shell_path(source) }
+        && let Ok(mut deleting) = sink.deleting.lock()
+    {
+        deleting.insert(source as usize, PathBuf::from(name));
     }
     0
 }
@@ -1440,8 +1454,25 @@ unsafe extern "system" fn sink_post_delete(
     status: i32,
     _: Ptr,
 ) -> i32 {
-    if status == 0 && unsafe { &*this.cast::<Sink>() }.recycle_only {
-        unsafe { completed(this, source) };
+    let sink = unsafe { &*this.cast::<Sink>() };
+    if sink.recycle_only {
+        let original = sink
+            .deleting
+            .lock()
+            .ok()
+            .and_then(|mut names| names.remove(&(source as usize)));
+        if status >= 0
+            && let Some(path) = original
+        {
+            if (status == 0
+                || fs::symlink_metadata(&path).is_err_and(|e| e.kind() == io::ErrorKind::NotFound))
+                && let Ok(mut pending) = sink.pending.lock()
+            {
+                pending.remove(&path_key(&path));
+            }
+        } else if status == 0 {
+            unsafe { completed(this, source) };
+        }
     }
     unsafe { observe(this, status, ptr::null_mut()) }
 }

@@ -123,6 +123,7 @@
     const state = context.get(container);
     context.delete(container);
     state?.observer?.disconnect();
+    state?.picture?.dispose();
     state?.stopAssets?.();
     if (state?.transcoding) q.rpc("preview_cancel", {slot:"preview-transcode"}).catch(() => {});
     if (state?.compat) q.rpc("preview_cancel", {slot:"preview-compat"}).catch(() => {});
@@ -217,7 +218,7 @@
       case "pdf":
         if (imageUri(data.uri)) {
           if (data.pageCount > 1 && options.onPage) controls(container, data, options);
-          drawImage(container, data, entry, options.expanded);
+          state.picture = window.FileSkiffPicture.mount(container, data, entry, options.expanded, notify);
           break;
         }
         container.append(note(t("无法载入图片。", "Could not load this image.")));
@@ -249,82 +250,6 @@
         container.append(note(data.note || t("可用默认程序打开。", "Open this file in its default app.")));
         break;
     }
-  }
-
-  function drawImage(container, data, entry, expanded) {
-    const viewport = node("div", expanded ? "preview-image-zone expanded" : "preview-image-zone");
-    const img = node("img");
-    img.src = data.uri;
-    img.alt = entry?.name || "";
-    img.draggable = false;
-    viewport.append(img);
-    container.append(viewport);
-    let zoom = 1, x = 0, y = 0, drag;
-    const size = data.width && data.height ? data.width + " × " + data.height : "";
-    if (expanded) {
-      const tools = node("div", "preview-controls preview-zoom");
-      const gauge = node("span", "preview-counter", "100%");
-      const paint = () => {
-        const limitX = Math.max(0, (img.clientWidth * zoom - viewport.clientWidth) / 2);
-        const limitY = Math.max(0, (img.clientHeight * zoom - viewport.clientHeight) / 2);
-        x = Math.max(-limitX, Math.min(limitX, x));
-        y = Math.max(-limitY, Math.min(limitY, y));
-        img.style.transform = "translate(" + x + "px, " + y + "px) scale(" + zoom + ")";
-        const ratio = img.clientWidth / (data.width || img.naturalWidth || img.clientWidth || 1);
-        gauge.textContent = Math.round(zoom * ratio * 100) + "%";
-        smaller.disabled = zoom <= .25;
-        larger.disabled = zoom >= 6;
-        viewport.classList.toggle("zoomed", limitX > 0 || limitY > 0);
-      };
-      const scale = (change, event) => {
-        const target = Math.min(6, Math.max(.25, zoom * change));
-        if (event) {
-          const area = viewport.getBoundingClientRect();
-          const px = event.clientX - area.left - area.width / 2;
-          const py = event.clientY - area.top - area.height / 2;
-          x = px - (px - x) * target / zoom;
-          y = py - (py - y) * target / zoom;
-        }
-        zoom = target;
-        paint();
-      };
-      const reset = () => { zoom = 1; x = 0; y = 0; paint(); };
-      const smaller = iconButton("zoom-out", t("缩小", "Zoom out"), () => scale(1 / 1.25), t("缩小（−）", "Zoom out (−)"));
-      const larger = iconButton("add", t("放大", "Zoom in"), () => scale(1.25), t("放大（+）", "Zoom in (+)"));
-      const fit = button(t("适合窗口", "Fit to window"), reset);
-      fit.title = t("适合窗口（0）", "Fit to window (0)");
-      context.get(container).zoom = { smaller, larger, fit };
-      const observer = new ResizeObserver(paint);
-      observer.observe(viewport);
-      context.get(container).observer = observer;
-      img.addEventListener("load", paint, { once: true });
-      viewport.title = t("滚轮缩放，双击放大或还原", "Scroll to zoom. Double-click to zoom in or reset.");
-      viewport.addEventListener("wheel", event => {
-        event.preventDefault();
-        if (event.deltaY) scale(event.deltaY < 0 ? 1.15 : 1 / 1.15, event);
-      }, { passive: false });
-      viewport.addEventListener("dblclick", event => zoom === 1 ? scale(2, event) : reset());
-      viewport.addEventListener("pointerdown", event => {
-        if (zoom <= 1 || event.button !== 0) return;
-        drag = { x: event.clientX - x, y: event.clientY - y };
-        viewport.setPointerCapture(event.pointerId);
-      });
-      viewport.addEventListener("pointermove", event => {
-        if (!drag) return;
-        x = event.clientX - drag.x;
-        y = event.clientY - drag.y;
-        paint();
-      });
-      const stop = () => { drag = null; };
-      viewport.addEventListener("pointerup", stop);
-      viewport.addEventListener("lostpointercapture", stop);
-      tools.append(smaller, gauge, larger, fit);
-      if (size) tools.append(node("span", "preview-counter", size));
-      container.append(tools);
-    } else if (size) {
-      container.append(note(size));
-    }
-    img.addEventListener("error", () => viewport.replaceChildren(note(t("无法解码此图像。", "Could not decode this image."))), { once: true });
   }
 
   function drawMedia(container, data, entry, options) {
@@ -910,6 +835,14 @@
   dialog.append(header, body, feedback);
   document.body.append(dialog);
 
+  let deferredInline;
+  dialog.addEventListener("close", () => {
+    if (dialog.open) return;
+    const run = deferredInline;
+    deferredInline = null;
+    run?.();
+  });
+
   function localizeHeader() {
     copyLabel.textContent = t("复制路径", "Copy path");
     open.textContent = t("打开", "Open");
@@ -1045,6 +978,7 @@
     feedback.hidden = true;
     epoch++;
     clear(body);
+    dialog.classList.remove("picture-wide");
     dialog.close();
     item = lastData = modalOptions = null;
     return true;
@@ -1059,6 +993,10 @@
     if (key === "Escape") {
       event.preventDefault();
       if (event.target.matches(".preview-find")) dialog.focus({ preventScroll: true });
+      else if (dialog.classList.contains("picture-wide")) {
+        dialog.classList.remove("picture-wide");
+        body.querySelector('[data-picture="expand"]')?.setAttribute("aria-pressed","false");
+      }
       else close();
       return;
     }
@@ -1084,6 +1022,7 @@
       return;
     }
     if (event.altKey) return;
+    if (context.get(body)?.picture?.handle(event)) return;
     if ([" ", "Enter"].includes(key) && !event.target.closest("button")) {
       event.preventDefault();
       if (event.repeat) return;
@@ -1097,15 +1036,12 @@
       if (event.target.matches(".preview-source") && ["ArrowUp", "ArrowDown"].includes(key)) return;
       event.preventDefault();
       step(["ArrowUp", "ArrowLeft"].includes(key) ? -1 : 1);
-    } else if (["-", "+", "=", "0"].includes(key)) {
-      const zoom = context.get(body)?.zoom;
-      if (!zoom) return;
-      event.preventDefault();
-      const control = key === "-" ? zoom.smaller : key === "0" ? zoom.fit : zoom.larger;
-      control.click();
+
     }
   });
 
   window.QingyuPreview = { configure, supports, info, failure, render, request, release, clear, show, close, pausePlayback,
+    pictureKey: (host,event) => context.get(host)?.picture?.handle(event),
+    afterLook: callback => { deferredInline = callback; },
     playbackEpoch: () => playbackEpoch, isOpen: () => dialog.open };
 })();

@@ -49,7 +49,7 @@
   const thumbnailCache = new Map(), thumbnailMisses = new Map();
   let thumbnailFrame = 0, thumbnailBusy = false, thumbnailBytes = 0;
   let iconFrame = 0, iconRequest = false, iconRetryTimer;
-  let nextRequest = 0, nextTab = 0, saveTimer, previewTimer, previewEpoch = 0, toastTimer, filterTimer;
+  let nextRequest = 0, nextTab = 0, saveQueued = false, previewTimer, previewEpoch = 0, toastTimer, filterTimer;
   let searchTimer, indexTimer, changeTimer, searchPending = null, watched = "", lastCaption = "";
   let gesture = null, gestureFrame = 0, suppressClick = false, driveTipTimer, driveTipTarget;
 
@@ -325,11 +325,25 @@
     const side = pane => ({ path: pane.path, sort: pane.sort, descending: pane.descending, viewMode: pane.viewMode });
     return { left: side(tab.left), right: side(tab.right), active: tab.active, split: tab.split };
   }
+  // Closed tabs keep only bounded navigation data for the current window.
+  // Never retain a detached DOM tree, page cache or a reference to its pane.
+  function closedPane(pane) {
+    rememberVisit(pane);
+    const start = Math.max(0, Math.min(pane.historyAt - 64, pane.history.length - 128));
+    const history = pane.history.slice(start, start + 128);
+    const visits = new Map();
+    for (const [index, value] of pane.visits) {
+      if (index >= start && index < start + history.length) visits.set(index - start, value);
+    }
+    return { history, historyAt: pane.historyAt - start, visits };
+  }
   function reopenTab() {
     if (!recentlyClosed.length) return toast(t("当前没有可恢复的标签页", "No recently closed tabs"));
     if (state.tabs.length >= MAX_TABS) return toast(t("已达到标签页上限", "Tab limit reached"));
-    const { tab, index } = recentlyClosed.pop();
+    const { tab, index, left, right } = recentlyClosed.pop();
     const restored = tabObject(tab.left.path, tab);
+    Object.assign(restored.left, left);
+    Object.assign(restored.right, right);
     state.tabs.splice(index, 0, restored);
     switchTab(restored.id);
   }
@@ -342,7 +356,7 @@
     if (index < 0) return;
     if (state.tabs.length === 1) { toast(t("请保留至少一个标签页。", "Keep at least one tab open.")); return; }
     const [gone] = state.tabs.splice(index, 1);
-    recentlyClosed.push({ tab: tabSnapshot(gone), index });
+    recentlyClosed.push({ tab: tabSnapshot(gone), index, left: closedPane(gone.left), right: closedPane(gone.right) });
     if (recentlyClosed.length > MAX_TABS) recentlyClosed.shift();
     for (const pane of [gone.left, gone.right]) {
       ++pane.epoch;
@@ -444,15 +458,15 @@
       tab.path = tab[tab.active].path;
       if (node.title !== tab.path) {
         node.firstElementChild.replaceWith(fileIcon({ path: tab.path, isDir: true }, "tab-icon", true));
+        node.title = tab.path;
+        node.querySelector(".tab-name").textContent = basename(tab.path);
         scheduleIcons();
       }
       node.querySelector(".tab-close").hidden = state.tabs.length === 1;
-      node.title = tab.path;
-      node.querySelector(".tab-name").textContent = basename(tab.path);
       node.setAttribute("aria-selected", String(tab.id === state.activeTab));
       node.tabIndex = tab.id === state.activeTab ? 0 : -1;
-      if (tab.id === state.activeTab) node.scrollIntoView({ block: "nearest", inline: "nearest" });
     }
+    tabNodes.get(state.activeTab)?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }
   function activate(pane) {
     const tab = currentTab();
@@ -1293,9 +1307,11 @@
   // Each history entry can revisit the same path with a different filter and
   // scroll position. Keep a small set of recent snapshots in memory only.
   function rememberVisit(pane) {
-    if (pane.key === null || !pane.viewport?.isConnected) return;
+    const detached = pane.layout?.savedOffset;
+    if (pane.key === null || (!pane.viewport?.isConnected && !detached)) return;
     const layout = pane.renderedGeometry || paneGeometry(pane);
-    const pos = (layout.horizontal ? pane.viewport.scrollLeft : pane.viewport.scrollTop) / layout.lineSize;
+    const offset = layout.horizontal ? detached?.left ?? pane.viewport.scrollLeft : detached?.top ?? pane.viewport.scrollTop;
+    const pos = offset / layout.lineSize;
     const first = Math.floor(pos) * layout.perLine;
     // Never restore just part of a large selection.
     const selected = pane.selected.size <= 64 ? [...pane.selected.keys()] : [];
@@ -1304,7 +1320,7 @@
     visits.delete(pane.historyAt);
     visits.set(pane.historyAt, {
       first, fraction: pos - Math.floor(pos), top: at(pane, first)?.path, filter: pane.filter,
-      selected, cursor: at(pane, pane.cursor)?.path, anchor: at(pane, pane.anchor)?.path,
+      selected, cursor: at(pane, pane.cursor)?.path, cursorIndex: pane.cursor, anchor: at(pane, pane.anchor)?.path,
     });
     if (visits.size > 32) visits.delete(visits.keys().next().value);
   }
@@ -1312,6 +1328,19 @@
   function focusDirectory(pane) {
     if (pane === activePane() && pane.viewport?.isConnected && !searchOpen() && !document.querySelector("dialog:modal"))
       pane.viewport.focus({ preventScroll: true });
+  }
+
+  function initialFrame(pane, visit, selected) {
+    const path = visit?.top || selected;
+    if (!path || !pane.viewport?.isConnected) return;
+    const { horizontal, lineSize, perLine, overscan } = pane.renderedGeometry || paneGeometry(pane);
+    const span = horizontal ? pane.viewport.clientWidth : pane.viewport.clientHeight;
+    const lines = Math.ceil(span / lineSize);
+    return {
+      path, indices: visit ? [visit.first, visit.cursorIndex] : [],
+      before: (overscan + (visit?.top ? 0 : Math.ceil(lines / 3))) * perLine,
+      after: (lines + overscan + 1) * perLine,
+    };
   }
 
   async function browse(pane, path, options = {}) {
@@ -1324,10 +1353,11 @@
     const scrollTop = pane.viewport?.scrollTop || 0;
     const scrollLeft = pane.viewport?.scrollLeft || 0;
     const originalMode = pane.viewMode;
-    const replacing = !same(target, pane.path) || (options.historyAt !== undefined && options.historyAt !== pane.historyAt);
+    const reopening = pane.key === null && pane.visits.has(pane.historyAt) && same(target, pane.path);
+    const replacing = reopening || !same(target, pane.path) || (options.historyAt !== undefined && options.historyAt !== pane.historyAt);
     const previousPath = pane.path, previousHistoryAt = pane.historyAt;
     const returning = replacing && !options.skipReveal && same(parentOf(previousPath), target);
-    let visit = pane.visits.get(options.historyAt);
+    let visit = pane.visits.get(reopening ? pane.historyAt : options.historyAt);
     if (returning && options.historyAt === undefined) {
       for (const [index, saved] of pane.visits) {
         if (same(pane.history[index], target)) visit = saved;
@@ -1343,9 +1373,10 @@
     const topOnly = visit?.top && !wanted.includes(visit.top) ? visit.top : null;
     if (topOnly) wanted.push(topOnly);
     if (replacing) rememberVisit(pane);
+    const frame = initialFrame(pane, visit, source || startup?.selection[0]);
     const pending = rpc("browse", { path: target, reveal: replacing ? [] : pane.revealed, showHidden: !!state.prefs.showHidden,
       showProtected: !!state.prefs.showProtected, sort: pane.sort,
-      descending: pane.descending, filter: searchFilter, retain: wanted, refresh: !!options.refresh, slot: "browse/" + pane.id });
+      descending: pane.descending, filter: searchFilter, retain: wanted, frame, refresh: reopening || !!options.refresh, slot: "browse/" + pane.id });
     pane.io = pending;
     queueRows(pane);
     updateStatus();
@@ -1376,7 +1407,12 @@
         if (item.path === visit?.anchor) pane.anchor = position;
       }
       if (pane.anchor < 0) pane.anchor = pane.cursor;
-      remember(pane, 0, page.first || []);
+      const rows = page.first || [], offset = page.offset || 0;
+      if (rows.length <= PAGE) remember(pane, offset, rows);
+      else {
+        remember(pane, offset, rows.slice(0, PAGE));
+        remember(pane, offset + PAGE, rows.slice(PAGE));
+      }
       // The snapshot is ready. Rendering a target beyond the first page must
       // be allowed to request its rows before the first frame is committed.
       pane.loading = false;
@@ -1920,7 +1956,7 @@
     // Repeated directory notifications should not restart the debounce for
     // the same selected file. A new key, a failed load or a forced repaint can retry.
     if (!force && state.prefs.preview && item && !item.isDir && previous?.dataset.entry === key &&
-        (previous.dataset.pending || previous.querySelector(".preview-player"))) return;
+        (previous.dataset.pending || previous.querySelector(".preview-player, .picture-viewer.ready"))) return;
     clearTimeout(previewTimer);
     const epoch = ++previewEpoch;
     const preview = window.QingyuPreview;
@@ -1973,10 +2009,16 @@
     const full = button(t("完整预览", "Quick Look"), "tool-button");
     full.addEventListener("click", () => window.QingyuPreview.show(item));
     dom.preview.append(full);
-    previewTimer = setTimeout(load, 70);
+    // Delay work while the selection is moving quickly. After stepping
+    // in Quick Look, the visible viewer owns the decoder until it closes.
+    if (preview.isOpen()) {
+      preview.afterLook(() => {
+        if (epoch === previewEpoch && !preview.isOpen()) previewTimer = setTimeout(load, 0);
+      });
+    } else previewTimer = setTimeout(load, 70);
   }
 
-  let searchComposing = false;
+  let searchComposing = false, lastSearchEdit = -Infinity, searchRead = null;
   function showSearch() {
     if (!searchOpen()) {
       window.QingyuPreview.pausePlayback();
@@ -1997,6 +2039,7 @@
   function closeSearch() {
     if (!searchOpen()) return;
     searchComposing = false;
+    lastSearchEdit = -Infinity;
     searchFilters.dismiss();
     search.text = dom.searchInput.value.trim();
     ++search.epoch;
@@ -2181,9 +2224,18 @@
         searchTimer = setTimeout(() => renderSearch(t("正在搜索…", "Searching…")), 140);
       }
     }
+    let read;
     try {
-      const result = await rpc("search", { action: hasCriteria ? "search" : "status", query, filters, scope: search.scope, offset: search.offset, limit: searchLimit,
+      // The native index has one reader. Leave intermediate edits here instead
+      // of letting stale searches queue behind a slow query on worker threads.
+      if (hasCriteria && searchRead) {
+        await searchRead.catch(() => {});
+        if (epoch !== search.epoch) return;
+      }
+      read = rpc("search", { action: hasCriteria ? "search" : "status", query, filters, scope: search.scope, offset: search.offset, limit: searchLimit,
         showHidden: state.prefs.showHidden, showProtected: state.prefs.showProtected, includeCount: false, slot: "search" });
+      if (hasCriteria) searchRead = read;
+      const result = await read;
       if (epoch !== search.epoch || !result) return;
       search.status = result.status || "";
       search.covered = result.scopeCovered !== false;
@@ -2217,6 +2269,7 @@
       search.anchor = search.cursor = -1;
       renderSearch(error.message);
     } finally {
+      if (searchRead === read) searchRead = null;
       if (epoch === search.epoch) {
         clearTimeout(searchTimer);
         searchPending = null;
@@ -2311,7 +2364,6 @@
     paintPreview(true);
     search.status = "";
     if (searchOpen()) { rebuildLocations(); requestSearch({ preserve: true }); }
-    clearTimeout(saveTimer);
     await saveNow();
   }
 
@@ -2322,20 +2374,22 @@
   }
   function save() {
     if (!sessionReady || settingsError || !state.tabs.length) return;
-    clearTimeout(saveTimer);
-    saveTimer = setTimeout(saveNow, 180);
+    // Coalesce synchronous updates, then submit before the next task. Do
+    // not leave the last tab/appearance change behind a debounce timer.
+    if (saveQueued) return;
+    saveQueued = true;
+    queueMicrotask(() => { if (saveQueued) void saveNow(); });
   }
   function saveNow({ propagateError = false } = {}) {
-    clearTimeout(saveTimer);
-    saveTimer = 0;
+    saveQueued = false;
     if (!sessionReady || !state.tabs.length) return Promise.resolve();
     const saved = settingsError ? Promise.reject(new Error(settingsError)) : rpc("save_state", sessionSnapshot());
     return propagateError ? saved : saved.catch(report);
   }
-  // A Windows close request can arrive between an edit and the debounce.
+  // A Windows close request can arrive while an edit is still being saved.
   // Return the current state synchronously, while the WebView is still alive.
   window.qingyuBeforeClose = () => {
-    clearTimeout(saveTimer);
+    saveQueued = false;
     return sessionReady && !settingsError && state.tabs.length ? sessionSnapshot() : null;
   };
   function protectSettings(message) {
@@ -2462,10 +2516,12 @@
     searchComposing = true;
     invalidateSearch();
   });
-  dom.searchInput.addEventListener("input", event => { if (!event.isComposing) searchNow(); });
+  dom.searchInput.addEventListener("input", event => {
+    if (!event.isComposing && searchPending?.committed !== dom.searchInput.value) searchNow();
+  });
   dom.searchInput.addEventListener("compositionend", () => {
     searchComposing = false;
-    searchNow();
+    searchNow(true);
   });
   document.addEventListener("keydown", event => {
     if (!searchOpen() || event.isComposing || event.defaultPrevented || event.key !== "Escape" ||
@@ -2486,11 +2542,16 @@
     search.anchor = search.cursor = -1;
     dom.searchResults.inert = dom.searchStatus.inert = true;
   }
-  function searchNow() {
+  function searchNow(committed = false) {
     if (!searchOpen() || searchComposing) return;
+    const now = performance.now();
+    const delay = committed ? 0 : searchRead || now - lastSearchEdit < 90 ? 70 : 24;
+    lastSearchEdit = now;
     invalidateSearch();
+    // Some IMEs emit a final input with the same value after compositionend.
+    if (committed) searchPending.committed = dom.searchInput.value;
     syncSearchTools();
-    searchTimer = setTimeout(() => requestSearch(), 75);
+    searchTimer = setTimeout(() => requestSearch(), delay);
   }
   function setSearchQuery(query) {
     dom.searchInput.value = query;
@@ -2550,6 +2611,7 @@
     if (searchComposing || e.isComposing || e.altKey || e.metaKey || e.repeat) return;
     if (!["ArrowUp", "ArrowDown", "Enter"].includes(e.key)) return;
     e.preventDefault();
+    const hadCursor = search.cursor >= 0;
     // Flush a pending debounce once. An in-flight query already owns the
     // reader, so wait for it instead of submitting the same SQL again.
     if (searchPending) {
@@ -2566,7 +2628,9 @@
       else open(item);
       return;
     }
-    const index = e.key === "ArrowUp" ? search.items.length - 1 : Math.max(0, search.cursor);
+    const cursor = hadCursor ? search.cursor : -1;
+    const last = search.items.length - 1;
+    const index = e.key === "ArrowUp" ? (cursor > 0 ? cursor - 1 : last) : Math.min(last, cursor + 1);
     dom.searchResults.focus({ preventScroll: true });
     select(search, search.items[index], { shiftKey: e.shiftKey }, index);
     dom.searchResults.children[index]?.scrollIntoView({ block: "nearest" });
@@ -2589,7 +2653,7 @@
       else if (activePane()) clearSelection(activePane());
     }
   });
-  window.addEventListener("pagehide", () => { if (saveTimer && !settingsError) saveNow(); });
+  window.addEventListener("pagehide", () => { if (saveQueued && !settingsError) saveNow(); });
 
   async function boot() {
     try {

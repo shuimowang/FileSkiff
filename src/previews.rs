@@ -1,6 +1,7 @@
 mod compatibility;
 mod media;
 mod native;
+mod picture;
 mod text;
 
 pub(crate) mod worker;
@@ -44,7 +45,17 @@ pub fn read(
     let open = || File::open(path).map_err(|e| e.to_string());
     if image_mime(&ext).is_some() {
         let bytes = get_bytes(open()?, IMAGE_CAP, t("图片", "Image"))?;
-        return image(&ext, &bytes, expanded, page);
+        let mut result = image(&ext, &bytes, expanded, page)?;
+        if result["width"].is_u64() && result["height"].is_u64() {
+            let (w, h) = (
+                result["width"].as_u64().unwrap(),
+                result["height"].as_u64().unwrap(),
+            );
+            if w * h <= picture::MAX_PIXELS && w.max(h) <= picture::MAX_SIDE as u64 {
+                result["pictureStamp"] = picture::fingerprint(&bytes).into();
+            }
+        }
+        return Ok(result);
     }
     if media_mime(&ext).is_some() {
         let file = open()?;
@@ -63,8 +74,10 @@ pub fn read(
         _ if ARCHIVE_EXTS.contains(&ext.as_str()) => Ok(json!({"kind":"archive"})),
         _ if is_text(path, &ext) => {
             let cap = if expanded { FULL_TEXT_CAP } else { TEXT_CAP };
-            let bytes = read_prefix(open()?, cap)?;
-            Ok(text::preview(&ext, &bytes, cap, expanded))
+            let file = open()?;
+            let bytes = read_prefix(&file, cap)?;
+            let source = expanded.then_some((path, &file));
+            Ok(text::preview(&ext, &bytes, cap, source))
         }
         _ => Ok(external(t(
             "此格式可用默认程序打开。",
@@ -104,7 +117,7 @@ pub fn read_member(name: &str, data: Vec<u8>, page: u32) -> Result<Value, String
         _ if is_text(path, &ext) => {
             let cap = FULL_TEXT_CAP;
             let end = (cap as usize + 1).min(data.len());
-            Ok(text::preview(&ext, &data[..end], cap, false))
+            Ok(text::preview(&ext, &data[..end], cap, None))
         }
         _ => Ok(external(t(
             "此格式可解压后用默认程序打开。",
@@ -175,7 +188,7 @@ pub fn web_assets(path: &str, refs: &[String]) -> Result<Value, String> {
         let value = if let Some(mime) = mime {
             json!({"uri":data_uri(mime, &bytes)})
         } else {
-            json!({"css":text::preview("css", &bytes, cap, false)["text"]})
+            json!({"css":text::preview("css", &bytes, cap, None)["text"]})
         };
         output.insert(name.clone(), value);
     }

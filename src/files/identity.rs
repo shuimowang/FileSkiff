@@ -1,4 +1,4 @@
-//! Stable identity checks shared by history and the in-memory file shelf.
+//! Stable identity checks for history, the file shelf and preview edits.
 use super::{ATTR_DIRECTORY, path_key};
 use std::{
     fs::{self, File, OpenOptions},
@@ -19,6 +19,19 @@ pub(crate) struct Identity {
     id: [u8; 16],
     created: u64,
     directory: bool,
+}
+
+impl Identity {
+    // The preview decoder and the host run in separate processes. Give them
+    // the same unambiguous input to the edit-token digest without exposing
+    // the file ID itself to the WebView.
+    pub(crate) fn fingerprint(self) -> [u8; 32] {
+        let mut bytes = [0; 32];
+        bytes[..8].copy_from_slice(&self.volume.to_le_bytes());
+        bytes[8..24].copy_from_slice(&self.id);
+        bytes[24..].copy_from_slice(&self.created.to_le_bytes());
+        bytes
+    }
 }
 
 pub(crate) fn identify(file: &File) -> Option<Identity> {

@@ -233,6 +233,62 @@ pub(crate) fn ordinary_client() -> bool {
     ordinary(unsafe { GetCurrentProcess() })
 }
 
+// Restart Manager uses the process creation time as well as the PID.
+pub(crate) fn same_user_desktop_process(
+    pid: u32,
+    started: windows_sys::Win32::Foundation::FILETIME,
+) -> bool {
+    use windows_sys::Win32::{
+        Foundation::FILETIME,
+        System::Threading::{GetProcessTimes, IsProcessCritical},
+    };
+    let Ok(target) = own(unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) }) else {
+        return false;
+    };
+    let h = target.as_raw_handle();
+    let this = unsafe { GetCurrentProcess() };
+    let mut critical = 1;
+    let (mut created, mut ended, mut kernel, mut time) = (
+        FILETIME::default(),
+        FILETIME::default(),
+        FILETIME::default(),
+        FILETIME::default(),
+    );
+    if unsafe { IsProcessCritical(h, &mut critical) } == 0
+        || critical != 0
+        || unsafe { GetProcessTimes(h, &mut created, &mut ended, &mut kernel, &mut time) } == 0
+        || created.dwLowDateTime != started.dwLowDateTime
+        || created.dwHighDateTime != started.dwHighDateTime
+        || !ordinary(h)
+        || !ordinary(this)
+    {
+        return false;
+    }
+    let (Ok(target_session), Ok(target_sid), Ok(target_name)) = (session(pid), user(h), image(h))
+    else {
+        return false;
+    };
+    if target_session == 0
+        || session(std::process::id()) != Ok(target_session)
+        || user(this) != Ok(target_sid)
+    {
+        return false;
+    }
+    let name = String::from_utf16_lossy(&target_name).to_ascii_lowercase();
+    !matches!(
+        name.rsplit('\\').next(),
+        Some(
+            "explorer.exe"
+                | "sihost.exe"
+                | "taskhostw.exe"
+                | "dwm.exe"
+                | "taskmgr.exe"
+                | "svchost.exe"
+                | "shellexperiencehost.exe"
+        )
+    )
+}
+
 fn session(pid: u32) -> Result<u32> {
     let mut session = 0;
     if unsafe { ProcessIdToSessionId(pid, &mut session) } == 0 {

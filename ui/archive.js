@@ -752,11 +752,21 @@
         const target = index+delta;
         if (target < 0 || target >= currentEntries().length) return;
         index = target;
+        surface.focus({preventScroll:true});
         render();
       }
       item.dialog.addEventListener('keydown',event => {
-        if (event.ctrlKey || event.altKey || event.shiftKey ||
+        if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey ||
           event.target.closest('input,select,textarea,video,audio,iframe')) return;
+        if (window.QingyuPreview.pictureKey(surface,event) || event.shiftKey) return;
+        if (event.key==='PageUp' || event.key==='PageDown') {
+          const pages=surface.querySelectorAll('.preview-pages button');
+          if (pages.length===2) {
+            event.preventDefault();
+            pages[event.key==='PageDown'?1:0].click();
+          }
+          return;
+        }
         if (event.key === ' ' && event.target.tagName !== 'BUTTON') {
           event.preventDefault();
           if (!event.repeat) item.dialog.close();
@@ -779,6 +789,10 @@
       const valid = active || (() => dialog.open);
       const showPage = async (page = 0) => {
         if (!valid()) return;
+        // Replacing the page controls removes the focused button. Restore
+        // focus inside this dialog first so arrow keys still change members.
+        if (surface?.classList.contains('archive-large-preview') && surface.contains(document.activeElement))
+          surface.focus({preventScroll:true});
         stopPreview(surface);
         if (!window.QingyuPreview.supports(entry, true)) {
           if (surface) window.QingyuPreview.info(surface, entry, true);

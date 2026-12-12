@@ -1,0 +1,68 @@
+.dialog.recycle-dialog {
+  width: min(592px, calc(100vw - 32px)); max-height: min(650px, calc(100vh - 32px));
+  padding: 0; overflow: hidden; border-radius: 12px;
+}
+.recycle-dialog[open] { display: flex; flex-direction: column; }
+.recycle-dialog header, .recycle-dialog footer { display: flex; flex: none; align-items: center; gap: 12px; }
+.recycle-dialog header { padding: 16px 19px 14px; border-bottom: 1px solid var(--divider); }
+.recycle-dialog header > .icon {
+  width: 38px; height: 38px; border-radius: 10px; color: var(--danger);
+  background: color-mix(in srgb,var(--danger) 10%,var(--white));
+}
+.recycle-dialog header > .icon::before { font-size: 20px; }
+.recycle-dialog header h2 { margin: 0; font-size: 16px; }
+.recycle-dialog p { margin: 0; }
+.recycle-dialog .recycle-status { margin-top: 3px; color: var(--muted); font-size: 12px; }
+.recycle-list { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 19px; }
+.recycle-list:focus-visible { outline-offset: -2px; }
+.recycle-row { padding: 14px 0; line-height: 1.5; overflow-wrap: anywhere; }
+.recycle-row + .recycle-row { border-top: 1px solid var(--divider); }
+.recycle-name { display: block; font-size: 14px; font-weight: 600; }
+.recycle-path, .recycle-reason, .recycle-holders { user-select: text; }
+.recycle-path { display: block; margin-top: 2px; font-size: 12px; color: var(--muted); }
+.recycle-dialog .recycle-reason { margin-top: 7px; color: var(--danger); }
+.recycle-holders {
+  margin-top: 7px; display: flex; gap: 3px 8px; flex-wrap: wrap; align-items: center;
+  font-size: 12px; color: var(--muted); max-height: 188px; overflow-y: auto;
+}
+.recycle-owner-details > bdi:first-child {
+  display: block; min-width: 0; padding: 3px 7px; background: var(--chrome); border-radius: 5px;
+  font-variant-numeric: tabular-nums; color: var(--ink); border: 1px solid var(--divider);
+}
+.recycle-holders:empty, .recycle-notice:empty { display: none; }
+.recycle-actions { display: flex; flex-wrap: wrap; justify-content: end; gap: 6px; margin-top: 10px; }
+.recycle-actions button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-width: 62px; font-size: 12px; }
+.recycle-actions .icon::before { font-size: 13px; }
+.recycle-dialog .recycle-check {
+  margin-inline-end: auto; padding-inline: 4px 7px; border-color: transparent; color: var(--muted);
+}
+.recycle-dialog .recycle-retry { color: var(--accent); }
+.recycle-dialog .recycle-more { display: block; margin: 4px auto 12px; }
+.recycle-dialog .recycle-notice, .recycle-holders.error { color: var(--danger); }
+.recycle-dialog .recycle-notice { padding: 7px 19px; font-size: 12px; overflow-wrap: anywhere; }
+.recycle-dialog footer {
+  background: var(--chrome); border-top: 1px solid var(--border); padding: 12px 18px;
+  gap: 8px; justify-content: end; flex-wrap: wrap;
+}
+.recycle-dialog footer > span { color: var(--muted); flex: 1 1 148px; font-size: 12px; }
+.recycle-dialog footer button { min-width: 75px; }
+.recycle-dialog footer .primary { background: var(--accent); color: var(--white); border-color: var(--accent); }
+.recycle-dialog footer .primary:enabled:hover { filter: brightness(.94); }
+@media (max-width: 480px) {
+  .recycle-dialog header, .recycle-dialog footer, .recycle-list { padding-inline: 12px; }
+  .recycle-dialog footer > span { flex-basis: 100%; }
+  .recycle-dialog .recycle-check { flex: 1 1 130px; min-width: 0; text-align: start; justify-content: start; }
+}
+.recycle-owner { display: flex; gap: 10px; align-items: center; width: 100%; padding-block: 3px; }
+.recycle-owner-details { min-width: 0; flex: 1; display: grid; gap: 3px; }
+.recycle-owner-details > bdi:first-child { width: fit-content; }
+.recycle-window { display: block; overflow-wrap: anywhere; color: var(--muted); font-size: 12px; }
+.recycle-owner .recycle-window { text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
+.recycle-dialog .recycle-unlock, .recycle-dialog .recycle-confirm-close, .recycle-dialog .released {
+  color: var(--accent); font-weight: 600;
+}
+.recycle-dialog .recycle-unlock { flex: none; }
+.recycle-confirm:empty { display: none; }
+.recycle-confirm { margin-block: 8px; padding: 11px 12px; background: var(--chrome); border: 1px solid var(--border); border-radius: 8px; }
+.recycle-confirm .recycle-window { color: var(--ink); font-weight: 600; padding-top: 2px; }
+.recycle-confirm .recycle-actions { margin-top: 8px; flex-wrap: wrap; }

@@ -404,8 +404,7 @@
     {paths:pathsOf(items),cut}, (cut ? t('已剪切 ','Cut ') : t('已复制 ','Copied '))+fileCount(items.length));
   const copyPath = items => items.length && perform('copy_text',{text:pathsOf(items).join('\r\n')},
     t('已复制 {n} 个路径', items.length === 1 ? 'Copied 1 path' : 'Copied {n} paths', {n:items.length}));
-  const recycle = items => items.length && perform('recycle',{paths:pathsOf(items)},
-    t('已将 {items} 移到回收站', 'Moved {items} to the Recycle Bin', {items:fileCount(items.length)}),true);
+  const recycle = items => window.FileSkiffRecycle.run(pathsOf(items));
   const locate = (item, newTab) => q.locateSearchItem(item, newTab);
   const pin = path => {
     if (!path) return;

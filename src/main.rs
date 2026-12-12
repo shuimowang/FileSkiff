@@ -11,6 +11,7 @@ mod infotip;
 mod integration_cleanup;
 mod lan;
 mod launch;
+mod lock_info;
 mod monitor;
 mod packages;
 mod path_entry;
@@ -282,7 +283,8 @@ impl Model {
             "save_state" => self.preferences.save(req.id, a),
             "browse" => self.browser.browse(req),
             "page" | "locate_item" => self.browser.snapshot_query(a, req.command == "locate_item"),
-            "preview" | "preview_transcode" | "preview_compat" | "preview_assets" => {
+            "preview" | "preview_transcode" | "preview_compat" | "preview_assets"
+            | "picture_detail" | "picture_export" => {
                 previews::worker::request(&req.command, a, self.hwnd, cancelled)
             }
             "preview_save_text" => previews::save_text(
@@ -315,7 +317,17 @@ impl Model {
             "properties" => files::show_properties(path()?).map(unit),
             "copy_text" => files::copy_text(text(a, "text")?).map(unit),
             "copy_files" => files::copy_file_paths(&strings(a, "paths")?, flag(a, "cut")).map(unit),
-            "recycle" => files::recycle(&strings(a, "paths")?).map(unit),
+            "recycle" => {
+                let retry = a.get("retry").map(|_| strings(a, "retry")).transpose()?;
+                files::recycle(&strings(a, "paths")?, retry.as_deref())
+            }
+            "file_holders" => Ok(Value::Array(lock_info::inspect(
+                Path::new(path()?),
+                a["retry"].as_str().unwrap_or_default(),
+            ))),
+            "release_lock" => {
+                lock_info::release(Path::new(path()?), text(a, "retry")?, text(a, "ticket")?)
+            }
             "paste" => files::paste(path()?).map(|d| json!(d)),
             "rename" => files::rename(path()?, text(a, "name")?).map(|d| json!(d)),
             "batch_rename_preview" => batch_rename::preview(a),
@@ -356,6 +368,7 @@ impl Model {
                 | "archive_create"
                 | "archive_extract"
                 | "preview_save_text"
+                | "picture_export"
         ) || (req.command == "shelf" && a["action"] == "copy")
             || (req.command == "operations"
                 && matches!(a["action"].as_str(), Some("undo" | "redo")))
@@ -569,6 +582,7 @@ fn writes_files(req: &Request) -> bool {
     matches!(
         req.command.as_str(),
         "preview_save_text"
+            | "picture_export"
             | "archive_create"
             | "archive_extract"
             | "update_install"
@@ -759,6 +773,8 @@ fn desktop() -> Result<(), String> {
                     include_str!("../ui/grid.css"),
                     include_str!("../ui/infotip.css"),
                     include_str!("../ui/preview.css"),
+                    include_str!("../ui/picture.css"),
+                    include_str!("../ui/recycle.css"),
                     include_str!("../ui/archive.css"),
                     include_str!("../ui/batch_rename.css"),
                     include_str!("../ui/monitor.css"),
@@ -778,6 +794,8 @@ fn desktop() -> Result<(), String> {
                 include_str!("../ui/i18n.js"),
                 include_str!("../ui/search_filters.js"),
                 include_str!("../ui/app.js"),
+                include_str!("../ui/recycle.js"),
+                include_str!("../ui/picture.js"),
                 include_str!("../ui/preview.js"),
                 include_str!("../ui/archive.js"),
                 include_str!("../ui/batch_rename.js"),
@@ -815,7 +833,7 @@ fn desktop() -> Result<(), String> {
             let page = request.uri().path()=="/" || request.uri().path()=="/index.html";
             let response = wry::http::Response::builder().status(if page {200}else{404})
                 .header("Content-Type","text/html; charset=utf-8")
-                .header("Content-Security-Policy","default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; font-src data:; media-src 'self'; frame-src 'self';")
+                .header("Content-Security-Policy","default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self' data:; font-src data:; media-src 'self'; frame-src 'self';")
                 .body(if page { std::borrow::Cow::Owned(view_shell.as_bytes().to_vec()) } else { std::borrow::Cow::Borrowed(&[] as &[u8]) })
                 .expect("static response headers");
             responder.respond(response);
@@ -902,7 +920,7 @@ fn desktop() -> Result<(), String> {
             let writing= writes_files(&req);
             if writing { queued.fetch_add(1,Ordering::AcqRel); }
             let queue=match req.command.as_str() {
-                "preview"|"preview_transcode"|"preview_compat"|"preview_assets"|
+                "preview"|"preview_transcode"|"preview_compat"|"preview_assets"|"picture_detail"|"picture_export"|
                 "archive_preview"|"archive_list"|"archive_unlock"=>&preview_jobs,
                 _=>&jobs,
             };

@@ -1,22 +1,26 @@
 use super::{external, is_text, read_prefix};
-use crate::i18n::t;
+use crate::{files::identity, i18n::t};
 use encoding_rs::{Encoding, GB18030, UTF_8, UTF_16BE, UTF_16LE};
 use quick_xml::{Reader, XmlVersion, escape::resolve_xml_entity, events::Event};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
-    fs::{self, File, OpenOptions},
+    fs::{File, OpenOptions},
     io::{BufReader, Read, Seek, SeekFrom, Write},
-    os::windows::{
-        ffi::OsStrExt,
-        fs::{MetadataExt, OpenOptionsExt},
-    },
+    os::windows::{ffi::OsStrExt, fs::OpenOptionsExt, io::AsRawHandle},
     path::Path,
-    sync::atomic::{AtomicU64, Ordering},
 };
 use windows::{
     Win32::Storage::FileSystem::{REPLACE_FILE_FLAGS, ReplaceFileW},
     core::PCWSTR,
+};
+use windows_sys::Win32::{
+    Foundation::{GENERIC_READ, GENERIC_WRITE},
+    Storage::FileSystem::{
+        DELETE, FILE_DISPOSITION_INFO, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_DELETE,
+        FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_TRAVERSE, FileDispositionInfo,
+        SetFileInformationByHandle,
+    },
 };
 
 const EDIT_CAP: u64 = 256 * 1024;
@@ -46,7 +50,7 @@ struct Decoded {
     valid: bool,
 }
 
-pub fn preview(ext: &str, input: &[u8], cap: u64, allow_edit: bool) -> Value {
+pub fn preview(ext: &str, input: &[u8], cap: u64, source: Option<(&Path, &File)>) -> Value {
     let truncated = input.len() as u64 > cap;
     let bytes = &input[..input.len().min(cap as usize)];
     let doc = decode(bytes, truncated);
@@ -57,13 +61,14 @@ pub fn preview(ext: &str, input: &[u8], cap: u64, allow_edit: bool) -> Value {
         ));
     }
     let is_web = matches!(ext, "html" | "htm" | "svg");
-    let edit_token = (allow_edit && !truncated && doc.valid && bytes.len() as u64 <= EDIT_CAP)
-        .then(|| digest(bytes));
+    let edit_token = source
+        .filter(|_| !truncated && doc.valid && bytes.len() as u64 <= EDIT_CAP)
+        .and_then(|(path, file)| revision(path, file, bytes));
     json!({
         "kind":if is_web { "web" } else { "text" },
         "webType":if ext == "svg" {"svg"} else {"html"},
         "text":doc.text,"encoding":doc.codec.name(),"truncated":truncated,"editToken":edit_token,
-        "canCopy":allow_edit
+        "canCopy":source.is_some()
     })
 }
 
@@ -161,8 +166,36 @@ fn looks_binary(text: &str) -> bool {
     controls > 2 && controls > size / 32
 }
 
-fn digest(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
+fn changed() -> String {
+    t(
+        "文件已变化，重新打开预览再编辑。",
+        "This file has changed. Reopen the preview before editing.",
+    )
+    .into()
+}
+
+// A content hash alone authorizes a different file containing the same
+// bytes. Bind the path, file identity and change stamp to the bytes read
+// through this very handle. Unverifiable files still support read-only preview.
+fn revision(path: &Path, file: &File, bytes: &[u8]) -> Option<String> {
+    let meta = file.metadata().ok()?;
+    if !meta.is_file()
+        || meta.permissions().readonly()
+        || meta.len() != bytes.len() as u64
+        || !identity::local(path)
+        || path.file_name()?.encode_wide().any(|c| c == b':' as u16)
+    {
+        return None;
+    }
+    identity::canonical(path)?;
+    let id = identity::stable(file)?;
+    let mut hash = Sha256::new();
+    hash.update(id.fingerprint());
+    hash.update(identity::change_time(file)?.to_le_bytes());
+    hash.update(meta.len().to_le_bytes());
+    hash.update(path.as_os_str().as_encoded_bytes());
+    hash.update(bytes);
+    Some(format!("{:x}", hash.finalize()))
 }
 
 fn editable_file(path: &Path) -> bool {
@@ -194,6 +227,56 @@ pub fn copy_text(path: &str) -> Result<(), String> {
     crate::files::copy_text(&decoded.text)
 }
 
+// Only accept a freshly created staging file here, never the user's handle.
+// Unlike FILE_FLAG_DELETE_ON_CLOSE this disposition can be cleared before
+// handing the completed, flushed replacement to ReplaceFileW.
+fn discard_on_close(temp: &tempfile::NamedTempFile, enabled: bool) -> bool {
+    let info = FILE_DISPOSITION_INFO {
+        DeleteFile: enabled,
+    };
+    unsafe {
+        SetFileInformationByHandle(
+            temp.as_file().as_raw_handle(),
+            FileDispositionInfo,
+            (&raw const info).cast(),
+            size_of::<FILE_DISPOSITION_INFO>() as u32,
+        ) != 0
+    }
+}
+
+fn new_stage(parent: &Path, request_delete: bool) -> std::io::Result<tempfile::NamedTempFile> {
+    let access = GENERIC_READ | GENERIC_WRITE | if request_delete { DELETE } else { 0 };
+    tempfile::Builder::new()
+        .prefix(".qingyu-edit-")
+        .suffix(".tmp")
+        .rand_bytes(16)
+        .make_in(parent, |p| {
+            OpenOptions::new()
+                .read(true)
+                .write(true)
+                .access_mode(access)
+                .create_new(true)
+                .share_mode(0)
+                .open(p)
+        })
+}
+
+fn stage(parent: &Path, bytes: &[u8]) -> std::io::Result<tempfile::NamedTempFile> {
+    // If the volume or directory denies delete-on-close, use the normal
+    // temporary file lifecycle. Never fall back to writing the target in place.
+    let mut writer = new_stage(parent, true).or_else(|_| new_stage(parent, false))?;
+    let armed = discard_on_close(&writer, true);
+    writer.write_all(bytes)?;
+    writer.as_file().sync_all()?;
+    if armed && !discard_on_close(&writer, false) {
+        drop(writer);
+        writer = new_stage(parent, false)?;
+        writer.write_all(bytes)?;
+        writer.as_file().sync_all()?;
+    }
+    Ok(writer)
+}
+
 pub fn save_text(name: &str, expected: &str, value: &str) -> Result<(), String> {
     let path = Path::new(name);
     if !path.is_absolute()
@@ -207,8 +290,7 @@ pub fn save_text(name: &str, expected: &str, value: &str) -> Result<(), String> 
         )
         .into());
     }
-    let metadata = fs::symlink_metadata(path).map_err(|e| e.to_string())?;
-    if !metadata.is_file() || metadata.file_attributes() & 0x400 != 0 {
+    if !identity::local(path) {
         return Err(t(
             "此文件需要在默认编辑器中修改。",
             "Open this file in its default editor to make changes.",
@@ -217,7 +299,8 @@ pub fn save_text(name: &str, expected: &str, value: &str) -> Result<(), String> 
     }
     let file = OpenOptions::new()
         .read(true)
-        .share_mode(0x1 | 0x4)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_DELETE)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
         .open(path)
         .map_err(|e| {
             crate::i18n::fmt!(
@@ -225,13 +308,14 @@ pub fn save_text(name: &str, expected: &str, value: &str) -> Result<(), String> 
                 "Could not lock the original file: {e}"; e
             )
         })?;
+    // Both saves could otherwise pass the digest check before either one
+    // publishes. Never wait behind a different editor or another window.
+    file.try_lock().map_err(|_| changed())?;
     let original = read_prefix(&file, EDIT_CAP)?;
-    if original.len() as u64 > EDIT_CAP || digest(&original) != expected {
-        return Err(t(
-            "文件已变化，重新打开预览再编辑。",
-            "This file has changed. Reopen the preview before editing.",
-        )
-        .into());
+    if original.len() as u64 > EDIT_CAP
+        || revision(path, &file, &original).as_deref() != Some(expected)
+    {
+        return Err(changed());
     }
     let decoded = decode(&original, false);
     if !decoded.valid || looks_binary(&decoded.text) {
@@ -252,33 +336,140 @@ pub fn save_text(name: &str, expected: &str, value: &str) -> Result<(), String> 
         "无法获取文件的所在文件夹。",
         "Could not locate the parent folder.",
     ))?;
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let stem = NEXT.fetch_add(1, Ordering::Relaxed);
-    let temp = parent.join(format!(".qingyu-edit-{}-{stem}.tmp", std::process::id()));
-    let mut writer = File::create_new(&temp).map_err(|e| e.to_string())?;
-    let staged = writer.write_all(&output).and_then(|_| writer.sync_all());
-    drop(writer);
-    let outcome = staged.map_err(|e| e.to_string()).and_then(|_| {
-        let original: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
-        let revised: Vec<u16> = temp.as_os_str().encode_wide().chain(Some(0)).collect();
-        // Keep a read/delete sharing handle on the original during the atomic Windows replacement.
-        unsafe {
-            ReplaceFileW(
-                PCWSTR(original.as_ptr()),
-                PCWSTR(revised.as_ptr()),
-                PCWSTR::null(),
-                REPLACE_FILE_FLAGS(0),
-                None,
-                None,
-            )
-        }
-        .map_err(|e| crate::i18n::fmt!("保存失败：{e}", "Could not save changes: {e}"; e))
-    });
-    drop(file);
-    if outcome.is_err() {
-        let _ = fs::remove_file(&temp);
+    let _folder = identity::open(parent, FILE_TRAVERSE, FILE_SHARE_READ | FILE_SHARE_WRITE)
+        .map_err(|_| changed())?;
+    let anchor = OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_READ)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)
+        .map_err(|_| changed())?;
+    let original_id = identity::identify(&file).ok_or_else(changed)?;
+    if identity::identify(&anchor) != Some(original_id) {
+        return Err(changed());
+    }
+    // Stage privately in the same folder. Neither a short write nor a
+    // terminated process can truncate the user's original in place.
+    let writer = stage(parent, &output).map_err(|e| e.to_string())?;
+    let staged_id = identity::identify(writer.as_file()).ok_or_else(changed)?;
+    let mut temp = writer.into_temp_path();
+    let target: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    let revised: Vec<u16> = temp.as_os_str().encode_wide().chain(Some(0)).collect();
+    if identity::inspect(&temp) != Some(staged_id) {
+        temp.disable_cleanup(true);
+        return Err(changed());
+    }
+    if revision(path, &file, &original).as_deref() != Some(expected) {
+        return Err(changed());
+    }
+    // ReplaceFileW needs delete sharing. Release only the extra rename guard,
+    // verify the target once more and retain the byte lock through replacement.
+    drop(anchor);
+    if identity::inspect(path) != Some(original_id) {
+        return Err(changed());
+    }
+    let outcome = unsafe {
+        ReplaceFileW(
+            PCWSTR(target.as_ptr()),
+            PCWSTR(revised.as_ptr()),
+            PCWSTR::null(),
+            REPLACE_FILE_FLAGS(0),
+            None,
+            None,
+        )
+    }
+    .map_err(|e| crate::i18n::fmt!("保存失败：{e}", "Could not save changes: {e}"; e));
+    if outcome.is_ok() || identity::inspect(&temp) != Some(staged_id) {
+        temp.disable_cleanup(true);
     }
     outcome
+}
+
+#[cfg(test)]
+mod edit_tests {
+    use super::*;
+    use std::fs;
+
+    fn token(path: &Path) -> Option<String> {
+        super::super::read(path.to_str().unwrap(), false, 0, true, false, false)
+            .unwrap()["editToken"].as_str().map(str::to_owned)
+    }
+
+    #[test]
+    fn temporary_disposition_is_cleared_before_publication() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = dir.path().join("unchanged.txt");
+        fs::write(&old, "original").unwrap();
+        let temporary = stage(dir.path(), b"complete").unwrap().into_temp_path();
+        assert_eq!(fs::read(&temporary).unwrap(), b"complete");
+        let mut interrupted = new_stage(dir.path(), true).unwrap();
+        if discard_on_close(&interrupted, true) {
+            interrupted.write_all(b"partial").unwrap();
+            let path = interrupted.path().to_owned();
+            // Mimic process termination: only the OS closes the file.
+            interrupted.disable_cleanup(true);
+            drop(interrupted);
+            assert!(!path.exists());
+        }
+        let mut fallback = new_stage(dir.path(), false).unwrap();
+        assert!(!discard_on_close(&fallback, true));
+        fallback.write_all(b"fallback").unwrap();
+        drop(fallback);
+        assert_eq!(fs::read(old).unwrap(), b"original");
+    }
+
+    #[test]
+    fn identical_content_does_not_authorize_a_different_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let original = dir.path().join("draft.txt");
+        let sibling = dir.path().join("other.txt");
+        fs::write(&original, b"").unwrap();
+        fs::write(&sibling, b"").unwrap();
+        let before = token(&original).unwrap();
+        assert!(save_text(sibling.to_str().unwrap(), &before, "wrong").is_err());
+        fs::rename(&original, dir.path().join("parked.txt")).unwrap();
+        fs::rename(&sibling, &original).unwrap();
+        assert!(save_text(original.to_str().unwrap(), &before, "wrong").is_err());
+        assert!(fs::read(&original).unwrap().is_empty());
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn hard_links_are_read_only_and_a_new_link_invalidates_an_edit() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("note.txt");
+        fs::write(&path, "original").unwrap();
+        let before = token(&path).unwrap();
+        let link = dir.path().join("link.txt");
+        fs::hard_link(&path, &link).unwrap();
+        assert_eq!(token(&link), None);
+        assert!(save_text(path.to_str().unwrap(), &before, "changed").is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"original");
+        assert_eq!(fs::read(&link).unwrap(), b"original");
+    }
+
+    #[test]
+    fn one_revision_allows_only_one_concurrent_commit() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("parallel.txt");
+        fs::write(&path, "baseline").unwrap();
+        let expected = token(&path).unwrap();
+        let start = std::sync::Barrier::new(2);
+        let save = |word| {
+            start.wait();
+            save_text(path.to_str().unwrap(), &expected, word)
+        };
+        std::thread::scope(|scope| {
+            let other = scope.spawn(|| save("second"));
+            let first = save("first");
+            assert_ne!(first.is_ok(), other.join().unwrap().is_ok());
+        });
+        assert!(matches!(
+            fs::read_to_string(&path).unwrap().as_str(),
+            "first" | "second"
+        ));
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
 }
 
 fn preserve_line_ending(value: &str, source: &str) -> String {

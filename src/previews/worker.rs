@@ -25,12 +25,23 @@ use windows_sys::Win32::System::JobObjects::{
 
 const REQUEST_LIMIT: usize = 1024 * 1024;
 const RESPONSE_LIMIT: usize = 36 * 1024 * 1024;
+const PICTURE_LIMIT: usize = 64 * 1024 * 1024;
 const BINARY_LIMIT: usize = 24 * 1024 * 1024;
 const MAX_DECODE: Duration = Duration::from_millis(7500);
 const MAX_TRANSCODE: Duration = Duration::from_secs(25);
 
 #[derive(Serialize, Deserialize)]
 enum Work {
+    Picture {
+        path: String,
+        stamp: String,
+        page: u32,
+        turns: u8,
+        flip: bool,
+        // The decoder never receives the destination or writes any files.
+        #[serde(skip)]
+        destination: Option<String>,
+    },
     Stream {
         path: String,
     },
@@ -60,7 +71,7 @@ enum Work {
     },
 }
 
-fn failed() -> String {
+pub(super) fn failed() -> String {
     t(
         "预览未能完成，请重试或用默认程序打开。",
         "Preview failed. Retry or open the file in its default app.",
@@ -118,7 +129,19 @@ pub(crate) fn serve() -> io::Result<()> {
     let mut player = None;
     let mut stream = None;
     let mut bytes = Vec::new();
+    let picture = matches!(work, Work::Picture { .. });
     let result = match work {
+        Work::Picture {
+            path,
+            stamp,
+            page,
+            turns,
+            flip,
+            ..
+        } => super::picture::render(&path, &stamp, page, turns, flip).map(|png| {
+            bytes = png;
+            Value::Null
+        }),
         Work::Stream { path } => {
             // Keep the read-only file alive until the host has acquired its
             // own reference. The potentially slow open happens only here.
@@ -157,7 +180,11 @@ pub(crate) fn serve() -> io::Result<()> {
     };
     let mut out = io::stdout().lock();
     write_block(&mut out, &serde_json::to_vec(&result)?, RESPONSE_LIMIT)?;
-    write_block(&mut out, &bytes, BINARY_LIMIT)?;
+    write_block(
+        &mut out,
+        &bytes,
+        if picture { PICTURE_LIMIT } else { BINARY_LIMIT },
+    )?;
     out.flush()?;
     if stream.is_some() {
         let _ = input.read(&mut [0u8; 1]);
@@ -259,6 +286,7 @@ pub(crate) fn stop_player() {
 fn execute(work: Work, payload: Vec<u8>, stop: &dyn Fn() -> bool) -> Result<Value, String> {
     let player = matches!(work, Work::Player { .. });
     let transcode = matches!(work, Work::Transcode { .. });
+    let picture = matches!(work, Work::Picture { .. });
     let timeout = if transcode { MAX_TRANSCODE } else { MAX_DECODE };
     let deadline = Instant::now() + timeout;
     if stop() {
@@ -284,7 +312,16 @@ fn execute(work: Work, payload: Vec<u8>, stop: &dyn Fn() -> bool) -> Result<Valu
                     write_block(&mut input, &request, REQUEST_LIMIT)?;
                     write_block(&mut input, &payload, BINARY_LIMIT)?;
                     let result = serde_json::from_slice(&read_block(&mut output, RESPONSE_LIMIT)?)?;
-                    let bytes = read_block(&mut output, if transcode { BINARY_LIMIT } else { 0 })?;
+                    let bytes = read_block(
+                        &mut output,
+                        if picture {
+                            PICTURE_LIMIT
+                        } else if transcode {
+                            BINARY_LIMIT
+                        } else {
+                            0
+                        },
+                    )?;
                     Ok((result, bytes, input))
                 };
             let _ = tx.send(exchange());
@@ -302,6 +339,16 @@ fn execute(work: Work, payload: Vec<u8>, stop: &dyn Fn() -> bool) -> Result<Valu
                 let value = result?;
                 if stop() {
                     return Err(cancelled());
+                }
+                if let Work::Picture {
+                    path, destination, ..
+                } = &work
+                {
+                    return if let Some(folder) = destination {
+                        super::picture::publish(path, folder, &bytes)
+                    } else {
+                        super::media::register_bytes(bytes, "image/png", false)
+                    };
                 }
                 if let Work::Stream { path } = &work {
                     return process.take_stream(&value, path);
@@ -336,6 +383,25 @@ pub(crate) fn request(
     let path = text(args, "path")?;
     let page = number(args, "page", 0).min(u32::MAX as u64) as u32;
     let work = match cmd {
+        "picture_detail" | "picture_export" => {
+            let export = cmd == "picture_export";
+            Work::Picture {
+                path: path.into(),
+                stamp: text(args, "stamp")?.into(),
+                page,
+                turns: if export {
+                    u8::try_from(number(args, "turns", 0)).map_err(|_| failed())?
+                } else {
+                    0
+                },
+                flip: export && flag(args, "flip"),
+                destination: if export {
+                    Some(text(args, "destination")?.into())
+                } else {
+                    None
+                },
+            }
+        }
         "preview" => {
             let folder = flag(args, "isDir");
             let expanded = flag(args, "expanded");

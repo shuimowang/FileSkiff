@@ -154,14 +154,34 @@ impl Snapshot {
         (start..end).map(|position| self.entry(position)).collect()
     }
 
-    fn retained(&self, values: &Value) -> Vec<(usize, &Entry)> {
-        let mut wanted: HashSet<_> = values
+    fn retained(&self, args: &Value) -> Vec<(usize, &Entry)> {
+        let mut wanted: HashSet<_> = args["retain"]
             .as_array()
             .into_iter()
             .flatten()
             .filter_map(Value::as_str)
             .collect();
         let mut found = Vec::with_capacity(wanted.len().min(self.len()));
+        // A visit can suggest the old first row and cursor. Accept a hint only
+        // if the complete path still matches a requested item in this snapshot.
+        for hint in args["frame"]["indices"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .take(2)
+        {
+            if let Some(index) = hint
+                .as_u64()
+                .map(|i| i as usize)
+                .filter(|&i| i < self.len())
+            {
+                let entry = self.entry(index);
+                if wanted.remove(entry.path.as_str()) {
+                    found.push((index, entry));
+                }
+            }
+        }
+        let used_hints = !found.is_empty();
         for position in 0..self.len() {
             if wanted.is_empty() {
                 break;
@@ -171,7 +191,33 @@ impl Snapshot {
                 found.push((position, entry));
             }
         }
+        if used_hints {
+            found.sort_unstable_by_key(|&(index, _)| index);
+        }
         found
+    }
+
+    // Send the page containing the intended viewport instead of always
+    // sending row zero and waiting for the next UI frame to ask again.
+    fn initial_page(&self, frame: &Value, retained: &[(usize, &Entry)]) -> (usize, Vec<&Entry>) {
+        let target = frame["path"].as_str().and_then(|path| {
+            retained
+                .iter()
+                .find(|(_, entry)| entry.path == path)
+                .map(|&(index, _)| index)
+        });
+        let Some(index) = target else {
+            return (0, self.rows(0, ROW_PAGE));
+        };
+        let before = (number(frame, "before", 0) as usize).min(ROW_PAGE);
+        let after = (number(frame, "after", 1) as usize).clamp(1, ROW_PAGE);
+        let offset = index.saturating_sub(before) / ROW_PAGE * ROW_PAGE;
+        let pages = if index - offset + after > ROW_PAGE {
+            2
+        } else {
+            1
+        };
+        (offset, self.rows(offset, pages * ROW_PAGE))
     }
 }
 
@@ -309,9 +355,11 @@ impl Browser {
         }
         let snapshot = Snapshot::new(listing, args);
         let data = &snapshot.listing.data;
+        let retained = snapshot.retained(args);
+        let (offset, first) = snapshot.initial_page(&args["frame"], &retained);
         let reply = json!({"key":request.id, "path":data.path, "parent":data.parent,
-            "retained": snapshot.retained(&args["retain"]),
-            "total":snapshot.len(), "first":snapshot.rows(0, ROW_PAGE), "omitted":data.omitted,
+            "retained":retained, "offset":offset,
+            "total":snapshot.len(), "first":first, "omitted":data.omitted,
             "milliseconds":since.elapsed().as_secs_f64() * 1000.0});
         self.lock()?.store_snapshot(request.id, snapshot);
         Ok(reply)
@@ -401,6 +449,40 @@ mod tests {
         assert_eq!(cache.directories.len(), 1);
         assert_eq!(cache.snapshots.len(), 1);
         assert_eq!(cache.snapshots[0].0, 1);
+    }
+
+    #[test]
+    fn resume_pages_verify_hints_and_handle_page_boundaries() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path();
+        for i in 0..390 {
+            fs::write(path.join(format!("Report-{i}.txt")), b"").unwrap();
+        }
+        let browser = Browser::default();
+        let top = path.join("Report-252.txt");
+        let cursor = path.join("Report-257.txt");
+        let mut args = json!({"path":path, "retain":[top, cursor],
+            "frame":{"path":top,"indices":[257,252],"before":9,"after":28}});
+        let page = browse(&browser, 1, args.clone());
+        assert_eq!(page["offset"], 128);
+        assert_eq!(page["first"].as_array().unwrap().len(), 256);
+        assert_eq!(page["first"][124]["path"], json!(top));
+        assert_eq!(page["first"][129]["path"], json!(cursor));
+        assert_eq!(page["retained"][0][0], 252);
+        assert_eq!(page["retained"][1][0], 257);
+
+        args["frame"]["indices"] = json!([99999, 0]);
+        args["descending"] = json!(true);
+        let reordered = browse(&browser, 2, args.clone());
+        assert_eq!(reordered["retained"][0][0], 132);
+        assert_eq!(reordered["retained"][1][0], 137);
+        assert_eq!(reordered["offset"], 128);
+        fs::remove_file(&top).unwrap();
+        args["refresh"] = json!(true);
+        let removed = browse(&browser, 3, args);
+        assert_eq!(removed["offset"], 0);
+        assert_eq!(removed["retained"].as_array().unwrap().len(), 1);
+        assert_eq!(removed["retained"][0][1]["path"], json!(cursor));
     }
 
     #[test]
