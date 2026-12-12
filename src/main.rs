@@ -7,8 +7,10 @@ mod files;
 mod i18n;
 mod index;
 mod infotip;
+mod lan;
 mod monitor;
 mod previews;
+mod quicker;
 mod thumbnails;
 mod update;
 
@@ -146,6 +148,7 @@ struct Model {
     archive_home: PathBuf,
     index: index::IndexService,
     updater: update::Updater,
+    lan: lan::Service,
 }
 
 impl Model {
@@ -188,6 +191,7 @@ impl Model {
             monitor,
             archive_home,
             updater,
+            lan: lan::Service::default(),
             index: index::IndexService::new(
                 index_database(&scopes),
                 scopes.iter().map(PathBuf::from).collect(),
@@ -267,6 +271,7 @@ impl Model {
         let path = || text(a, "path");
         let result = match req.command.as_str() {
             "load_state" => Ok(self.load_state()),
+            "lan" => self.lan.request(a),
             "update_check" => self.updater.check(),
             "update_install" => self.updater.install(text(a, "version")?),
             "update_cancel" => Ok(unit(self.updater.cancel())),
@@ -659,6 +664,7 @@ fn desktop() -> Result<(), String> {
                     include_str!("../ui/archive.css"),
                     include_str!("../ui/batch_rename.css"),
                     include_str!("../ui/monitor.css"),
+                    include_str!("../ui/lan.css"),
                 ]
                 .join("\n")
             ),
@@ -673,6 +679,7 @@ fn desktop() -> Result<(), String> {
                 include_str!("../ui/batch_rename.js"),
                 include_str!("../ui/monitor.js"),
                 include_str!("../ui/about.js"),
+                include_str!("../ui/lan.js"),
                 include_str!("../ui/actions.js"),
                 include_str!("../ui/infotip.js"),
             ]
@@ -787,6 +794,7 @@ fn desktop() -> Result<(), String> {
                 event: WindowEvent::CloseRequested,
                 ..
             } => {
+                model.lan.shutdown();
                 model.updater.cancel();
                 native_player.take();
                 model.monitor.shutdown();

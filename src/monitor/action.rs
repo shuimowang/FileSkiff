@@ -1,21 +1,13 @@
 use super::Change;
 use crate::i18n::t;
 use std::fmt::Write as _;
-use std::io::Read;
 use std::os::windows::ffi::OsStrExt;
-use std::os::windows::process::CommandExt;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::sync::{
-    atomic::{AtomicBool, Ordering::Relaxed},
-    mpsc,
-};
-use std::time::{Duration, Instant};
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 pub(super) const MAX_PENDING: usize = 250;
 const MAX_BATCH: usize = 20;
 const MAX_ARGUMENT: usize = 22_000;
-const NO_WINDOW: u32 = 0x0800_0000; // CREATE_NO_WINDOW
 
 pub(super) fn run(
     id: &str,
@@ -24,14 +16,7 @@ pub(super) fn run(
     omitted: usize,
     live: &AtomicBool,
 ) -> Result<(), String> {
-    let starter = std::env::var_os("ProgramFiles")
-        .map(PathBuf::from)
-        .map(|path| path.join("Quicker").join("QuickerStarter.exe"))
-        .filter(|path| path.is_file())
-        .ok_or(t(
-            "请先安装并启动 Quicker。",
-            "Install and start Quicker first.",
-        ))?;
+    let starter = crate::quicker::starter()?;
     let mut start = 0;
     while start < events.len() && live.load(Relaxed) {
         let (arg, count) = batch(
@@ -40,7 +25,7 @@ pub(super) fn run(
             &events[start..],
             if start == 0 { omitted } else { 0 },
         )?;
-        call(&starter, &arg, live)?;
+        crate::quicker::call(&starter, &arg, 20, live)?;
         start += count;
     }
     Ok(())
@@ -131,88 +116,13 @@ fn command_line_len(arg: &str) -> usize {
     length + slashes
 }
 
-fn call(starter: &Path, arg: &str, live: &AtomicBool) -> Result<(), String> {
-    let mut process = Command::new(starter)
-        .args(["-c20", arg])
-        .creation_flags(NO_WINDOW)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|error| {
-            crate::i18n::fmt!(
-                "无法启动 QuickerStarter：{error}",
-                "Could not start QuickerStarter: {error}"
-            )
-        })?;
-    let (reply, output) = mpsc::sync_channel(1);
-    let mut stdout = process.stdout.take().ok_or(t(
-        "无法读取 QuickerStarter 的响应。",
-        "Could not read the response from QuickerStarter.",
-    ))?;
-    std::thread::spawn(move || {
-        let mut message = Vec::new();
-        let _ = stdout.by_ref().take(4096).read_to_end(&mut message);
-        // Drain the rest if needed so a full stdout pipe cannot block QuickerStarter.
-        let _ = std::io::copy(&mut stdout, &mut std::io::sink());
-        let _ = reply.send(message);
-    });
-    let deadline = Instant::now() + Duration::from_secs(25);
-    let status = loop {
-        if let Some(status) = process.try_wait().map_err(|error| error.to_string())? {
-            break status;
-        }
-        let active = live.load(Relaxed);
-        if !active || Instant::now() >= deadline {
-            let _ = process.kill();
-            let _ = process.wait();
-            return if active {
-                Err(t(
-                    "等待 Quicker 响应超时。",
-                    "Quicker did not respond in time.",
-                )
-                .into())
-            } else {
-                Ok(())
-            };
-        }
-        std::thread::sleep(Duration::from_millis(55));
-    };
-    let bytes = output
-        .recv_timeout(Duration::from_millis(1500))
-        .map_err(|_| {
-            t(
-                "等待 Quicker 响应超时。",
-                "Quicker did not respond in time.",
-            )
-        })?;
-    let answer = String::from_utf8_lossy(&bytes);
-    let answer = answer.trim_start_matches(['\u{feff}', ' ', '\r', '\n']);
-    if !status.success()
-        || answer
-            .get(..6)
-            .is_some_and(|s| s.eq_ignore_ascii_case("Error:"))
-    {
-        let detail = if answer.is_empty() {
-            t(
-                "Quicker 拒绝了动作请求。",
-                "Quicker rejected the action request.",
-            )
-            .into()
-        } else {
-            answer.chars().take(160).collect()
-        };
-        return Err(detail);
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::monitor::ChangeType;
     use serde_json::json;
     use std::os::windows::ffi::OsStringExt;
+    use std::path::PathBuf;
 
     #[test]
     fn payload_keeps_original_schema_and_bounds_each_batch() {

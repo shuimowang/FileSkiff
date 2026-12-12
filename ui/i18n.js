@@ -35,6 +35,8 @@
     "移到回收站": "Move to Recycle Bin",
     "压缩与解压": "Create or extract an archive",
     "压缩": "Archive",
+    "局域网互传": "LAN transfer",
+    "互传": "Transfer",
     "监控文件夹": "Monitor folder",
     "监控": "Monitor",
     "在当前文件夹打开终端": "Open a terminal here",

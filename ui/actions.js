@@ -326,6 +326,7 @@
         if (first && items.length===1 && !first.isDir && zipPath(first.path)) return q.open(first);
         if (current && items.length) return window.QingyuArchive.create(items,current);
         return liveToast(t('先选择要压缩的文件或文件夹', 'Select files or folders to archive'));
+      case 'lan': return window.FileSkiffLan.show(items, items.length ? 'send' : 'receive');
       case 'monitor': return monitor(current);
       case 'terminal': return current && perform('terminal',{path:current,kind:'default'});
       case 'pin': return pin(current);
@@ -374,6 +375,9 @@
       add(t('完整预览', 'Quick Look'),'preview','Space',()=>preview(hit),!single);
       sep();
       add(t('复制路径', 'Copy path'),'copy','Ctrl+Shift+C',()=>copyPath(items));
+      if (items.every(entry=>!entry.isDir)) {
+        add(t('局域网发送…', 'Send over LAN…'),'lan','',()=>window.FileSkiffLan.show(items,'send'));
+      }
       if (q.otherPane()) {
         const destination=q.otherPane().path;
         add(t('复制到另一栏', 'Copy to other pane'),'split','',()=>transfer(items,destination,false));
@@ -398,6 +402,7 @@
       add(q.isPinned(pane.path)?t('从常用位置移除', 'Remove from favorites'):t('添加到常用位置', 'Add to favorites'),'pin','Ctrl+D',()=>pin(pane.path));
       sep();
       add(t('刷新', 'Refresh'),'refresh','F5',()=>q.refresh(true));
+      add(t('局域网接收…', 'Receive over LAN…'),'lan','',()=>window.FileSkiffLan.show([],'receive'));
       add(t('在此打开终端', 'Open terminal here'),'terminal','',()=>perform('terminal',{path:pane.path,kind:'default'}));
       add(t('监控文件夹…', 'Monitor folder…'),'monitor','',()=>monitor(pane.path,true));
     }
