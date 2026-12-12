@@ -1,32 +1,26 @@
 # FileSkiff · 青屿
 
-[简体中文](README.zh-CN.md) · [Download for Windows x64](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.19/FileSkiff.exe) · [Release notes and checksums](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.19)
+[简体中文](README.zh-CN.md) · [Download for Windows x64](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.21/FileSkiff.exe) · [Release notes and checksums](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.21)
 
-FileSkiff is a Windows file manager built with Rust. Find a file across your drives, press **Space** to check its contents, then drag it into the folder open in the other pane.
+FileSkiff is a Windows file manager built with Rust. **Run `FileSkiff.exe` directly. Quicker is optional.** Local search, previews, archives, folder monitoring and transfers between Windows PCs all work on their own.
 
-**New in 2.0.0-preview.19** — Switch between sibling folders from the address bar. Click the arrow after a folder name to list its subfolders, type to filter the list and press **Enter** to open a match in the current pane. **Ctrl+Enter**, **Ctrl+click** and middle-click open it in a new tab.
+**2.0.0-preview.21** adds visual filters to **Ctrl+F**. Search for “Harbor Market”, select **Images** and **Videos**, choose **Last 7 days**, set a custom range of **2–40 MB** and exclude “Draft”. Leave the search box empty if you don’t remember the name.
 
-For example, while browsing `D:\Work\March`, click the arrow after **Work** and choose **April**. Click the folder name itself to go up to **Work**. **Esc** closes the list and **Ctrl+L** lets you edit the full path.
+![Four Harbor Market photos and videos from the last seven days, sized 2–40 MB, with drafts excluded](docs/screenshots/en-combined-search.png)
 
-![Filter the address bar’s folder list and switch to a sibling folder](docs/screenshots/en-navigation.png)
+This release also includes the preview changes from **preview.20**. Switch files or close Quick Look to stop a slow preview. Long text opens in pages, and large archive listings load in batches.
 
-[File previews](#previews-archives-and-local-data) now show details for APKs, offer a retry for slow reads and discard late results when you switch files. The [local index](#file-history-and-search) groups repeated change notifications by path.
-
-The [file shelf](#file-shelf) brings together files and folders from different tabs and search results. Add a PDF from one folder, a poster from another and a video from search. Review them together, then copy, archive or send the files in one batch.
-
-Press **Alt+S** to add the selection and **Ctrl+Shift+S** to open the shelf. The shelf keeps references in this window. Your originals stay in place.
-
-[Get started](#get-started) · [Cleanup and uninstall](#cleanup-and-uninstall) · [System integration](#system-integration-and-launch-arguments) · [History and search](#file-history-and-search) · [LAN transfers](#lan-transfers) · [Archive previews](#previews-archives-and-local-data)
-
-![Five files from different folders on the file shelf, ready to copy, archive or send](docs/screenshots/en-shelf.png)
+[Get started](#get-started) · [Search](#file-history-and-search) · [Folder navigation](#organize-files-side-by-side) · [File shelf](#file-shelf) · [Previews and archives](#previews-archives-and-local-data) · [LAN transfers](#lan-transfers) · [System integration](#system-integration-and-launch-arguments) · [Cleanup and uninstall](#cleanup-and-uninstall)
 
 ## Get started
 
-1. Download `FileSkiff.exe` from [2.0.0-preview.19](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.19), save it in a folder you plan to keep, and run it as your regular Windows user. The preview build is unsigned. You can check its SHA-256 against `SHA256SUMS.txt` on the release page.
+1. Download `FileSkiff.exe` from [2.0.0-preview.21](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.21), save it in a folder you plan to keep, and run it as your regular Windows user. The preview build is unsigned. You can check its SHA-256 against `SHA256SUMS.txt` on the release page.
 2. Open **Settings → General → Language** to choose 简体中文, English, 繁體中文, 日本語 or 한국어. FileSkiff uses the Windows display language on first launch when supported. A manual selection takes effect immediately and is saved for future sessions. [See General settings](docs/screenshots/en-settings.png)
 3. Press **Ctrl+F** to search by name. Try `report file:` for files or `report folder:` for folders. FileSkiff builds its own local index in the background and reuses it on subsequent launches. Results appear as indexing progresses. [See search in action](docs/screenshots/en-search.png)
 
-The app targets 64-bit Windows and uses the [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) and the [Visual C++ x64 runtime](https://aka.ms/vs/17/release/vc_redist.x64.exe). The interface is bundled into the executable. PC-to-PC transfers work independently. Quicker is optional for everyday use and required for Android transfers and folder rules that trigger Quicker actions.
+The app targets 64-bit Windows and uses the [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) and the [Visual C++ x64 runtime](https://aka.ms/vs/17/release/vc_redist.x64.exe). The interface is bundled into the executable.
+
+To update a standalone copy, use **Settings → About**. Install Quicker only if you want its optional integrations, such as launching FileSkiff from an action, [transferring files to and from Android](#between-a-pc-and-an-android-phone) or running actions when a folder changes.
 
 ## Check for updates
 
@@ -109,6 +103,12 @@ Expand **Example query command** to copy the command for that window. Run `FileS
 
 ## Organize files side by side
 
+**Switch between sibling folders.** Click the arrow after a folder name in the address bar, type to filter its subfolders and press **Enter** to open a match in the current pane. **Ctrl+Enter**, **Ctrl+click** and middle-click open it in a new tab.
+
+For example, while browsing `D:\Work\March`, click the arrow after **Work** and choose **April**. Click the folder name itself to go up to **Work**. **Esc** closes the list and **Ctrl+L** lets you edit the full path.
+
+![Filter the address bar’s folder list and switch to a sibling folder](docs/screenshots/en-navigation.png)
+
 Open **Split** and press **F6** to change the active pane. Each pane has its own location, selection, sort order and view. Drag between panes to copy, or hold **Shift** while dropping to move. Drag tabs to reorder them, or press **Ctrl+Shift+T** to reopen a closed tab.
 
 Click the address-bar star or press **Ctrl+D** to toggle the active folder in Favorites. A gold star marks a saved folder. Drag favorites to reorder them. The order is saved between sessions.
@@ -132,7 +132,15 @@ Click **History** in the status bar to see the last 100 copy, move, paste, renam
 
 Copies, recycling, batch renames and cross-volume moves cannot be undone here. If **Ctrl+Z** would skip over a newer operation, FileSkiff opens History for you to check the earlier item. It stops if the destination is occupied or it cannot verify the item or its parent folders. **Clear history** removes the records and undo steps while keeping your files.
 
-Press **Ctrl+F**, then choose **All drives** or **Folder + subfolders**. Both scopes use the local index. FileSkiff warns you if the current folder is outside the index.
+Press **Ctrl+F**. Choose **All drives** or **Folder + subfolders**, or use the arrow to pick a drive, favorite or folder. All scopes use the local index. FileSkiff flags unindexed locations.
+
+**Visual filters work with or without a keyword.** Select **Images** and **Videos**, then **Last 7 days** and **≥ 100 MB**. You’ll see pictures or videos at least 100 MB in size, modified in the last seven calendar days including today. A date filter adds a modification date column when there’s room.
+
+Use **Extensions** to include other formats and **Exclude** to skip names containing specific words. A custom date range includes both endpoints. You can set a minimum or a maximum size on its own.
+
+Click an active filter again or use × to remove it. **Reset filters** preserves your search text and location. **Folders** pauses file type and size filters until you return to **All** or **Files**. Collapse **Filters** for more room without hiding the active conditions.
+
+Existing query syntax is still supported.
 
 - Type `report file:` to select **Files**. Click **Folders** to find folders containing “report”, or **All** to clear the type filter.
 - Use quotes to keep words together, as in `"annual report" folder:`. Switching the type preserves the quoted phrase and other filters.
@@ -141,6 +149,10 @@ Press **Ctrl+F**, then choose **All drives** or **Folder + subfolders**. Both sc
 When a file is written repeatedly, FileSkiff combines notifications for the same path and queues changes separately for each indexed location. If notifications are lost or a queue fills up, FileSkiff schedules a rescan. New results may take time to appear during a large update.
 
 ## File shelf
+
+Collect a PDF from one tab, a poster from another and a video from search results. Review them together, then copy, archive or send them in one batch. The originals stay in place.
+
+![Five files from different folders on the file shelf, ready to copy, archive or send](docs/screenshots/en-shelf.png)
 
 1. **Collect items.** In a folder or search results, select files or folders and press **Alt+S**. You can also choose **Add to file shelf** from the context menu or drag items onto **Shelf** in the status bar.
 2. **Review your selection.** Click **Shelf** or press **Ctrl+Shift+S**. Each row shows the source folder. Move between rows with the arrow keys, press **Space** to preview an item or use **Show in folder** to open its location in a new tab.
@@ -187,6 +199,8 @@ Paste the local ID, share ID or share link of a trusted action you have installe
 ![Independent send and receive options in phone transfer settings](docs/screenshots/en-transfer-settings.png)
 
 ## Previews, archives and local data
+
+FileSkiff limits the number of simultaneous previews. It starts short-lived processes from the same EXE to read files and run Windows decoders. Switching files or closing the preview can stop these jobs. Starting a process can add a short delay for small files. Long text opens in pages, and complex HTML documents may open as source code.
 
 **APKs and other unsupported file types** show the details already available in the file list. The preview pane skips reading file contents. Press **Space** for a brief notice or **Alt+Enter** for properties. In an archive, FileSkiff shows the name and size of unsupported entries without requesting a content preview.
 
