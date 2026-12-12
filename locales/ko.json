@@ -1304,5 +1304,20 @@
   "Restart recovery requires a verified local batch of up to 500 regular files and a saved list of at most 1 MiB.": "다시 시작한 후 복구하려면 검증된 로컬 일반 파일이 500개 이하이고 저장 목록이 1 MiB 이하여야 합니다.",
   "Restored after restart": "재시작 후 복원됨",
   "Saved for restart": "재시작 후 복구 가능",
-  "This session only": "현재 세션만"
+  "This session only": "현재 세션만",
+  "Crop and resize": "자르기 및 크기 조정",
+  "Crop area": "자르기 영역",
+  "Crop ratio": "자르기 비율",
+  "Drag handles to crop. Use arrows to move, or Shift+arrows for 10 px.": "핸들을 드래그해 자르세요. 방향키로 이동하거나 Shift와 방향키를 함께 눌러 10픽셀씩 이동할 수 있습니다.",
+  "Free crop": "자유 자르기",
+  "Height": "높이",
+  "Invalid output size. Check the width and height.": "출력 크기가 잘못되었습니다. 너비와 높이를 확인하세요.",
+  "Lock ratio": "비율 고정",
+  "Original ratio": "원본 비율",
+  "Output size": "출력 크기",
+  "Saves a new PNG. The original stays unchanged.": "원본을 그대로 두고 새 PNG 파일로 저장합니다.",
+  "The crop is outside the image. Select the area again.": "자르기 영역이 이미지 범위를 벗어났습니다. 다시 선택하세요.",
+  "Unlocked": "고정 해제",
+  "Use whole numbers above zero, up to 16,384 px per side and 16 MP in total.": "각 변에 1~16,384 사이의 정수를 입력하세요. 전체 크기는 1,600만 픽셀 이하여야 합니다.",
+  "Width": "너비"
 }

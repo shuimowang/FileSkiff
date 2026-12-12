@@ -1304,5 +1304,20 @@
   "Restart recovery requires a verified local batch of up to 500 regular files and a saved list of at most 1 MiB.": "再起動後に復旧できるのは、検証済みのローカルの通常ファイルが 500 件以内で、保存リストが 1 MiB 以内の場合です。",
   "Restored after restart": "前回から復旧",
   "Saved for restart": "再起動後に復旧可",
-  "This session only": "今回のみ"
+  "This session only": "今回のみ",
+  "Crop and resize": "切り抜きとサイズ変更",
+  "Crop area": "切り抜き範囲",
+  "Crop ratio": "切り抜き比率",
+  "Drag handles to crop. Use arrows to move, or Shift+arrows for 10 px.": "ハンドルをドラッグして切り抜きます。矢印キーで移動、Shift＋矢印キーで 10 ピクセル移動します。",
+  "Free crop": "自由に切り抜き",
+  "Height": "高さ",
+  "Invalid output size. Check the width and height.": "出力サイズが正しくありません。幅と高さを確認してください。",
+  "Lock ratio": "比率固定",
+  "Original ratio": "元の比率",
+  "Output size": "出力サイズ",
+  "Saves a new PNG. The original stays unchanged.": "元の画像は変更せず、新しい PNG として保存します。",
+  "The crop is outside the image. Select the area again.": "切り抜き範囲が画像の外です。選択し直してください。",
+  "Unlocked": "固定解除",
+  "Use whole numbers above zero, up to 16,384 px per side and 16 MP in total.": "各辺は 1～16,384 の整数で、合計 1,600 万画素以内にしてください。",
+  "Width": "幅"
 }

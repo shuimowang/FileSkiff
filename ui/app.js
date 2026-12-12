@@ -56,7 +56,7 @@
   function rpc(command, args = {}) {
     const task = new Promise((resolve, reject) => {
       const id = ++nextRequest;
-      const waitsForUserOrDisk = command === "packages_list" || command === "packages_remove" || command === "shelf" || ["update_install", "update_check", "transfer", "copy_retry", "paste", "recycle", "pick_folder", "archive_create", "archive_extract", "archive_list", "archive_unlock", "batch_rename_apply", "dissolve"].includes(command)
+      const waitsForUserOrDisk = command === "packages_list" || command === "packages_remove" || command === "shelf" || ["update_install", "update_check", "transfer", "copy_retry", "paste", "recycle", "pick_folder", "picture_export", "archive_create", "archive_extract", "archive_list", "archive_unlock", "batch_rename_apply", "dissolve"].includes(command)
         || (command === "monitor" && args.action === "choose");
       const timer = waitsForUserOrDisk ? undefined : setTimeout(() => {
         clearTimeout(waiters.get(id)?.progressTimer);

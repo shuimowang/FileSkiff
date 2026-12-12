@@ -38,6 +38,8 @@ enum Work {
         page: u32,
         turns: u8,
         flip: bool,
+        #[serde(default)]
+        edit: super::picture::Edit,
         // The decoder never receives the destination or writes any files.
         #[serde(skip)]
         destination: Option<String>,
@@ -137,8 +139,9 @@ pub(crate) fn serve() -> io::Result<()> {
             page,
             turns,
             flip,
+            edit,
             ..
-        } => super::picture::render(&path, &stamp, page, turns, flip).map(|png| {
+        } => super::picture::render(&path, &stamp, page, turns, flip, edit).map(|png| {
             bytes = png;
             Value::Null
         }),
@@ -341,9 +344,13 @@ fn execute(work: Work, payload: Vec<u8>, stop: &dyn Fn() -> bool) -> Result<Valu
                     return Err(cancelled());
                 }
                 if let Work::Picture {
-                    path, destination, ..
+                    path,
+                    destination,
+                    edit,
+                    ..
                 } = &work
                 {
+                    edit.verify_output(&bytes)?;
                     return if let Some(folder) = destination {
                         super::picture::publish(path, folder, &bytes)
                     } else {
@@ -395,6 +402,11 @@ pub(crate) fn request(
                     0
                 },
                 flip: export && flag(args, "flip"),
+                edit: if export {
+                    super::picture::Edit::parse(args)?
+                } else {
+                    Default::default()
+                },
                 destination: if export {
                     Some(text(args, "destination")?.into())
                 } else {
@@ -468,6 +480,39 @@ pub(crate) fn member(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn edited_picture_request_keeps_destination_out_of_the_decoder() {
+        let edit = super::super::picture::Edit::parse(&json!({
+            "crop":{"x":3,"y":2,"width":20,"height":8},
+            "resize":{"width":10,"height":4}
+        }))
+        .unwrap();
+        let work = Work::Picture {
+            path: "source.png".into(),
+            stamp: "original".into(),
+            page: 0,
+            turns: 3,
+            flip: true,
+            edit,
+            destination: Some("private-destination".into()),
+        };
+        let wire = serde_json::to_string(&work).unwrap();
+        assert!(!wire.contains("destination"));
+        let Work::Picture {
+            edit: roundtrip,
+            destination,
+            ..
+        } = serde_json::from_str(&wire).unwrap()
+        else {
+            panic!()
+        };
+        assert!(destination.is_none());
+        assert_eq!(
+            serde_json::to_value(roundtrip).unwrap(),
+            serde_json::to_value(edit).unwrap()
+        );
+    }
+
     #[test]
     fn frames_are_bounded_and_reject_truncation() {
         assert!(read_block(&mut &u32::MAX.to_le_bytes()[..], RESPONSE_LIMIT).is_err());

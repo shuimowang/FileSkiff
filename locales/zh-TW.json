@@ -1304,5 +1304,20 @@
   "Restart recovery requires a verified local batch of up to 500 regular files and a saved list of at most 1 MiB.": "重新啟動後可復原已驗證的本機一般檔案，每批最多 500 個，儲存清單上限為 1 MiB。",
   "Restored after restart": "重新啟動後已復原",
   "Saved for restart": "重新啟動後可復原",
-  "This session only": "僅限本次執行"
+  "This session only": "僅限本次執行",
+  "Crop and resize": "裁切與調整大小",
+  "Crop area": "裁切範圍",
+  "Crop ratio": "裁切比例",
+  "Drag handles to crop. Use arrows to move, or Shift+arrows for 10 px.": "拖曳邊框裁切，用方向鍵微調，按住 Shift 每次移動 10 像素",
+  "Free crop": "自由裁切",
+  "Height": "高度",
+  "Invalid output size. Check the width and height.": "輸出尺寸無效，請檢查寬度和高度。",
+  "Lock ratio": "鎖定比例",
+  "Original ratio": "原圖比例",
+  "Output size": "輸出尺寸",
+  "Saves a new PNG. The original stays unchanged.": "另存為 PNG，保留原圖。",
+  "The crop is outside the image. Select the area again.": "裁切區域超出圖片範圍，請重新選取。",
+  "Unlocked": "自由調整",
+  "Use whole numbers above zero, up to 16,384 px per side and 16 MP in total.": "請使用正整數，每邊不超過 16384 像素，總計不超過 1600 萬像素。",
+  "Width": "寬度"
 }

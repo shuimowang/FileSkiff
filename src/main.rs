@@ -783,6 +783,7 @@ fn desktop() -> Result<(), String> {
                     include_str!("../ui/infotip.css"),
                     include_str!("../ui/preview.css"),
                     include_str!("../ui/picture.css"),
+                    include_str!("../ui/picture_editor.css"),
                     include_str!("../ui/recycle.css"),
                     include_str!("../ui/archive.css"),
                     include_str!("../ui/batch_rename.css"),
@@ -805,6 +806,7 @@ fn desktop() -> Result<(), String> {
                 include_str!("../ui/search_filters.js"),
                 include_str!("../ui/app.js"),
                 include_str!("../ui/recycle.js"),
+                include_str!("../ui/picture_editor.js"),
                 include_str!("../ui/picture.js"),
                 include_str!("../ui/preview.js"),
                 include_str!("../ui/archive.js"),
@@ -1110,6 +1112,7 @@ mod activity_tests {
             ("lan", "receive"),
             ("shelf", "copy"),
             ("preview_save_text", ""),
+            ("picture_export", ""),
         ] {
             assert!(busy(key, action), "{key}");
         }
