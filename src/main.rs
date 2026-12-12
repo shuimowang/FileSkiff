@@ -3,6 +3,7 @@
 mod archive;
 mod batch_rename;
 mod browser;
+mod copy_log;
 mod file_manager;
 mod files;
 mod i18n;
@@ -273,6 +274,8 @@ impl Model {
             "packages_remove" => packages::remove(&strings(a, "ids")?).map(|report| json!(report)),
             "integration" => launch::integration(a, self.hwnd),
             "operations" => files::operations(a),
+            "copy_failures" => files::copy_failures(a),
+            "copy_retry" => files::copy_retry(a),
             "shelf" => shelf::request(a),
             "window_context" => self.publish_context(req.id, a.get("snapshot")).map(unit),
             "lan" => self.lan.request(a),
@@ -364,6 +367,7 @@ impl Model {
                 | "dissolve"
                 | "recycle"
                 | "transfer"
+                | "copy_retry"
                 | "paste"
                 | "archive_create"
                 | "archive_extract"
@@ -593,10 +597,14 @@ fn writes_files(req: &Request) -> bool {
             | "paste"
             | "recycle"
             | "transfer"
+            | "copy_retry"
             | "packages_remove"
     ) || (req.command == "shelf" && req.args["action"] == "copy")
         || (req.command == "operations"
-            && matches!(req.args["action"].as_str(), Some("undo" | "redo" | "clear")))
+            && matches!(
+                req.args["action"].as_str(),
+                Some("undo" | "redo" | "clear" | "dismiss")
+            ))
         || (req.command == "integration"
             && matches!(req.args["action"].as_str(), Some("set" | "path")))
         || (req.command == "lan"
@@ -632,6 +640,7 @@ fn desktop() -> Result<(), String> {
         storage = storage.join("Scopes").join(scope_key(&roots));
     }
     fs::create_dir_all(&storage).map_err(|e| e.to_string())?;
+    files::set_copy_storage(&storage);
     let event_loop = EventLoopBuilder::<DesktopEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
     let ico = ico::IconDir::read(std::io::Cursor::new(include_bytes!(
@@ -1083,6 +1092,7 @@ mod activity_tests {
         for key in [
             "integration",
             "operations",
+            "copy_failures",
             "shelf",
             "lan",
             "preview",
@@ -1095,6 +1105,8 @@ mod activity_tests {
             ("integration", "path"),
             ("integration", "set"),
             ("operations", "undo"),
+            ("operations", "dismiss"),
+            ("copy_retry", ""),
             ("lan", "receive"),
             ("shelf", "copy"),
             ("preview_save_text", ""),

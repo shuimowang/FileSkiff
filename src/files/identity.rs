@@ -13,7 +13,7 @@ use windows_sys::Win32::Storage::FileSystem::{
     GetFileInformationByHandleEx, GetVolumeInformationByHandleW,
 };
 
-#[derive(Clone, Copy, Eq, PartialEq)]
+#[derive(Clone, Copy, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
 pub(crate) struct Identity {
     pub(crate) volume: u64,
     id: [u8; 16],

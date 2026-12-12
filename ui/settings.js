@@ -218,7 +218,7 @@
     const exit = node('section', 'pref-group maintenance-card');
     const heading = node('div', 'maint-title');
     heading.append(icon('recycle'), node('strong', '', t('卸载青屿', 'Uninstall FileSkiff')));
-    const hint = node('p', 'pref-note', t('关闭此窗口后打开卸载向导。可保留个人设置，也可清除设置、监控规则和密码。', 'This window will close. The wizard lets you keep preferences or erase them along with monitor rules and passwords.'));
+    const hint = node('p', 'pref-note', t('关闭此窗口后打开卸载向导。可保留个人设置，也可清除设置、监控规则、复制恢复记录和密码。', 'This window will close. The wizard lets you keep preferences or erase them along with monitor rules, copy recovery records and passwords.'));
     const start = button('uninstallButton', t('打开卸载向导', 'Open uninstall wizard'), async () => {
       start.disabled = true;
       try { await q.rpc('uninstall'); }

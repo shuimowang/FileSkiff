@@ -62,7 +62,7 @@
       const meter = task.totalBytes && task.name;
       if (!meter) view.bar.removeAttribute('value');
       else view.bar.value = Math.min(1, task.bytes / task.totalBytes);
-      const n = Math.min(task.count, task.completed + Number(!!task.name));
+      const n = Math.min(task.count, task.position ?? task.completed + Number(!!task.name));
       view.detail.textContent = (task.name ? copy + ' ' : '') + n + ' / ' + task.count +
         (meter ? ' · ' + q.formatSize(task.bytes) + ' / ' + q.formatSize(task.totalBytes) : '');
     }

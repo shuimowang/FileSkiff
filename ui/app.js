@@ -56,7 +56,7 @@
   function rpc(command, args = {}) {
     const task = new Promise((resolve, reject) => {
       const id = ++nextRequest;
-      const waitsForUserOrDisk = command === "packages_list" || command === "packages_remove" || command === "shelf" || ["update_install", "update_check", "transfer", "paste", "recycle", "pick_folder", "archive_create", "archive_extract", "archive_list", "archive_unlock", "batch_rename_apply", "dissolve"].includes(command)
+      const waitsForUserOrDisk = command === "packages_list" || command === "packages_remove" || command === "shelf" || ["update_install", "update_check", "transfer", "copy_retry", "paste", "recycle", "pick_folder", "archive_create", "archive_extract", "archive_list", "archive_unlock", "batch_rename_apply", "dissolve"].includes(command)
         || (command === "monitor" && args.action === "choose");
       const timer = waitsForUserOrDisk ? undefined : setTimeout(() => {
         clearTimeout(waiters.get(id)?.progressTimer);
@@ -86,7 +86,7 @@
       window.FileSkiffOperations?.track("transfer", { paths: window.FileSkiffShelf?.pathNames(args.ids) || [], path: args.path, move: false }, task);
     if (["transfer", "paste", "recycle", "rename"].includes(command))
       window.FileSkiffOperations?.track(command, args, task);
-    if ((command === "transfer" && !args.move) || command === "paste" ||
+    if ((command === "transfer" && !args.move) || command === "copy_retry" || command === "paste" ||
         (command === "shelf" && args.action === "copy")) window.FileSkiffCopy?.track(task);
     return task;
   }
@@ -1440,7 +1440,7 @@
       }
       if (pane.ui) paneTitle(pane);
       if (pane === activePane()) {
-        renderTabs(); renderSidebar(); renderChrome(); paintPreview();
+        renderTabs(); renderSidebar(); renderChrome(); paintPreview(false, options.fromWatch);
       }
       syncWatch();
       if (replacing || options.historyAt !== undefined) save();
@@ -1527,7 +1527,7 @@
     const path = pane && (pane.parent || parentOf(pane.path));
     if (path) return navigate(path, pane);
   }
-  async function refresh(pane = activePane()) {
+  async function refresh(pane = activePane(), fromWatch = false) {
     if (typeof pane === "boolean") {
       if (searchOpen()) return requestSearch({ preserve: true });
       thumbnailMisses.clear();
@@ -1542,7 +1542,7 @@
       try { await ongoing; } catch (_) { /* A background refresh can still retry the open directory. */ }
       if (pane.io && pane.io !== ongoing) return;
     }
-    return browse(pane, pane.path, { retain: true, refresh: true });
+    return browse(pane, pane.path, { retain: true, refresh: true, fromWatch });
   }
   function syncWatch() {
     const tab = currentTab();
@@ -1562,8 +1562,8 @@
         changeTimer = setTimeout(change, 200);
         return;
       }
-      refresh(tab.left);
-      if (tab.split) refresh(tab.right);
+      refresh(tab.left, true);
+      if (tab.split) refresh(tab.right, true);
     };
     changeTimer = setTimeout(change, 150);
   };
@@ -1948,7 +1948,7 @@
     state.prefs.preview = !state.prefs.preview;
     paintPreview(); renderChrome(); save();
   }
-  function paintPreview(force = false) {
+  function paintPreview(force = false, fromWatch = false) {
     const items = selection(activePane());
     const item = items.length === 1 ? items[0] : null;
     const key = item ? JSON.stringify([item.path, item.size, item.modified, state.prefs.autoPlay]) : "";
@@ -1957,8 +1957,11 @@
     byId("previewWidth").hidden = dom.preview.hidden;
     // Repeated directory notifications should not restart the debounce for
     // the same selected file. A new key, a failed load or a forced repaint can retry.
+    // Keep the reader's page, scroll and focus during unrelated folder changes.
+    // Manual refresh still reads text again, even when its metadata matches.
     if (!force && state.prefs.preview && item && !item.isDir && previous?.dataset.entry === key &&
-        (previous.dataset.pending || previous.querySelector(".preview-player, .picture-viewer.ready"))) return;
+        (previous.dataset.pending || previous.querySelector(".preview-player, .picture-viewer.ready") ||
+         (fromWatch && previous.querySelector(".preview-source")))) return;
     clearTimeout(previewTimer);
     const epoch = ++previewEpoch;
     const preview = window.QingyuPreview;
@@ -2013,11 +2016,15 @@
     dom.preview.append(full);
     // Delay work while the selection is moving quickly. After stepping
     // in Quick Look, the visible viewer owns the decoder until it closes.
-    if (preview.isOpen()) {
+    function whenVisible() {
+      if (epoch !== previewEpoch) return;
+      if (!preview.isOpen()) return load();
       preview.afterLook(() => {
-        if (epoch === previewEpoch && !preview.isOpen()) previewTimer = setTimeout(load, 0);
+        if (epoch === previewEpoch) previewTimer = setTimeout(whenVisible, 0);
       });
-    } else previewTimer = setTimeout(load, 70);
+    }
+    // Space can open Quick Look during the debounce itself.
+    previewTimer = setTimeout(whenVisible, preview.isOpen() ? 0 : 70);
   }
 
   let searchComposing = false, lastSearchEdit = -Infinity, searchRead = null;

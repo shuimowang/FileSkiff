@@ -30,8 +30,15 @@
     partial: t('部分完成', 'Partial'), cancelled: t('已取消', 'Cancelled'), running: t('进行中', 'Running'),
   })[state];
   const title = () => t('操作记录', 'History');
+  const interrupted = () => t('中断的复制', 'Interrupted copies');
+  const retention = item => item.persisted ? t('重启后可恢复', 'Saved for restart') : t('仅本次运行', 'This session only');
+  const dismissLabel = () => t('放弃恢复', 'Dismiss recovery');
+  const requirements = () => t(
+    '重启后恢复仅适用于已核验并成功保存的本机普通文件批次，最多 500 项，清单不超过 1 MiB。',
+    'Restart recovery requires a verified local batch of up to 500 regular files and a saved list of at most 1 MiB.');
   const running = new Set();
   let snapshot = null, changing = false, version = 0, confirmClear = false, retry, indicator;
+  let checked = false;
 
   const entry = button('operationsButton', open);
   entry.setAttribute('aria-haspopup', 'dialog');
@@ -65,14 +72,220 @@
   dialog.append(header, tools, notice, list, footer);
   document.body.append(dialog);
 
+  // The review works with an immutable batch identity. Paths are display-only.
+  const review = el('dialog', 'dialog operations-dialog');
+  review.id = 'copyReview';
+  review.setAttribute('aria-labelledby', 'copyReviewTitle');
+  const reviewHeader = el('header', 'operations-header');
+  const reviewTitle = el('h2');
+  reviewTitle.id = 'copyReviewTitle';
+  const reviewClose = button('copyReviewClose', () => review.close());
+  reviewClose.append(icon('close'));
+  reviewHeader.append(icon('copy'), reviewTitle, reviewClose);
+  const summary = el('section', 'copy-summary');
+  const destination = el('bdi');
+  const counts = el('strong');
+  const exceptions = el('span');
+  const retentionNote = el('p', 'copy-retention');
+  summary.append(counts, destination, exceptions, retentionNote);
+  const outcome = el('div', 'operations-notice');
+  outcome.setAttribute('role', 'status');
+  const issues = el('div', 'operations-list copy-issues');
+  issues.tabIndex = 0;
+  const actions = el('footer', 'operations-footer');
+  const allLabel = el('label');
+  const all = el('input');
+  all.type = 'checkbox';
+  const allText = el('span');
+  allLabel.append(all, allText);
+  const recheck = button('copyRecheck', () => inspectFailures());
+  const retryAll = button('copyRetryAll', () => retryCopies([...selected]));
+  retryAll.className = 'primary';
+  actions.append(allLabel, recheck, retryAll);
+  review.append(reviewHeader, summary, outcome, issues, actions);
+  document.body.append(review);
+  let batch, reviewId, attempt = 0, copying = false;
+  const selected = new Set();
+  review.addEventListener('cancel', e => { if (copying) e.preventDefault(); });
+  review.addEventListener('close', () => {
+    ++attempt;
+    recheck.disabled = issues.inert = false;
+    selected.clear();
+    batch = null;
+    issues.replaceChildren();
+    dialog.querySelector('#review-' + reviewId)?.focus({preventScroll:true});
+  });
+
+  function showFailures(id) {
+    if (review.open || changing) return;
+    confirmClear = false;
+    renderTools();
+    reviewId = id;
+    reviewTitle.textContent = t('未完成的复制项', 'Incomplete copies');
+    reviewClose.title = t('关闭', 'Close');
+    reviewClose.setAttribute('aria-label', reviewClose.title);
+    recheck.textContent = t('刷新', 'Refresh');
+    allText.textContent = t('全选', 'Select all');
+    summary.hidden = true;
+    issues.scrollTop = 0;
+    review.showModal();
+    reviewClose.focus({preventScroll:true});
+    inspectFailures(true);
+  }
+
+  function selectionChanged() {
+    const count = batch?.items.filter(item => item.retryable).length || 0;
+    all.indeterminate = selected.size > 0 && selected.size < count;
+    all.checked = count > 0 && count === selected.size;
+    all.disabled = !count || copying;
+    retryAll.disabled = copying || !selected.size;
+    retryAll.textContent = t('重试所选 ({n})', 'Retry selected ({n})', {n:selected.size});
+  }
+
+  all.addEventListener('change', () => {
+    if (!batch || copying) return;
+    selected.clear();
+    if (all.checked) for (const item of batch.items) if (item.retryable) selected.add(item.id);
+    for (const box of issues.querySelectorAll('input')) box.checked = selected.has(Number(box.value));
+    selectionChanged();
+  });
+
+  function issueRow(item) {
+    const row = el('article', 'copy-issue');
+    const check = el('input');
+    check.type = 'checkbox';
+    check.value = item.id;
+    check.disabled = !item.retryable;
+    check.checked = selected.has(item.id);
+    check.setAttribute('aria-label', item.path);
+    check.addEventListener('change', () => {
+      if (check.checked) selected.add(item.id);
+      else selected.delete(item.id);
+      selectionChanged();
+    });
+    const text = el('div', 'ops-copy');
+    const name = el('strong', '', q.basename(item.path));
+    name.title = item.path;
+    const path = el('bdi', '', q.parentOf(item.path));
+    path.title = item.path;
+    text.append(name, path, el('span', 'copy-reason', item.reason));
+    const one = button('retry-' + item.id, () => retryCopies([item.id]));
+    one.className = 'copy-retry-one';
+    one.disabled = !item.retryable;
+    one.textContent = item.retryable ? t('重试', 'Retry') : t('需重新选择', 'Reselect');
+    one.setAttribute('aria-label', one.textContent + ' · ' + item.path);
+    row.append(check, text, one);
+    return row;
+  }
+
+  function renderFailures(data, first = false) {
+    batch = data;
+    retentionNote.replaceChildren(el('b', '', retention(data)));
+    retentionNote.title = requirements();
+    if (!data.persisted) retentionNote.append(retentionNote.title);
+    retentionNote.classList.toggle('saved', !!data.persisted);
+    const remaining = new Set(data.items.filter(item => item.retryable).map(item => item.id));
+    if (first) for (const id of remaining) selected.add(id);
+    for (const id of selected) if (!remaining.has(id)) selected.delete(id);
+    summary.hidden = false;
+    counts.textContent = t('已复制 {done}/{total} 项，剩余 {n} 项', 'Copied {done} of {total} · {n} remaining',
+      {done:data.completed, total:data.total, n:data.failed});
+    destination.textContent = t('目标', 'To') + ' · ' + data.destination;
+    destination.title = data.destination;
+    exceptions.textContent = data.omitted
+      ? t('另有 {n} 项超出记录上限，需从原位置重新选择。', '{n} more items exceed the history limit. Select them again at the source.', {n:data.omitted})
+      : '';
+    const position = issues.scrollTop;
+    issues.replaceChildren(...data.items.map(issueRow));
+    issues.scrollTop = position;
+    selectionChanged();
+  }
+
+  function report(message, failed = false) {
+    outcome.classList.toggle('error', failed);
+    outcome.textContent = message;
+  }
+
+  async function inspectFailures(first = false, problem = '') {
+    if (copying || recheck.disabled) return;
+    const ticket = ++attempt;
+    recheck.disabled = true;
+    issues.inert = true;
+    all.disabled = retryAll.disabled = true;
+    report(t('正在检查所选项目…', 'Checking selected items…'));
+    try {
+      const data = await q.rpc('copy_failures', {id:reviewId});
+      if (ticket !== attempt || !review.open) return;
+      renderFailures(data, first || !batch);
+      report(problem, !!problem);
+    } catch (e) {
+      if (ticket !== attempt || !review.open) return;
+      batch = null;
+      selected.clear();
+      issues.replaceChildren();
+      summary.hidden = true;
+      selectionChanged();
+      report(e.message || String(e), true);
+    } finally {
+      if (ticket === attempt) {
+        recheck.disabled = false;
+        issues.inert = false;
+      }
+    }
+  }
+
+  async function retryCopies(ids) {
+    if (copying || recheck.disabled || !batch || !ids.length) return;
+    const {id, revision, destination: target} = batch;
+    copying = changing = true;
+    reviewClose.disabled = recheck.disabled = issues.inert = true;
+    selectionChanged();
+    drawEntry();
+    report(t('正在复制…', 'Copying…'));
+    let problem;
+    try {
+      const data = await q.rpc('copy_retry', {id, revision, ids});
+      if (!data.failed && !data.cancelled) {
+        review.close();
+        feedback(t('复制已完成，共 {n} 项。', 'Copy complete · {n} items.', {n:data.total}));
+      } else {
+        renderFailures(data);
+        if (data.cancelled) report(t('已取消', 'Cancelled'));
+        else if (data.copied) report(t('本次已复制 {n} 项。', 'Copied {n} items on this attempt.', {n:data.copied}));
+        else report(t('未能复制所选项目，请查看下方原因。', 'Could not copy the selected items. See the details below.'), true);
+      }
+    } catch (e) {
+      problem = e.message || String(e);
+    } finally {
+      copying = changing = false;
+      reviewClose.disabled = recheck.disabled = issues.inert = false;
+      selectionChanged();
+      if (review.open && !review.contains(document.activeElement)) reviewClose.focus({preventScroll:true});
+      drawEntry();
+      load();
+      for (const pane of [q.activePane(), q.otherPane()]) {
+        if (pane && q.same(pane.path, target)) q.refresh(pane, true).catch(() => {});
+      }
+      if (q.searchOpen()) q.refresh(q.searchPane).catch(() => {});
+    }
+    if (problem && review.open) await inspectFailures(false, problem);
+  }
+
   function drawEntry() {
     const n = running.size;
     const busy = changing || n > 0;
+    const interruptedCopy = !busy && snapshot?.items.some(item => item.restored && item.copyFailures);
     entry.title = busy ? t('查看进行中的操作', 'View running operations') : t('查看文件操作记录', 'View file history');
+    const failed = snapshot?.items.reduce((sum, item) => sum + (item.copyFailures || 0), 0) || 0;
+    if (!busy && failed) entry.title = t('查看未完成的复制项 ({n})', 'Review incomplete copies ({n})', {n: failed});
+    if (interruptedCopy) entry.title = interrupted() + ' · ' + entry.title;
     entry.setAttribute('aria-label', entry.title);
     entry.classList.toggle('running', busy);
-    entry.replaceChildren(icon('ops-history'), el('span', 'ops-caption', busy ? t('进行中', 'Running') : title()));
+    entry.classList.toggle('interrupted', !!interruptedCopy);
+    const caption = busy ? t('进行中', 'Running') : interruptedCopy ? interrupted() : title();
+    entry.replaceChildren(icon('ops-history'), el('span', 'ops-caption', caption));
     if (n > 1) entry.append(el('span', '', String(n)));
+    if (!busy && failed) entry.append(el('span', 'ops-badge', failed > 99 ? '99+' : String(failed)));
   }
 
   function feedback(message = '', error = false) {
@@ -109,21 +322,87 @@
     clear.classList.toggle('confirm', confirmClear);
     cancel.hidden = !confirmClear;
     cancel.textContent = t('取消', 'Cancel');
-    help.textContent = confirmClear
-      ? t('清空后无法撤销历史操作，文件会保留。', 'Clearing removes undo history. Your files stay in place.')
-      : t('仅支持撤销单项重命名和可验证的同卷移动。', 'Undo is available for single renames and verified moves on the same drive.');
+    if (confirmClear) {
+      help.textContent = snapshot?.items.some(item => item.persisted)
+        ? t('清空操作记录和已保存的恢复记录？源文件和已复制的文件都会保留。', 'Clear history and saved recovery records? Your files will stay in place.')
+        : t('清空后无法撤销历史操作，文件会保留。', 'Clearing removes undo history. Your files stay in place.');
+    } else {
+      help.textContent = t('仅支持撤销单项重命名和可验证的同卷移动。', 'Undo is available for single renames and verified moves on the same drive.');
+    }
+  }
+
+  function confirmDismiss(item, anchor) {
+    if (changing || running.size || snapshot?.busy || !item.persisted || !dialog.open || review.open) return;
+    confirmClear = false;
+    renderTools();
+    const prompt = el('dialog', 'dialog copy-dismiss-dialog');
+    prompt.id = 'copyDismissDialog';
+    const caption = el('h2', '', t('放弃这条复制记录的恢复？', 'Dismiss this recovery record?'));
+    caption.id = 'copyDismissTitle';
+    prompt.setAttribute('aria-labelledby', caption.id);
+    const note = el('p', '', t(
+      '只移除这条记录。源文件、已复制的文件和其他操作记录都会保留。',
+      'Only this record will be removed. Source files, completed copies and other records will stay in place.'));
+    note.id = 'copyDismissNote';
+    prompt.setAttribute('aria-describedby', note.id);
+    const route = el('div', 'copy-dismiss-route');
+    route.append(el('bdi', '', item.source), el('bdi', '', item.target));
+    const controls = el('div', 'dialog-actions');
+    const keep = button('copyDismissCancel', () => prompt.close());
+    keep.textContent = t('取消', 'Cancel');
+    keep.autofocus = true;
+    const remove = button('copyDismissConfirm', async () => {
+      if (changing || !prompt.open || !dialog.open) return;
+      if (running.size || snapshot?.busy || !snapshot?.items.includes(item)) {
+        prompt.close();
+        feedback(t('操作记录已变化，请刷新后重试。', 'History changed. Refresh and try again.'), true);
+        return;
+      }
+      changing = keep.disabled = remove.disabled = true;
+      ++version;
+      clearTimeout(retry);
+      renderTools();
+      try {
+        snapshot = await rpc('dismiss', item.id);
+        feedback(t('已放弃此项恢复。', 'Recovery record dismissed.'));
+      } catch (error) {
+        snapshot = null;
+        feedback(error.message || String(error), true);
+      } finally {
+        changing = false;
+        prompt.close();
+        drawEntry();
+        render();
+        if (dialog.open && !snapshot) load();
+      }
+    });
+    remove.textContent = dismissLabel();
+    controls.append(keep, remove);
+    prompt.append(caption, route, note, controls);
+    prompt.addEventListener('cancel', event => { if (changing) event.preventDefault(); });
+    prompt.addEventListener('close', () => {
+      prompt.remove();
+      if (dialog.open && !review.open && !dialog.contains(document.activeElement))
+        (anchor.isConnected ? anchor : close).focus({ preventScroll: true });
+    }, { once: true });
+    document.body.append(prompt);
+    prompt.showModal();
   }
 
   function row(item) {
     const state = item.undone ? 'undone' : item.state;
     const detail = el('details', 'ops-row ' + state);
+    detail.classList.toggle('ops-restored', !!item.restored);
     detail.dataset.id = item.id;
     const summary = el('summary');
     const body = el('div', 'ops-copy');
     const name = el('strong');
     name.append(el('bdi', '', item.source ? q.basename(item.source) : label(item.kind)));
-    if (item.count > 1) {
-      name.append(el('span', 'ops-count', t('另有 {n} 项', '+ {n} more', {n:item.count-1})));
+    // A restored source is the first unfinished path, not the first
+    // item in the original batch. The progress counter still uses that batch.
+    const namedCount = item.restored ? item.copyFailures : item.count;
+    if (namedCount > 1) {
+      name.append(el('span', 'ops-count', t('另有 {n} 项', '+ {n} more', {n:namedCount-1})));
     }
     const route = el('span', 'ops-route');
     const kind = label(item.kind);
@@ -143,9 +422,39 @@
     info.append(el('span', 'ops-state', progress + describe(state)), date);
     summary.append(icon(item.kind === 'move' ? 'ops-move' : item.kind), body, info, icon('ops-more'));
     if (item.error) summary.append(el('span', 'ops-error', item.error));
+    if (item.copyFailures) {
+      const review = button('review-' + item.id, event => {
+        event.preventDefault();
+        event.stopPropagation();
+        showFailures(item.id);
+      });
+      review.className = 'ops-review';
+      review.setAttribute('aria-haspopup', 'dialog');
+      review.textContent = t('查看未完成项 ({n})', 'Review incomplete items ({n})', {n: item.copyFailures});
+      const group = el('div', 'ops-recovery');
+      const state = el('span', 'ops-retention', item.restored
+        ? t('上次中断', 'Restored after restart') : retention(item));
+      state.title = requirements();
+      state.classList.toggle('saved', !!item.persisted);
+      group.append(review, state);
+      if (item.persisted) {
+        const dismiss = button('dismiss-' + item.id, event => {
+          event.preventDefault();
+          event.stopPropagation();
+          confirmDismiss(item, dismiss);
+        });
+        dismiss.textContent = dismissLabel();
+        dismiss.className = 'ops-dismiss';
+        dismiss.setAttribute('aria-haspopup', 'dialog');
+        dismiss.disabled = changing || !!running.size || !!snapshot?.busy;
+        group.append(dismiss);
+      }
+      summary.append(group);
+    }
     detail.append(summary);
     for (const [text, path] of [
-      [item.count > 1 ? t('首项', 'First item') : t('来源', 'From'), item.source],
+      [item.restored ? t('未完成的复制项', 'Incomplete copies')
+        : item.count > 1 ? t('首项', 'First item') : t('来源', 'From'), item.source],
       [t('目标', 'To'), item.target],
     ]) {
       if (!path) continue;
@@ -180,13 +489,15 @@
     list.scrollTop = position;
   }
 
-  async function load() {
+  async function load(restore = false) {
     const ticket = ++version;
     clearTimeout(retry);
     try {
-      const data = await rpc('status');
+      if (restore) checked = true;
+      const data = restore ? await q.rpc('operations', { action: 'status', restore: true }) : await rpc('status');
       if (ticket !== version || changing) return;
       snapshot = data;
+      drawEntry();
       render();
       if (dialog.open && data.busy && !running.size) retry = setTimeout(load, 650);
     } catch (e) {
@@ -215,7 +526,7 @@
     dialog.showModal();
     render();
     close.focus({ preventScroll: true });
-    load();
+    load(true);
   }
 
   async function refreshResult(item, action) {
@@ -239,7 +550,7 @@
   }
 
   async function run(action) {
-    if (changing || running.size) return;
+    if (changing || running.size || review.open) return;
     changing = true;
     ++version;
     clearTimeout(retry);
@@ -299,7 +610,8 @@
       running.delete(item);
       if (!running.size) clearTimeout(indicator);
       drawEntry();
-      if (dialog.open) { render(); load(); }
+      if (dialog.open) render();
+      if (failed || dialog.open || snapshot?.items.some(row => row.copyFailures)) load();
       if (failed) return q.refresh(true);
     };
     promise.then(() => finish(false), () => finish(true)).catch(() => {});
@@ -323,5 +635,10 @@
   });
   onChange(() => { drawEntry(); render(); });
   drawEntry();
+  // No automatic retries, dialogs or file checks. Opening History always
+  // requests a fresh snapshot in case another window claimed a batch.
+  const startup = () => { if (!checked && !dialog.open && !changing) load(true); };
+  if (window.requestIdleCallback) window.requestIdleCallback(startup, { timeout: 1200 });
+  else setTimeout(startup, 180);
   window.FileSkiffOperations = { track, show: open };
 })();

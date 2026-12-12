@@ -28,6 +28,16 @@ const TARGETS: [(&str, &str); 3] = [
 const OWNER: &str = "FileSkiff.Owner";
 const ID: &str = "{81ED5C67-EE93-4EF1-AC90-7C07D74B291B}";
 
+// Only labels shipped by FileSkiff may follow an action update. A customized
+// label is left intact even if both ownership markers still match.
+const SHIPPED_LABELS: [&str; 5] = [
+    "用青屿打开此目录",
+    "Open in FileSkiff",
+    "用青嶼開啟此目錄",
+    "FileSkiff で開く",
+    "FileSkiff에서 열기",
+];
+
 fn conflict() -> String {
     t(
         "同名右键项含其他程序的内容，未作更改。",
@@ -275,6 +285,96 @@ impl Menu<'_> {
     }
 }
 
+// An automatic upgrade must not use the interactive repair path. In
+// particular it may never create a missing verb, replace a label, or repair
+// a partial or customized registration.
+pub(crate) struct Upgrade {
+    previous: String,
+    labels: [Option<&'static str>; TARGETS.len()],
+}
+
+impl Menu<'_> {
+    fn upgrade_entry(
+        &self,
+        class: &str,
+        argument: &str,
+        tx: Option<&Transaction>,
+    ) -> Result<Option<(Key, Key, &'static str)>> {
+        let path = self.path(class);
+        let Some(verb) = Key::open(&path, tx)? else {
+            return Ok(None);
+        };
+        let icon = format!(r#""{}",0"#, self.exe);
+        if verb.matches("Icon", &icon)? != Some(true) {
+            return Ok(None);
+        }
+        let Some(cmd) = Key::open(&format!(r"{path}\command"), tx)? else {
+            return Ok(None);
+        };
+        if cmd.inspect(&[("", &self.command(argument))], 0)? != Entry::Current {
+            return Ok(None);
+        }
+        for label in SHIPPED_LABELS {
+            if verb.matches("MUIVerb", label)? == Some(true) {
+                let fields = [
+                    ("MUIVerb", label),
+                    ("Icon", icon.as_str()),
+                    ("NeverDefault", ""),
+                ];
+                if verb.inspect(&fields, 1)? == Entry::Current {
+                    return Ok(Some((verb, cmd, label)));
+                }
+                break;
+            }
+        }
+        Ok(None)
+    }
+
+    fn upgrade_plan(&self, tx: Option<&Transaction>) -> Result<Option<Upgrade>> {
+        let mut labels = [None; TARGETS.len()];
+        for (slot, (class, arg)) in labels.iter_mut().zip(TARGETS) {
+            *slot = self
+                .upgrade_entry(class, arg, tx)?
+                .map(|(_, _, label)| label);
+        }
+        Ok(labels.iter().any(Option::is_some).then(|| Upgrade {
+            previous: self.exe.to_owned(),
+            labels,
+        }))
+    }
+
+    fn stage_upgrade(&self, plan: &Upgrade, tx: &Transaction) -> Result<()> {
+        let old = Menu {
+            root: self.root,
+            exe: &plan.previous,
+        };
+        for ((class, arg), expected) in TARGETS.into_iter().zip(plan.labels) {
+            let Some(expected) = expected else { continue };
+            let Some((verb, cmd, label)) = old.upgrade_entry(class, arg, Some(tx))? else {
+                return Err(conflict());
+            };
+            if label != expected {
+                return Err(conflict());
+            }
+            verb.set("Icon", &format!(r#""{}",0"#, self.exe))?;
+            cmd.set("", &self.command(arg))?;
+        }
+        Ok(())
+    }
+}
+
+impl Upgrade {
+    pub(crate) fn for_package(path: &std::path::Path) -> Result<Option<Self>> {
+        let exe = path.to_str().ok_or_else(conflict)?;
+        Menu { root: CLASSES, exe }.upgrade_plan(None)
+    }
+
+    pub(crate) fn stage(&self, next: &std::path::Path, tx: &Transaction) -> Result<()> {
+        let exe = next.to_str().ok_or_else(conflict)?;
+        Menu { root: CLASSES, exe }.stage_upgrade(self, tx)
+    }
+}
+
 // An installation may share the menu namespace with another copy.
 // Keep the exact set of checked entries in the plan. Never use update(false)
 // here: settings intentionally allows removing registrations for older EXEs.
@@ -467,6 +567,85 @@ mod tests {
             );
             assert!(Key::open(&self.0, None).unwrap().is_none());
         }
+    }
+
+    #[test]
+    fn upgrades_only_existing_owned_verbs_and_keeps_each_label() {
+        let root = format!("{TEST_PREFIX}{:016x}", getrandom::u64().unwrap());
+        let tx = Transaction::begin().unwrap();
+        let previous = Menu {
+            root: &root,
+            exe: EXE,
+        };
+        let current = Menu {
+            root: &root,
+            exe: r"C:\应用 程序\新版.exe",
+        };
+        assert!(previous.upgrade_plan(Some(&tx)).unwrap().is_none());
+        // No Drive verb. The two existing locations have different languages.
+        for (i, (class, arg)) in TARGETS.into_iter().take(2).enumerate() {
+            previous.entry(class, arg, Some((&tx, true))).unwrap();
+            Key::open(&previous.path(class), Some(&tx))
+                .unwrap()
+                .unwrap()
+                .set("MUIVerb", SHIPPED_LABELS[i + 2])
+                .unwrap();
+        }
+        let plan = previous.upgrade_plan(Some(&tx)).unwrap().unwrap();
+        current.stage_upgrade(&plan, &tx).unwrap();
+        assert!(previous.upgrade_plan(Some(&tx)).unwrap().is_none());
+        let labels = current.upgrade_plan(Some(&tx)).unwrap().unwrap().labels;
+        assert_eq!(
+            labels,
+            [Some(SHIPPED_LABELS[2]), Some(SHIPPED_LABELS[3]), None]
+        );
+        assert!(
+            Key::open(&current.path("Drive"), Some(&tx))
+                .unwrap()
+                .is_none()
+        );
+        drop(tx);
+        assert!(Key::open(&root, None).unwrap().is_none());
+    }
+
+    #[test]
+    fn customized_verbs_are_ignored_and_changes_during_upgrade_abort() {
+        let root = format!("{TEST_PREFIX}{:016x}", getrandom::u64().unwrap());
+        let tx = Transaction::begin().unwrap();
+        let previous = Menu {
+            root: &root,
+            exe: EXE,
+        };
+        let current = Menu {
+            root: &root,
+            exe: r"C:\程序\FileSkiff.exe",
+        };
+        for (class, arg) in TARGETS {
+            previous.entry(class, arg, Some((&tx, true))).unwrap();
+        }
+        let plan = previous.upgrade_plan(Some(&tx)).unwrap().unwrap();
+        let set = |i: usize, suffix: &str, name: &str, value: &str| {
+            Key::open(&(previous.path(TARGETS[i].0) + suffix), Some(&tx))
+                .unwrap()
+                .unwrap()
+                .set(name, value)
+                .unwrap();
+        };
+        set(0, "", "MUIVerb", "Custom menu");
+        set(1, r"\command", "", r#""C:\Other.exe" "%1""#);
+        set(2, "", "Icon", r#""C:\Other.exe",0"#);
+        assert!(previous.upgrade_plan(Some(&tx)).unwrap().is_none());
+        assert!(current.stage_upgrade(&plan, &tx).is_err());
+        set(0, "", "MUIVerb", SHIPPED_LABELS[0]);
+        set(1, r"\command", "", &previous.command("%1"));
+        set(2, "", "Icon", &format!(r#""{EXE}",0"#));
+        assert!(previous.upgrade_plan(Some(&tx)).unwrap().is_some());
+        set(0, "", OWNER, "foreign");
+        set(1, r"\command", OWNER, "foreign");
+        set(2, "", "custom", "keep");
+        assert!(previous.upgrade_plan(Some(&tx)).unwrap().is_none());
+        drop(tx);
+        assert!(Key::open(&root, None).unwrap().is_none());
     }
 
     #[test]

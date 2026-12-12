@@ -60,6 +60,7 @@ enum Dir {
 
 #[derive(Clone, Copy)]
 enum Kind {
+    CopyLog,
     LegacyBinary,
     Database,
     Owner,
@@ -80,7 +81,7 @@ enum Kind {
 impl Kind {
     fn group(self) -> Group {
         match self {
-            Self::Settings | Self::Places | Self::Monitors => Group::Settings,
+            Self::Settings | Self::Places | Self::Monitors | Self::CopyLog => Group::Settings,
             Self::Password => Group::Passwords,
             _ => Group::Cache,
         }
@@ -135,6 +136,7 @@ fn kind(parent: Dir, name: &str) -> Option<Kind> {
     use Dir::*;
     Some(match (parent, name) {
         (Rust | Scoped, "settings.json") => Kind::Settings,
+        (Rust | Scoped, s) if crate::copy_log::is_name(s) => Kind::CopyLog,
         (Compatibility, "Qingyu.Compatibility.exe") => Kind::LegacyBinary,
         (Root | ScopedLegacy, "folder-monitors.xml") => Kind::Monitors,
         (Favorites, "places.v2") => Kind::Places,
@@ -171,6 +173,7 @@ fn recognizable(kind: Kind, path: &Path, file: &File, len: u64) -> bool {
     fn valid(kind: Kind, path: &Path, mut file: &File, len: u64) -> Option<bool> {
         use Kind::*;
         match kind {
+            CopyLog => return Some(crate::copy_log::owns(path, file)),
             LegacyBinary => {
                 if len != 75_034_112 {
                     return None;
@@ -350,7 +353,7 @@ fn stamp(file: &File) -> Result<Stamp> {
     })
 }
 
-fn plain_stream(file: &File, directory: bool) -> bool {
+pub(crate) fn plain_stream(file: &File, directory: bool) -> bool {
     // Named streams might hold unrelated data. Fail closed if Windows cannot
     // enumerate the file's streams or the buffer was too small.
     let mut stream = [0u64; 64];
@@ -380,7 +383,7 @@ fn plain_stream(file: &File, directory: bool) -> bool {
     name.iter().copied().eq("::$DATA".encode_utf16())
 }
 
-fn mark_deleted(file: &File) -> io::Result<()> {
+pub(crate) fn mark_deleted(file: &File) -> io::Result<()> {
     let disposition = FILE_DISPOSITION_INFO { DeleteFile: true };
     if unsafe {
         SetFileInformationByHandle(
@@ -652,6 +655,36 @@ mod tests {
     fn write(path: &Path, data: &[u8]) {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, data).unwrap();
+    }
+
+    #[test]
+    fn only_verified_copy_logs_belong_to_personal_settings() {
+        use crate::copy_log::Log;
+        let (temp, root) = fixture();
+        let normal = root.join("Rust");
+        let scoped = normal.join("Scopes/0123456789ABCDEF01234567");
+        fs::create_dir_all(&scoped).unwrap();
+        let outside = temp.path().join("keep.txt");
+        fs::write(&outside, b"keep").unwrap();
+        let mut active = Log::create(&normal, outside.to_str().unwrap().as_bytes()).unwrap();
+        active.append(b"publishing").unwrap();
+        let pending = Log::create(&scoped, b"plan").unwrap();
+        let fake = normal.join(".FileSkiff-Copy-00000000000000000000000000000000.log");
+        fs::write(&fake, b"FileSkiff.CopyLog/1\0forged").unwrap();
+        let blocked = inspect_root(&root).unwrap();
+        assert_eq!(blocked.view()["settingsBytes"], 0);
+        drop(active);
+        drop(pending);
+        let plan = inspect_root(&root).unwrap();
+        assert_eq!(plan.files.len(), 2);
+        assert!(plan.view()["settingsBytes"].as_u64().unwrap() > 0);
+        assert_eq!(plan.view()["cacheBytes"], 0);
+        plan.apply(true, false, false).unwrap();
+        assert!(plan.files.iter().all(|item| item.path.exists()));
+        plan.apply(false, true, false).unwrap();
+        assert!(plan.files.iter().all(|item| !item.path.exists()));
+        assert_eq!(fs::read(fake).unwrap(), b"FileSkiff.CopyLog/1\0forged");
+        assert_eq!(fs::read(outside).unwrap(), b"keep");
     }
 
     #[test]

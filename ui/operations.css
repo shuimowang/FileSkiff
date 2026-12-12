@@ -95,6 +95,7 @@
   font-size: 12px; line-height: 1.5; overflow-wrap: anywhere;
 }
 .ops-path span { color: var(--muted); }
+.ops-restored .ops-path { grid-template-columns: minmax(0, 27%) minmax(0, 1fr); }
 .ops-path bdi { user-select: text; }
 .ops-row[open] { padding-bottom: 9px; }
 .ops-empty {
@@ -132,3 +133,69 @@
 @media (prefers-reduced-motion: reduce) {
   #operationsButton.running .icon::before { animation: none; }
 }
+
+#operationsButton .ops-badge {
+  min-width: 16px; padding: 0 4px; border-radius: 8px; font-size: 11px;
+  line-height: 16px; text-align: center; color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 12%, var(--white)); font-weight: 600;
+}
+#operationsButton.interrupted { background: var(--accent-soft); color: var(--accent); }
+#operationsButton.interrupted .ops-badge { color: var(--white); background: var(--accent); }
+@media (min-width: 540px) {
+  #operationsButton.interrupted .ops-caption { display: inline; }
+}
+.ops-recovery {
+  grid-column: 2 / -1; display: flex; gap: 4px 9px; align-items: center; flex-wrap: wrap; min-width: 0;
+}
+.ops-retention { color: var(--muted); font-size: 12px; }
+.ops-retention.saved, .copy-retention.saved b { color: var(--accent); }
+.operations-dialog .ops-dismiss {
+  margin-inline-start: auto; min-height: 26px; border-color: transparent;
+  font-size: 12px; color: var(--muted); padding-inline: 6px;
+}
+.operations-dialog .ops-dismiss:enabled:hover, .copy-dismiss-dialog #copyDismissConfirm {
+  border-color: color-mix(in srgb,var(--danger) 26%,var(--border));
+  color: var(--danger); background: color-mix(in srgb,var(--danger) 7%,var(--white));
+}
+.dialog.copy-dismiss-dialog { padding: 19px; width: min(435px, calc(100vw - 28px)); }
+.copy-dismiss-dialog p { margin: 11px 0 16px; line-height: 1.55; }
+.copy-dismiss-route {
+  display: grid; gap: 6px; min-width: 0; padding: 11px; border-radius: 7px;
+  color: var(--muted); background: var(--chrome); font-size: 12px; user-select: text;
+  max-height: min(156px, 32vh); overflow: auto; overflow-wrap: anywhere;
+}
+.copy-dismiss-route bdi:first-child { color: var(--ink); font-weight: 600; }
+.copy-dismiss-route bdi + bdi::before { content: "→ "; }
+.copy-dismiss-dialog .dialog-actions { flex-wrap: wrap; }
+.operations-dialog button.ops-review {
+  grid-column: 2 / -1; justify-self: start; color: var(--accent); font-size: 12px;
+  background: var(--accent-soft); min-height: 26px; border-color: transparent;
+}
+.operations-dialog button.ops-review:hover { border-color: var(--accent-focus); }
+#copyReview .operations-header button {
+  display: grid; place-items: center; min-width: 29px; padding: 0; border: 0; color: var(--muted);
+}
+#copyReview .copy-summary {
+  padding: 0 17px 12px; border-bottom: 1px solid var(--divider); min-width: 0;
+  color: var(--muted); font-size: 12px; line-height: 1.6;
+}
+.copy-summary strong { font-size: 13px; color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
+.copy-summary bdi {
+  display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; user-select: text;
+}
+.copy-summary span { color: var(--danger); }
+.copy-retention { margin: 6px 0 0; line-height: 1.45; }
+.copy-retention b { margin-inline-end: 8px; font-weight: 600; }
+.copy-issue {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 12px; align-items: center;
+  padding: 12px 2px; border-bottom: 1px solid var(--divider);
+  content-visibility: auto; contain-intrinsic-block-size: auto 88px;
+}
+.copy-issue:last-child { border-bottom: 0; }
+.copy-issue .ops-copy { user-select: text; }
+.copy-reason { font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; color: var(--danger); }
+#copyReview input { width: 15px; height: 15px; margin: 0; accent-color: var(--accent); }
+#copyReview label { display: flex; align-items: center; gap: 9px; flex: 1; white-space: nowrap; }
+#copyReview .operations-footer { flex-wrap: wrap; }
+#copyReview .operations-footer button, .copy-retry-one { font-size: 12px; }
+#copyReview .operations-footer .primary:enabled:hover { border-color: var(--accent-focus); }

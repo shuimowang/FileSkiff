@@ -861,7 +861,9 @@
   localizeHeader();
   onChange(localizeHeader);
 
-  async function load(page = 0) {
+  let stepTimer, lastStepAt = -Infinity;
+  function load(page = 0, rapid = false) {
+    clearTimeout(stepTimer);
     const current = ++epoch;
     lastData = null;
     if (body.contains(document.activeElement)) dialog.focus({ preventScroll: true });
@@ -874,6 +876,15 @@
     const pending = note(t("正在读取预览…", "Loading preview…"));
     pending.classList.add("quick-look-pending");
     body.append(pending);
+    if (!rapid) return readPage(page, current);
+    // Update the selection and title on every key, but coalesce bursts before
+    // launching another decoder. Opening and the first step stay immediate.
+    stepTimer = setTimeout(() => {
+      if (current === epoch && dialog.open) readPage(page, current);
+    }, 48);
+  }
+
+  async function readPage(page, current) {
     try {
       const data = await request(item, page, true, "quick-look", body);
       if (current !== epoch || !dialog.open) {
@@ -933,8 +944,12 @@
       await q.moveSelection(delta);
       if (current !== epoch || !dialog.open) return;
       const adjacent = q.selection()[0];
-      if (adjacent?.path && adjacent.path !== item.path) show(adjacent);
-      else updateNavigation();
+      if (adjacent?.path && adjacent.path !== item.path) {
+        const now = performance.now();
+        const rapid = now - lastStepAt < 90;
+        lastStepAt = now;
+        show(adjacent, {}, rapid);
+      } else updateNavigation();
     } catch(error) {
       notify(error.message, true);
     } finally {
@@ -942,7 +957,7 @@
     }
   }
 
-  async function show(entry, options = {}) {
+  async function show(entry, options = {}, rapid = false) {
     if (!entry?.path || !canNavigate()) return;
     if (!dialog.open && !supports(entry)) {
       const size = Number.isFinite(entry.size) ? q.formatSize(entry.size) + " · " : "";
@@ -966,7 +981,7 @@
       dialog.showModal();
     }
     dialog.focus({ preventScroll: true });
-    return load();
+    return load(0, rapid);
   }
 
   function close() {
@@ -974,6 +989,8 @@
     if (!canNavigate()) return false;
     editor = null;
     trail.length = 0;
+    clearTimeout(stepTimer);
+    lastStepAt = -Infinity;
     clearTimeout(feedbackTimer);
     feedback.hidden = true;
     epoch++;

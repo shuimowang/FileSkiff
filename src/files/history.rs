@@ -1,7 +1,8 @@
-//! Session-local history. A successful shell call is not enough to make an
+//! Session-local history with durable receipts for unfinished copies. A successful shell call is not enough to make an
 //! operation reversible. Replays always move the verified handle, never delete.
 use super::{
     child_path,
+    copying::{self, Recovery},
     identity::{Identity, canonical, identify, inspect, local, open, stable},
     move_handle_no_replace, path_key,
 };
@@ -133,6 +134,12 @@ pub(super) struct Entry {
     pub(super) target: String,
     pub(super) count: usize,
     pub(super) completed: usize,
+    #[serde(rename = "copyFailures")]
+    pub(super) copy_failures: usize,
+    restored: bool,
+    persisted: bool,
+    #[serde(skip)]
+    pub(super) recovery: Option<Recovery>,
     state: &'static str,
     error: String,
     undone: bool,
@@ -205,6 +212,19 @@ fn busy() -> String {
 }
 
 impl History {
+    fn reserve_id(&mut self) -> u64 {
+        // Keep unresolved disk-backed copies discoverable when the user
+        // completes more than LIMIT unrelated operations in this window.
+        if self.items.len() >= LIMIT
+            && let Some(i) = self.items.iter().position(|e| !e.persisted)
+        {
+            self.items.remove(i);
+        }
+        let id = self.next;
+        self.next += 1;
+        id
+    }
+
     fn next_step(&self, redo: bool) -> Option<&Entry> {
         let mut steps = self
             .items
@@ -250,6 +270,7 @@ pub(super) fn track<T>(
     };
     let outcome = action(&mut entry);
     entry.finish(outcome.as_ref().err());
+    entry.persisted = entry.recovery.as_ref().is_some_and(Recovery::persisted);
     let mut history = history();
     history.active -= 1;
     if !entry.noop {
@@ -258,28 +279,205 @@ pub(super) fn track<T>(
                 item.step = None;
             }
         }
-        entry.id = history.next;
-        history.next += 1;
-        if history.items.len() >= LIMIT {
-            history.items.pop_front();
-        }
+        entry.id = history.reserve_id();
+        let trim = entry.recovery.is_some();
         history.items.push_back(entry);
+        if trim {
+            let mut remaining = 8 * 1024 * 1024;
+            for item in history.items.iter_mut().rev() {
+                if let Some(plan) = &mut item.recovery {
+                    plan.trim(&mut remaining);
+                }
+            }
+        }
     }
     outcome
 }
 
-pub fn operations(args: &Value) -> Result<Value, String> {
-    let action = args["action"].as_str().unwrap_or("");
-    let mut journal = history();
-    if action == "status" {
-        return Ok(journal.status());
+fn stale() -> String {
+    t(
+        "操作记录已变化，请刷新后重试。",
+        "History changed. Refresh and try again.",
+    )
+    .into()
+}
+
+pub fn copy_failures(args: &Value) -> Result<Value, String> {
+    let id = args["id"].as_u64().ok_or_else(stale)?;
+    let (mut plan, total, completed) = {
+        let journal = history();
+        if journal.replaying {
+            return Err(busy());
+        }
+        let item = journal
+            .items
+            .iter()
+            .find(|item| item.id == id)
+            .ok_or_else(stale)?;
+        (
+            item.recovery.clone().ok_or_else(stale)?,
+            item.count,
+            item.completed,
+        )
+    };
+    // Never hold the history mutex while consulting the filesystem.
+    plan.check();
+    Ok(plan.view(id, total, completed))
+}
+
+pub fn copy_retry(args: &Value) -> Result<Value, String> {
+    let id = args["id"].as_u64().ok_or_else(stale)?;
+    let mut plan = {
+        let mut journal = history();
+        if journal.replaying || journal.active != 0 {
+            return Err(busy());
+        }
+        let item = journal
+            .items
+            .iter()
+            .find(|entry| entry.id == id)
+            .ok_or_else(stale)?;
+        let plan = item.recovery.clone().ok_or_else(stale)?;
+        // Reuse the undo/redo gate so this entry cannot be cleared, evicted
+        // or replayed twice while its copy is in flight.
+        journal.replaying = true;
+        plan
+    };
+    let outcome = plan.retry(args);
+    // A retry redraws the entire list, including unchecked or cancelled
+    // inputs. Revalidate those paths without holding the history mutex.
+    if outcome.is_ok() {
+        plan.check();
     }
+    let mut journal = history();
+    journal.replaying = false;
+    let attempt = outcome?;
+    if attempt.copied > 0 {
+        for entry in journal.items.iter_mut().filter(|entry| entry.undone) {
+            entry.step = None;
+        }
+    }
+    let item = journal
+        .items
+        .iter_mut()
+        .find(|entry| entry.id == id)
+        .ok_or_else(stale)?;
+    item.completed += attempt.copied;
+    item.copy_failures = item.count - item.completed;
+    if item.restored
+        && let Some(name) = plan.first_pending()
+    {
+        name.clone_into(&mut item.source);
+    }
+    if item.count == 1
+        && let Some(path) = attempt.output
+    {
+        item.target = path;
+    }
+    item.cancelled = attempt.cancelled;
+    item.error.clear();
+    let error = (item.copy_failures != 0).then(|| plan.message(item.completed, item.count));
+    item.finish(error.as_ref());
+    let mut response = plan.view(id, item.count, item.completed);
+    response["copied"] = attempt.copied.into();
+    response["cancelled"] = attempt.cancelled.into();
+    item.persisted = plan.persisted();
+    item.restored &= item.copy_failures != 0;
+    item.recovery = (item.copy_failures != 0).then_some(plan);
+    Ok(response)
+}
+
+fn restore_copies(rescan: bool) {
+    // A second window may release a task after this window has started.
+    // Rescan on an explicit history visit, never while polling progress.
+    static SCANNED: Mutex<bool> = Mutex::new(false);
+    let mut scanned = SCANNED.lock().unwrap_or_else(|e| e.into_inner());
+    if (*scanned && !rescan) || history().replaying {
+        return;
+    }
+    let tasks = copying::restored();
+    let mut journal = history();
+    if journal.replaying {
+        return;
+    }
+    *scanned = true;
+    for task in tasks.into_iter().rev() {
+        let id = journal.reserve_id();
+        let entry = Entry {
+            id,
+            kind: "copy",
+            source: task.first,
+            target: task.target,
+            time: task.time,
+            count: task.total,
+            completed: task.completed,
+            copy_failures: task.total - task.completed,
+            restored: true,
+            persisted: true,
+            state: if task.completed == 0 {
+                "failed"
+            } else {
+                "partial"
+            },
+            recovery: Some(task.recovery),
+            ..Entry::default()
+        };
+        journal.items.push_front(entry);
+    }
+}
+
+fn forget(id: Option<u64>) -> Result<Value, String> {
+    let mut journal = history();
     if journal.replaying || journal.active != 0 {
         return Err(busy());
     }
+    if let Some(id) = id
+        && !journal
+            .items
+            .iter()
+            .any(|item| item.id == id && item.persisted)
+    {
+        return Err(stale());
+    }
+    journal.replaying = true;
+    let mut selected: Vec<_> = journal
+        .items
+        .iter_mut()
+        .filter(|e| e.persisted && id.is_none_or(|id| e.id == id))
+        .filter_map(|e| e.recovery.take().map(|plan| (e.id, plan)))
+        .collect();
+    drop(journal);
+    // Retire only receipts for the displayed selection. Do not open an
+    // input, output, or an unclaimed record belonging to another window.
+    let result = selected.iter().try_for_each(|(_, plan)| plan.discard());
+    let mut journal = history();
+    for (key, plan) in selected.drain(..) {
+        if let Some(entry) = journal.items.iter_mut().find(|e| e.id == key) {
+            entry.persisted = plan.persisted();
+            entry.recovery = Some(plan);
+        }
+    }
+    journal.replaying = false;
+    result?;
+    journal.items.retain(|e| id.is_some_and(|key| e.id != key));
+    Ok(journal.status())
+}
+
+pub fn operations(args: &Value) -> Result<Value, String> {
+    let action = args["action"].as_str().unwrap_or("");
+    if action == "status" {
+        restore_copies(args["restore"] == true);
+        return Ok(history().status());
+    }
     if action == "clear" {
-        journal.items.clear();
-        return Ok(journal.status());
+        return forget(None);
+    }
+    if action == "dismiss" {
+        return forget(Some(args["id"].as_u64().ok_or_else(stale)?));
+    }
+    let mut journal = history();
+    if journal.replaying || journal.active != 0 {
+        return Err(busy());
     }
     let redo = match action {
         "undo" => false,
@@ -341,6 +539,152 @@ mod tests {
     }
     fn command(action: &str) -> Result<Value, String> {
         operations(&json!({"action":action}))
+    }
+
+    #[test]
+    fn retry_only_the_requested_failures_once_even_with_colliding_names() {
+        let sample = Sample::new();
+        let dest = sample.path("destination");
+        fs::create_dir(&dest).unwrap();
+        let source: Vec<_> = (1..=4)
+            .map(|n| {
+                let parent = sample.path(&format!("item-{n}"));
+                fs::create_dir(&parent).unwrap();
+                let path = Path::new(&parent).join("readme.txt");
+                fs::write(&path, n.to_string()).unwrap();
+                path.to_str().unwrap().to_owned()
+            })
+            .collect();
+        let block = |i: usize| fs::OpenOptions::new().write(true).open(&source[i]).unwrap();
+        let first = block(0);
+        let third = block(2);
+        assert!(transfer(&source, &dest, false).is_err());
+        let row = command("status").unwrap()["items"][0].clone();
+        assert_eq!(row["completed"], 2);
+        assert_eq!(row["copyFailures"], 2);
+        assert_eq!(row["state"], "partial");
+        let key = json!({"id":row["id"]});
+        let failures = copy_failures(&key).unwrap();
+        assert_eq!(failures["items"][0]["path"], source[0]);
+        assert_eq!(failures["items"][1]["path"], source[2]);
+        assert_eq!(failures["items"][0]["retryable"], true);
+        let request = json!({"id":row["id"],"revision":failures["revision"],"ids":[1]});
+        for bad in [
+            json!([]),
+            json!([1, 1]),
+            json!([2]),
+            json!([4]),
+            json!([1, 9]),
+            json!(null),
+        ] {
+            let mut invalid = request.clone();
+            invalid["ids"] = bad;
+            assert!(copy_retry(&invalid).is_err());
+        }
+        let mut injected = request.clone();
+        injected["path"] = json!(sample.root.path());
+        assert!(copy_retry(&injected).is_err());
+        drop(first);
+        let receipt = copy_retry(&request).unwrap();
+        assert_eq!(receipt["copied"], 1);
+        assert_eq!(receipt["completed"], 3);
+        assert_eq!(receipt["items"][0]["path"], source[2]);
+        assert!(copy_retry(&request).is_err());
+        drop(third);
+        let retry = json!({"id":row["id"],"revision":receipt["revision"]});
+        let barrier = std::sync::Barrier::new(2);
+        let run = || {
+            barrier.wait();
+            copy_retry(&retry)
+        };
+        std::thread::scope(|scope| {
+            let other = scope.spawn(run);
+            assert_ne!(run().is_ok(), other.join().unwrap().is_ok());
+        });
+        let final_state = command("status").unwrap();
+        assert_eq!(final_state["items"].as_array().unwrap().len(), 1);
+        assert_eq!(final_state["items"][0]["completed"], 4);
+        assert_eq!(final_state["items"][0]["state"], "done");
+        assert_eq!(final_state["items"][0]["copyFailures"], 0);
+        let mut saved = fs::read_dir(&dest)
+            .unwrap()
+            .map(|p| fs::read_to_string(p.unwrap().path()).unwrap())
+            .collect::<Vec<_>>();
+        saved.sort();
+        assert_eq!(saved, ["1", "2", "3", "4"]);
+        command("clear").unwrap();
+        assert!(copy_failures(&key).is_err());
+        assert!(copy_retry(&retry).is_err());
+    }
+
+    #[test]
+    fn dismiss_is_scoped_and_new_activity_does_not_evict_pinned_copies() {
+        let sample = Sample::new();
+        let source = sample.path("unrelated");
+        let target = sample.path("renamed");
+        fs::write(&source, b"original").unwrap();
+        rename(&source, "renamed").unwrap();
+        let row = command("status").unwrap()["items"][0].clone();
+        assert!(operations(&json!({"action":"dismiss","id":row["id"]})).is_err());
+        assert!(operations(&json!({"action":"dismiss"})).is_err());
+        assert_eq!(
+            command("status").unwrap()["items"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(fs::read(&target).unwrap(), b"original");
+        let mut local = History {
+            items: VecDeque::new(),
+            next: 1,
+            active: 0,
+            replaying: false,
+        };
+        for n in 0..LIMIT + 4 {
+            let id = local.reserve_id();
+            local.items.push_back(Entry {
+                id,
+                persisted: n == 0,
+                ..Entry::default()
+            });
+        }
+        assert_eq!(local.items.len(), LIMIT);
+        assert_eq!(local.items.front().unwrap().id, 1);
+        assert_eq!(local.items[1].id, 6);
+    }
+
+    #[test]
+    fn retry_cannot_follow_a_replacement_directory_or_an_identical_new_file() {
+        let sample = Sample::new();
+        let src = sample.path("src.txt");
+        let dest = sample.path("target");
+        let original = sample.path("prior-target");
+        fs::write(&src, b"sample").unwrap();
+        fs::create_dir(&dest).unwrap();
+        let busy = fs::OpenOptions::new().write(true).open(&src).unwrap();
+        assert!(transfer(std::slice::from_ref(&src), &dest, false).is_err());
+        drop(busy);
+        let row = command("status").unwrap()["items"][0].clone();
+        let key = json!({"id":row["id"]});
+        let state = copy_failures(&key).unwrap();
+        assert_eq!(state["items"][0]["retryable"], true);
+        let retry = json!({"id":row["id"],"revision":state["revision"]});
+        fs::rename(&dest, &original).unwrap();
+        fs::create_dir(&dest).unwrap();
+        assert_eq!(copy_failures(&key).unwrap()["items"][0]["retryable"], false);
+        assert!(copy_retry(&retry).is_err());
+        assert_eq!(fs::read_dir(&dest).unwrap().count(), 0);
+        fs::remove_dir(&dest).unwrap();
+        fs::rename(&original, &dest).unwrap();
+        fs::rename(&src, sample.path("original.txt")).unwrap();
+        fs::write(&src, b"sample").unwrap();
+        let rejected = copy_retry(&retry).unwrap();
+        assert_eq!(rejected["copied"], 0);
+        assert_eq!(rejected["failed"], 1);
+        assert_eq!(rejected["items"][0]["retryable"], false);
+        assert_eq!(fs::read_dir(&dest).unwrap().count(), 0);
+        command("clear").unwrap();
     }
 
     #[test]

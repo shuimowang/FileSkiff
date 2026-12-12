@@ -3,7 +3,8 @@
 //! A release hash is necessary but never sufficient to remove a file.
 use crate::{
     files::{self, identity},
-    user_registry::{Key, wide},
+    shell_menu,
+    user_registry::{Key, Transaction, wide},
 };
 use semver::Version;
 use serde::Serialize;
@@ -603,12 +604,150 @@ struct Candidate {
     prefix: Option<String>,
 }
 
+impl Candidate {
+    // Automatic menu migration and cache cleanup must recognize the same
+    // release hashes or account-bound receipts. A short digest alone never
+    // authorizes either operation.
+    fn proof(
+        &self,
+        known: &[(&str, u64, &str)],
+        size: u64,
+        sha: &str,
+        deleting: bool,
+    ) -> io::Result<Option<File>> {
+        if self
+            .prefix
+            .as_ref()
+            .is_some_and(|p| !sha[..8].eq_ignore_ascii_case(p))
+        {
+            return Err(denied());
+        }
+        let version = self.version.to_string();
+        if known.iter().any(|(v, _, _)| *v == version) {
+            if known
+                .iter()
+                .any(|(v, len, hash)| *v == version && *len == size && *hash == sha)
+            {
+                return Ok(None);
+            }
+            return Err(denied());
+        }
+        if self.prefix.is_none() {
+            return Err(denied());
+        }
+        verified_receipt(&self.path, sha, deleting).map(Some)
+    }
+}
+
+// Keep read-only, non-delete-sharing handles open through transaction commit.
+// Drop them before the cleanup pass tries to acquire its exclusive locks.
+struct MenuPin {
+    path: PathBuf,
+    file: File,
+    stamp: i64,
+    _receipt: Option<File>,
+}
+
+impl MenuPin {
+    fn valid(&self) -> bool {
+        identity::identify(&self.file).is_some_and(|id| identity::inspect(&self.path) == Some(id))
+            && identity::change_time(&self.file) == Some(self.stamp)
+            && single_stream(&self.file)
+    }
+}
+
 impl Cache {
     fn record_start(&self, expected: &str) -> io::Result<bool> {
         if !self.sha.eq_ignore_ascii_case(expected) {
             return Ok(false);
         }
         remember(&self.exe, &self.sha)?;
+        Ok(true)
+    }
+
+    fn pin_previous(
+        &self,
+        package: &Candidate,
+        known: &[(&str, u64, &str)],
+    ) -> io::Result<MenuPin> {
+        // Never use a registry string as a path to open. Only direct siblings
+        // enumerated in this exact action folder are eligible.
+        if package.path.parent() != Some(self.folder.as_path())
+            || !package.version.cmp_precedence(&self.version).is_lt()
+            || package
+                .path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .and_then(package_name)
+                != Some((package.version.clone(), package.prefix.as_deref()))
+        {
+            return Err(denied());
+        }
+        let file = regular(&package.path, false)?;
+        let stamp = identity::change_time(&file).ok_or_else(denied)?;
+        let sha = hash_exe(&file)?;
+        let receipt = package.proof(known, file.metadata()?.len(), &sha, false)?;
+        Ok(MenuPin {
+            path: package.path.clone(),
+            file,
+            stamp,
+            _receipt: receipt,
+        })
+    }
+
+    fn pin_current(&self, expected: &str) -> io::Result<MenuPin> {
+        let file = regular(&self.exe, false)?;
+        let stamp = identity::change_time(&file).ok_or_else(denied)?;
+        if !self.sha.eq_ignore_ascii_case(expected) || hash_exe(&file)? != self.sha {
+            return Err(denied());
+        }
+        Ok(MenuPin {
+            path: self.exe.clone(),
+            file,
+            stamp,
+            _receipt: Some(verified_receipt(&self.exe, &self.sha, false)?),
+        })
+    }
+
+    fn menu_root(&self, local: &Path) -> bool {
+        self.folder.parent() == Some(local.join(r"Quicker\action-data").as_path())
+            && valid_dir(&self.folder)
+            && identity::identify(&self._root)
+                .is_some_and(|id| identity::inspect(&self.folder) == Some(id))
+    }
+
+    fn follow_menu(&self, expected: &str) -> Result<bool, String> {
+        let Some(local) = files::local_app_data() else {
+            return Ok(false);
+        };
+        if !self.menu_root(&local) {
+            return Ok(false);
+        }
+        let mut upgrades = Vec::new();
+        for package in self.candidates().map_err(|e| e.to_string())? {
+            if package.path.parent() == Some(self.folder.as_path())
+                && let Some(plan) = shell_menu::Upgrade::for_package(&package.path)?
+                && let Ok(pin) = self.pin_previous(&package, RELEASES)
+            {
+                upgrades.push((plan, pin));
+            }
+        }
+        if upgrades.is_empty() {
+            return Ok(false);
+        }
+        let current = self.pin_current(expected).map_err(|e| e.to_string())?;
+        let tx = Transaction::begin()?;
+        for (plan, _) in &upgrades {
+            plan.stage(&self.exe, &tx)?;
+        }
+        if !self.menu_root(&local)
+            || !current.valid()
+            || upgrades.iter().any(|(_, pin)| !pin.valid())
+        {
+            // Dropping an uncommitted transaction rolls back every staged value.
+            return Ok(false);
+        }
+        tx.commit()?;
         Ok(true)
     }
 
@@ -791,23 +930,9 @@ impl Cache {
                 };
                 let file = regular(path, deleting).map_err(|_| "busy")?;
                 let sha = hash_exe(&file).map_err(|_| "unverified")?;
-                if candidate
-                    .prefix
-                    .as_ref()
-                    .is_some_and(|p| !sha[..8].eq_ignore_ascii_case(p))
-                {
-                    return Err("unverified");
-                }
-                let receipt = if pinned {
-                    if !known.iter().any(|(v, size, expected)| {
-                        *v == item.version && *size == item.bytes && sha == *expected
-                    }) {
-                        return Err("unverified");
-                    }
-                    None
-                } else {
-                    Some(verified_receipt(path, &sha, deleting).map_err(|_| "unverified")?)
-                };
+                let receipt = candidate
+                    .proof(known, item.bytes, &sha, deleting)
+                    .map_err(|_| "unverified")?;
                 let stamp = identity::change_time(&file).ok_or("protected")?;
                 item.id = digest(format!("{}\n{sha}\n{stamp}", item.path).as_bytes());
                 if let Mode::Selected(ids) = mode
@@ -868,6 +993,11 @@ pub(crate) fn after_start(verified_digest: Option<&str>) -> Result<Report, Strin
     };
     if !cache.record_start(expected).map_err(|e| e.to_string())? {
         return Ok(Report::default());
+    }
+    // This runs on the post-start worker, only after a verified Quicker launch.
+    // If migration fails the normal reference scan still protects the old EXE.
+    if cache.follow_menu(expected).unwrap_or(false) {
+        shell_menu::notify();
     }
     cache
         .scan(Mode::Automatic, RELEASES, || {
@@ -1081,6 +1211,51 @@ mod tests {
                     || Ok(refs),
                 )
                 .unwrap()
+        }
+    }
+
+    #[test]
+    fn menu_follows_only_verified_older_siblings_in_the_real_action_root() {
+        let sample = Sample::new();
+        let cache = &sample.cache;
+        let local = sample._dir.path().join("盘符 和 空格");
+        assert!(cache.menu_root(&local));
+        assert!(!cache.menu_root(sample._dir.path()));
+        assert!(cache.pin_current(&cache.sha).is_err());
+        assert!(cache.record_start(&cache.sha).unwrap());
+        assert!(cache.pin_current(&cache.sha).unwrap().valid());
+        assert!(cache.pin_current(&"0".repeat(64)).is_err());
+
+        let old = named(&cache.folder, "2.0.0-preview.19", CONTENT);
+        fs::write(&old, CONTENT).unwrap();
+        let mut candidate = cache.candidates().unwrap().pop().unwrap();
+        assert!(cache.pin_previous(&candidate, RELEASES).is_err());
+        remember(&old, &digest(CONTENT)).unwrap();
+        let held = cache.pin_previous(&candidate, RELEASES).unwrap();
+        assert!(held.valid());
+        assert!(fs::rename(&old, old.with_extension("moved")).is_err());
+        drop(held);
+        let other = cache
+            .folder
+            .with_file_name("44444444-2222-3333-4444-123456789abc");
+        fs::create_dir(&other).unwrap();
+        candidate.path = other.join(old.file_name().unwrap());
+        fs::write(&candidate.path, CONTENT).unwrap();
+        remember(&candidate.path, &digest(CONTENT)).unwrap();
+        assert!(cache.pin_previous(&candidate, RELEASES).is_err());
+        candidate.path = old.clone();
+        fs::write(&old, b"same size untrusted file!").unwrap();
+        assert!(cache.pin_previous(&candidate, RELEASES).is_err());
+        for version in [CURRENT, "2.0.0-preview.21"] {
+            let copy = named(&cache.folder, version, CONTENT);
+            fs::write(&copy, CONTENT).unwrap();
+            // An existing receipt for this digest belongs to the old path.
+            let previous = Candidate {
+                path: copy,
+                version: Version::parse(version).unwrap(),
+                prefix: Some(digest(CONTENT)[..8].to_owned()),
+            };
+            assert!(cache.pin_previous(&previous, RELEASES).is_err());
         }
     }
 

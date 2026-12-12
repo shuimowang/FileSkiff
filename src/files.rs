@@ -6,11 +6,11 @@ mod dissolve;
 mod history;
 pub(crate) mod identity;
 pub(crate) mod recycling;
-pub use copying::{cancel_copies, copies_active, copy_status};
+pub use copying::{cancel_copies, copies_active, copy_status, set_copy_storage};
 pub use dissolve::dissolve;
 #[cfg(test)]
 pub(crate) use history::TEST_LOCK as HISTORY_TEST_LOCK;
-pub use history::operations;
+pub use history::{copy_failures, copy_retry, operations};
 use std::{
     cmp::Ordering,
     collections::HashSet,
