@@ -56,7 +56,8 @@
   function rpc(command, args = {}) {
     const task = new Promise((resolve, reject) => {
       const id = ++nextRequest;
-      const waitsForUserOrDisk = command === "packages_list" || command === "packages_remove" || command === "shelf" || ["update_install", "update_check", "transfer", "copy_retry", "paste", "recycle", "pick_folder", "picture_export", "archive_create", "archive_extract", "archive_list", "archive_unlock", "batch_rename_apply", "dissolve"].includes(command)
+      const waitsForUserOrDisk = (command === "compare" && ["scan","sync"].includes(args.action)) ||
+        command === "packages_list" || command === "packages_remove" || command === "shelf" || ["update_install", "update_check", "transfer", "copy_retry", "paste", "recycle", "pick_folder", "picture_export", "archive_create", "archive_extract", "archive_list", "archive_unlock", "batch_rename_apply", "dissolve"].includes(command)
         || (command === "monitor" && args.action === "choose");
       const timer = waitsForUserOrDisk ? undefined : setTimeout(() => {
         clearTimeout(waiters.get(id)?.progressTimer);
@@ -612,6 +613,7 @@
       if (control) control.disabled = name === "back" ? pane.historyAt <= 0
         : name === "forward" ? pane.historyAt >= pane.history.length - 1 : !(pane.parent || parentOf(pane.path));
     }
+    window.FileSkiffCompare?.update();
     for (const [name, checked] of [["split", currentTab().split], ["preview", state.prefs.preview]]) {
       document.querySelector('[data-action="' + name + '"]')?.setAttribute("aria-pressed", String(!!checked));
     }
@@ -2567,7 +2569,7 @@
     }
   }
   const api = window.Qingyu = { rpc, toast, state, fileIcon, scheduleIcons, setWindowSharing, searchPane: search, locateSearchItem, setTheme, toggleSidebar, activePane, otherPane, selection, navigate, refresh, open, addTab, closeTab,
-    switchTab, cycleTab, reopenTab, sortBy, get headerColumns() { return headerColumns(); }, changeLanguage, revealPath, isPinned, same, toggleSplit, togglePreview, viewMode, setViewMode, showSearch, closeSearch, searchOpen, save, saveNow, renderSidebar, select, selectAll,
+    currentTab, switchTab, cycleTab, reopenTab, sortBy, get headerColumns() { return headerColumns(); }, changeLanguage, revealPath, isPinned, same, toggleSplit, togglePreview, viewMode, setViewMode, showSearch, closeSearch, searchOpen, save, saveNow, renderSidebar, select, selectAll,
     moveSelection, history, up, focusAddress, formatSize, typeOf, parentOf, basename, repaint: () => {
       for (const pane of [currentTab()?.left, currentTab()?.right].filter(Boolean)) queueRows(pane);
       renderChrome(); paintPreview(); renderSidebar();

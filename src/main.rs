@@ -274,6 +274,7 @@ impl Model {
             "packages_remove" => packages::remove(&strings(a, "ids")?).map(|report| json!(report)),
             "integration" => launch::integration(a, self.hwnd),
             "operations" => files::operations(a),
+            "compare" => files::compare::request(a),
             "copy_failures" => files::copy_failures(a),
             "copy_retry" => files::copy_retry(a),
             "shelf" => shelf::request(a),
@@ -375,6 +376,7 @@ impl Model {
                 | "preview_save_text"
                 | "picture_export"
         ) || (req.command == "shelf" && a["action"] == "copy")
+            || (req.command == "compare" && a["action"] == "sync")
             || (req.command == "operations"
                 && matches!(a["action"].as_str(), Some("undo" | "redo")))
         {
@@ -601,6 +603,7 @@ fn writes_files(req: &Request) -> bool {
             | "copy_retry"
             | "packages_remove"
     ) || (req.command == "shelf" && req.args["action"] == "copy")
+        || (req.command == "compare" && req.args["action"] == "sync")
         || (req.command == "operations"
             && matches!(
                 req.args["action"].as_str(),
@@ -757,7 +760,7 @@ fn desktop() -> Result<(), String> {
                 {
                     reply["code"] = json!("preview_timeout");
                 }
-                if preview_lane {
+                if preview_lane || req.command == "compare" {
                     preview_reply::deliver(
                         req.id,
                         req.command == "preview_assets",
@@ -787,7 +790,7 @@ fn desktop() -> Result<(), String> {
                     include_str!("../ui/picture_editor.css"),
                     include_str!("../ui/pdf.css"),
                     include_str!("../ui/office.css"),
-                    include_str!("../ui/office.css"),
+                    include_str!("../ui/compare.css"),
                     include_str!("../ui/recycle.css"),
                     include_str!("../ui/archive.css"),
                     include_str!("../ui/batch_rename.css"),
@@ -816,7 +819,6 @@ fn desktop() -> Result<(), String> {
                 include_str!("../ui/office.js"),
                 include_str!("../ui/sheet.js"),
                 include_str!("../ui/word.js"),
-                include_str!("../ui/office.js"),
                 include_str!("../ui/preview.js"),
                 include_str!("../ui/archive.js"),
                 include_str!("../ui/batch_rename.js"),
@@ -829,6 +831,7 @@ fn desktop() -> Result<(), String> {
                 include_str!("../ui/operations.js"),
                 include_str!("../ui/copy.js"),
                 include_str!("../ui/shelf.js"),
+                include_str!("../ui/compare.js"),
                 include_str!("../ui/actions.js"),
                 include_str!("../ui/infotip.js"),
             ]
@@ -1007,6 +1010,7 @@ fn desktop() -> Result<(), String> {
                     return;
                 }
                 closing.store(true, Ordering::Release);
+                files::compare::cancel_active();
                 files::cancel_copies();
                 // Collect even edits whose debounce timer has yet to fire.
                 let (snapshot, final_state) = mpsc::channel();
@@ -1035,6 +1039,7 @@ fn desktop() -> Result<(), String> {
                             && Instant::now() < copy_deadline
                         {
                             files::cancel_copies();
+                            files::compare::cancel_active();
                             std::thread::sleep(Duration::from_millis(20));
                         }
                         worker.lan.shutdown();
@@ -1107,6 +1112,7 @@ mod activity_tests {
             "integration",
             "operations",
             "copy_failures",
+            "compare",
             "pdf_page",
             "pdf_find",
             "pdf_text",
@@ -1126,6 +1132,7 @@ mod activity_tests {
             ("operations", "undo"),
             ("operations", "dismiss"),
             ("copy_retry", ""),
+            ("compare", "sync"),
             ("lan", "receive"),
             ("shelf", "copy"),
             ("preview_save_text", ""),

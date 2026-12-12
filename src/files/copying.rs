@@ -66,7 +66,7 @@ fn changed() -> String {
     .into()
 }
 
-fn copy_error(error: io::Error) -> String {
+pub(super) fn copy_error(error: io::Error) -> String {
     match error.raw_os_error().map(|code| code as u32) {
         Some(ERROR_SHARING_VIOLATION | ERROR_LOCK_VIOLATION) => t(
             "文件被占用，请关闭使用它的程序后重试。",
@@ -228,7 +228,57 @@ fn single_stream(file: &File) -> bool {
     }
 }
 
-struct Stage {
+// A cross-volume destination may not support every named stream. Check the
+// stream names and sizes on the actual handles before retiring any old name.
+fn same_streams(a: &File, b: &File) -> bool {
+    fn list(file: &File) -> Option<Vec<(Vec<u16>, i64)>> {
+        let mut buf = vec![0u64; 8192];
+        let len = size_of_val(buf.as_slice());
+        let start = buf.as_mut_ptr().cast::<u8>();
+        if unsafe {
+            GetFileInformationByHandleEx(
+                file.as_raw_handle(),
+                FileStreamInfo,
+                start.cast(),
+                len as u32,
+            )
+        } == 0
+        {
+            return None;
+        }
+        let mut entries = Vec::new();
+        let mut offset = 0;
+        while offset + size_of::<FILE_STREAM_INFO>() <= len {
+            // The buffer and the beginning of each record are 8-byte aligned.
+            let record = unsafe { &*start.add(offset).cast::<FILE_STREAM_INFO>() };
+            let bytes = record.StreamNameLength as usize;
+            let name = offset + std::mem::offset_of!(FILE_STREAM_INFO, StreamName);
+            if bytes == 0 || bytes % 2 != 0 || bytes > len - name || record.StreamSize < 0 {
+                return None;
+            }
+            let units =
+                unsafe { std::slice::from_raw_parts(start.add(name).cast::<u16>(), bytes / 2) };
+            entries.push((units.to_vec(), record.StreamSize));
+            let next = record.NextEntryOffset as usize;
+            if next == 0 {
+                entries.sort_unstable();
+                return Some(entries);
+            }
+            if next % 8 != 0 || next > len - offset || offset + next < name + bytes {
+                return None;
+            }
+            offset += next;
+        }
+        None
+    }
+    if single_stream(a) {
+        single_stream(b)
+    } else {
+        list(a).is_some_and(|streams| list(b).as_ref() == Some(&streams))
+    }
+}
+
+pub(super) struct Stage {
     file: File,
     armed: bool,
     published: bool,
@@ -258,6 +308,12 @@ impl Stage {
         }
         Ok(())
     }
+    pub(super) fn publish(&mut self, dest: &Path) -> io::Result<()> {
+        debug_assert!(!self.armed && !self.published);
+        move_handle_no_replace(&self.file, &extended(dest))?;
+        self.published = true;
+        Ok(())
+    }
 }
 impl Drop for Stage {
     fn drop(&mut self) {
@@ -284,10 +340,17 @@ impl Drop for Stage {
 struct Outcome {
     stage: Option<Stage>,
     error: Option<String>,
+    reported: u64,
+}
+
+enum Tracking<'a> {
+    Batch(&'a Task),
+    // The observer receives deltas across all streams and returns true to cancel.
+    Compare(&'a (dyn Fn(u64) -> bool + Sync)),
 }
 
 struct Copy<'a> {
-    task: &'a Task,
+    tracking: Tracking<'a>,
     source: identity::Identity,
     length: u64,
     single_stream: bool,
@@ -323,8 +386,11 @@ impl Copy<'_> {
         if self.single_stream && total > 0 && total as u64 == self.length {
             stage.armed = stage.disposition(true);
         }
-        if total > 0 && total as u64 > self.length {
-            let mut current = self.task.current.lock().unwrap_or_else(|e| e.into_inner());
+        if let Tracking::Batch(task) = self.tracking
+            && total > 0
+            && total as u64 > self.length
+        {
+            let mut current = task.current.lock().unwrap_or_else(|e| e.into_inner());
             current.total = current.total.saturating_add(total as u64 - self.length);
         }
         Ok(stage)
@@ -355,7 +421,16 @@ unsafe extern "system" fn progress(
             }
         }
     }
-    if ctx.task.cancelled.load(Ordering::Acquire) {
+    let bytes = transferred.max(0) as u64;
+    let stop = match ctx.tracking {
+        Tracking::Batch(task) => task.cancelled.load(Ordering::Acquire),
+        Tracking::Compare(report) => {
+            let delta = bytes.saturating_sub(result.reported);
+            result.reported = result.reported.max(bytes);
+            report(delta)
+        }
+    };
+    if stop {
         return PROGRESS_CANCEL;
     }
     // The retained first stream is flushed just once after CopyFileExW.
@@ -363,15 +438,15 @@ unsafe extern "system" fn progress(
         result.error = Some(copy_error(io::Error::last_os_error()));
         return PROGRESS_CANCEL;
     }
-    ctx.task
-        .transferred
-        .store(transferred.max(0) as u64, Ordering::Relaxed);
+    if let Tracking::Batch(task) = ctx.tracking {
+        task.transferred.store(bytes, Ordering::Relaxed);
+    }
     PROGRESS_CONTINUE
 }
 
 // Canonical disk paths only. The extended spelling also keeps CopyFileExW
 // and FileRenameInfo independent of the legacy MAX_PATH setting.
-fn extended(path: &Path) -> PathBuf {
+pub(super) fn extended(path: &Path) -> PathBuf {
     let mut value = std::ffi::OsString::from(r"\\?\");
     value.push(path);
     PathBuf::from(value)
@@ -453,9 +528,8 @@ impl Directory {
                 part.prepare_rename()?;
                 prepared = true;
             }
-            match move_handle_no_replace(&part.file, &extended(&dest)) {
+            match part.publish(&dest) {
                 Ok(()) => {
-                    part.published = true;
                     *start = n + 1;
                     return Ok(dest);
                 }
@@ -530,48 +604,102 @@ impl Input {
         if !dir.unchanged() {
             return Err(changed());
         }
-        let input = wide(extended(&self.path));
-        let output = wide(extended(staging));
-        let ctx = Copy {
-            task,
-            source: self.identity,
-            length: self.len,
-            single_stream: meta.file_attributes() & FILE_ATTRIBUTE_READONLY == 0
-                && single_stream(&source),
-            outcome: Mutex::default(),
-        };
-        // Never overwrite an existing stage, even if its random name collided.
-        // Keep native data-stream copying and never permit EFS decryption.
-        let ok = unsafe {
-            CopyFileExW(
-                input.as_ptr(),
-                output.as_ptr(),
-                Some(progress),
-                (&raw const ctx).cast(),
-                ptr::null_mut(),
-                COPY_FILE_FAIL_IF_EXISTS,
-            )
-        };
-        let error = io::Error::last_os_error();
-        let outcome = ctx.outcome.into_inner().unwrap_or_else(|e| e.into_inner());
-        task.check()?;
-        if let Some(e) = outcome.error {
-            return Err(e);
-        }
-        if ok == 0 {
-            return Err(copy_error(error));
-        }
-        let mut part = outcome.stage.ok_or_else(changed)?;
-        part.file.sync_all().map_err(copy_error)?;
-        let result = part.file.metadata().map_err(copy_error)?;
-        if result.len() != self.len
-            || result.last_write_time() != meta.last_write_time()
-            || identity::change_time(&source) != Some(self.stamp)
-        {
-            return Err(changed());
-        }
+        let mut part = stage_copy(
+            &self.path,
+            &source,
+            staging,
+            self.identity,
+            self.stamp,
+            &meta,
+            Tracking::Batch(task),
+        )?;
         dir.publish(task, &mut part, &self.path, slot)
     }
+}
+
+fn stage_copy(
+    path: &Path,
+    source: &File,
+    staging: &Path,
+    id: identity::Identity,
+    stamp: i64,
+    meta: &std::fs::Metadata,
+    tracking: Tracking<'_>,
+) -> Result<Stage, String> {
+    let input = wide(extended(path));
+    let output = wide(extended(staging));
+    let ctx = Copy {
+        tracking,
+        source: id,
+        length: meta.len(),
+        single_stream: meta.file_attributes() & FILE_ATTRIBUTE_READONLY == 0
+            && single_stream(source),
+        outcome: Mutex::default(),
+    };
+    // Never overwrite an existing stage, even if its random name collided.
+    // Keep native data-stream copying and never permit EFS decryption.
+    let ok = unsafe {
+        CopyFileExW(
+            input.as_ptr(),
+            output.as_ptr(),
+            Some(progress),
+            (&raw const ctx).cast(),
+            ptr::null_mut(),
+            COPY_FILE_FAIL_IF_EXISTS,
+        )
+    };
+    let error = io::Error::last_os_error();
+    let outcome = ctx.outcome.into_inner().unwrap_or_else(|e| e.into_inner());
+    match ctx.tracking {
+        Tracking::Batch(task) => task.check()?,
+        Tracking::Compare(report) if report(0) => return Err(cancelled()),
+        _ => (),
+    }
+    if let Some(e) = outcome.error {
+        return Err(e);
+    }
+    if ok == 0 {
+        return Err(copy_error(error));
+    }
+    let part = outcome.stage.ok_or_else(changed)?;
+    part.file.sync_all().map_err(copy_error)?;
+    let result = part.file.metadata().map_err(copy_error)?;
+    if result.len() != meta.len()
+        || result.last_write_time() != meta.last_write_time()
+        || identity::change_time(source) != Some(stamp)
+    {
+        return Err(changed());
+    }
+    Ok(part)
+}
+
+// Compare owns the pinned source and directory chain. Keep its operation
+// separate from the batch recovery log and never choose a destination here.
+pub(super) fn stage_for_sync(
+    path: &Path,
+    source: &File,
+    dir: &Path,
+    report: &(dyn Fn(u64) -> bool + Sync),
+) -> Result<Stage, String> {
+    let id = identity::identify(source).ok_or_else(changed)?;
+    let stamp = identity::change_time(source).ok_or_else(changed)?;
+    let meta = source.metadata().map_err(copy_error)?;
+    let mut part = stage_copy(
+        path,
+        source,
+        &partial(dir)?,
+        id,
+        stamp,
+        &meta,
+        Tracking::Compare(report),
+    )?;
+    part.prepare_rename()?;
+    if !regular(part.file.metadata().map_err(copy_error)?.file_attributes())
+        || !same_streams(source, &part.file)
+    {
+        return Err(changed());
+    }
+    Ok(part)
 }
 
 // Decide on the whole batch before the first write. A mixed batch keeps
@@ -684,6 +812,23 @@ mod tests {
     use std::{fs, os::windows::fs::OpenOptionsExt};
     use windows_sys::Win32::Foundation::GENERIC_WRITE;
     use windows_sys::Win32::Storage::FileSystem::DELETE;
+
+    #[test]
+    fn sync_observer_cancellation_discards_only_the_staged_copy() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("source.bin");
+        fs::write(&path, vec![42u8; 512 * 1024]).unwrap();
+        let input = identity::open(&path, GENERIC_READ, FILE_SHARE_READ).unwrap();
+        let total = AtomicU64::new(0);
+        let result = stage_for_sync(&path, &input, temp.path(), &|bytes| {
+            total.fetch_add(bytes, Ordering::Relaxed);
+            total.load(Ordering::Relaxed) != 0
+        });
+        assert!(result.is_err());
+        assert!(total.load(Ordering::Relaxed) > 0);
+        assert_eq!(fs::read_dir(temp.path()).unwrap().count(), 1);
+        assert_eq!(fs::read(&path).unwrap(), vec![42u8; 512 * 1024]);
+    }
 
     #[test]
     fn numbered_copies_keep_original_streams_and_conflicting_targets() {
@@ -800,7 +945,7 @@ mod tests {
         let one = Running::start(1);
         let other = Running::start(1);
         let ctx = Copy {
-            task: &one.0,
+            tracking: Tracking::Batch(&one.0),
             source: identity::identify(&source).unwrap(),
             length: 6,
             single_stream: false,

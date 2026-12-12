@@ -1,6 +1,7 @@
 use crate::i18n::t;
 use serde::Serialize;
 
+pub(crate) mod compare;
 mod copying;
 mod dissolve;
 mod history;
