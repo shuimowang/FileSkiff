@@ -124,6 +124,7 @@
     context.delete(container);
     state?.observer?.disconnect();
     state?.picture?.dispose();
+    state?.office?.dispose();
     state?.stopAssets?.();
     if (state?.transcoding) q.rpc("preview_cancel", {slot:"preview-transcode"}).catch(() => {});
     if (state?.compat) q.rpc("preview_cancel", {slot:"preview-compat"}).catch(() => {});
@@ -214,6 +215,10 @@
     const state = { data };
     context.set(container, state);
     switch (data.kind) {
+      case "word":
+      case "sheet":
+        state.office = window.FileSkiffOffice.mount(container,data,entry,options,notify);
+        break;
       case "image":
       case "pdf":
         if (imageUri(data.uri)) {
@@ -984,6 +989,7 @@
       pausePlayback();
       dialog.showModal();
       window.FileSkiffPDF.overlay(true);
+      window.FileSkiffOffice.overlay(true);
     }
     dialog.focus({ preventScroll: true });
     return load(0, rapid);
@@ -1003,6 +1009,7 @@
     dialog.classList.remove("picture-wide");
     dialog.close();
     window.FileSkiffPDF.overlay(false);
+    window.FileSkiffOffice.overlay(false);
     item = lastData = modalOptions = null;
     return true;
   }
@@ -1013,6 +1020,7 @@
     const writing = /^(TEXTAREA|INPUT|SELECT)$/.test(event.target.tagName);
     const media = /^(AUDIO|VIDEO)$/.test(event.target.tagName);
     const key = event.key, ctrl = event.ctrlKey || event.metaKey;
+    if (context.get(body)?.office?.handle(event)) return;
     const picture = context.get(body)?.picture;
     if (picture?.pdf && picture.handle(event)) return;
     if (key === "Escape") {
@@ -1067,6 +1075,7 @@
 
   window.QingyuPreview = { configure, supports, info, failure, render, request, release, clear, show, close, pausePlayback,
     pictureKey: (host,event) => context.get(host)?.picture?.handle(event),
+    officeKey: (host,event) => context.get(host)?.office?.handle(event),
     afterLook: callback => { deferredInline = callback; },
     playbackEpoch: () => playbackEpoch, isOpen: () => dialog.open };
 })();

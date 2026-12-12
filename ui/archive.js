@@ -625,6 +625,7 @@
     }
     find.addEventListener('input', () => startFilter());
     function archiveKey(event) {
+      if (event.target.closest?.('.office-reader')) return;
       if (!dialog.open || popup?.open || event.defaultPrevented || event.isComposing || busy || !loaded) return;
       if (event.ctrlKey && event.key.toLowerCase() === 'f') {
         event.preventDefault();
@@ -756,6 +757,7 @@
         render();
       }
       item.dialog.addEventListener('keydown',event => {
+        if (window.QingyuPreview.officeKey(surface,event)) return;
         if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey ||
           event.target.closest('input,select,textarea,video,audio,iframe')) return;
         if (window.QingyuPreview.pictureKey(surface,event) || event.shiftKey) return;
@@ -815,7 +817,16 @@
           blockedForPassword = false;
           controls();
           if (surface) window.QingyuPreview.render(surface,result.preview,{name:entry.name || entry.path},
-            {page,onPage:showPage,playMedia:playbackEpoch === window.QingyuPreview.playbackEpoch()});
+            {page,onPage:showPage,playMedia:playbackEpoch === window.QingyuPreview.playbackEpoch(),
+              officeKey:JSON.stringify([path,stamp,entry.id]),
+              officeRequest(office) {
+                const job=newJob();
+                const request=args({id:entry.id,office,job});
+                return {
+                  promise:q.rpc('archive_preview',request).then(reply=>reply.preview),
+                  cancel:()=>q.rpc('archive_cancel',{job}).catch(()=>{})
+                };
+              }});
           else window.QingyuPreview.release(result.preview);
           if (result.warning) say(result.warning);
         } catch (error) {

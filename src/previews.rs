@@ -1,9 +1,12 @@
 mod compatibility;
 mod media;
 mod native;
+mod office;
 mod pdf_find;
 mod picture;
+mod sheet;
 mod text;
+mod word;
 
 pub(crate) mod worker;
 pub use media::{MediaService, release_media};
@@ -65,7 +68,7 @@ pub fn read(
     }
     match ext.as_str() {
         "pdf" => local_pdf_page(path, page, native::PdfView::Preview { expanded }, None),
-        "docx" | "docm" => text::word(open()?),
+        "xlsx" | "xlsm" | "docx" | "docm" => office::local(path, None),
         "lnk" => native::shortcut(path),
         "zip" => text::zip_listing(open()?),
         _ if ARCHIVE_EXTS.contains(&ext.as_str()) => Ok(json!({"kind":"archive"})),
@@ -172,7 +175,7 @@ pub fn read_member(name: &str, data: Vec<u8>, page: u32) -> Result<Value, String
     }
     match ext.as_str() {
         "pdf" => native::pdf(&data, page, native::PdfView::Member),
-        "docx" | "docm" => text::word(Cursor::new(data)),
+        "xlsx" | "xlsm" | "docx" | "docm" => office::read(&ext, &data, None),
         "zip" => text::zip_listing(Cursor::new(data)),
         _ if is_text(path, &ext) => {
             let cap = FULL_TEXT_CAP;
@@ -425,7 +428,7 @@ const TEXT_NAMES: &[&str] = &[
 const ARCHIVE_EXTS: &[&str] = &[
     "7z", "rar", "tar", "gz", "tgz", "bz2", "tbz", "tbz2", "xz", "txz", "zst", "tzst", "cab", "iso",
 ];
-const DOCUMENTS: &[&str] = &["pdf", "docx", "docm", "zip"];
+const DOCUMENTS: &[&str] = &["pdf", "docx", "docm", "xlsx", "xlsm", "zip"];
 
 fn is_text(path: &Path, ext: &str) -> bool {
     ext.is_empty()
@@ -911,7 +914,7 @@ mod tests {
         }
         let bytes = cursor.into_inner();
         assert_eq!(
-            read_member("周计划.docx", bytes.clone(), 0).unwrap()["text"],
+            read_member("周计划.docx", bytes.clone(), 0).unwrap()["entries"][0]["runs"][0]["text"],
             "青屿周计划"
         );
         assert_eq!(
@@ -996,6 +999,9 @@ mod preview_policy_tests {
             "sheet.csv",
             "readme",
             "document.docx",
+            "工作簿.XLSX",
+            "财务.xlsm",
+            "备忘.docm",
             "source.zip",
         ] {
             assert!(supports_member(name));

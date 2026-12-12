@@ -486,9 +486,13 @@ pub fn handle(op: &str, args: &Value, home: &Path) -> Result<Value> {
                 .as_u64()
                 .and_then(|n| u32::try_from(n).ok())
                 .unwrap_or(0);
-            let preview = crate::previews::worker::member(&member.name, bytes, page, &|| {
-                job.check().is_err()
-            });
+            let preview = crate::previews::worker::member(
+                &member.name,
+                bytes,
+                page,
+                args.get("office"),
+                &|| job.check().is_err(),
+            );
             if let Err(error) = job.check() {
                 if let Ok(data) = &preview {
                     if let Some(uri) = data["uri"].as_str() {

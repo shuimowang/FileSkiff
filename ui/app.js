@@ -1966,7 +1966,7 @@
     // Manual refresh still reads text again, even when its metadata matches.
     if (!force && state.prefs.preview && item && !item.isDir && previous?.dataset.entry === key &&
         (previous.dataset.pending || previous.querySelector(".preview-player, .picture-viewer.ready") ||
-         (fromWatch && previous.querySelector(".preview-source, .pdf-reader")))) return;
+         (fromWatch && previous.querySelector(".preview-source, .pdf-reader, .office-reader")))) return;
     clearTimeout(previewTimer);
     const epoch = ++previewEpoch;
     const preview = window.QingyuPreview;

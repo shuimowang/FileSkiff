@@ -1,12 +1,11 @@
 use super::{external, is_text, read_prefix};
 use crate::{files::identity, i18n::t};
 use encoding_rs::{Encoding, GB18030, UTF_8, UTF_16BE, UTF_16LE};
-use quick_xml::{Reader, XmlVersion, escape::resolve_xml_entity, events::Event};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
     fs::{File, OpenOptions},
-    io::{BufReader, Read, Seek, SeekFrom, Write},
+    io::{Read, Seek, SeekFrom, Write},
     os::windows::{ffi::OsStrExt, fs::OpenOptionsExt, io::AsRawHandle},
     path::Path,
 };
@@ -25,7 +24,6 @@ use windows_sys::Win32::{
 
 const EDIT_CAP: u64 = 256 * 1024;
 const COPY_CAP: u64 = 32 * 1024 * 1024;
-const WORD_CAP: u64 = 12 * 1024 * 1024;
 
 #[derive(Clone, Copy)]
 enum Codec {
@@ -522,114 +520,6 @@ fn encode(target: &mut Vec<u8>, value: &str, codec: Codec) -> Result<(), String>
     Ok(())
 }
 
-pub fn word<R: Read + Seek>(reader: R) -> Result<Value, String> {
-    let mut package = archive(reader)?;
-    let part = package
-        .by_name("word/document.xml")
-        .map_err(|_| t("缺少 Word 文档正文。", "The Word document body is missing."))?;
-    if part.size() > WORD_CAP {
-        return Err(t(
-            "Word 正文超过 12 MiB，请用 Word 打开。",
-            "The document body exceeds 12 MiB. Open the file in Word.",
-        )
-        .into());
-    }
-    let markup = read_prefix(part, WORD_CAP)?;
-    if markup.len() as u64 > WORD_CAP {
-        return Err(t(
-            "Word 正文超过 12 MiB，请用 Word 打开。",
-            "The document body exceeds 12 MiB. Open the file in Word.",
-        )
-        .into());
-    }
-    let (content, truncated) = word_text(&markup)?;
-    let content = if content.trim().is_empty() {
-        t(
-            "文档中没有可提取的正文。",
-            "No text could be extracted from this document.",
-        )
-    } else {
-        content.trim_end()
-    };
-    Ok(
-        json!({"kind":"text","text":content,"encoding":t("Word 正文", "Word document text"),"truncated":truncated}),
-    )
-}
-
-fn word_text(markup: &[u8]) -> Result<(String, bool), String> {
-    const MAX: usize = 65000;
-    let mut doc = Reader::from_reader(BufReader::new(markup));
-    let mut event = Vec::new();
-    let mut output = String::new();
-    let mut in_text = false;
-    while output.len() < MAX {
-        match doc.read_event_into(&mut event).map_err(|e| {
-            crate::i18n::fmt!(
-                "Word 正文 XML 无法读取：{e}",
-                "Could not read the Word document XML: {e}"; e
-            )
-        })? {
-            Event::Start(node) => {
-                if node.local_name().as_ref() == b"t" {
-                    in_text = true;
-                }
-            }
-            Event::Empty(node) => match node.local_name().as_ref() {
-                b"tab" => output.push('\t'),
-                b"br" | b"cr" => output.push('\n'),
-                _ => {}
-            },
-            Event::End(node) => match node.local_name().as_ref() {
-                b"t" => in_text = false,
-                b"p" => output.push('\n'),
-                b"tc" => output.push('\t'),
-                b"tr" => output.push('\n'),
-                _ => {}
-            },
-            Event::Text(node) if in_text => output.push_str(
-                &node
-                    .xml_content(XmlVersion::Implicit1_0)
-                    .map_err(|e| e.to_string())?,
-            ),
-            Event::CData(node) if in_text => output.push_str(
-                &node
-                    .xml_content(XmlVersion::Implicit1_0)
-                    .map_err(|e| e.to_string())?,
-            ),
-            Event::GeneralRef(node) if in_text => {
-                if let Some(value) = node.resolve_char_ref().map_err(|e| e.to_string())? {
-                    output.push(value);
-                } else {
-                    let entity = node.decode().map_err(|e| e.to_string())?;
-                    output.push_str(resolve_xml_entity(&entity).ok_or(t(
-                        "Word 正文使用了未知 XML 实体。",
-                        "The Word document contains an unknown XML entity.",
-                    ))?);
-                }
-            }
-            Event::DocType(_) => {
-                return Err(t(
-                    "Word 正文含有外部实体定义。",
-                    "The Word document contains an external entity declaration.",
-                )
-                .into());
-            }
-            Event::Eof => break,
-            _ => {}
-        }
-        event.clear();
-    }
-    let truncated = output.len() >= MAX;
-    if output.len() > MAX {
-        let mut end = MAX;
-        while !output.is_char_boundary(end) {
-            end -= 1;
-        }
-        output.truncate(end);
-    }
-    Ok((output, truncated))
-}
-
 pub fn zip_listing<R: Read + Seek>(reader: R) -> Result<Value, String> {
     let package = archive(reader)?;
     let items: Vec<&str> = package.file_names().take(300).collect();
@@ -638,7 +528,7 @@ pub fn zip_listing<R: Read + Seek>(reader: R) -> Result<Value, String> {
     )
 }
 
-fn archive<R: Read + Seek>(mut reader: R) -> Result<zip::ZipArchive<R>, String> {
+pub(super) fn archive<R: Read + Seek>(mut reader: R) -> Result<zip::ZipArchive<R>, String> {
     let end = reader.seek(SeekFrom::End(0)).map_err(|e| e.to_string())?;
     let extent = end.min(65_557) as usize;
     let mut tail = vec![0; extent];
@@ -681,9 +571,24 @@ mod tests {
     #[test]
     fn preserves_word_paragraphs_and_entities() {
         let xml = br#"<?xml version="1.0"?><w:document xmlns:w="urn:word"><w:p><w:t>Daily &amp; notes</w:t><w:tab/><w:t>&#x4E2D;</w:t></w:p></w:document>"#;
-        let (text, truncated) = word_text(xml).unwrap();
-        assert_eq!(text, "Daily & notes\t中\n");
-        assert!(!truncated);
+        let mut package = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        package
+            .start_file(
+                "word/document.xml",
+                zip::write::SimpleFileOptions::default(),
+            )
+            .unwrap();
+        package.write_all(xml).unwrap();
+        let data = package.finish().unwrap().into_inner();
+        let doc = super::super::word::read(&data).unwrap();
+        let runs = doc["entries"][0]["runs"].as_array().unwrap();
+        assert_eq!(
+            runs.iter()
+                .filter_map(|r| r["text"].as_str())
+                .collect::<String>(),
+            "Daily & notes\t中"
+        );
+        assert_eq!(doc["truncated"], false);
     }
 
     #[test]

@@ -676,8 +676,8 @@
       return;
     }
     // This handler runs in capture. Never let navigation or destructive
-    // file commands intercept input meant for the inline PDF reader.
-    if (event.target.closest?.('.pdf-reader') &&
+    // file commands intercept input meant for document readers.
+    if (event.target.closest?.('.pdf-reader,.office-reader') &&
         !(event.altKey && key.toLowerCase()==='p') && key!=='F5' &&
         !(event.ctrlKey && ['l','t','tab'].includes(key.toLowerCase()))) return;
     // Do not send Delete, Space or Enter from filter controls to a selected result.

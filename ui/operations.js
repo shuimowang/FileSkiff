@@ -628,7 +628,7 @@
     if (event.defaultPrevented || event.isComposing || !event.ctrlKey || event.altKey || event.shiftKey || event.metaKey) return;
     const key = event.key.toLowerCase();
     if (!['z', 'y'].includes(key) || event.target.isContentEditable ||
-        event.target.closest?.('input,textarea,select,[role="textbox"],.monitor-dialog,.pdf-reader') ||
+        event.target.closest?.('input,textarea,select,[role="textbox"],.monitor-dialog,.pdf-reader,.office-reader') ||
         document.querySelector('dialog:modal:not(#operationsDialog), #menu:not([hidden])')) return;
     event.preventDefault();
     if (!event.repeat && !confirmClear) run(key === 'z' ? 'undo' : 'redo');

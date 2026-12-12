@@ -32,6 +32,11 @@ const MAX_TRANSCODE: Duration = Duration::from_secs(25);
 
 #[derive(Serialize, Deserialize)]
 enum Work {
+    Sheet {
+        // Archive members travel in the bounded payload, never in a temporary file.
+        path: Option<String>,
+        request: super::office::SheetRequest,
+    },
     PdfPage {
         path: String,
         stamp: String,
@@ -149,6 +154,10 @@ pub(crate) fn serve() -> io::Result<()> {
     let mut bytes = Vec::new();
     let picture = matches!(work, Work::Picture { .. });
     let result = match work {
+        Work::Sheet { path, request } => match path {
+            Some(path) => super::office::local(Path::new(&path), Some(&request)),
+            None => super::office::read("xlsx", &member, Some(&request)),
+        },
         Work::PdfPage {
             path,
             stamp,
@@ -463,6 +472,10 @@ pub(crate) fn request(
     let page = number(args, "page", 0).min(u32::MAX as u64) as u32;
     let work = match cmd {
         "pdf_page" | "pdf_find" | "pdf_text" => pdf_work(cmd, args)?,
+        "sheet_page" | "sheet_find" => Work::Sheet {
+            path: Some(path.into()),
+            request: super::office::SheetRequest::parse(args, cmd == "sheet_find")?,
+        },
         "picture_detail" | "picture_export" => {
             let export = cmd == "picture_export";
             Work::Picture {
@@ -525,8 +538,23 @@ pub(crate) fn member(
     name: &str,
     bytes: Vec<u8>,
     page: u32,
+    office: Option<&Value>,
     stop: &dyn Fn() -> bool,
 ) -> Result<Value, String> {
+    if let Some(args) = office {
+        if !matches!(extension(Path::new(name)).as_str(), "xlsx" | "xlsm") || stop() {
+            return Err(failed());
+        }
+        let request = super::office::SheetRequest::parse(args, args.get("query").is_some())?;
+        return execute(
+            Work::Sheet {
+                path: None,
+                request,
+            },
+            bytes,
+            stop,
+        );
+    }
     // Only the host owns streaming tokens. Native image/PDF decoders for
     // archived files are subject to the same isolation as ordinary files.
     if stop() {

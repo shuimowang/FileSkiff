@@ -287,7 +287,8 @@ impl Model {
             "browse" => self.browser.browse(req),
             "page" | "locate_item" => self.browser.snapshot_query(a, req.command == "locate_item"),
             "preview" | "preview_transcode" | "preview_compat" | "preview_assets"
-            | "picture_detail" | "picture_export" | "pdf_page" | "pdf_find" | "pdf_text" => {
+            | "picture_detail" | "picture_export" | "pdf_page" | "pdf_find" | "pdf_text"
+            | "sheet_page" | "sheet_find" => {
                 previews::worker::request(&req.command, a, self.hwnd, cancelled)
             }
             "preview_save_text" => previews::save_text(
@@ -785,6 +786,8 @@ fn desktop() -> Result<(), String> {
                     include_str!("../ui/picture.css"),
                     include_str!("../ui/picture_editor.css"),
                     include_str!("../ui/pdf.css"),
+                    include_str!("../ui/office.css"),
+                    include_str!("../ui/office.css"),
                     include_str!("../ui/recycle.css"),
                     include_str!("../ui/archive.css"),
                     include_str!("../ui/batch_rename.css"),
@@ -810,6 +813,10 @@ fn desktop() -> Result<(), String> {
                 include_str!("../ui/picture_editor.js"),
                 include_str!("../ui/picture.js"),
                 include_str!("../ui/pdf.js"),
+                include_str!("../ui/office.js"),
+                include_str!("../ui/sheet.js"),
+                include_str!("../ui/word.js"),
+                include_str!("../ui/office.js"),
                 include_str!("../ui/preview.js"),
                 include_str!("../ui/archive.js"),
                 include_str!("../ui/batch_rename.js"),
@@ -939,7 +946,7 @@ fn desktop() -> Result<(), String> {
             let writing= writes_files(&req);
             if writing { queued.fetch_add(1,Ordering::AcqRel); }
             let queue=match req.command.as_str() {
-                "preview"|"preview_transcode"|"preview_compat"|"preview_assets"|"picture_detail"|"picture_export"|"pdf_page"|"pdf_find"|"pdf_text"|
+                "preview"|"preview_transcode"|"preview_compat"|"preview_assets"|"picture_detail"|"picture_export"|"pdf_page"|"pdf_find"|"pdf_text"|"sheet_page"|"sheet_find"|
                 "archive_preview"|"archive_list"|"archive_unlock"=>&preview_jobs,
                 _=>&jobs,
             };
@@ -1103,6 +1110,8 @@ mod activity_tests {
             "pdf_page",
             "pdf_find",
             "pdf_text",
+            "sheet_page",
+            "sheet_find",
             "shelf",
             "lan",
             "preview",
