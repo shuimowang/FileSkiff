@@ -1,0 +1,99 @@
+.pane[data-view-mode]:not([data-view-mode="details"]) .head-row {
+  display: none;
+}
+
+.pane:is([data-view-mode="small"], [data-view-mode="medium"], [data-view-mode="large"]) .rows {
+  display: grid;
+  grid-template-columns: repeat(var(--tile-columns, 1), var(--tile-width, 100%));
+  align-content: start;
+}
+
+.pane[data-view-mode="list"] .viewport {
+  overflow-y: hidden;
+}
+
+.pane[data-view-mode="list"] .rows {
+  right: auto;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: var(--tile-width, 224px);
+  grid-template-rows: repeat(var(--list-rows, 1), var(--list-row-height, 26px));
+}
+
+.file-row.file-compact {
+  display: block;
+  width: calc(100% - 4px);
+  height: calc(var(--row-height) - 4px);
+  margin: 2px;
+  border-radius: 4px;
+}
+
+.file-row.file-compact .file-name {
+  gap: 7px;
+  padding-inline: 6px;
+}
+
+.pane[data-view-mode="medium"] {
+  --tile-visual-height: 65px;
+  --tile-icon-size: 42px;
+}
+
+.pane[data-view-mode="large"] {
+  --tile-visual-height: 108px;
+  --tile-icon-size: 66px;
+}
+
+.file-row.file-tile {
+  display: block;
+  width: calc(100% - 6px);
+  height: calc(var(--row-height) - 6px);
+  margin: 3px;
+  border-radius: 5px;
+  text-align: center;
+}
+
+.file-row.file-tile > .file-tile-content {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 1px;
+  padding: 2px 2px 0;
+}
+
+.file-tile-visual {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: var(--tile-visual-height);
+  flex: 0 0 var(--tile-visual-height);
+  min-width: 0;
+  overflow: hidden;
+}
+
+.file-tile .file-thumbnail {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.file-tile .file-tile-visual > .file-icon {
+  width: var(--tile-icon-size);
+  height: var(--tile-icon-size);
+}
+
+.file-tile .file-tile-visual > .icon::before {
+  font-size: calc(var(--tile-icon-size) - 3px);
+}
+
+.file-tile .file-tile-caption {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-height: 1.25;
+  min-height: 0;
+  max-height: 2.5em;
+  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  padding: 0 1px;
+}

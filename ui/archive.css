@@ -1,0 +1,59 @@
+.archive-dialog[open] { display: flex; flex-direction: column; gap: 9px; }
+.archive-browser { width: min(962px, calc(100vw - 44px)); height: min(650px, calc(100vh - 48px)); }
+.archive-member-dialog { width: min(820px, calc(100vw - 60px)); height: min(590px, calc(100vh - 64px)); }
+.archive-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  min-height: 31px;
+}
+.archive-dialog .archive-header h2 { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.archive-dialog .archive-close { min-width: 30px; padding: 0 7px; font-size: 20px; line-height: 1; }
+.archive-tools, .archive-password, .archive-breadcrumb { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+.archive-breadcrumb { gap: 4px; color: var(--muted); font-size: 12px; }
+.archive-breadcrumb button { min-height: 25px; max-width: 196px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.archive-dialog .archive-encoding { display: flex; align-items: center; gap: 7px; margin: 0 0 0 auto; }
+.dialog.archive-dialog .archive-tools select { width: auto; min-height: 29px; }
+.archive-password { padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--chrome); }
+.archive-dialog .archive-password input[type="password"] { width: min(230px, 45%); min-height: 29px; }
+.archive-dialog .archive-password label { display: flex; align-items: center; gap: 5px; margin: 0 4px; }
+.archive-columns {
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: 9px;
+  flex: 1 1 auto;
+}
+.archive-members, .archive-preview {
+  min-width: 0;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.archive-members { padding: 3px; }
+.archive-preview { padding: 11px; overflow-wrap: anywhere; }
+.archive-preview > p:first-child { margin-top: 0; color: var(--muted); }
+.archive-preview img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.archive-preview pre { max-width: 100%; overflow: auto; user-select: text; white-space: pre-wrap; }
+.archive-large-preview { min-height: 0; flex: 1 1 auto; }
+.archive-dialog .archive-entry {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 0 8px;
+  border-color: transparent;
+  text-align: left;
+}
+.archive-entry[aria-selected="true"] { background: var(--row-selected); }
+.archive-entry-name { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.archive-entry-size, .archive-paging, .archive-status, .archive-empty { color: var(--muted); font-size: 12px; }
+.archive-status { min-height: 18px; margin: 0; overflow-wrap: anywhere; }
+.archive-empty { margin: 9px; }
+.archive-paging { display: flex; justify-content: center; align-items: center; gap: 8px; padding: 4px; }
+.archive-folder-field { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 7px; }
+.archive-folder-field button { white-space: nowrap; }
+.archive-form > label { margin-top: 9px; }
+.archive-form .archive-status { margin-top: 12px; }

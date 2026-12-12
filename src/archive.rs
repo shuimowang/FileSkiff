@@ -1,0 +1,940 @@
+use crate::i18n::t;
+mod codecs;
+mod job;
+mod password;
+#[cfg(test)]
+mod tests;
+
+use serde::Serialize;
+use serde_json::{Value, json};
+use std::{
+    collections::{HashMap, HashSet},
+    ffi::OsStr,
+    fs::{self, File, OpenOptions},
+    io::{self, Read, Write},
+    os::windows::fs::{MetadataExt, OpenOptionsExt},
+    path::{Path, PathBuf},
+};
+
+const MAX_FILES: usize = 100_000;
+const MAX_NODES: usize = 150_000;
+const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024 * 1024;
+const MAX_TOTAL_BYTES: u64 = 128 * 1024 * 1024 * 1024;
+const PREVIEW_LIMIT: u64 = 24 * 1024 * 1024;
+const REPARSE_POINT: u32 = 0x400;
+
+type Result<T> = std::result::Result<T, String>;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Format {
+    Zip,
+    SevenZ,
+    Rar,
+    Tar,
+    Tgz,
+}
+
+impl Format {
+    pub fn of(path: &Path) -> Option<Self> {
+        let name = path.file_name()?.to_string_lossy().to_ascii_lowercase();
+        if name.ends_with(".tar.gz") || name.ends_with(".tgz") {
+            return Some(Self::Tgz);
+        }
+        match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
+            "zip" => Some(Self::Zip),
+            "7z" => Some(Self::SevenZ),
+            "rar" => Some(Self::Rar),
+            "tar" => Some(Self::Tar),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug)]
+struct Member {
+    ordinal: usize,
+    path: String,
+    is_dir: bool,
+    size: u64,
+    encrypted: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Entry {
+    id: usize,
+    path: String,
+    name: String,
+    parent_path: String,
+    is_dir: bool,
+    size: u64,
+    encrypted: bool,
+    #[serde(skip)]
+    ordinal: Option<usize>,
+}
+
+struct Index {
+    entries: Vec<Entry>,
+    encrypted: bool,
+}
+
+impl Index {
+    fn new(members: Vec<Member>) -> Result<Self> {
+        if members.len() > MAX_FILES {
+            return Err(t(
+                "此压缩包超过 100,000 个条目的处理上限。",
+                "The archive exceeds the limit of 100,000 entries.",
+            )
+            .into());
+        }
+        let mut entries: Vec<Entry> = Vec::new();
+        let mut paths = HashMap::<String, usize>::new();
+        let mut expanded = 0u64;
+        let mut encrypted = false;
+        for member in members {
+            expanded = expanded.saturating_add(member.size);
+            if member.size > MAX_FILE_BYTES
+                || expanded > MAX_TOTAL_BYTES
+                || (member.is_dir && member.size != 0)
+            {
+                return Err(t(
+                    "条目大小异常，或超过单文件 64 GiB、压缩包 128 GiB 限制。",
+                    "Invalid size or size limit exceeded (64 GiB per file, 128 GiB per archive).",
+                )
+                .into());
+            }
+            let relative = member_path(&member.path, member.is_dir)?;
+            if relative.is_empty() {
+                continue;
+            }
+            let mut parts = relative.split('/').peekable();
+            let mut parent = String::new();
+            while let Some(name) = parts.next() {
+                let leaf = parts.peek().is_none();
+                let is_dir = !leaf || member.is_dir;
+                let path = if parent.is_empty() {
+                    name.to_owned()
+                } else {
+                    format!("{parent}/{name}")
+                };
+                let casefold = path.to_uppercase();
+                let id = if let Some(id) = paths.get(&casefold).copied() {
+                    let entry = &entries[id];
+                    if entry.path != path
+                        || entry.is_dir != is_dir
+                        || (leaf && entry.ordinal.is_some())
+                    {
+                        return Err(crate::i18n::fmt!(
+                            "压缩包包含重复或冲突的路径：{path}",
+                            "Duplicate or conflicting path in archive: {path}"
+                        ));
+                    }
+                    id
+                } else {
+                    if entries.len() >= MAX_NODES {
+                        return Err(t(
+                            "压缩包目录项目过多。",
+                            "The archive contains too many file and folder entries.",
+                        )
+                        .into());
+                    }
+                    let id = entries.len();
+                    paths.insert(casefold, id);
+                    entries.push(Entry {
+                        id,
+                        path: path.clone(),
+                        name: name.to_owned(),
+                        parent_path: parent,
+                        is_dir,
+                        size: 0,
+                        encrypted: false,
+                        ordinal: None,
+                    });
+                    id
+                };
+                if leaf {
+                    entries[id].ordinal = Some(member.ordinal);
+                    entries[id].size = member.size;
+                    entries[id].encrypted = member.encrypted;
+                    encrypted |= member.encrypted;
+                }
+                parent = path;
+            }
+        }
+        Ok(Self { entries, encrypted })
+    }
+
+    fn get(&self, value: &Value) -> Result<&Entry> {
+        value
+            .as_u64()
+            .and_then(|id| usize::try_from(id).ok())
+            .and_then(|id| self.entries.get(id))
+            .ok_or_else(|| {
+                t(
+                    "找不到选中的压缩包条目。",
+                    "The selected archive entry was not found.",
+                )
+                .into()
+            })
+    }
+
+    fn select(&self, ids: Option<&Value>) -> Result<Vec<&Entry>> {
+        let Some(ids) = ids else {
+            return Ok(self.entries.iter().collect());
+        };
+        let ids = ids
+            .as_array()
+            .filter(|ids| !ids.is_empty())
+            .ok_or_else(|| {
+                t("请先选择要解压的条目。", "Select the items to extract.").to_string()
+            })?;
+        let selected = ids
+            .iter()
+            .map(|id| self.get(id).map(|entry| entry.path.as_str()))
+            .collect::<Result<HashSet<_>>>()?;
+        Ok(self
+            .entries
+            .iter()
+            .filter(|entry| {
+                let mut cursor = entry.path.as_str();
+                loop {
+                    if selected.contains(cursor) {
+                        return true;
+                    }
+                    let Some((parent, _)) = cursor.rsplit_once('/') else {
+                        return false;
+                    };
+                    cursor = parent;
+                }
+            })
+            .collect())
+    }
+}
+
+fn member_path(raw: &str, is_dir: bool) -> Result<String> {
+    if raw.is_empty() || raw.encode_utf16().count() > 2048 {
+        return Err(t(
+            "压缩包包含无效或过长的路径。",
+            "A path in this archive is invalid or too long.",
+        )
+        .into());
+    }
+    let value = raw.replace('\\', "/");
+    let mut path = value.as_str();
+    while let Some(rest) = path.strip_prefix("./") {
+        path = rest;
+    }
+    if is_dir && (path == "." || path.is_empty()) {
+        return Ok(String::new());
+    }
+    if path.starts_with('/') {
+        return Err(t(
+            "压缩包包含绝对路径。",
+            "This archive contains an absolute path.",
+        )
+        .into());
+    }
+    if is_dir {
+        path = path.trim_end_matches('/');
+    }
+    if path.split('/').count() > 64 {
+        return Err(t(
+            "压缩包目录层级超过 64 层。",
+            "The archive exceeds the limit of 64 nested folders.",
+        )
+        .into());
+    }
+    for part in path.split('/') {
+        validate_name(part)?;
+    }
+    Ok(path.to_string())
+}
+
+fn validate_name(name: &str) -> Result<()> {
+    let device = name
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .trim_end()
+        .to_ascii_uppercase();
+    let mut invalid = matches!(
+        device.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CLOCK$" | "CONIN$" | "CONOUT$"
+    );
+    if let Some(number) = device
+        .strip_prefix("COM")
+        .or_else(|| device.strip_prefix("LPT"))
+    {
+        invalid |= number.chars().count() == 1 && "0123456789¹²³".contains(number);
+    }
+    if invalid
+        || name.is_empty()
+        || name.encode_utf16().count() > 255
+        || name.ends_with([' ', '.'])
+        || name
+            .chars()
+            .any(|ch| ch < '\u{20}' || "<>:\"/\\|?*".contains(ch))
+    {
+        return Err(crate::i18n::fmt!(
+            "Windows 无法安全保存此名称：{name}",
+            "Windows cannot safely save this name: {name}"
+        ));
+    }
+    Ok(())
+}
+
+fn existing_dir(path: &Path) -> Result<PathBuf> {
+    let path = std::path::absolute(path).map_err(display)?;
+    verify_dirs(&path)?;
+    if path.is_dir() {
+        Ok(path)
+    } else {
+        Err(t("目标位置不是文件夹。", "The destination is not a folder.").into())
+    }
+}
+
+fn verify_dirs(path: &Path) -> Result<()> {
+    for part in path.ancestors().filter(|part| !part.as_os_str().is_empty()) {
+        let attributes = fs::symlink_metadata(part)
+            .map_err(display)?
+            .file_attributes();
+        if attributes & REPARSE_POINT != 0 {
+            return Err(crate::i18n::fmt!(
+                "目标路径包含重解析点，请选择实际文件夹：{}",
+                "The destination contains a reparse point. Choose a regular folder: {}",
+                part.display()
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn display(error: impl std::fmt::Display) -> String {
+    error.to_string()
+}
+
+fn required_path<'a>(args: &'a Value, key: &str) -> Result<&'a Path> {
+    args.get(key)
+        .and_then(Value::as_str)
+        .filter(|path| !path.is_empty())
+        .map(Path::new)
+        .ok_or_else(|| t("缺少文件路径。", "File path missing.").into())
+}
+
+fn basename(path: &Path) -> &str {
+    path.file_name()
+        .and_then(OsStr::to_str)
+        .unwrap_or(t("文件", "File"))
+}
+
+fn stamp_matches(args: &Value, key: &str) -> Result<()> {
+    if let Some(expected) = args["archiveStamp"].as_str() {
+        if expected != key {
+            return Err(t(
+                "压缩包已有变化，请重新打开。",
+                "The archive has changed. Reopen it.",
+            )
+            .into());
+        }
+    }
+    Ok(())
+}
+
+fn password_error(supplied: bool) -> String {
+    if supplied {
+        t(
+            "ARCHIVE_PASSWORD_INVALID: 密码不正确，或加密数据已损坏。",
+            "ARCHIVE_PASSWORD_INVALID: Incorrect password or damaged encrypted data.",
+        )
+        .into()
+    } else {
+        t(
+            "ARCHIVE_PASSWORD_REQUIRED: 请输入压缩包密码。",
+            "ARCHIVE_PASSWORD_REQUIRED: Enter the archive password.",
+        )
+        .into()
+    }
+}
+
+pub fn handle(op: &str, args: &Value, home: &Path) -> Result<Value> {
+    if op == "archive_cancel" {
+        return Ok(json!({"cancelled": job::cancel(&args["job"])? }));
+    }
+    let job = job::Job::start(&args["job"])?;
+    if op == "archive_create" {
+        return create(args, &job);
+    }
+    let path = std::path::absolute(required_path(args, "path")?).map_err(display)?;
+    let format = Format::of(&path)
+        .ok_or_else(|| t("此压缩包格式暂不支持。", "Unsupported archive format.").to_string())?;
+    let file = OpenOptions::new()
+        .read(true)
+        .share_mode(1)
+        .open(&path)
+        .map_err(display)?;
+    let key = password::key(&file, &path)?;
+    stamp_matches(args, &key)?;
+    let vault = password::Vault::new(home);
+    if op == "archive_forget" {
+        return vault
+            .forget(&key)
+            .map(|removed| json!({ "removed": removed }));
+    }
+    let saved = vault.contains(&key);
+    let supplied = args["password"].as_str().filter(|s| !s.is_empty());
+    let mut warning = None;
+    let stored = if supplied.is_none() && saved {
+        match vault.load(&key) {
+            Ok(secret) => secret,
+            Err(_) => {
+                warning = Some(
+                    t(
+                        "无法读取本机密码记录，请手动输入。",
+                        "Could not read the saved password. Enter it manually.",
+                    )
+                    .to_string(),
+                );
+                None
+            }
+        }
+    } else {
+        None
+    };
+    let secret = supplied.or_else(|| stored.as_ref().map(|s| s.as_str()));
+    let remember = supplied.is_some() && args["remember"].as_bool().unwrap_or(false);
+    let encoding = args["encoding"].as_u64().unwrap_or(0);
+    let (mut source, index, header_encrypted) =
+        codecs::open(&file, format, encoding, secret, &job)?;
+    let encrypted = index.encrypted || header_encrypted;
+    let mut verified = header_encrypted;
+    let mut result = match op {
+        "archive_list" | "archive_unlock" => {
+            if (op == "archive_unlock" || args["verify"].as_bool() == Some(true))
+                && !header_encrypted
+                && index.encrypted
+            {
+                let member = index
+                    .entries
+                    .iter()
+                    .filter(|item| !item.is_dir && item.encrypted)
+                    .min_by_key(|item| item.size);
+                if let Some(member) = member {
+                    let ordinal = member.ordinal.expect("indexed file");
+                    source.visit(&HashSet::from([ordinal]), &job, |_, copy| {
+                        transfer(copy, io::sink(), member.size, &job)?;
+                        Ok(())
+                    })?;
+                    verified = true;
+                }
+            }
+            json!({"entries":index.entries,"headerEncrypted":header_encrypted,"encrypted":encrypted,"archiveStamp":key})
+        }
+        "archive_preview" => {
+            let member = index.get(&args["id"])?;
+            if member.is_dir || member.size > PREVIEW_LIMIT {
+                return Err(t(
+                    "单个预览文件上限为 24 MiB。",
+                    "The preview limit is 24 MiB per file.",
+                )
+                .into());
+            }
+            let ordinal = member.ordinal.expect("indexed file");
+            let mut bytes = Vec::with_capacity(member.size as usize);
+            source.visit(&HashSet::from([ordinal]), &job, |_, copy| {
+                transfer(copy, &mut bytes, member.size, &job)
+            })?;
+            verified |= member.encrypted;
+            let page = args["page"]
+                .as_u64()
+                .and_then(|n| u32::try_from(n).ok())
+                .unwrap_or(0);
+            let preview = crate::previews::read_member(&member.name, bytes, page)?;
+            json!({"preview":preview,"name":member.name,"path":member.path})
+        }
+        "archive_extract" => {
+            let parent = args["destination"]
+                .as_str()
+                .filter(|p| !p.is_empty())
+                .map(Path::new)
+                .or_else(|| path.parent())
+                .ok_or_else(|| {
+                    t("缺少解压目标位置。", "Choose an extraction destination.").to_string()
+                })?;
+            let parent = existing_dir(parent)?;
+            let chosen = index.select(args.get("ids").filter(|v| !v.is_null()))?;
+            let target = extract(&path, &parent, &chosen, &mut source, &job)?;
+            verified |= chosen
+                .iter()
+                .any(|member| member.encrypted && !member.is_dir);
+            json!({"path":target})
+        }
+        _ => return Err(t("不支持此压缩包操作。", "Unsupported archive operation.").into()),
+    };
+    let mut saved = saved;
+    if remember && verified {
+        if let Some(secret) = supplied {
+            match vault.save(&key, secret) {
+                Ok(()) => saved = true,
+                Err(_) => {
+                    warning = Some(
+                        t(
+                            "无法保存本机密码记录。",
+                            "Could not save the password on this device.",
+                        )
+                        .to_string(),
+                    )
+                }
+            }
+        }
+    }
+    result["savedPassword"] = json!(saved);
+    result["passwordVerified"] = json!(verified);
+    if let Some(warning) = warning {
+        result["warning"] = json!(warning);
+    }
+    Ok(result)
+}
+
+type CopyMember<'a> = dyn FnMut(&mut dyn Write) -> Result<()> + 'a;
+
+fn transfer(copy: &mut CopyMember, dest: impl Write, size: u64, job: &job::Job) -> Result<()> {
+    let mut dest = ExactOutput {
+        dest,
+        remaining: size,
+        job,
+    };
+    copy(&mut dest)?;
+    if dest.remaining != 0 {
+        return Err(t(
+            "条目解压后的长度与压缩包记录不符。",
+            "The extracted size does not match the archive entry.",
+        )
+        .into());
+    }
+    dest.flush().map_err(display)
+}
+
+struct ExactOutput<'a, W> {
+    dest: W,
+    remaining: u64,
+    job: &'a job::Job,
+}
+
+impl<W: Write> Write for ExactOutput<'_, W> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.job.check_io()?;
+        if buf.len() as u64 > self.remaining {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                t(
+                    "条目超过压缩包记录的大小。",
+                    "The item exceeds the size recorded in the archive.",
+                ),
+            ));
+        }
+        let written = self.dest.write(buf)?;
+        self.remaining -= written as u64;
+        Ok(written)
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        self.dest.flush()
+    }
+}
+
+fn extract(
+    path: &Path,
+    parent: &Path,
+    chosen: &[&Entry],
+    source: &mut codecs::Reader,
+    job: &job::Job,
+) -> Result<PathBuf> {
+    let bytes = chosen.iter().map(|entry| entry.size).sum();
+    check_free_space(parent, bytes)?;
+    let zone = read_zone(path)?;
+    let stage = tempfile::Builder::new()
+        .prefix(".qingyu-")
+        .tempdir_in(parent)
+        .map_err(display)?;
+    let mut files = HashMap::new();
+    for entry in chosen {
+        job.check()?;
+        if entry.is_dir {
+            create_relative_dirs(stage.path(), &entry.path)?;
+        } else {
+            files.insert(entry.ordinal.expect("indexed file"), *entry);
+        }
+    }
+    source.visit(&files.keys().copied().collect(), job, |id, copy| {
+        let entry = files[&id];
+        let mut folder = stage.path().to_owned();
+        if !entry.parent_path.is_empty() {
+            folder = create_relative_dirs(stage.path(), &entry.parent_path)?;
+        } else {
+            verify_dirs(&folder)?;
+        }
+        let target = folder.join(&entry.name);
+        let output = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&target)
+            .map_err(display)?;
+        transfer(copy, output, entry.size, job)?;
+        if let Some(zone) = zone {
+            write_zone(&target, zone)?;
+        }
+        Ok(())
+    })?;
+    job.check()?;
+    verify_dirs(parent)?;
+    let label = archive_stem(path);
+    commit_numbered(parent, &label, "", |target| {
+        password::move_file(stage.path(), target, false)
+    })
+}
+
+fn create_relative_dirs(stage: &Path, path: &str) -> Result<PathBuf> {
+    let mut folder = stage.to_owned();
+    verify_dirs(stage)?;
+    for part in path.split('/') {
+        folder.push(part);
+        match fs::create_dir(&folder) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(display(error)),
+        }
+        let info = fs::symlink_metadata(&folder).map_err(display)?;
+        if !info.is_dir() || info.file_attributes() & REPARSE_POINT != 0 {
+            return Err(t(
+                "目标目录包含链接或同名文件。",
+                "The destination contains a link or a file with the same name.",
+            )
+            .into());
+        }
+    }
+    Ok(folder)
+}
+
+fn archive_stem(path: &Path) -> String {
+    let name = basename(path);
+    let stem = if name.to_ascii_lowercase().ends_with(".tar.gz") {
+        &name[..name.len() - 7]
+    } else {
+        path.file_stem().and_then(OsStr::to_str).unwrap_or(name)
+    };
+    let stem = truncate_name(stem, 150).trim_end_matches([' ', '.']);
+    if validate_name(stem).is_ok() {
+        stem.to_owned()
+    } else {
+        t("解压文件", "Extracted files").to_owned()
+    }
+}
+
+fn truncate_name(name: &str, limit: usize) -> &str {
+    let mut units = 0;
+    for (index, ch) in name.char_indices() {
+        units += ch.len_utf16();
+        if units > limit {
+            return &name[..index];
+        }
+    }
+    name
+}
+
+fn commit_numbered(
+    parent: &Path,
+    stem: &str,
+    ext: &str,
+    mut commit: impl FnMut(&Path) -> io::Result<()>,
+) -> Result<PathBuf> {
+    for n in 1..=100_000 {
+        let suffix = if n == 1 {
+            ext.to_string()
+        } else {
+            format!(" ({n}){ext}")
+        };
+        let name = truncate_name(stem, 255 - suffix.len()).trim_end_matches([' ', '.']);
+        let target = parent.join(format!("{name}{suffix}"));
+        match commit(&target) {
+            Ok(()) => return Ok(target),
+            Err(error)
+                if matches!(error.raw_os_error(), Some(80 | 183))
+                    || fs::symlink_metadata(&target).is_ok() => {}
+            Err(error) => return Err(display(error)),
+        }
+    }
+    Err(t(
+        "已有太多同名文件，请指定其他位置。",
+        "Too many files have this name. Choose another destination.",
+    )
+    .into())
+}
+
+fn create(args: &Value, job: &job::Job) -> Result<Value> {
+    let selected = args["paths"]
+        .as_array()
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| {
+            t(
+                "请至少选择一个文件或文件夹。",
+                "Select at least one file or folder.",
+            )
+            .to_string()
+        })?;
+    let paths = selected
+        .iter()
+        .map(|path| {
+            let path = path
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| t("文件路径无效。", "Invalid file path.").to_string())?;
+            std::path::absolute(path).map_err(display)
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let explicit = args["target"]
+        .as_str()
+        .filter(|p| !p.is_empty())
+        .map(Path::new)
+        .map(std::path::absolute)
+        .transpose()
+        .map_err(display)?;
+    let format = match args["format"].as_str() {
+        Some("7z") => Format::SevenZ,
+        None if explicit.as_deref().and_then(Format::of) == Some(Format::SevenZ) => Format::SevenZ,
+        None | Some("zip") => Format::Zip,
+        _ => {
+            return Err(t(
+                "可创建 ZIP 或 7z 压缩包。",
+                "Choose ZIP or 7z to create an archive.",
+            )
+            .into());
+        }
+    };
+    let suffix = if format == Format::Zip { ".zip" } else { ".7z" };
+    let parent = explicit
+        .as_deref()
+        .and_then(Path::parent)
+        .or_else(|| {
+            args["destination"]
+                .as_str()
+                .filter(|p| !p.is_empty())
+                .map(Path::new)
+        })
+        .or_else(|| paths[0].parent())
+        .ok_or_else(|| t("缺少目标目录。", "Destination folder missing.").to_string())?;
+    let parent = existing_dir(parent)?;
+    let resolved_parent = fs::canonicalize(&parent).map_err(display)?;
+    let separate = args["separate"].as_bool().unwrap_or(false) && explicit.is_none();
+    let groups: Vec<&[PathBuf]> = if separate {
+        paths.chunks(1).collect()
+    } else {
+        vec![&paths]
+    };
+    let mut outputs = Vec::with_capacity(groups.len());
+    for group in groups {
+        let mut members = Vec::new();
+        let mut roots = HashSet::new();
+        let mut total = 0;
+        for source in group {
+            let name = basename(source);
+            let canonical = fs::canonicalize(source).map_err(display)?;
+            if !roots.insert(name.to_uppercase()) {
+                return Err(crate::i18n::fmt!(
+                    "所选项目含有相同的顶层名称：{name}",
+                    "Selected items have the same top-level name: {name}"
+                ));
+            }
+            if resolved_parent.starts_with(&canonical) {
+                return Err(t(
+                    "请将压缩包保存到所选文件夹以外的位置。",
+                    "Save the archive outside the selected folder.",
+                )
+                .into());
+            }
+            collect_sources(source, name.to_string(), &mut members, &mut total, job)?;
+        }
+        let mut names = HashSet::with_capacity(members.len());
+        for member in &members {
+            if !names.insert(member.name.to_uppercase()) {
+                return Err(crate::i18n::fmt!(
+                    "压缩来源包含重复或冲突的路径：{}",
+                    "The source contains duplicate or conflicting paths: {}",
+                    member.name
+                ));
+            }
+        }
+        let mut staged = tempfile::Builder::new()
+            .prefix(".qingyu-")
+            .suffix(".tmp")
+            .tempfile_in(&parent)
+            .map_err(display)?;
+        codecs::create(format, staged.as_file_mut(), &members, job)?;
+        staged.as_file().sync_all().map_err(display)?;
+        job.check()?;
+        let staged = staged.into_temp_path();
+        let target = if let Some(target) = &explicit {
+            validate_name(basename(target))?;
+            if Format::of(target) != Some(format) {
+                return Err(crate::i18n::fmt!(
+                    "请使用 {suffix} 扩展名。",
+                    "Use the {suffix} extension."
+                ));
+            }
+            verify_dirs(&parent)?;
+            password::move_file(&staged, target, false).map_err(display)?;
+            target.clone()
+        } else {
+            let stem = if group.len() > 1 {
+                basename(&parent).to_string()
+            } else if group[0].is_dir() {
+                basename(&group[0]).to_string()
+            } else {
+                archive_stem(&group[0])
+            };
+            let stem = if validate_name(&stem).is_ok() {
+                stem
+            } else {
+                t("打包文件", "Archive").to_string()
+            };
+            verify_dirs(&parent)?;
+            commit_numbered(&parent, &stem, suffix, |target| {
+                password::move_file(&staged, target, false)
+            })?
+        };
+        outputs.push(target);
+    }
+    Ok(json!({"paths":outputs}))
+}
+
+struct SourceMember {
+    path: PathBuf,
+    name: String,
+    dir: bool,
+    size: u64,
+}
+
+fn collect_sources(
+    path: &Path,
+    name: String,
+    members: &mut Vec<SourceMember>,
+    total: &mut u64,
+    job: &job::Job,
+) -> Result<()> {
+    job.check()?;
+    let metadata = fs::symlink_metadata(path).map_err(display)?;
+    if metadata.file_attributes() & REPARSE_POINT != 0 {
+        return Err(crate::i18n::fmt!(
+            "压缩来源含有链接或重解析点：{}",
+            "The source contains a link or reparse point: {}",
+            path.display()
+        ));
+    }
+    let dir = metadata.is_dir();
+    member_path(&name, dir)?;
+    let size = if dir { 0 } else { metadata.len() };
+    *total = total.saturating_add(size);
+    if members.len() >= MAX_FILES || size > MAX_FILE_BYTES || *total > MAX_TOTAL_BYTES {
+        return Err(t(
+            "压缩来源超过条目数量或大小限制。",
+            "The source exceeds the archive entry count or size limit.",
+        )
+        .into());
+    }
+    members.push(SourceMember {
+        path: path.to_owned(),
+        name: name.clone(),
+        dir,
+        size,
+    });
+    if dir {
+        let mut children = fs::read_dir(path)
+            .map_err(display)?
+            .collect::<io::Result<Vec<_>>>()
+            .map_err(display)?;
+        children.sort_unstable_by_key(|child| child.file_name());
+        for child in children {
+            collect_sources(
+                &child.path(),
+                format!("{name}/{}", child.file_name().to_string_lossy()),
+                members,
+                total,
+                job,
+            )?;
+        }
+    }
+    Ok(())
+}
+
+fn check_free_space(path: &Path, needed: u64) -> Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetDiskFreeSpaceExW(
+            path: *const u16,
+            available: *mut u64,
+            total: *mut u64,
+            free: *mut u64,
+        ) -> i32;
+    }
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    let mut available = 0;
+    let ok = unsafe {
+        GetDiskFreeSpaceExW(
+            wide.as_ptr(),
+            &mut available,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    };
+    if ok != 0 && needed > available {
+        Err(t(
+            "目标位置的可用空间不足。",
+            "There is not enough space at the destination.",
+        )
+        .into())
+    } else {
+        Ok(())
+    }
+}
+
+fn zone_path(path: &Path) -> PathBuf {
+    let mut name = path.as_os_str().to_os_string();
+    name.push(":Zone.Identifier");
+    name.into()
+}
+
+fn read_zone(path: &Path) -> Result<Option<u8>> {
+    let file = match File::open(zone_path(path)) {
+        Ok(file) => file,
+        Err(error) if matches!(error.raw_os_error(), Some(1 | 2 | 3 | 50 | 123)) => {
+            return Ok(None);
+        }
+        Err(error) => return Err(display(error)),
+    };
+    let mut bytes = Vec::new();
+    file.take(65_537).read_to_end(&mut bytes).map_err(display)?;
+    if bytes.len() > 65_536 {
+        return Err(t(
+            "来源区域记录过大。",
+            "The source security zone record is too large.",
+        )
+        .into());
+    }
+    let text = String::from_utf8_lossy(&bytes);
+    let zone = text.lines().find_map(|line| {
+        let (key, value) = line.trim().split_once('=')?;
+        key.eq_ignore_ascii_case("ZoneId")
+            .then_some(value.trim())
+            .filter(|value| matches!(*value, "3" | "4"))
+    });
+    Ok(zone.map(|text| text.as_bytes()[0]))
+}
+
+fn write_zone(path: &Path, zone: u8) -> Result<()> {
+    let mut file = File::create(zone_path(path)).map_err(|error| {
+        crate::i18n::fmt!(
+            "无法保留下载文件的安全区域标记。{error}",
+            "Could not preserve the security zone marker on the downloaded file. {error}"
+        )
+    })?;
+    write!(file, "[ZoneTransfer]\r\nZoneId={}\r\n", char::from(zone)).map_err(display)
+}

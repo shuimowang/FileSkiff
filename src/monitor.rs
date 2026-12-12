@@ -1,0 +1,1085 @@
+use crate::i18n::t;
+mod action;
+mod settings;
+mod windows;
+
+use notify::{
+    Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher,
+    event::{ModifyKind, RenameMode},
+};
+use serde_json::{Value, json};
+use settings::Rule;
+use std::{
+    collections::{HashMap, VecDeque},
+    path::{Path, PathBuf},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicIsize, AtomicUsize, Ordering::Relaxed},
+        mpsc,
+    },
+    thread::{self, JoinHandle},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+
+const PUMP: Duration = Duration::from_millis(275);
+const DEDUP: Duration = Duration::from_millis(750);
+const RENAME_PAIR: Duration = Duration::from_millis(300);
+const RETRY: Duration = Duration::from_secs(15);
+const PROBE_INTERVAL: Duration = Duration::from_secs(5);
+const MAX_PROBES: usize = 4;
+const RECLAIM: Duration = Duration::from_secs(3);
+const ACTION_PAUSE: Duration = Duration::from_secs(3);
+const MAX_LOG: usize = 500;
+const MAX_RAW: usize = 1024;
+
+pub fn config_path(home: &Path, scopes: &[String]) -> PathBuf {
+    let root = if scopes.is_empty() {
+        home.to_owned()
+    } else {
+        home.join("Index")
+            .join("Scopes")
+            .join(crate::scope_key(scopes))
+    };
+    root.join("folder-monitors.xml")
+}
+
+pub struct Monitor {
+    send: mpsc::Sender<Command>,
+    worker: Mutex<Option<JoinHandle<()>>>,
+    owner_window: AtomicIsize,
+}
+
+impl Monitor {
+    pub fn new(path: PathBuf, on_tray_click: impl Fn() + Send + 'static) -> Self {
+        let (send, requests) = mpsc::channel();
+        let commands = send.clone();
+        let worker = thread::Builder::new()
+            .name("qingyu-folder-monitor".into())
+            .spawn(move || Worker::new(path, commands).run(requests, on_tray_click))
+            .ok();
+        Self {
+            send,
+            worker: Mutex::new(worker),
+            owner_window: AtomicIsize::new(0),
+        }
+    }
+
+    pub fn set_owner_window(&self, hwnd: isize) {
+        self.owner_window.store(hwnd, Relaxed);
+    }
+
+    pub fn request(&self, args: &Value) -> Result<Value, String> {
+        match args["action"].as_str() {
+            Some("choose") => {
+                let folder = args["folder"].as_str().unwrap_or_default();
+                let path = crate::files::choose_folder(self.owner_window.load(Relaxed), folder)?;
+                return Ok(json!(path));
+            }
+            Some("locate") => {
+                let root =
+                    settings::normalize(Path::new(args["folder"].as_str().unwrap_or_default()))?;
+                let parent = args["path"]
+                    .as_str()
+                    .and_then(|path| Path::new(path).parent());
+                let folder = parent.filter(|p| p.is_dir()).unwrap_or(&root);
+                if !folder.is_dir() {
+                    return Err(t(
+                        "该位置已经不可用。",
+                        "This location is no longer available.",
+                    )
+                    .into());
+                }
+                return crate::files::open(&folder.to_string_lossy()).map(|_| Value::Null);
+            }
+            _ => {}
+        }
+        let (send, receive) = mpsc::sync_channel(1);
+        self.send
+            .send(Command::Request(args.clone(), send))
+            .map_err(|_| t("文件夹监控已关闭。", "Folder monitoring is off."))?;
+        receive
+            .recv_timeout(Duration::from_secs(10))
+            .map_err(|_| t("监控响应超时。", "The folder monitor timed out."))?
+    }
+
+    pub fn shutdown(&self) {
+        if let Ok(mut worker) = self.worker.lock() {
+            if let Some(worker) = worker.take() {
+                let _ = self.send.send(Command::Stop);
+                let _ = worker.join();
+            }
+        }
+    }
+}
+
+impl Drop for Monitor {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
+type WatchRegistration = (RecommendedWatcher, Option<windows::DirectoryIdentity>);
+
+enum Command {
+    Request(Value, mpsc::SyncSender<Result<Value, String>>),
+    WatchReady(u64, u64, notify::Result<WatchRegistration>),
+    ProbeReady(
+        u64,
+        u64,
+        std::io::Result<Option<windows::DirectoryIdentity>>,
+    ),
+    ActionDone(u64, Result<(), String>),
+    Stop,
+}
+
+struct RawChange {
+    slot: u64,
+    generation: u64,
+    result: notify::Result<Event>,
+    at: Instant,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ChangeType {
+    Created = 1,
+    Deleted = 2,
+    Changed = 4,
+    Renamed = 8,
+}
+
+impl ChangeType {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Renamed => "Renamed",
+            Self::Created => "Created",
+            Self::Deleted => "Deleted",
+            Self::Changed => "Changed",
+        }
+    }
+    fn label(self) -> &'static str {
+        match self {
+            Self::Renamed => t("重命名", "Renamed"),
+            Self::Created => t("新建", "Created"),
+            Self::Deleted => t("删除", "Deleted"),
+            Self::Changed => t("修改", "Modified"),
+        }
+    }
+}
+
+#[derive(Clone)]
+struct Change {
+    kind: ChangeType,
+    path: PathBuf,
+    old: Option<PathBuf>,
+    time: u64,
+    iso: String,
+}
+
+impl Change {
+    fn new(kind: ChangeType, path: PathBuf, old: Option<PathBuf>) -> Self {
+        Self {
+            kind,
+            path,
+            old,
+            time: clock_millis(),
+            iso: windows::iso_time(),
+        }
+    }
+}
+
+fn clock_millis() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+
+struct Slot {
+    id: u64,
+    generation: u64,
+    rule: Rule,
+    watcher: Option<RecommendedWatcher>,
+    connecting: bool,
+    identity: Option<windows::DirectoryIdentity>,
+    probe_running: bool,
+    probe_after: Instant,
+    retry_after: Instant,
+    reported_failure: bool,
+    recent: HashMap<PathBuf, Instant>,
+    rename_from: Option<(PathBuf, Instant)>,
+    live: Arc<AtomicBool>,
+    action_waiting: Vec<Change>,
+    action_omitted: usize,
+    action_running: bool,
+    action_after: Instant,
+}
+
+impl Slot {
+    fn new(id: u64, rule: Rule) -> Self {
+        Self {
+            id,
+            generation: 0,
+            rule,
+            watcher: None,
+            connecting: false,
+            identity: None,
+            probe_running: false,
+            probe_after: Instant::now() + PROBE_INTERVAL,
+            retry_after: Instant::now(),
+            reported_failure: false,
+            recent: HashMap::new(),
+            rename_from: None,
+            live: Arc::new(AtomicBool::new(true)),
+            action_waiting: Vec::new(),
+            action_omitted: 0,
+            action_running: false,
+            action_after: Instant::now(),
+        }
+    }
+
+    fn state(&self, control: bool, problem: bool) -> &'static str {
+        if !self.rule.enabled {
+            t("已暂停", "Paused")
+        } else if problem {
+            t("不可用", "Unavailable")
+        } else if !control {
+            t("由另一窗口管理", "Managed in another window")
+        } else if self.watcher.is_some() {
+            t("监控中", "Monitoring")
+        } else if self.connecting {
+            t("正在连接", "Connecting")
+        } else {
+            t("连接失败，稍后重试", "Connection failed. Retrying soon")
+        }
+    }
+
+    fn events(&mut self, event: Event, now: Instant) -> Vec<Change> {
+        let mut results = self.expired_rename(now).into_iter().collect::<Vec<_>>();
+        let mut paths = event.paths.into_iter();
+        match event.kind {
+            EventKind::Modify(ModifyKind::Name(RenameMode::Both)) => {
+                if let (Some(old), Some(new)) = (paths.next(), paths.next()) {
+                    results.push(Change::new(ChangeType::Renamed, new, Some(old)));
+                }
+            }
+            EventKind::Modify(ModifyKind::Name(RenameMode::From)) => {
+                if let Some(from) = paths.next() {
+                    if let Some((previous, _)) = self.rename_from.replace((from, now)) {
+                        results.push(Change::new(ChangeType::Deleted, previous, None));
+                    }
+                }
+            }
+            EventKind::Modify(ModifyKind::Name(RenameMode::To)) => {
+                if let Some(to) = paths.next() {
+                    let old = self.rename_from.take().map(|(path, _)| path);
+                    let kind = if old.is_some() {
+                        ChangeType::Renamed
+                    } else {
+                        ChangeType::Created
+                    };
+                    results.push(Change::new(kind, to, old));
+                }
+            }
+            other => {
+                // Windows emits two adjacent events for a rename. Once a different event
+                // arrives, do not pair a stale source with the next unrelated destination.
+                if let Some((from, _)) = self.rename_from.take() {
+                    results.push(Change::new(ChangeType::Deleted, from, None));
+                }
+                let kind = match other {
+                    EventKind::Create(_) => Some(ChangeType::Created),
+                    EventKind::Remove(_) => Some(ChangeType::Deleted),
+                    EventKind::Modify(ModifyKind::Name(_)) => Some(ChangeType::Renamed),
+                    EventKind::Modify(_) => Some(ChangeType::Changed),
+                    _ => None,
+                };
+                if let Some(kind) = kind {
+                    results.extend(paths.map(|path| Change::new(kind, path, None)));
+                }
+            }
+        }
+        results
+    }
+
+    fn expired_rename(&mut self, now: Instant) -> Option<Change> {
+        if self
+            .rename_from
+            .as_ref()
+            .is_some_and(|(_, at)| now.duration_since(*at) >= RENAME_PAIR)
+        {
+            let (from, _) = self.rename_from.take()?;
+            return Some(Change::new(ChangeType::Deleted, from, None));
+        }
+        None
+    }
+
+    fn accept(&mut self, item: &Change, now: Instant) -> bool {
+        if self.rule.events & item.kind as u8 == 0 {
+            return false;
+        }
+        if item.kind == ChangeType::Changed {
+            if self
+                .recent
+                .get(&item.path)
+                .is_some_and(|at| now.duration_since(*at) < DEDUP)
+            {
+                return false;
+            }
+            self.recent.insert(item.path.clone(), now);
+        } else {
+            self.recent.remove(&item.path);
+            if let Some(old) = &item.old {
+                self.recent.remove(old);
+            }
+        }
+        if self.rule.action.is_some() {
+            if self.action_waiting.len() < action::MAX_PENDING {
+                self.action_waiting.push(item.clone());
+            } else {
+                self.action_omitted += 1;
+            }
+        }
+        true
+    }
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        self.live.store(false, Relaxed);
+    }
+}
+
+struct Worker {
+    path: PathBuf,
+    owner: Option<windows::Owner>,
+    problem: Option<String>,
+    reclaim_after: Instant,
+    opened: bool,
+    log: VecDeque<Value>,
+    slots: Vec<Slot>,
+    next_slot: u64,
+    version: u64,
+    raw_send: mpsc::SyncSender<RawChange>,
+    raw: mpsc::Receiver<RawChange>,
+    lost: Arc<AtomicUsize>,
+    commands: mpsc::Sender<Command>,
+    tray: Option<windows::Tray>,
+    notification_error: bool,
+    notifications: (usize, String),
+}
+
+impl Worker {
+    fn new(path: PathBuf, commands: mpsc::Sender<Command>) -> Self {
+        let (raw_send, raw) = mpsc::sync_channel(MAX_RAW);
+        Self {
+            path,
+            owner: None,
+            problem: None,
+            reclaim_after: Instant::now(),
+            opened: false,
+            log: VecDeque::new(),
+            slots: Vec::new(),
+            next_slot: 1,
+            version: 1,
+            raw_send,
+            raw,
+            lost: Arc::new(AtomicUsize::new(0)),
+            commands,
+            tray: None,
+            notification_error: false,
+            notifications: (0, String::new()),
+        }
+    }
+
+    fn run(mut self, requests: mpsc::Receiver<Command>, on_tray_click: impl Fn()) {
+        if self.path.is_file() {
+            self.acquire();
+        }
+        let mut next = Instant::now() + PUMP;
+        loop {
+            match requests.recv_timeout(next.saturating_duration_since(Instant::now())) {
+                Ok(Command::Request(args, response)) => {
+                    let _ = response.send(self.request(&args));
+                }
+                Ok(Command::WatchReady(id, generation, result)) => {
+                    self.connected(id, generation, result)
+                }
+                Ok(Command::ProbeReady(id, generation, result)) => {
+                    self.probed(id, generation, result)
+                }
+                Ok(Command::ActionDone(id, result)) => self.action_done(id, result),
+                Ok(Command::Stop) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+            }
+            let now = Instant::now();
+            if now >= next {
+                self.tick(now);
+                next = now + PUMP;
+                if self.tray.as_mut().is_some_and(windows::Tray::pump) {
+                    on_tray_click();
+                }
+            }
+        }
+        // Release watch/action slots and the notification icon before yielding the legacy mutex.
+        self.slots.clear();
+        self.tray.take();
+    }
+
+    fn control(&self) -> bool {
+        self.owner.as_ref().is_some_and(|owner| owner.has_control)
+    }
+
+    fn acquire(&mut self) {
+        self.reclaim_after = Instant::now() + RECLAIM;
+        let was_opened = self.opened;
+        self.opened = true;
+        let result = (|| {
+            if self.owner.is_none() {
+                self.owner = Some(windows::Owner::new(&self.path)?);
+            }
+            self.owner
+                .as_mut()
+                .expect("monitor ownership initialized")
+                .acquire()
+        })();
+        match result {
+            Ok(control) if !was_opened || control => match settings::read(&self.path) {
+                Ok(rules) => {
+                    self.problem = None;
+                    self.apply(rules);
+                }
+                Err(error) => {
+                    self.problem = Some(crate::i18n::fmt!(
+                        "无法读取监控规则 · {error}",
+                        "Could not read monitoring rules · {error}"
+                    ));
+                    self.version += 1;
+                }
+            },
+            Err(error) => {
+                let reason = crate::i18n::fmt!(
+                    "无法取得文件夹监控权限 · {error}",
+                    "Could not acquire control of folder monitoring · {error}"
+                );
+                if self.problem.as_ref() != Some(&reason) {
+                    self.problem = Some(reason);
+                    self.version += 1;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn apply(&mut self, rules: Vec<Rule>) {
+        let previous = std::mem::take(&mut self.slots);
+        let mut old: Vec<_> = previous.into_iter().map(Some).collect();
+        for rule in rules {
+            let reuse = old
+                .iter()
+                .position(|slot| slot.as_ref().is_some_and(|slot| slot.rule == rule));
+            if let Some(slot) = reuse.and_then(|index| old[index].take()) {
+                self.slots.push(slot);
+            } else {
+                self.slots.push(Slot::new(self.next_slot, rule));
+                self.next_slot += 1;
+            }
+        }
+        drop(old);
+        self.version += 1;
+        self.connect(Instant::now());
+    }
+
+    fn connect(&mut self, now: Instant) {
+        if !self.control() || self.problem.is_some() {
+            return;
+        }
+        for index in 0..self.slots.len() {
+            let slot = &mut self.slots[index];
+            if !slot.rule.enabled
+                || slot.watcher.is_some()
+                || slot.connecting
+                || now < slot.retry_after
+            {
+                continue;
+            }
+            let send = self.raw_send.clone();
+            let lost = Arc::clone(&self.lost);
+            let reply = self.commands.clone();
+            let id = slot.id;
+            let generation = slot.generation;
+            let folder = slot.rule.folder.clone();
+            let mode = if slot.rule.recursive {
+                RecursiveMode::Recursive
+            } else {
+                RecursiveMode::NonRecursive
+            };
+            slot.connecting = true;
+            self.version += 1;
+            let opening = thread::Builder::new()
+                .name("qingyu-monitor-connect".into())
+                .spawn(move || {
+                    let opened = (|| {
+                        let identity =
+                            windows::directory_identity(&folder).map_err(notify::Error::io)?;
+                        let mut watcher = notify::recommended_watcher(move |result| {
+                            if let Err(mpsc::TrySendError::Full(_)) = send.try_send(RawChange {
+                                slot: id,
+                                generation,
+                                result,
+                                at: Instant::now(),
+                            }) {
+                                lost.fetch_add(1, Relaxed);
+                            }
+                        })?;
+                        watcher.watch(&folder, mode)?;
+                        Ok((watcher, identity))
+                    })();
+                    let _ = reply.send(Command::WatchReady(id, generation, opened));
+                });
+            if let Err(error) = opening {
+                self.failed(index, now, &error.to_string());
+            }
+        }
+    }
+
+    fn connected(&mut self, id: u64, generation: u64, result: notify::Result<WatchRegistration>) {
+        let Some(index) = self
+            .slots
+            .iter()
+            .position(|slot| slot.id == id && slot.generation == generation)
+        else {
+            return;
+        };
+        match result {
+            Ok((watcher, identity)) => {
+                let slot = &mut self.slots[index];
+                slot.watcher = Some(watcher);
+                slot.connecting = false;
+                slot.identity = identity;
+                slot.probe_after = Instant::now() + PROBE_INTERVAL;
+                slot.reported_failure = false;
+                self.version += 1;
+            }
+            Err(error) => self.failed(index, Instant::now(), &error.to_string()),
+        }
+    }
+
+    fn probe(&mut self, now: Instant) {
+        // On Windows the notify backend can stop a watch without a callback after
+        // a watched directory is removed. Verify the registered directory identity
+        // on background jobs so a slow share cannot block the monitor panel.
+        let pending = self.slots.iter().filter(|slot| slot.probe_running).count();
+        let mut available = MAX_PROBES.saturating_sub(pending);
+        for slot in &mut self.slots {
+            if available == 0 {
+                break;
+            }
+            if slot.watcher.is_none() || slot.probe_running || slot.probe_after > now {
+                continue;
+            }
+            let folder = slot.rule.folder.clone();
+            let (id, generation) = (slot.id, slot.generation);
+            let reply = self.commands.clone();
+            slot.probe_after = now + PROBE_INTERVAL;
+            slot.probe_running = thread::Builder::new()
+                .name("qingyu-monitor-check".into())
+                .spawn(move || {
+                    let result = windows::directory_identity(&folder);
+                    let _ = reply.send(Command::ProbeReady(id, generation, result));
+                })
+                .is_ok();
+            available -= usize::from(slot.probe_running);
+        }
+    }
+
+    fn probed(
+        &mut self,
+        id: u64,
+        generation: u64,
+        result: std::io::Result<Option<windows::DirectoryIdentity>>,
+    ) {
+        let Some(index) = self
+            .slots
+            .iter()
+            .position(|slot| slot.id == id && slot.generation == generation)
+        else {
+            return;
+        };
+        let slot = &mut self.slots[index];
+        slot.probe_running = false;
+        let now = Instant::now();
+        match result {
+            Err(error) => self.failed(index, now, &error.to_string()),
+            Ok(Some(current)) if slot.identity.is_some_and(|prior| prior != current) => {
+                self.failed(
+                    index,
+                    now,
+                    t(
+                        "监控目录已被替换，正在重新连接。",
+                        "The monitored folder was replaced. Reconnecting.",
+                    ),
+                );
+                self.slots[index].retry_after = now;
+            }
+            Ok(Some(current)) => slot.identity = Some(current),
+            Ok(None) => {}
+        }
+    }
+
+    fn failed(&mut self, index: usize, now: Instant, error: &str) {
+        let slot = &mut self.slots[index];
+        let was_active = slot.watcher.take().is_some() || slot.connecting;
+        slot.connecting = false;
+        slot.probe_running = false;
+        // Events already queued by a retired watcher must not run actions after reconnection.
+        slot.generation += 1;
+        slot.rename_from = None;
+        slot.retry_after = now + RETRY;
+        if !slot.reported_failure {
+            slot.reported_failure = true;
+            let folder = slot.rule.folder.clone();
+            self.note(
+                Some(&folder),
+                crate::i18n::fmt!(
+                    "监控暂不可用，期间可能遗漏变化 · {error}",
+                    "Monitoring paused. Some changes may be missed · {error}"
+                ),
+            );
+        } else if was_active {
+            self.version += 1;
+        }
+    }
+
+    fn request(&mut self, args: &Value) -> Result<Value, String> {
+        if !self.opened {
+            self.acquire();
+        }
+        match args["action"].as_str().unwrap_or("status") {
+            "status" => return Ok(self.status(args["version"].as_u64())),
+            "clear" => {
+                self.log.clear();
+                self.version += 1;
+                return Ok(self.status(None));
+            }
+            "save" | "remove" => {}
+            _ => return Err(t("未知监控操作。", "Unknown monitoring operation.").into()),
+        }
+        if !self.control() {
+            return Err(self.problem.clone().unwrap_or_else(|| {
+                t(
+                    "监控由另一个青屿窗口管理。",
+                    "Another FileSkiff window manages folder monitoring.",
+                )
+                .into()
+            }));
+        }
+        if let Some(problem) = &self.problem {
+            return Err(problem.clone());
+        }
+        let mut rules: Vec<_> = self.slots.iter().map(|slot| slot.rule.clone()).collect();
+        let prior = args["key"]
+            .as_str()
+            .map(|key| {
+                rules
+                    .iter()
+                    .position(|rule| rule.key() == key)
+                    .ok_or(t("所选规则已更新。", "The selected rule has changed."))
+            })
+            .transpose()?;
+        if args["action"] == "remove" {
+            rules.remove(prior.ok_or(t("请选择一条监控规则。", "Select a monitoring rule."))?);
+        } else {
+            let rule = Rule::from_request(args, prior.map(|index| &rules[index]))?;
+            if rules.iter().enumerate().any(|(index, item)| {
+                Some(index) != prior && settings::same_folder(&item.folder, &rule.folder)
+            }) {
+                return Err(t(
+                    "这个文件夹已有监控规则，请编辑原规则。",
+                    "This folder already has a monitoring rule. Edit the existing rule.",
+                )
+                .into());
+            }
+            if let Some(index) = prior {
+                rules[index] = rule;
+            } else {
+                rules.push(rule);
+            }
+        }
+        settings::save(&self.path, &rules)?;
+        self.apply(rules);
+        Ok(self.status(None))
+    }
+
+    fn status(&self, since: Option<u64>) -> Value {
+        if since == Some(self.version) {
+            return json!({"version": self.version});
+        }
+        let control = self.control();
+        let has_problem = self.problem.is_some();
+        json!({
+            "version": self.version,
+            "control": control,
+            "problem": self.problem,
+            "active": self.slots.iter().filter(|slot| slot.watcher.is_some()).count(),
+            "rules": self.slots.iter().map(|slot| slot.rule.view(slot.state(control, has_problem))).collect::<Vec<_>>(),
+            "events": self.log
+        })
+    }
+
+    fn tick(&mut self, now: Instant) {
+        if !self.opened {
+            return;
+        }
+        if !self.control() && now >= self.reclaim_after {
+            self.acquire();
+        }
+        if !self.control() {
+            return;
+        }
+        self.connect(now);
+        self.probe(now);
+        for _ in 0..MAX_RAW {
+            let Ok(raw) = self.raw.try_recv() else { break };
+            let Some(index) = self.slots.iter().position(|slot| {
+                slot.id == raw.slot
+                    && slot.generation == raw.generation
+                    && (slot.watcher.is_some() || slot.connecting)
+            }) else {
+                continue;
+            };
+            match raw.result {
+                Ok(event) if event.need_rescan() => self.failed(
+                    index,
+                    now,
+                    t(
+                        "Windows 通知缓冲区需要重新连接。",
+                        "Reconnecting to Windows file notifications.",
+                    ),
+                ),
+                Ok(event) => {
+                    let slot = &mut self.slots[index];
+                    for change in slot.events(event, raw.at) {
+                        self.record(index, change, now);
+                    }
+                }
+                Err(error) => self.failed(index, now, &error.to_string()),
+            }
+        }
+        let lost = self.lost.swap(0, Relaxed);
+        if lost != 0 {
+            self.note(
+                None,
+                crate::i18n::fmt!(
+                    "变化过密，监控队列略过 {lost} 条事件。",
+                    "Too many changes at once. Events skipped: {lost}."
+                ),
+            );
+        }
+        for index in 0..self.slots.len() {
+            let slot = &mut self.slots[index];
+            let change = slot.expired_rename(now);
+            slot.recent.retain(|_, at| now.duration_since(*at) < DEDUP);
+            if let Some(change) = change {
+                self.record(index, change, now);
+            }
+            self.run_action(index, now);
+        }
+        self.notify();
+    }
+
+    fn record(&mut self, index: usize, change: Change, now: Instant) {
+        let slot = &mut self.slots[index];
+        if !slot.accept(&change, now) {
+            return;
+        }
+        if slot.rule.notify {
+            self.notifications.0 += 1;
+            if self.notifications.0 == 1 {
+                let name = change
+                    .path
+                    .file_name()
+                    .unwrap_or(change.path.as_os_str())
+                    .to_string_lossy();
+                self.notifications.1 = format!("{} · {name}", change.kind.label());
+            }
+        }
+        let entry = json!({
+            "kind":change.kind.name(), "time":change.time, "folder":slot.rule.folder.to_string_lossy(),
+            "path":change.path.to_string_lossy(), "oldPath":change.old.as_ref().map(|p|p.to_string_lossy())
+        });
+        self.push_log(entry);
+    }
+
+    fn notify(&mut self) {
+        if !self
+            .slots
+            .iter()
+            .any(|slot| slot.rule.enabled && slot.rule.notify)
+        {
+            self.tray.take();
+            return;
+        }
+        let (count, leaf) = std::mem::take(&mut self.notifications);
+        if count == 0 {
+            return;
+        }
+        let message = if count == 1 {
+            leaf
+        } else {
+            crate::i18n::fmt!(
+                "{count} 条文件变化，点击查看记录。",
+                "{count} file changes. Click to view the log."
+            )
+        };
+        let result = (|| {
+            if self.tray.is_none() {
+                self.tray = Some(windows::Tray::new()?);
+            }
+            self.tray
+                .as_mut()
+                .expect("monitor notification icon initialized")
+                .notify(&message)
+        })();
+        match result {
+            Ok(()) => self.notification_error = false,
+            Err(error) if !self.notification_error => {
+                self.notification_error = true;
+                self.note(
+                    None,
+                    crate::i18n::fmt!(
+                        "Windows 通知未送达 · {error}",
+                        "Windows notification failed · {error}"
+                    ),
+                );
+            }
+            Err(_) => {}
+        }
+    }
+
+    fn run_action(&mut self, index: usize, now: Instant) {
+        let slot = &mut self.slots[index];
+        if slot.action_running || slot.action_after > now || slot.action_waiting.is_empty() {
+            return;
+        }
+        let Some(action) = slot.rule.action.clone() else {
+            return;
+        };
+        let folder = slot.rule.folder.clone();
+        let id = slot.id;
+        let events = std::mem::take(&mut slot.action_waiting);
+        let omitted = std::mem::take(&mut slot.action_omitted);
+        let alive = Arc::clone(&slot.live);
+        let done = self.commands.clone();
+        slot.action_running = true;
+        if let Err(error) = thread::Builder::new()
+            .name("qingyu-monitor-action".into())
+            .spawn(move || {
+                let result = action::run(&action, &folder, &events, omitted, &alive);
+                let _ = done.send(Command::ActionDone(id, result));
+            })
+        {
+            self.action_done(id, Err(error.to_string()));
+        }
+    }
+
+    fn action_done(&mut self, id: u64, result: Result<(), String>) {
+        let Some(slot) = self.slots.iter_mut().find(|slot| slot.id == id) else {
+            return;
+        };
+        slot.action_running = false;
+        slot.action_after = Instant::now() + ACTION_PAUSE;
+        if let Err(error) = result {
+            let folder = slot.rule.folder.clone();
+            self.note(
+                Some(&folder),
+                crate::i18n::fmt!(
+                    "Quicker 联动未完成 · {error}",
+                    "Could not run the Quicker action · {error}"
+                ),
+            );
+        }
+    }
+
+    fn note(&mut self, folder: Option<&Path>, text: String) {
+        self.push_log(json!({"kind":"Status","time":clock_millis(),"folder":folder.map(Path::to_string_lossy),"note":text}));
+    }
+
+    fn push_log(&mut self, mut entry: Value) {
+        self.version += 1;
+        entry["id"] = json!(self.version);
+        self.log.push_front(entry);
+        self.log.truncate(MAX_LOG);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    fn status(monitor: &Monitor) -> Value {
+        monitor.request(&json!({"action": "status"})).unwrap()
+    }
+
+    fn wait_for(monitor: &Monitor, timeout: Duration, condition: impl Fn(&Value) -> bool) -> Value {
+        let deadline = Instant::now() + timeout;
+        loop {
+            let current = status(monitor);
+            if condition(&current) {
+                return current;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "monitor condition timed out: {current}"
+            );
+            thread::sleep(Duration::from_millis(65));
+        }
+    }
+
+    fn saw(state: &Value, kind: &str, path: &Path) -> bool {
+        state["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| entry["kind"] == kind && entry["path"].as_str() == path.to_str())
+    }
+
+    #[test]
+    fn reconnects_after_watched_directory_is_replaced_at_the_same_path() {
+        let fixture = tempfile::tempdir().unwrap();
+        let folder = fixture.path().join("重建目录");
+        fs::create_dir(&folder).unwrap();
+        let original = windows::directory_identity(&folder).unwrap();
+        let monitor = Monitor::new(fixture.path().join("monitor.xml"), || {});
+        monitor
+            .request(&json!({
+                "action":"save","folder":folder,"events":1,"enabled":true,"notify":false
+            }))
+            .unwrap();
+        wait_for(&monitor, Duration::from_secs(4), |state| {
+            state["active"] == 1
+        });
+
+        fs::rename(&folder, fixture.path().join("原目录")).unwrap();
+        fs::create_dir(&folder).unwrap();
+        let recreated = windows::directory_identity(&folder).unwrap();
+        assert_ne!(
+            original, recreated,
+            "NTFS directory ID changes on replacement"
+        );
+        wait_for(&monitor, PROBE_INTERVAL + Duration::from_secs(4), |state| {
+            state["active"] == 1
+                && state["events"].as_array().unwrap().iter().any(|entry| {
+                    entry["note"]
+                        .as_str()
+                        .is_some_and(|note| note.contains("监控目录已被替换"))
+                })
+        });
+        let file = folder.join("重连后新增.txt");
+        fs::write(&file, "still watched").unwrap();
+        wait_for(&monitor, Duration::from_secs(4), |state| {
+            saw(state, "Created", &file)
+        });
+        monitor.shutdown();
+    }
+
+    #[test]
+    fn windows_watcher_from_persisted_legacy_rules_survives_panel_and_window_changes() {
+        let work = tempfile::tempdir().unwrap();
+        let observed = work.path().join("合同 & 归档");
+        let sub = observed.join("子文件夹");
+        fs::create_dir_all(&sub).unwrap();
+        let xml = work.path().join("folder-monitors.xml");
+        let old_path = observed.to_string_lossy().replace('&', "&amp;");
+        fs::write(&xml, format!(
+            "<folderMonitors><folder path=\"{old_path}\" events=\"15\" enabled=\"1\" recursive=\"0\" notify=\"0\" /></folderMonitors>"
+        )).unwrap();
+
+        let first = Monitor::new(xml.clone(), || {});
+        let second = Monitor::new(xml.clone(), || {});
+        let owner = status(&first);
+        let other = status(&second);
+        let (first, second, active, inactive) = if owner["control"] == true {
+            (first, second, owner, other)
+        } else {
+            (second, first, other, owner)
+        };
+        let active = if active["active"] == 1 {
+            active
+        } else {
+            wait_for(&first, Duration::from_secs(4), |state| state["active"] == 1)
+        };
+        assert_eq!(inactive["control"], false);
+        assert_eq!(inactive["rules"][0]["state"], "由另一窗口管理");
+        let rule = active["rules"][0].clone();
+
+        let initial = observed.join("报价.txt");
+        fs::write(&initial, "报价一").unwrap();
+        wait_for(&first, Duration::from_secs(4), |s| {
+            saw(s, "Created", &initial)
+        });
+        thread::sleep(DEDUP + PUMP);
+        first.request(&json!({"action":"clear"})).unwrap();
+        fs::write(&initial, "报价二").unwrap();
+        wait_for(&first, Duration::from_secs(4), |s| {
+            saw(s, "Changed", &initial)
+        });
+
+        let renamed = observed.join("报价确认.txt");
+        fs::rename(&initial, &renamed).unwrap();
+        let renamed_event = wait_for(&first, Duration::from_secs(4), |s| {
+            saw(s, "Renamed", &renamed)
+        });
+        assert!(
+            renamed_event["events"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|item| item["kind"] == "Renamed"
+                    && item["oldPath"].as_str() == initial.to_str())
+        );
+        fs::remove_file(&renamed).unwrap();
+        wait_for(&first, Duration::from_secs(4), |s| {
+            saw(s, "Deleted", &renamed)
+        });
+
+        let hidden_child = sub.join("未订阅.txt");
+        fs::write(&hidden_child, "测试").unwrap();
+        thread::sleep(PUMP * 2);
+        assert!(!saw(&status(&first), "Created", &hidden_child));
+        let saved = first
+            .request(
+                &json!({"action":"save", "key":rule["key"], "folder":rule["folder"],
+            "events":1, "recursive":true, "enabled":true, "notify":false}),
+            )
+            .unwrap();
+        assert_eq!(saved["rules"][0]["recursive"], true);
+        wait_for(&first, Duration::from_secs(4), |state| state["active"] == 1);
+        let created_child = sub.join("监听到了.txt");
+        fs::write(&created_child, "测试").unwrap();
+        let created = wait_for(&first, Duration::from_secs(4), |s| {
+            saw(s, "Created", &created_child)
+        });
+        assert!(!saw(&created, "Changed", &created_child));
+
+        first
+            .request(
+                &json!({"action":"save", "key":rule["key"], "folder":rule["folder"],
+            "events":1, "recursive":true, "enabled":false, "notify":false}),
+            )
+            .unwrap();
+        let paused_child = observed.join("暂停期间.txt");
+        fs::write(&paused_child, "测试").unwrap();
+        thread::sleep(PUMP * 2);
+        assert!(!saw(&status(&first), "Created", &paused_child));
+
+        first.shutdown();
+        let handed_over = wait_for(&second, Duration::from_secs(5), |s| s["control"] == true);
+        assert_eq!(handed_over["rules"][0]["enabled"], false);
+        assert_eq!(handed_over["rules"][0]["events"], 1);
+        assert_eq!(handed_over["rules"][0]["recursive"], true);
+        assert_eq!(handed_over["active"], 0);
+        second.shutdown();
+        assert!(fs::read_to_string(xml).unwrap().contains("path64="));
+    }
+}

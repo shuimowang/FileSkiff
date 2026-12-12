@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>青屿文件管理器</title>
+  <!--QINGYU_STYLE-->
+</head>
+<body>
+  <div class="app">
+    <div class="rail" id="rail">
+      <button class="tool-button search-button" type="button" data-action="search" title="全盘搜索（Ctrl+F）"><span class="icon icon-search" aria-hidden="true"></span><span>全盘搜索</span><kbd>Ctrl+F</kbd></button>
+      <nav id="sidebar" class="sidebar" aria-label="常用位置与驱动器"></nav>
+      <div class="rail-bottom">
+        <button class="tool-button settings-button" type="button" data-action="settings" title="设置"><span class="icon icon-settings" aria-hidden="true"></span><span>设置</span></button>
+        <button class="icon-button theme-button" type="button" data-action="theme" title="切换深浅外观" aria-label="切换深浅外观"><span class="icon icon-theme" aria-hidden="true"></span></button>
+      </div>
+      <div class="resize-handle" id="railWidth" role="separator" tabindex="0" aria-label="调整侧栏宽度" aria-orientation="vertical"></div>
+    </div>
+    <header class="chrome">
+      <div class="tab-bar">
+        <button class="icon-button" type="button" data-action="sidebar" title="收起侧栏（Ctrl+B）" aria-label="收起侧栏" aria-controls="rail" aria-expanded="true"><span class="icon icon-sidebar" aria-hidden="true"></span></button>
+        <div id="tabs" class="tabs" role="tablist" aria-label="文件夹标签页"></div>
+        <button class="icon-button new-tab" type="button" data-action="newTab" title="新建标签页（Ctrl+T）" aria-label="新建标签页"><span class="icon icon-add" aria-hidden="true"></span></button>
+        <div class="tab-spacer"></div>
+        <div class="rail-shortcuts">
+          <button class="icon-button" data-action="search" title="全盘搜索（Ctrl+F）" aria-label="全盘搜索"><span class="icon icon-search"></span></button>
+          <button class="icon-button" data-action="settings" title="设置" aria-label="设置"><span class="icon icon-settings"></span></button>
+        </div>
+      </div>
+      <div class="navigation-bar">
+        <div class="navigation-buttons" role="group" aria-label="文件夹导航">
+          <button class="icon-button" type="button" data-action="back" title="后退（Alt+←）" aria-label="后退"><span class="icon icon-back" aria-hidden="true"></span></button>
+          <button class="icon-button" type="button" data-action="forward" title="前进（Alt+→）" aria-label="前进"><span class="icon icon-forward" aria-hidden="true"></span></button>
+          <button class="icon-button" type="button" data-action="up" title="上一级（Alt+↑）" aria-label="上一级"><span class="icon icon-up" aria-hidden="true"></span></button>
+          <button class="icon-button" type="button" data-action="refresh" title="刷新（F5）" aria-label="刷新"><span class="icon icon-refresh" aria-hidden="true"></span></button>
+        </div>
+        <form id="addressForm" class="address-shell" autocomplete="off" spellcheck="false">
+          <span class="icon icon-folder address-icon" aria-hidden="true"></span>
+          <input id="address" name="address" spellcheck="false" aria-label="文件夹地址" title="编辑地址（Ctrl+L）">
+          <div id="crumbs" class="crumbs" aria-label="当前路径"></div>
+          <button type="button" class="icon-button copy-address" data-action="copyAddress" title="复制当前目录路径" aria-label="复制当前目录路径"><span class="icon icon-copy"></span></button>
+          <button class="icon-button address-go" type="submit" title="转到地址" aria-label="转到地址"><span class="icon icon-forward" aria-hidden="true"></span></button>
+        </form>
+        <div class="filter-field">
+          <span class="icon icon-filter" aria-hidden="true"></span>
+          <input id="filter" type="text" placeholder="筛选当前目录" aria-label="筛选当前文件夹" autocomplete="off" spellcheck="false">
+          <button type="button" class="icon-button filter-clear" data-action="clearFilter" title="清除筛选（Esc）" aria-label="清除筛选"><span class="icon icon-close"></span></button>
+        </div>
+      </div>
+      <div class="operation-bar" role="toolbar" aria-label="文件操作">
+        <div class="operation-group">
+          <button class="icon-button" type="button" data-action="newFolder" title="新建文件夹（Ctrl+Shift+N）" aria-label="新建文件夹"><span class="icon icon-new-folder" aria-hidden="true"></span></button>
+        </div>
+        <div class="operation-group">
+          <button class="icon-button" type="button" data-action="cut" title="剪切（Ctrl+X）" aria-label="剪切"><span class="icon icon-cut" aria-hidden="true"></span></button>
+          <button class="icon-button" type="button" data-action="copy" title="复制（Ctrl+C）" aria-label="复制"><span class="icon icon-copy" aria-hidden="true"></span></button>
+          <button class="icon-button" type="button" data-action="paste" title="粘贴（Ctrl+V）" aria-label="粘贴"><span class="icon icon-paste" aria-hidden="true"></span></button>
+          <button class="icon-button" type="button" data-action="rename" title="重命名（F2）" aria-label="重命名"><span class="icon icon-rename" aria-hidden="true"></span></button>
+          <button class="icon-button" type="button" data-action="recycle" title="移到回收站（Delete）" aria-label="移到回收站"><span class="icon icon-recycle" aria-hidden="true"></span></button>
+        </div>
+        <div class="operation-group">
+          <button class="tool-button" type="button" data-action="archive" title="压缩与解压"><span class="icon icon-archive" aria-hidden="true"></span><span>压缩</span></button>
+          <button class="tool-button" type="button" data-action="monitor" title="监控文件夹"><span class="icon icon-monitor" aria-hidden="true"></span><span>监控</span></button>
+          <button class="tool-button" type="button" data-action="terminal" title="在当前文件夹打开终端"><span class="icon icon-terminal" aria-hidden="true"></span><span>终端</span></button>
+        </div>
+        <div class="operation-spacer"></div>
+        <div class="operation-group view-operations">
+          <button class="tool-button" id="sortButton" type="button" data-action="sort" title="排序" aria-haspopup="menu" aria-expanded="false"><span class="icon icon-sort" aria-hidden="true"></span><span>排序</span></button>
+          <button class="tool-button" type="button" data-action="view" title="视图" aria-haspopup="menu" aria-expanded="false"><span class="icon icon-view" aria-hidden="true"></span><span>视图</span></button>
+          <button class="tool-button" type="button" data-action="split" title="双栏（F6 切换焦点）" aria-pressed="false"><span class="icon icon-split" aria-hidden="true"></span><span>双栏</span></button>
+          <button class="tool-button" type="button" data-action="preview" title="预览（Alt+P）" aria-pressed="false"><span class="icon icon-preview" aria-hidden="true"></span><span>预览</span></button>
+        </div>
+      </div>
+    </header>
+    <div class="body">
+      <main id="workspace" class="workspace" aria-label="文件夹内容"></main>
+      <div class="resize-handle" id="previewWidth" role="separator" tabindex="0" aria-label="调整预览宽度" aria-orientation="vertical" hidden></div>
+      <aside id="preview" class="preview-panel" aria-label="文件预览" hidden></aside>
+    </div>
+    <footer class="status-bar">
+      <span id="status" role="status"></span>
+      <span id="statusDetail"></span>
+      <div id="viewShortcuts" role="group" aria-label="快速切换视图"></div>
+    </footer>
+  </div>
+
+  <section id="searchPanel" class="search-panel" role="dialog" aria-modal="true" aria-label="全盘搜索" hidden>
+    <div class="search-card">
+      <header class="search-header">
+        <div class="search-input-row">
+          <span class="icon icon-search" aria-hidden="true"></span>
+          <input id="searchInput" type="text" placeholder="搜索文件名，例如 报告 ext:pdf" aria-controls="searchResults" aria-label="全盘搜索文件名" maxlength="4096" autocomplete="off" spellcheck="false">
+          <button id="clearSearch" class="icon-button" type="button" title="清空搜索" aria-label="清空搜索" hidden><span class="icon icon-close" aria-hidden="true"></span></button>
+        </div>
+        <button class="icon-button" type="button" data-action="rebuildIndex" title="重新核对本机索引" aria-label="重新核对本机索引"><span class="icon icon-refresh" aria-hidden="true"></span></button>
+        <button class="icon-button" type="button" data-action="closeSearch" title="关闭搜索（Esc）" aria-label="关闭搜索"><span class="icon icon-close" aria-hidden="true"></span></button>
+      </header>
+      <div class="search-tools">
+        <div class="search-kinds" role="group" aria-label="搜索类型">
+          <button type="button" data-kind="" aria-pressed="true">全部</button>
+          <button type="button" data-kind="file:" aria-pressed="false">文件</button>
+          <button type="button" data-kind="folder:" aria-pressed="false">文件夹</button>
+        </div>
+        <span id="indexStatus"></span>
+      </div>
+      <div id="searchResults" class="search-results" role="listbox" tabindex="0" aria-multiselectable="true" aria-label="搜索结果"></div>
+      <footer id="searchStatus" class="search-status" hidden>
+        <span id="searchCount" role="status"></span>
+        <div class="search-pager">
+          <button id="searchPrev" class="icon-button" type="button" title="上一页" aria-label="上一页"><span class="icon icon-back" aria-hidden="true"></span></button>
+          <button id="searchNext" class="icon-button" type="button" title="下一页" aria-label="下一页"><span class="icon icon-forward" aria-hidden="true"></span></button>
+        </div>
+        <button id="searchLocate" class="tool-button" type="button" title="打开所在位置（Ctrl+Enter）"><span class="icon icon-folder" aria-hidden="true"></span>打开所在位置<kbd>Ctrl+Enter</kbd></button>
+        <button id="searchOpen" class="tool-button" type="button" title="打开（Enter）">打开<kbd>Enter</kbd></button>
+      </footer>
+    </div>
+  </section>
+  <div id="menu" class="context-menu" role="menu" hidden></div>
+  <dialog id="dialog" class="dialog"></dialog>
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+  <!--QINGYU_SCRIPT-->
+</body>
+</html>

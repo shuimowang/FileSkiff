@@ -1,0 +1,32 @@
+[package]
+name = "fileskiff"
+version = "2.0.0-preview.10"
+edition = "2024"
+description = "FileSkiff, a dual-pane Windows file manager with local search and file previews"
+license = "GPL-3.0-only"
+repository = "https://github.com/shuimowang/FileSkiff"
+publish = false
+
+[dependencies]
+base64 = "0.22"
+encoding_rs = "0.8"
+flate2 = "1.1"
+ico = "0.4"
+notify = "8.2"
+png = "0.17"
+quick-xml = "0.41"
+rusqlite = { version = "0.37", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sevenz-rust2 = { version = "0.27", features = ["deflate", "lz4", "zstd"] }
+sha2 = "0.10"
+windows = { version = "0.62", features = ["Data_Pdf", "Foundation", "Media_MediaProperties", "Media_Transcoding", "Storage_FileProperties", "Storage_Streams", "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Graphics_Imaging", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_WinRT", "Win32_UI_Shell"] }
+tao = "0.38"
+tar = { version = "0.4", default-features = false }
+tempfile = "3.27"
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Media_Multimedia", "Win32_Security", "Win32_System_Com", "Win32_System_LibraryLoader", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_WindowsAndMessaging"] }
+wry = { version = "0.58", default-features = false, features = ["os-webview"] }
+zip = { version = "4.6", default-features = false, features = ["deflate", "aes-crypto", "bzip2", "deflate64", "ppmd", "zstd"] }
+
+[build-dependencies]
+winresource = "0.1"

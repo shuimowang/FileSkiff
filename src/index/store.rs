@@ -1,0 +1,1289 @@
+use super::ordinal_upper;
+use crate::files::Entry;
+use crate::i18n::t;
+use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, params, params_from_iter};
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+const SCHEMA_VERSION: i64 = 1;
+const APPLICATION_ID: i64 = 0x5159_5249;
+const HIDDEN: u32 = 0x02;
+const SYSTEM: u32 = 0x04;
+const REPARSE_POINT: u32 = 0x400;
+type Result<T> = std::result::Result<T, String>;
+
+const SCHEMA: &str = "
+    CREATE TABLE roots (
+        key TEXT PRIMARY KEY,
+        generation INTEGER NOT NULL DEFAULT 0,
+        checkpoint TEXT
+    ) WITHOUT ROWID;
+    CREATE TABLE dirs (
+        id INTEGER PRIMARY KEY,
+        root TEXT NOT NULL REFERENCES roots(key) ON DELETE CASCADE,
+        key TEXT NOT NULL,
+        path TEXT NOT NULL,
+        generation INTEGER NOT NULL,
+        signature BLOB,
+        n INTEGER NOT NULL DEFAULT 0,
+        UNIQUE(root, key)
+    );
+    CREATE INDEX dirs_generation ON dirs(root, generation);
+    CREATE TABLE items (
+        id INTEGER PRIMARY KEY,
+        dir INTEGER NOT NULL REFERENCES dirs(id) ON DELETE CASCADE,
+        name TEXT NOT NULL,
+        extension TEXT NOT NULL,
+        folder INTEGER NOT NULL,
+        size INTEGER,
+        modified INTEGER,
+        attributes INTEGER NOT NULL,
+        UNIQUE(dir, name)
+    );
+    CREATE INDEX items_extension ON items(extension, folder);
+    CREATE INDEX items_kind ON items(folder);
+    CREATE TABLE stats (
+        id INTEGER PRIMARY KEY CHECK(id = 1),
+        count INTEGER NOT NULL,
+        version INTEGER NOT NULL
+    );
+    INSERT INTO stats VALUES(1, 0, 0);
+    CREATE VIRTUAL TABLE postings USING fts5(
+        tokens, content='', contentless_delete=1,
+        tokenize='trigram case_sensitive 1'
+    );
+    CREATE TRIGGER postings_delete AFTER DELETE ON items BEGIN
+        DELETE FROM postings WHERE rowid = old.id;
+    END;
+    CREATE TRIGGER directory_count AFTER UPDATE OF n ON dirs WHEN new.n <> old.n BEGIN
+        UPDATE stats SET count = count + new.n - old.n WHERE id = 1;
+    END;
+    CREATE TRIGGER directory_delete AFTER DELETE ON dirs WHEN old.n <> 0 BEGIN
+        UPDATE stats SET count = count - old.n WHERE id = 1;
+    END;
+";
+
+pub(crate) struct DirSnapshot {
+    pub dir: PathBuf,
+    pub entries: Vec<Entry>,
+}
+
+pub(crate) struct FileChange {
+    pub path: PathBuf,
+    pub entry: Option<Entry>,
+}
+
+pub(crate) struct SearchPage {
+    pub items: Vec<Entry>,
+    pub has_more: bool,
+    pub count: Option<u64>,
+}
+
+pub(crate) struct Store {
+    connection: Connection,
+}
+
+impl Store {
+    pub(crate) fn open(path: &Path) -> Result<Self> {
+        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+            std::fs::create_dir_all(parent).map_err(|e| {
+                crate::i18n::fmt!(
+                    "无法创建本机索引目录：{e}",
+                    "Could not create the local index folder: {e}"
+                )
+            })?;
+        }
+        let mut db = Connection::open(path).map_err(db_error)?;
+        db.busy_timeout(Duration::from_secs(5)).map_err(db_error)?;
+        let identity = database_identity(&db).map_err(db_error)?;
+        if identity != (0, 0) && identity != (APPLICATION_ID, SCHEMA_VERSION) {
+            return Err(t(
+                "此文件不是当前 Rust 本机索引。",
+                "This file is not a FileSkiff index.",
+            )
+            .into());
+        }
+        if identity == (0, 0) {
+            let objects: i64 = db
+                .query_row("SELECT count(*) FROM sqlite_schema", [], |r| r.get(0))
+                .map_err(db_error)?;
+            if objects != 0 {
+                return Err(t(
+                    "此文件已由其他数据库使用。",
+                    "The file is already in use by another database.",
+                )
+                .into());
+            }
+        }
+        db.execute_batch(
+            "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;
+             PRAGMA foreign_keys=ON; PRAGMA temp_store=MEMORY; PRAGMA cache_size=-16000;",
+        )
+        .map_err(db_error)?;
+        if identity == (0, 0) {
+            let transaction = db
+                .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                .map_err(db_error)?;
+            let live = database_identity(&transaction).map_err(db_error)?;
+            if live == (0, 0) {
+                transaction.execute_batch(SCHEMA).map_err(db_error)?;
+                transaction
+                    .pragma_update(None, "application_id", APPLICATION_ID)
+                    .map_err(db_error)?;
+                transaction
+                    .pragma_update(None, "user_version", SCHEMA_VERSION)
+                    .map_err(db_error)?;
+            } else if live != (APPLICATION_ID, SCHEMA_VERSION) {
+                return Err(t(
+                    "此文件已由其他数据库使用。",
+                    "The file is already in use by another database.",
+                )
+                .into());
+            }
+            transaction.commit().map_err(db_error)?;
+        }
+        Ok(Self { connection: db })
+    }
+
+    pub(crate) fn reader(path: &Path) -> Result<Self> {
+        let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .map_err(db_error)?;
+        db.busy_timeout(Duration::from_secs(5)).map_err(db_error)?;
+        if database_identity(&db).map_err(db_error)? != (APPLICATION_ID, SCHEMA_VERSION) {
+            return Err(t(
+                "本机索引尚未初始化或版本不兼容。",
+                "The local index is not ready or uses an incompatible format.",
+            )
+            .into());
+        }
+        db.execute_batch(
+            "PRAGMA query_only=ON; PRAGMA temp_store=MEMORY; PRAGMA cache_size=-8000;",
+        )
+        .map_err(db_error)?;
+        Ok(Self { connection: db })
+    }
+
+    pub(crate) fn progress(&self) -> Result<(u64, u64)> {
+        self.connection
+            .query_row("SELECT count,version FROM stats WHERE id=1", [], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })
+            .map_err(db_error)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn indexed_count(&self) -> Result<u64> {
+        self.progress().map(|(count, _)| count)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_root(&self, root: &Path) -> Result<bool> {
+        self.connection
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM roots WHERE key=?)",
+                [key_for(root)?],
+                |row| row.get(0),
+            )
+            .map_err(db_error)
+    }
+
+    pub(crate) fn roots(&self) -> Result<Vec<PathBuf>> {
+        let mut statement = self
+            .connection
+            .prepare_cached("SELECT key FROM roots ORDER BY key")
+            .map_err(db_error)?;
+        let rows = statement
+            .query_map([], |row| row.get::<_, String>(0).map(PathBuf::from))
+            .map_err(db_error)?;
+        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(db_error)
+    }
+
+    pub(crate) fn contains_directory(&self, root: &Path, dir: &Path) -> Result<bool> {
+        self.connection
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM dirs WHERE root=? AND key=?)",
+                params![key_for(root)?, key_for(dir)?],
+                |row| row.get(0),
+            )
+            .map_err(db_error)
+    }
+
+    pub(crate) fn checkpoint(&self, root: &Path) -> Result<Option<String>> {
+        self.connection
+            .query_row(
+                "SELECT checkpoint FROM roots WHERE key=?",
+                [key_for(root)?],
+                |r| r.get::<_, Option<String>>(0),
+            )
+            .optional()
+            .map(|value| value.flatten())
+            .map_err(db_error)
+    }
+
+    pub(crate) fn set_checkpoint(&mut self, root: &Path, value: Option<&str>) -> Result<()> {
+        self.connection
+            .execute(
+                "UPDATE roots SET checkpoint=? WHERE key=?",
+                params![value, key_for(root)?],
+            )
+            .map_err(db_error)?;
+        Ok(())
+    }
+
+    pub(crate) fn begin_scan(&mut self, root: &Path) -> Result<i64> {
+        let root = key_for(root)?;
+        let transaction = self.connection.transaction().map_err(db_error)?;
+        let generation = transaction
+            .query_row(
+                "INSERT INTO roots(key,generation) VALUES(?1, 1)
+             ON CONFLICT(key) DO UPDATE SET generation=roots.generation+1,checkpoint=NULL
+             RETURNING generation",
+                [&root],
+                |rou| rou.get(0),
+            )
+            .map_err(db_error)?;
+        // A stopped full scan leaves its last complete rows searchable. Clearing the
+        // cursor here makes the next writer reconcile again before it can use USN.
+        transaction.commit().map_err(db_error)?;
+        Ok(generation)
+    }
+
+    pub(crate) fn apply_snapshots(
+        &mut self,
+        root: &Path,
+        generation: i64,
+        snapshots: &[DirSnapshot],
+    ) -> Result<bool> {
+        self.apply(root, generation, snapshots, &[])
+    }
+
+    pub(crate) fn reconcile(
+        &mut self,
+        root: &Path,
+        snapshots: &[DirSnapshot],
+        changes: &[FileChange],
+    ) -> Result<bool> {
+        self.apply(root, 0, snapshots, changes)
+    }
+
+    fn apply(
+        &mut self,
+        root: &Path,
+        generation: i64,
+        snapshots: &[DirSnapshot],
+        changes: &[FileChange],
+    ) -> Result<bool> {
+        if snapshots.is_empty() && changes.is_empty() {
+            return Ok(false);
+        }
+        let root = key_for(root)?;
+        let transaction = self.connection.transaction().map_err(db_error)?;
+        let generation = current_generation(&transaction, &root, generation)?;
+        let mut changed = false;
+        for snapshot in snapshots {
+            changed |= put_directory(&transaction, &root, generation, snapshot)?;
+        }
+        for change in changes {
+            changed |= apply_file_change(&transaction, &root, change)?;
+        }
+        finish_write(transaction, changed)
+    }
+
+    pub(crate) fn finish_scan(&mut self, root: &Path, generation: i64) -> Result<bool> {
+        let root = key_for(root)?;
+        let transaction = self.connection.transaction().map_err(db_error)?;
+        if generation <= 0 {
+            return Err(t(
+                "这一轮索引核对没有有效的代数。",
+                "The current index scan has an invalid generation number.",
+            )
+            .into());
+        }
+        current_generation(&transaction, &root, generation)?;
+        let changed = transaction
+            .execute(
+                "DELETE FROM dirs WHERE root=? AND generation<>?",
+                params![root, generation],
+            )
+            .map_err(db_error)?
+            != 0;
+        finish_write(transaction, changed)
+    }
+
+    pub(crate) fn purge_descendants(&mut self, root: &Path, dir: &Path) -> Result<bool> {
+        let root = key_for(root)?;
+        let dir = key_for(dir)?;
+        let transaction = self.connection.transaction().map_err(db_error)?;
+        let changed = delete_subtree(&transaction, &root, &dir)?;
+        finish_write(transaction, changed)
+    }
+
+    pub(crate) fn drop_root(&mut self, root: &Path) -> Result<bool> {
+        let root = key_for(root)?;
+        let transaction = self.connection.transaction().map_err(db_error)?;
+        let changed = transaction
+            .execute("DELETE FROM roots WHERE key=?", [&root])
+            .map_err(db_error)?
+            != 0;
+        finish_write(transaction, changed)
+    }
+
+    pub(crate) fn search(
+        &self,
+        query: &str,
+        offset: usize,
+        limit: usize,
+        show_hidden: bool,
+        show_protected: bool,
+        include_count: bool,
+    ) -> Result<SearchPage> {
+        let Some(terms) = SearchTerms::parse(query) else {
+            return Ok(SearchPage {
+                items: Vec::new(),
+                has_more: false,
+                count: include_count.then_some(0),
+            });
+        };
+        let page_size = limit.min(2_000);
+        let offset = i64::try_from(offset).unwrap_or(i64::MAX);
+        let plan = SearchPlan::new(terms, show_hidden, show_protected);
+        let transaction = self.connection.unchecked_transaction().map_err(db_error)?;
+        let mut page = {
+            let sql = format!(
+                "SELECT e.name,d.path,e.folder,e.size,e.modified,e.extension,e.attributes
+                 FROM (SELECT {id} AS hit FROM {table}{filter} ORDER BY {id} LIMIT ? OFFSET ?) h
+                 JOIN items e ON e.id=h.hit JOIN dirs d ON d.id=e.dir ORDER BY h.hit",
+                id = plan.id,
+                table = plan.table,
+                filter = plan.filter,
+            );
+            let mut arguments = plan.arguments.clone();
+            arguments.push(rusqlite::types::Value::Integer(page_size as i64 + 1));
+            arguments.push(rusqlite::types::Value::Integer(offset));
+            let mut prepared = transaction.prepare_cached(&sql).map_err(db_error)?;
+            let rows = prepared
+                .query_map(params_from_iter(arguments.iter()), |row| {
+                    let name: String = row.get(0)?;
+                    let parent: String = row.get(1)?;
+                    Ok(Entry {
+                        path: child_path(&parent, &name),
+                        name,
+                        is_dir: row.get(2)?,
+                        size: row.get(3)?,
+                        modified: row.get(4)?,
+                        extension: row.get::<_, String>(5)?.to_lowercase(),
+                        attributes: row.get(6)?,
+                    })
+                })
+                .map_err(db_error)?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()
+                .map_err(db_error)?
+        };
+        let has_more = page.len() > page_size;
+        if has_more {
+            page.pop();
+        }
+        let count = if include_count {
+            let sql = format!("SELECT count(*) FROM {}{}", plan.table, plan.filter);
+            Some(
+                transaction
+                    .prepare_cached(&sql)
+                    .map_err(db_error)?
+                    .query_row(params_from_iter(plan.arguments.iter()), |row| row.get(0))
+                    .map_err(db_error)?,
+            )
+        } else {
+            None
+        };
+        transaction.commit().map_err(db_error)?;
+        Ok(SearchPage {
+            items: page,
+            has_more,
+            count,
+        })
+    }
+}
+
+fn db_error(error: rusqlite::Error) -> String {
+    crate::i18n::fmt!("本机索引数据库：{error}", "Local index database: {error}")
+}
+
+fn database_identity(db: &Connection) -> rusqlite::Result<(i64, i64)> {
+    Ok((
+        db.pragma_query_value(None, "application_id", |row| row.get(0))?,
+        db.pragma_query_value(None, "user_version", |row| row.get(0))?,
+    ))
+}
+
+fn finish_write(transaction: Transaction<'_>, changed: bool) -> Result<bool> {
+    if changed {
+        transaction
+            .execute("UPDATE stats SET version=version+1 WHERE id=1", [])
+            .map_err(db_error)?;
+    }
+    transaction.commit().map_err(db_error)?;
+    Ok(changed)
+}
+
+fn current_generation(db: &Connection, root: &str, expected: i64) -> Result<i64> {
+    let current = db
+        .query_row("SELECT generation FROM roots WHERE key=?", [root], |row| {
+            row.get(0)
+        })
+        .optional()
+        .map_err(db_error)?
+        .ok_or(t(
+            "索引范围还未创建。",
+            "The indexing scope has not been created yet.",
+        ))?;
+    if expected != 0 && current != expected {
+        return Err(t(
+            "这轮索引核对已由新一轮替换。",
+            "A newer scan has replaced this index scan.",
+        )
+        .into());
+    }
+    Ok(current)
+}
+
+fn display_path(path: &Path) -> Result<String> {
+    let path = path
+        .to_str()
+        .ok_or(t(
+            "索引路径无法表示为 Unicode。",
+            "The index path cannot be represented as Unicode.",
+        ))?
+        .replace('/', "\\");
+    let stripped = if let Some(suffix) = path.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{suffix}")
+    } else {
+        path.strip_prefix(r"\\?\").unwrap_or(&path).to_owned()
+    };
+    Ok(if stripped.len() > 3 {
+        stripped.trim_end_matches('\\').to_owned()
+    } else {
+        stripped
+    })
+}
+
+fn key_for(path: &Path) -> Result<String> {
+    display_path(path).map(|value| ordinal_upper(&value))
+}
+
+fn child_path(parent: &str, child: &str) -> String {
+    if parent.ends_with('\\') {
+        format!("{parent}{child}")
+    } else {
+        format!(r"{parent}\{child}")
+    }
+}
+
+fn within(root: &str, path: &str) -> bool {
+    path == root
+        || path
+            .strip_prefix(root)
+            .is_some_and(|suffix| root.ends_with('\\') || suffix.starts_with('\\'))
+}
+
+fn validate_scope(root: &str, path: &str) -> Result<()> {
+    if within(root, path) {
+        Ok(())
+    } else {
+        Err(t(
+            "索引更新路径超出选定范围。",
+            "The path to update is outside the indexing scope.",
+        )
+        .into())
+    }
+}
+
+fn delete_subtree(db: &Connection, root: &str, key: &str) -> Result<bool> {
+    validate_scope(root, key)?;
+    let prefix = if key.ends_with('\\') {
+        key.to_owned()
+    } else {
+        format!(r"{key}\")
+    };
+    let limit = format!("{}]", &prefix[..prefix.len() - 1]);
+    db.prepare_cached("DELETE FROM dirs WHERE root=?1 AND (key=?2 OR (key>=?3 AND key<?4))")
+        .and_then(|mut s| s.execute(params![root, key, prefix, limit]))
+        .map(|count| count != 0)
+        .map_err(db_error)
+}
+
+#[derive(PartialEq, Eq)]
+struct Metadata {
+    folder: bool,
+    size: Option<u64>,
+    modified: Option<i64>,
+    attributes: u32,
+}
+
+impl Metadata {
+    fn from_entry(entry: &Entry) -> Self {
+        Self {
+            folder: entry.is_dir,
+            size: if entry.is_dir { None } else { entry.size },
+            modified: entry.modified,
+            attributes: entry.attributes,
+        }
+    }
+
+    fn row(row: &rusqlite::Row<'_>, start: usize) -> rusqlite::Result<Self> {
+        Ok(Self {
+            folder: row.get(start)?,
+            size: row.get(start + 1)?,
+            modified: row.get(start + 2)?,
+            attributes: row.get(start + 3)?,
+        })
+    }
+
+    fn regular_directory(&self) -> bool {
+        self.folder && self.attributes & REPARSE_POINT == 0
+    }
+}
+
+fn snapshot_signature(snapshot: &[Entry]) -> [u8; 32] {
+    let mut hash = Sha256::new();
+    for entry in snapshot {
+        let meta = Metadata::from_entry(entry);
+        hash.update((entry.name.len() as u64).to_le_bytes());
+        hash.update(entry.name.as_bytes());
+        hash.update([
+            u8::from(meta.folder),
+            u8::from(meta.size.is_some()),
+            u8::from(meta.modified.is_some()),
+        ]);
+        hash.update(meta.size.unwrap_or_default().to_le_bytes());
+        hash.update(meta.modified.unwrap_or_default().to_le_bytes());
+        hash.update(meta.attributes.to_le_bytes());
+    }
+    hash.finalize().into()
+}
+
+fn extension(name: &str, is_dir: bool) -> String {
+    if is_dir {
+        return String::new();
+    }
+    name.rsplit_once('.')
+        .map_or(String::new(), |(_, ext)| ordinal_upper(ext))
+}
+
+fn update_metadata(
+    db: &Connection,
+    id: i64,
+    name: &str,
+    old: &Metadata,
+    new: &Metadata,
+) -> Result<()> {
+    let rows = if old.folder == new.folder {
+        // A change to length, time or attributes does not change secondary indexes.
+        db.prepare_cached("UPDATE items SET size=?,modified=?,attributes=? WHERE id=?")
+            .and_then(|mut s| s.execute(params![new.size, new.modified, new.attributes, id]))
+    } else {
+        db.prepare_cached(
+            "UPDATE items SET extension=?,folder=?,size=?,modified=?,attributes=? WHERE id=?",
+        )
+        .and_then(|mut s| {
+            s.execute(params![
+                extension(name, new.folder),
+                new.folder,
+                new.size,
+                new.modified,
+                new.attributes,
+                id
+            ])
+        })
+    };
+    rows.map(|_| ()).map_err(db_error)
+}
+
+fn put_directory(
+    db: &Connection,
+    root: &str,
+    generation: i64,
+    snapshot: &DirSnapshot,
+) -> Result<bool> {
+    let path = display_path(&snapshot.dir)?;
+    let key = ordinal_upper(&path);
+    validate_scope(root, &key)?;
+    let signature = snapshot_signature(&snapshot.entries);
+    let existing = db
+        .prepare_cached("SELECT id, path, generation, signature FROM dirs WHERE root=? AND key=?")
+        .and_then(|mut s| {
+            s.query_row(params![root, key], |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, i64>(2)?,
+                    row.get::<_, Option<Vec<u8>>>(3)?,
+                ))
+            })
+            .optional()
+        })
+        .map_err(db_error)?;
+    if let Some((id, old_path, old_gen, old_sig)) = &existing {
+        if old_sig.as_deref() == Some(signature.as_slice()) {
+            if old_path != &path || old_gen != &generation {
+                db.prepare_cached("UPDATE dirs SET path=?, generation=? WHERE id=?")
+                    .and_then(|mut s| s.execute(params![path, generation, id]))
+                    .map_err(db_error)?;
+            }
+            return Ok(old_path != &path);
+        }
+    }
+    let mut previous = HashMap::new();
+    let (dir, mut changed) = match existing {
+        Some((id, old_path, _, _)) => {
+            let mut statement = db
+                .prepare_cached(
+                    "SELECT id,name,folder,size,modified,attributes FROM items WHERE dir=?",
+                )
+                .map_err(db_error)?;
+            let rows = statement
+                .query_map([id], |row| {
+                    Ok((
+                        row.get::<_, String>(1)?,
+                        (row.get::<_, i64>(0)?, Metadata::row(row, 2)?),
+                    ))
+                })
+                .map_err(db_error)?;
+            for row in rows {
+                let (name, info) = row.map_err(db_error)?;
+                previous.insert(name, info);
+            }
+            (id, old_path != path)
+        }
+        None => {
+            db.prepare_cached("INSERT INTO dirs(root,key,path,generation) VALUES(?,?,?,?)")
+                .and_then(|mut s| s.execute(params![root, key, path, generation]))
+                .map_err(db_error)?;
+            (db.last_insert_rowid(), false)
+        }
+    };
+
+    // The same physical directory can get a new case spelling. Keep the
+    // descendant catalog when the authoritative listing still has that name.
+    let kept_folders: HashSet<_> = if previous.values().any(|(_, item)| item.regular_directory()) {
+        snapshot
+            .entries
+            .iter()
+            .filter(|entry| entry.is_dir && entry.attributes & REPARSE_POINT == 0)
+            .map(|entry| ordinal_upper(&entry.name))
+            .collect()
+    } else {
+        HashSet::new()
+    };
+    let mut used = HashSet::with_capacity(snapshot.entries.len());
+    let mut insert = db.prepare_cached("INSERT INTO items(dir,name,extension,folder,size,modified,attributes) VALUES(?,?,?,?,?,?,?)")
+        .map_err(db_error)?;
+    let mut tokenize = db
+        .prepare_cached("INSERT INTO postings(rowid,tokens) VALUES(?,?)")
+        .map_err(db_error)?;
+    for entry in &snapshot.entries {
+        if !used.insert(entry.name.as_str()) {
+            continue;
+        }
+        let current = Metadata::from_entry(entry);
+        if let Some((id, old)) = previous.remove(&entry.name) {
+            if old != current {
+                if old.regular_directory() && !current.regular_directory() {
+                    delete_subtree(db, root, &child_path(&key, &ordinal_upper(&entry.name)))?;
+                }
+                update_metadata(db, id, &entry.name, &old, &current)?;
+                changed = true;
+            }
+        } else {
+            insert
+                .execute(params![
+                    dir,
+                    entry.name,
+                    extension(&entry.name, current.folder),
+                    current.folder,
+                    current.size,
+                    current.modified,
+                    current.attributes
+                ])
+                .map_err(db_error)?;
+            tokenize
+                .execute(params![db.last_insert_rowid(), pack_tokens(&entry.name)])
+                .map_err(db_error)?;
+            changed = true;
+        }
+    }
+    let mut remove = db
+        .prepare_cached("DELETE FROM items WHERE id=?")
+        .map_err(db_error)?;
+    for (name, (id, old)) in previous {
+        if old.regular_directory() {
+            let folded = ordinal_upper(&name);
+            if !kept_folders.contains(&folded) {
+                delete_subtree(db, root, &child_path(&key, &folded))?;
+            }
+        }
+        remove.execute([id]).map_err(db_error)?;
+        changed = true;
+    }
+    db.prepare_cached("UPDATE dirs SET path=?,generation=?,signature=?,n=? WHERE id=?")
+        .and_then(|mut s| {
+            s.execute(params![
+                path,
+                generation,
+                signature.as_slice(),
+                used.len() as i64,
+                dir
+            ])
+        })
+        .map_err(db_error)?;
+    Ok(changed)
+}
+
+fn apply_file_change(db: &Connection, root: &str, change: &FileChange) -> Result<bool> {
+    let key = key_for(&change.path)?;
+    validate_scope(root, &key)?;
+    let parent = change
+        .path
+        .parent()
+        .ok_or(t("文件缺少所在目录。", "The file has no parent folder."))?;
+    let name = change.path.file_name().and_then(|n| n.to_str()).ok_or(t(
+        "文件名无法表示为 Unicode。",
+        "The file name cannot be represented as Unicode.",
+    ))?;
+    if change
+        .entry
+        .as_ref()
+        .is_some_and(|entry| entry.name != name)
+    {
+        return Err(t(
+            "增量文件名与路径不一致，请刷新目录。",
+            "The file name no longer matches its path. Refresh the folder.",
+        )
+        .into());
+    }
+    let parent_key = key_for(parent)?;
+    validate_scope(root, &parent_key)?;
+    let dir = db
+        .prepare_cached("SELECT id FROM dirs WHERE root=? AND key=?")
+        .and_then(|mut statement| {
+            statement
+                .query_row(params![root, parent_key], |r| r.get::<_, i64>(0))
+                .optional()
+        })
+        .map_err(db_error)?;
+    let Some(dir) = dir else {
+        if change.entry.is_none() {
+            return Ok(false);
+        }
+        return Err(t(
+            "该文件的所在目录还没有索引快照。",
+            "The parent folder has not been indexed yet.",
+        )
+        .into());
+    };
+
+    let previous = db
+        .prepare_cached(
+            "SELECT id,folder,size,modified,attributes FROM items WHERE dir=? AND name=?",
+        )
+        .and_then(|mut s| {
+            s.query_row(params![dir, name], |row| {
+                Ok((row.get::<_, i64>(0)?, Metadata::row(row, 1)?))
+            })
+            .optional()
+        })
+        .map_err(db_error)?;
+    if change.entry.is_none() && previous.is_none() {
+        // The Windows watcher may report a deletion by its old 8.3 alias.
+        // Exact-name lookup is insufficient to establish absence in this case.
+        return Err(t(
+            "无法核对删除记录，请刷新所在目录。",
+            "Could not verify the deletion. Refresh the parent folder.",
+        )
+        .into());
+    }
+    let current = change.entry.as_ref().map(Metadata::from_entry);
+    if previous.as_ref().map(|(_, data)| data) == current.as_ref() {
+        return Ok(false);
+    }
+
+    if previous
+        .as_ref()
+        .is_some_and(|(_, old)| old.regular_directory())
+        && !current.as_ref().is_some_and(Metadata::regular_directory)
+    {
+        delete_subtree(db, root, &key)?;
+    }
+    let delta = match (previous, current) {
+        (Some((id, old)), Some(info)) => {
+            update_metadata(db, id, name, &old, &info)?;
+            0
+        }
+        (None, Some(info)) => {
+            db.prepare_cached("INSERT INTO items(dir,name,extension,folder,size,modified,attributes) VALUES(?,?,?,?,?,?,?)")
+                .and_then(|mut s|s.execute(params![dir,name,extension(name,info.folder),info.folder,info.size,info.modified,info.attributes]))
+                .map_err(db_error)?;
+            let id = db.last_insert_rowid();
+            db.prepare_cached("INSERT INTO postings(rowid,tokens) VALUES(?,?)")
+                .and_then(|mut s| s.execute(params![id, pack_tokens(name)]))
+                .map_err(db_error)?;
+            1
+        }
+        (Some((id, _)), None) => {
+            db.prepare_cached("DELETE FROM items WHERE id=?")
+                .and_then(|mut s| s.execute([id]))
+                .map_err(db_error)?;
+            -1
+        }
+        (None, None) => return Ok(false),
+    };
+    // The next directory reconciliation must not reuse a signature from before
+    // this exact update, especially for hard links and missed live events.
+    db.prepare_cached("UPDATE dirs SET signature=NULL,n=n+? WHERE id=?")
+        .and_then(|mut s| s.execute(params![delta, dir]))
+        .map_err(db_error)?;
+    Ok(true)
+}
+
+// Windows filenames cannot contain this separator. Bracketing each Unicode
+// scalar lets both a single character and a two-character CJK term span FTS5
+// trigrams; a longer quoted phrase still matches one continuous substring.
+fn pack_tokens(text: &str) -> String {
+    let mut packed = String::with_capacity(text.len() * 2 + 1);
+    packed.push('\u{1}');
+    if text.is_ascii() {
+        for byte in text.bytes() {
+            packed.push(char::from(byte.to_ascii_uppercase()));
+            packed.push('\u{1}');
+        }
+    } else {
+        for c in ordinal_upper(text).chars() {
+            packed.push(c);
+            packed.push('\u{1}');
+        }
+    }
+    packed
+}
+
+#[derive(Default)]
+struct SearchTerms {
+    words: Vec<String>,
+    extensions: BTreeSet<String>,
+    folder: Option<bool>,
+    impossible: bool,
+}
+
+impl SearchTerms {
+    fn parse(text: &str) -> Option<Self> {
+        if text.is_empty()
+            || text.len() > 16_384
+            || text.encode_utf16().count() > 4096
+            || text.contains('\0')
+            || text.contains('\u{1}')
+        {
+            return None;
+        }
+        let mut result = Self::default();
+        let mut part = String::new();
+        let mut quoted = false;
+        for c in text.chars() {
+            if c == '"' {
+                quoted = !quoted;
+            } else if !quoted && c.is_whitespace() {
+                if !part.is_empty() {
+                    result.add(&part);
+                    part.clear();
+                }
+            } else {
+                part.push(c);
+            }
+        }
+        if !part.is_empty() {
+            result.add(&part);
+        }
+        let empty =
+            result.words.is_empty() && result.extensions.is_empty() && result.folder.is_none();
+        (!result.impossible
+            && !empty
+            && result.words.len() <= 128
+            && result.extensions.len() <= 256)
+            .then_some(result)
+    }
+
+    fn add(&mut self, part: &str) {
+        let (folder, value) = if part
+            .get(..5)
+            .is_some_and(|p| p.eq_ignore_ascii_case("file:"))
+        {
+            (Some(false), &part[5..])
+        } else if part
+            .get(..7)
+            .is_some_and(|p| p.eq_ignore_ascii_case("folder:"))
+        {
+            (Some(true), &part[7..])
+        } else {
+            (None, part)
+        };
+        if let Some(folder) = folder {
+            self.impossible |= self.folder.is_some_and(|previous| previous != folder);
+            self.folder = Some(folder);
+        }
+
+        let ext = if value
+            .get(..4)
+            .is_some_and(|p| p.eq_ignore_ascii_case("ext:"))
+        {
+            Some(&value[4..])
+        } else {
+            value.strip_prefix("*.").filter(|rest| !rest.contains('*'))
+        };
+        if let Some(ext) = ext {
+            for item in ext.split([';', ',', '|']) {
+                let item = item.trim().trim_start_matches('.');
+                if !item.is_empty() {
+                    self.extensions.insert(ordinal_upper(item));
+                }
+            }
+        } else if !value.is_empty() {
+            self.words.push(value.to_owned());
+        }
+    }
+}
+
+struct SearchPlan {
+    table: &'static str,
+    id: &'static str,
+    filter: String,
+    arguments: Vec<rusqlite::types::Value>,
+}
+
+impl SearchPlan {
+    fn new(terms: SearchTerms, hidden: bool, protected: bool) -> Self {
+        let has_words = !terms.words.is_empty();
+        let metadata_filter =
+            !hidden || !protected || terms.folder.is_some() || !terms.extensions.is_empty();
+        let mut filters = Vec::new();
+        let mut arguments = Vec::new();
+        if has_words {
+            filters.push("postings MATCH ?".to_owned());
+            let match_query = terms
+                .words
+                .iter()
+                .map(|word| format!("\"{}\"", pack_tokens(word).replace('"', "\"\"")))
+                .collect::<Vec<_>>()
+                .join(" AND ");
+            arguments.push(match_query.into());
+        }
+        if !terms.extensions.is_empty() {
+            filters.push(format!(
+                "i.extension IN ({})",
+                vec!["?"; terms.extensions.len()].join(",")
+            ));
+            filters.push("i.folder=0".into());
+            arguments.extend(
+                terms
+                    .extensions
+                    .into_iter()
+                    .map(rusqlite::types::Value::Text),
+            );
+        }
+        if let Some(folder) = terms.folder {
+            filters.push(if folder { "i.folder=1" } else { "i.folder=0" }.into());
+        }
+        if !hidden {
+            filters.push(format!("(i.attributes & {HIDDEN})=0"));
+        } else if !protected {
+            let both = HIDDEN | SYSTEM;
+            filters.push(format!("(i.attributes & {both})<>{both}"));
+        }
+        let table = if has_words && metadata_filter {
+            "postings CROSS JOIN items i ON i.id=postings.rowid"
+        } else if has_words {
+            "postings"
+        } else {
+            "items i"
+        };
+        Self {
+            table,
+            id: if has_words { "postings.rowid" } else { "i.id" },
+            filter: format!(" WHERE {}", filters.join(" AND ")),
+            arguments,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn catalog() -> Store {
+        let connection = Connection::open_in_memory().unwrap();
+        connection.execute_batch("PRAGMA foreign_keys=ON;").unwrap();
+        connection.execute_batch(SCHEMA).unwrap();
+        Store { connection }
+    }
+
+    fn entry(parent: &str, name: &str, attributes: u32) -> Entry {
+        let is_dir = attributes & 16 != 0;
+        Entry {
+            name: name.into(),
+            path: child_path(parent, name),
+            is_dir,
+            size: (!is_dir).then_some(14),
+            modified: Some(2),
+            extension: String::new(),
+            attributes,
+        }
+    }
+
+    fn snapshot(dir: &str, entries: Vec<Entry>) -> DirSnapshot {
+        DirSnapshot {
+            dir: PathBuf::from(dir),
+            entries,
+        }
+    }
+
+    #[test]
+    fn query_substrings_and_visibility() {
+        let mut store = catalog();
+        let base = r"D:\青屿";
+        let root = Path::new(base);
+        let generation = store.begin_scan(root).unwrap();
+        store
+            .apply_snapshots(
+                root,
+                generation,
+                &[snapshot(
+                    base,
+                    vec![
+                        entry(base, "青屿 试验版.txt", 0),
+                        entry(base, "青屿 日常版.txt", HIDDEN),
+                        entry(base, "青屿 隐藏系统.ini", HIDDEN | SYSTEM),
+                        entry(base, "青屿 系统项.csv", SYSTEM),
+                        entry(base, "青屿 目录", 16),
+                        entry(base, "b青屿.txt", 0),
+                    ],
+                )],
+            )
+            .unwrap();
+        store.finish_scan(root, generation).unwrap();
+        let page = store.search("青", 0, 2, false, false, true).unwrap();
+        assert_eq!(page.count, Some(4));
+        assert!(page.has_more);
+        assert_eq!(page.items.len(), 2);
+        assert_eq!(
+            store
+                .search("青屿", 2, 10, false, false, false)
+                .unwrap()
+                .items
+                .len(),
+            2
+        );
+        assert_eq!(
+            store
+                .search("folder:屿", 0, 16, false, false, true)
+                .unwrap()
+                .count,
+            Some(1)
+        );
+        assert_eq!(
+            store
+                .search("file:屿 ext:txt|.CSV", 0, 16, true, false, true)
+                .unwrap()
+                .count,
+            Some(4)
+        );
+        assert_eq!(
+            store
+                .search("屿 \"试验版\" ext:txt", 0, 16, true, false, true)
+                .unwrap()
+                .items[0]
+                .name,
+            "青屿 试验版.txt"
+        );
+        assert_eq!(
+            store
+                .search("\"青屿 隐藏\" *.ini", 0, 16, true, true, true)
+                .unwrap()
+                .count,
+            Some(1)
+        );
+        assert_eq!(
+            store
+                .search("folder:file: ext:txt", 0, 16, true, true, true)
+                .unwrap()
+                .count,
+            Some(0)
+        );
+        assert_eq!(
+            store
+                .search("\u{1}", 0, 16, false, false, true)
+                .unwrap()
+                .count,
+            Some(0)
+        );
+    }
+
+    #[test]
+    fn replay_checkpoint_and_subtree_consistency() {
+        let mut store = catalog();
+        let base = r"D:\demo";
+        let dir = r"D:\demo\Sub";
+        let renamed = r"D:\demo\sub";
+        let root = Path::new(base);
+        let generation = store.begin_scan(root).unwrap();
+        store
+            .apply_snapshots(
+                root,
+                generation,
+                &[
+                    snapshot(base, vec![entry(base, "Sub", 16)]),
+                    snapshot(dir, vec![entry(dir, "Apple.txt", 0)]),
+                ],
+            )
+            .unwrap();
+        store.finish_scan(root, generation).unwrap();
+        store.set_checkpoint(root, Some("USN 400")).unwrap();
+        assert_eq!(store.checkpoint(root).unwrap().as_deref(), Some("USN 400"));
+
+        store
+            .reconcile(
+                root,
+                &[
+                    snapshot(base, vec![entry(base, "sub", 16)]),
+                    snapshot(renamed, vec![entry(renamed, "Apple.txt", 0)]),
+                ],
+                &[],
+            )
+            .unwrap();
+        assert_eq!(
+            store.search("ap", 0, 10, true, true, false).unwrap().items[0].path,
+            r"D:\demo\sub\Apple.txt"
+        );
+
+        let deleted = FileChange {
+            path: PathBuf::from(r"D:\demo\sub\Apple.txt"),
+            entry: None,
+        };
+        let inserted = FileChange {
+            path: PathBuf::from(r"D:\demo\sub\Banana.txt"),
+            entry: Some(entry(renamed, "Banana.txt", HIDDEN)),
+        };
+        store.reconcile(root, &[], &[deleted, inserted]).unwrap();
+        assert_eq!(
+            store
+                .search("Apple", 0, 10, true, true, true)
+                .unwrap()
+                .count,
+            Some(0)
+        );
+        assert_eq!(
+            store.search("an", 0, 10, true, false, true).unwrap().count,
+            Some(1)
+        );
+        assert_eq!(store.indexed_count().unwrap(), 2);
+        store.purge_descendants(root, Path::new(renamed)).unwrap();
+        assert_eq!(store.indexed_count().unwrap(), 1);
+        assert_eq!(
+            store.search("sub", 0, 10, true, true, true).unwrap().count,
+            Some(1)
+        );
+
+        let replacement = store.begin_scan(root).unwrap();
+        assert_eq!(store.checkpoint(root).unwrap(), None);
+        assert!(store.finish_scan(root, generation).is_err());
+        store
+            .apply_snapshots(root, replacement, &[snapshot(base, Vec::new())])
+            .unwrap();
+        store.finish_scan(root, replacement).unwrap();
+        assert_eq!(store.indexed_count().unwrap(), 0);
+    }
+
+    #[test]
+    fn persisted_reader_and_old_database_guard() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir =
+            std::env::temp_dir().join(format!("qingyu-index-store-{}-{nonce}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let previous = dir.join("legacy.db");
+        let current = dir.join("rust.db");
+        {
+            let old = Connection::open(&previous).unwrap();
+            old.execute_batch("PRAGMA application_id=0x51594e49; PRAGMA user_version=1; CREATE TABLE sentinel(value); INSERT INTO sentinel VALUES('旧内容');").unwrap();
+        }
+        let before = std::fs::read(&previous).unwrap();
+        assert!(Store::open(&previous).is_err());
+        assert_eq!(before, std::fs::read(&previous).unwrap());
+
+        let alpha = r"D:\demo";
+        let beta = r"D:\demo-old";
+        {
+            let mut writer = Store::open(&current).unwrap();
+            let reader = Store::reader(&current).unwrap();
+            assert_eq!(reader.progress().unwrap(), (0, 0));
+            for root in [alpha, beta] {
+                let root_path = Path::new(root);
+                let generation = writer.begin_scan(root_path).unwrap();
+                writer
+                    .apply_snapshots(
+                        root_path,
+                        generation,
+                        &[snapshot(root, vec![entry(root, "展览.txt", 0)])],
+                    )
+                    .unwrap();
+                writer.finish_scan(root_path, generation).unwrap();
+                writer
+                    .set_checkpoint(root_path, Some("signed-test-anchor"))
+                    .unwrap();
+            }
+            assert_eq!(reader.indexed_count().unwrap(), 2);
+            assert_eq!(
+                reader
+                    .search("展", 0, 10, false, false, true)
+                    .unwrap()
+                    .count,
+                Some(2)
+            );
+            writer.drop_root(Path::new(alpha)).unwrap();
+            assert_eq!(reader.indexed_count().unwrap(), 1);
+            assert_eq!(
+                reader
+                    .search("展", 0, 10, false, false, true)
+                    .unwrap()
+                    .items[0]
+                    .path,
+                r"D:\demo-old\展览.txt"
+            );
+        }
+        {
+            let restarted = Store::reader(&current).unwrap();
+            assert_eq!(
+                restarted.checkpoint(Path::new(beta)).unwrap().as_deref(),
+                Some("signed-test-anchor")
+            );
+            assert_eq!(
+                restarted.roots().unwrap(),
+                vec![PathBuf::from(r"D:\DEMO-OLD")]
+            );
+            assert!(!restarted.has_root(Path::new(alpha)).unwrap());
+            assert!(
+                restarted
+                    .contains_directory(Path::new(beta), Path::new(beta))
+                    .unwrap()
+            );
+        }
+        std::fs::remove_file(previous).unwrap();
+        std::fs::remove_file(current).unwrap();
+        for name in ["rust.db-wal", "rust.db-shm"] {
+            let path = dir.join(name);
+            if let Err(error) = std::fs::remove_file(&path) {
+                assert_eq!(error.kind(), std::io::ErrorKind::NotFound, "{path:?}");
+            }
+        }
+        std::fs::remove_dir(dir).unwrap();
+    }
+}

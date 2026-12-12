@@ -1,0 +1,41 @@
+.file-infotip {
+  position: fixed;
+  z-index: 8;
+  pointer-events: none;
+  width: max-content;
+  max-width: min(340px, calc(100vw - 16px));
+  max-height: calc(100vh - 16px);
+  overflow: hidden;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  box-shadow: var(--shadow);
+  background: var(--white);
+  color: var(--ink);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  animation: fade-in var(--quick) var(--ease) both;
+}
+.infotip-heading { display: flex; align-items: flex-start; gap: 8px; }
+.infotip-heading img { flex: none; width: 19px; height: 19px; object-fit: contain; }
+.infotip-heading strong { min-width: 0; font-size: 13px; font-weight: 600; }
+.file-infotip dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 3px 14px;
+  margin: 7px 0 0;
+  font-variant-numeric: tabular-nums;
+}
+.file-infotip dt { color: var(--muted); }
+.file-infotip dd { margin: 0; }
+.infotip-samples {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  margin-top: 7px;
+  padding-top: 6px;
+  border-top: 1px solid var(--divider);
+  color: var(--muted);
+}

@@ -1,0 +1,729 @@
+mod compatibility;
+mod media;
+mod native;
+mod text;
+
+pub use compatibility::CompatPlayer;
+pub use media::{release_media, serve_media};
+pub use text::{copy_text, save_text};
+
+use crate::i18n::t;
+use base64::{Engine, engine::general_purpose::STANDARD};
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::ffi::{OsStr, c_void};
+use std::fs::{self, File};
+use std::io::{Cursor, Read};
+use std::os::windows::ffi::OsStrExt;
+use std::os::windows::fs::MetadataExt;
+use std::path::{Component, Path};
+use std::sync::{Mutex, OnceLock};
+
+const IMAGE_CAP: u64 = 96 * 1024 * 1024;
+const PDF_CAP: u64 = 64 * 1024 * 1024;
+const TEXT_CAP: u64 = 160 * 1024;
+const FULL_TEXT_CAP: u64 = 1024 * 1024;
+const ARCHIVE_ENTRY_CAP: u64 = 32 * 1024 * 1024;
+const MEDIA_SEGMENT: u64 = 75;
+
+pub fn read(
+    path: &str,
+    folder: bool,
+    page: u32,
+    expanded: bool,
+    show_hidden: bool,
+    show_protected: bool,
+) -> Result<Value, String> {
+    let path = Path::new(path);
+    let metadata = fs::metadata(path).map_err(|e| e.to_string())?;
+    if folder || metadata.is_dir() {
+        return read_folder(path, expanded, show_hidden, show_protected);
+    }
+    let ext = extension(path);
+    let file = File::open(path).map_err(|e| e.to_string())?;
+    let size = metadata.len();
+    if image_mime(&ext).is_some() {
+        let bytes = get_bytes(file, IMAGE_CAP, t("图片", "Image"))?;
+        return image(&ext, &bytes, expanded, page);
+    }
+    if let Some((mime, video)) = media_mime(&ext) {
+        let mut preview = media::register_file(file, size, mime, video)?;
+        preview["canTranscode"] = json!(legacy_media(&ext));
+        preview["canCompatPlay"] = json!(compatibility::supports(&ext));
+        return Ok(preview);
+    }
+    match ext.as_str() {
+        "pdf" => native::pdf(
+            &get_bytes(file, PDF_CAP, t("PDF 文件", "PDF"))?,
+            page,
+            expanded,
+        ),
+        "docx" | "docm" => text::word(file),
+        "lnk" => native::shortcut(path),
+        "zip" => text::zip_listing(file),
+        "7z" | "rar" | "tar" | "gz" | "tgz" | "bz2" | "tbz" | "tbz2" | "xz" | "txz" | "zst"
+        | "tzst" | "cab" | "iso" => Ok(json!({"kind":"archive"})),
+        _ if is_text(path, &ext) => {
+            let cap = if expanded { FULL_TEXT_CAP } else { TEXT_CAP };
+            let bytes = read_prefix(file, cap)?;
+            Ok(text::preview(&ext, &bytes, cap, expanded))
+        }
+        _ => Ok(external(t(
+            "此格式可用默认程序打开。",
+            "Open this file in its default app.",
+        ))),
+    }
+}
+
+pub fn read_member(name: &str, data: Vec<u8>, page: u32) -> Result<Value, String> {
+    if data.len() as u64 > ARCHIVE_ENTRY_CAP {
+        return Err(t(
+            "条目超过 32 MiB，请解压后打开。",
+            "This entry exceeds 32 MiB. Extract it before opening.",
+        )
+        .into());
+    }
+    let path = Path::new(name);
+    let ext = extension(path);
+    if image_mime(&ext).is_some() {
+        return image(&ext, &data, true, page);
+    }
+    if let Some((mime, video)) = media_mime(&ext) {
+        return media::register_bytes(data, mime, video);
+    }
+    match ext.as_str() {
+        "pdf" => native::pdf(&data, page, true),
+        "docx" | "docm" => text::word(Cursor::new(data)),
+        "zip" => text::zip_listing(Cursor::new(data)),
+        _ if is_text(path, &ext) => {
+            let cap = FULL_TEXT_CAP;
+            let end = (cap as usize + 1).min(data.len());
+            Ok(text::preview(&ext, &data[..end], cap, false))
+        }
+        _ => Ok(external(t(
+            "此格式可解压后用默认程序打开。",
+            "Extract this entry and open it in its default app.",
+        ))),
+    }
+}
+
+pub fn web_assets(path: &str, refs: &[String]) -> Result<Value, String> {
+    let source = Path::new(path);
+    if !source.is_absolute() || !matches!(extension(source).as_str(), "html" | "htm" | "svg") {
+        return Err(t(
+            "此格式没有网页预览资源。",
+            "This format has no web preview assets.",
+        )
+        .into());
+    }
+    let source = fs::canonicalize(source).map_err(|e| e.to_string())?;
+    // Match local preview scope. UNC references and junctions outside the document tree are skipped.
+    if crate::clean_path(&source).starts_with(r"\\") {
+        return Ok(json!({}));
+    }
+    let Some(root) = source.parent() else {
+        return Ok(json!({}));
+    };
+    let mut output = serde_json::Map::new();
+    let mut budget = 4 * 1024 * 1024;
+    for name in refs.iter().take(48) {
+        let relative = Path::new(name);
+        if output.contains_key(name)
+            || name.contains(':')
+            || !relative
+                .components()
+                .all(|part| matches!(part, Component::Normal(_) | Component::CurDir))
+        {
+            continue;
+        }
+        let Some(asset) = fs::canonicalize(root.join(relative))
+            .ok()
+            .filter(|path| path.starts_with(root) && path.is_file())
+        else {
+            continue;
+        };
+        let ext = extension(&asset);
+        let mime = match ext.as_str() {
+            "svg" => Some("image/svg+xml"),
+            "woff" => Some("font/woff"),
+            "woff2" => Some("font/woff2"),
+            "ttf" => Some("font/ttf"),
+            "otf" => Some("font/otf"),
+            _ => image_mime(&ext).flatten(),
+        };
+        if ext != "css" && mime.is_none() {
+            continue;
+        }
+        let cap = if ext == "css" {
+            budget.min(256 * 1024)
+        } else {
+            budget.min(1024 * 1024)
+        };
+        let Ok(bytes) = File::open(asset)
+            .map_err(|e| e.to_string())
+            .and_then(|file| get_bytes(file, cap, t("网页资源", "Web resource")))
+        else {
+            continue;
+        };
+        budget -= bytes.len() as u64;
+        let value = if let Some(mime) = mime {
+            json!({"uri":data_uri(mime, &bytes)})
+        } else {
+            json!({"css":text::preview("css", &bytes, cap, false)["text"]})
+        };
+        output.insert(name.clone(), value);
+    }
+    Ok(Value::Object(output))
+}
+
+fn read_folder(
+    path: &Path,
+    expanded: bool,
+    show_hidden: bool,
+    show_protected: bool,
+) -> Result<Value, String> {
+    let limit = if expanded { 250 } else { 40 };
+    let mut entries = Vec::new();
+    for item in fs::read_dir(path)
+        .map_err(|e| e.to_string())?
+        .filter_map(Result::ok)
+    {
+        let Ok(metadata) = item.metadata() else {
+            continue;
+        };
+        let attrs = metadata.file_attributes();
+        let folder = attrs & 0x10 != 0;
+        let hidden = attrs & 0x2 != 0;
+        let system = attrs & 0x4 != 0;
+        if hidden && (!show_hidden || (system && !show_protected)) {
+            continue;
+        }
+        entries.push((
+            item.file_name().to_string_lossy().into_owned(),
+            crate::clean_path(&item.path()),
+            folder,
+            if folder { 0 } else { metadata.len() },
+        ));
+        if entries.len() > limit {
+            break;
+        }
+    }
+    let more = entries.len() > limit;
+    entries.truncate(limit);
+    entries.sort_unstable_by(|a, b| {
+        b.2.cmp(&a.2)
+            .then_with(|| a.0.to_lowercase().cmp(&b.0.to_lowercase()))
+    });
+    let items: Vec<Value> = entries
+        .into_iter()
+        .map(|(name, path, dir, size)| json!({"name":name,"path":path,"isDir":dir,"size":size}))
+        .collect();
+    Ok(json!({"kind":"folder","items":items,"more":more}))
+}
+
+fn image_mime(ext: &str) -> Option<Option<&'static str>> {
+    Some(match ext {
+        "jpg" | "jpeg" | "jfif" => Some("image/jpeg"),
+        "png" => Some("image/png"),
+        "gif" => Some("image/gif"),
+        "webp" => Some("image/webp"),
+        "bmp" | "dib" => Some("image/bmp"),
+        "ico" => Some("image/x-icon"),
+        "avif" => Some("image/avif"),
+        "tif" | "tiff" | "heic" | "heif" | "wdp" | "jxr" => None,
+        _ => return None,
+    })
+}
+
+fn image(ext: &str, bytes: &[u8], expanded: bool, page: u32) -> Result<Value, String> {
+    match native::image(bytes, if expanded { 2400 } else { 720 }, page) {
+        Ok(data) => Ok(data),
+        Err(error) => {
+            // Chromium can decode WebP and AVIF on systems without the optional WIC codecs.
+            if !matches!(ext, "webp" | "avif" | "gif") || bytes.len() > 8 * 1024 * 1024 {
+                return Err(error);
+            }
+            let mime = image_mime(ext).flatten().ok_or(error)?;
+            Ok(json!({"kind":"image", "uri":data_uri(mime,bytes)}))
+        }
+    }
+}
+
+fn media_mime(ext: &str) -> Option<(&'static str, bool)> {
+    Some(match ext {
+        "mp3" => ("audio/mpeg", false),
+        "wav" => ("audio/wav", false),
+        "m4a" => ("audio/mp4", false),
+        "aac" => ("audio/aac", false),
+        "wma" => ("audio/x-ms-wma", false),
+        "ogg" | "oga" | "opus" => ("audio/ogg", false),
+        "flac" => ("audio/flac", false),
+        "mid" | "midi" => ("audio/midi", false),
+        "mp4" | "m4v" => ("video/mp4", true),
+        "mov" => ("video/quicktime", true),
+        "avi" => ("video/x-msvideo", true),
+        "wmv" => ("video/x-ms-wmv", true),
+        "mpg" | "mpeg" => ("video/mpeg", true),
+        "mkv" => ("video/x-matroska", true),
+        "webm" => ("video/webm", true),
+        _ => return None,
+    })
+}
+
+fn legacy_media(ext: &str) -> bool {
+    matches!(
+        ext,
+        "wma" | "wmv" | "avi" | "mpg" | "mpeg" | "mov" | "mkv" | "aac"
+    )
+}
+
+pub fn transcode_media(path: &str, start: u64) -> Result<Value, String> {
+    let filename = Path::new(path);
+    let ext = extension(filename);
+    let (_, video) = media_mime(&ext).filter(|_| legacy_media(&ext)).ok_or(t(
+        "此媒体格式需要用默认程序打开。",
+        "Open this media file in its default app.",
+    ))?;
+    if !filename.is_absolute() || !filename.is_file() || start > (i64::MAX / 10_000_000) as u64 {
+        return Err(t("媒体文件无效。", "Invalid media file.").into());
+    }
+    static WORKER: Mutex<()> = Mutex::new(());
+    let _permit = WORKER.try_lock().map_err(|_| {
+        t(
+            "正在准备另一段媒体预览，请稍后再试。",
+            "Another media preview is being prepared. Try again in a moment.",
+        )
+    })?;
+    let (bytes, duration) = native::transcode(path, video, start)?;
+    let mut data =
+        media::register_bytes(bytes, if video { "video/mp4" } else { "audio/mp4" }, video)?;
+    if duration > MEDIA_SEGMENT {
+        data["segment"] = json!({"start":start,"limit":MEDIA_SEGMENT,"total":duration});
+    } else if duration == 0 {
+        data["note"] = json!(t(
+            "源文件时长未知，预览最多 75 秒。",
+            "The duration is unknown. Preview is limited to 75 seconds."
+        ));
+    }
+    Ok(data)
+}
+
+fn extension(path: &Path) -> String {
+    path.extension()
+        .and_then(OsStr::to_str)
+        .unwrap_or("")
+        .to_ascii_lowercase()
+}
+
+fn is_text(path: &Path, ext: &str) -> bool {
+    const TEXT: &str = "txt md markdown log rst csv tsv json jsonl jsonc yaml yml toml ini cfg conf config xml xaml xshd html htm svg py rs js ts jsx tsx css scss less c h cc cpp hpp cs csproj fs fsproj vb vbproj go java sh ps1 cmd bat sql reg diff patch lua tex srt vtt asm java kt gradle swift vue dart properties env gitignore gitmodules editorconfig gitattributes props targets sln slnx rb php";
+    if ext.is_empty() || TEXT.split_ascii_whitespace().any(|item| item == ext) {
+        return true;
+    }
+    let name = path.file_name().and_then(OsStr::to_str).unwrap_or("");
+    [
+        ".editorconfig",
+        ".gitignore",
+        ".gitattributes",
+        ".env",
+        "dockerfile",
+        "makefile",
+        "license",
+        "notice",
+    ]
+    .iter()
+    .any(|item| name.eq_ignore_ascii_case(item))
+}
+
+fn read_prefix(reader: impl Read, cap: u64) -> Result<Vec<u8>, String> {
+    let mut buffer = Vec::new();
+    reader
+        .take(cap + 1)
+        .read_to_end(&mut buffer)
+        .map_err(|e| e.to_string())?;
+    Ok(buffer)
+}
+
+fn get_bytes(reader: impl Read, cap: u64, label: &str) -> Result<Vec<u8>, String> {
+    let bytes = read_prefix(reader, cap)?;
+    if bytes.len() as u64 > cap {
+        let limit = cap / (1024 * 1024);
+        return Err(crate::i18n::fmt!(
+            "{label}超过 {limit} MiB，请用默认程序打开。",
+            "{label} exceeds {limit} MiB. Open it in its default app."
+        ));
+    }
+    Ok(bytes)
+}
+
+fn data_uri(mime: &str, data: &[u8]) -> String {
+    format!("data:{mime};base64,{}", STANDARD.encode(data))
+}
+
+fn external(note: &str) -> Value {
+    json!({"kind":"external","note":note})
+}
+
+pub fn icons(args: &Value) -> Result<Value, String> {
+    static ICONS: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
+    let entries = args["entries"]
+        .as_array()
+        .ok_or(t("缺少图标项目。", "Missing icon entries."))?;
+    let cache = ICONS.get_or_init(|| Mutex::new(HashMap::new()));
+    let tile = args["tile"].as_bool().unwrap_or(false);
+    let apartment = crate::thumbnails::Apartment::new().ok();
+    let mut values = serde_json::Map::new();
+    for entry in entries.iter().take(48) {
+        let Some(path) = entry["path"].as_str().filter(|v| !v.contains('\0')) else {
+            continue;
+        };
+        let folder = entry["isDir"].as_bool().unwrap_or(false);
+        let extension = Path::new(path)
+            .extension()
+            .and_then(OsStr::to_str)
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let exact = (tile && folder)
+            || matches!(extension.as_str(), "exe" | "lnk" | "ico" | "url")
+            || Path::new(path).parent().is_none()
+            || entry["exact"].as_bool().unwrap_or(false);
+        let key = if exact {
+            path.to_string()
+        } else if folder {
+            "directory".into()
+        } else {
+            format!("ext:{extension}")
+        };
+        let key = if tile { format!("tile:{key}") } else { key };
+        let cached = cache.lock().ok().and_then(|g| g.get(&key).cloned());
+        let image = cached.or_else(|| {
+            let generic = format!("item.{extension}");
+            let source = if exact {
+                path
+            } else if folder {
+                "folder"
+            } else {
+                &generic
+            };
+            let image = apartment
+                .as_ref()
+                .filter(|_| tile)
+                .and_then(|com| com.tile_icon(Path::new(path)))
+                .or_else(|| render_icon(source, folder, exact))?;
+            if let Ok(mut guard) = cache.lock() {
+                if guard.len() > 800 {
+                    guard.clear();
+                }
+                guard.insert(key, image.clone());
+            }
+            Some(image)
+        });
+        if let Some(image) = image {
+            values.insert(path.into(), Value::String(image));
+        }
+    }
+    Ok(Value::Object(values))
+}
+
+#[repr(C)]
+struct ShellFileInfo {
+    icon: isize,
+    icon_index: i32,
+    attributes: u32,
+    display_name: [u16; 260],
+    type_name: [u16; 80],
+}
+
+#[repr(C)]
+struct BitmapInfo {
+    size: u32,
+    width: i32,
+    height: i32,
+    planes: u16,
+    bits: u16,
+    compression: u32,
+    size_image: u32,
+    x: i32,
+    y: i32,
+    used: u32,
+    important: u32,
+    colors: u32,
+}
+
+#[link(name = "shell32")]
+unsafe extern "system" {
+    fn SHGetFileInfoW(
+        path: *const u16,
+        attributes: u32,
+        info: *mut ShellFileInfo,
+        len: u32,
+        flags: u32,
+    ) -> usize;
+}
+#[link(name = "gdi32")]
+unsafe extern "system" {
+    fn CreateCompatibleDC(h: isize) -> isize;
+    fn CreateDIBSection(
+        h: isize,
+        info: *const BitmapInfo,
+        usage: u32,
+        bits: *mut *mut c_void,
+        section: isize,
+        offset: u32,
+    ) -> isize;
+    fn SelectObject(h: isize, object: isize) -> isize;
+    fn DeleteObject(h: isize) -> i32;
+    fn DeleteDC(h: isize) -> i32;
+}
+#[link(name = "user32")]
+unsafe extern "system" {
+    fn DestroyIcon(h: isize) -> i32;
+    fn DrawIconEx(
+        h: isize,
+        x: i32,
+        y: i32,
+        icon: isize,
+        width: i32,
+        height: i32,
+        step: u32,
+        brush: isize,
+        flags: u32,
+    ) -> i32;
+}
+fn render_icon(path: &str, folder: bool, exact: bool) -> Option<String> {
+    const SIDE: i32 = 24;
+    let wide: Vec<u16> = OsStr::new(path).encode_wide().chain(Some(0)).collect();
+    let mut info: ShellFileInfo = unsafe { std::mem::zeroed() };
+    let flags = 0x100 | 0x1 | if exact { 0 } else { 0x10 };
+    let found = unsafe {
+        SHGetFileInfoW(
+            wide.as_ptr(),
+            if folder { 0x10 } else { 0x80 },
+            &mut info,
+            std::mem::size_of::<ShellFileInfo>() as u32,
+            flags,
+        )
+    };
+    if found == 0 || info.icon == 0 {
+        return None;
+    }
+    let mut raw = std::ptr::null_mut();
+    let bitmap_info = BitmapInfo {
+        size: 40,
+        width: SIDE,
+        height: -SIDE,
+        planes: 1,
+        bits: 32,
+        compression: 0,
+        size_image: 0,
+        x: 0,
+        y: 0,
+        used: 0,
+        important: 0,
+        colors: 0,
+    };
+    let color = unsafe {
+        let dc = CreateCompatibleDC(0);
+        let dib = if dc != 0 {
+            CreateDIBSection(dc, &bitmap_info, 0, &mut raw, 0, 0)
+        } else {
+            0
+        };
+        let result = if dib != 0 && !raw.is_null() {
+            let previous = SelectObject(dc, dib);
+            let buf = std::slice::from_raw_parts_mut(raw as *mut u8, (SIDE * SIDE * 4) as usize);
+            buf.fill(0);
+            let shown = DrawIconEx(dc, 0, 0, info.icon, SIDE, SIDE, 0, 0, 3) != 0;
+            SelectObject(dc, previous);
+            shown.then(|| buf.to_vec())
+        } else {
+            None
+        };
+        if dib != 0 {
+            DeleteObject(dib);
+        }
+        if dc != 0 {
+            DeleteDC(dc);
+        }
+        DestroyIcon(info.icon);
+        result
+    }?;
+    let alpha = color.chunks_exact(4).any(|p| p[3] != 0);
+    let rgba: Vec<u8> = color
+        .chunks_exact(4)
+        .flat_map(|p| {
+            let a = if alpha {
+                p[3]
+            } else if p[..3].iter().any(|&c| c != 0) {
+                255
+            } else {
+                0
+            };
+            let straight = |c: u8| {
+                if a > 0 && alpha {
+                    ((c as u32 * 255 / a as u32).min(255)) as u8
+                } else {
+                    c
+                }
+            };
+            [straight(p[2]), straight(p[1]), straight(p[0]), a]
+        })
+        .collect();
+    let mut bytes = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(&mut bytes, SIDE as u32, SIDE as u32);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header().ok()?;
+        writer.write_image_data(&rgba).ok()?;
+    }
+    Some(format!("data:image/png;base64,{}", STANDARD.encode(bytes)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{
+        io::Write,
+        path::PathBuf,
+        sync::atomic::{AtomicU64, Ordering},
+    };
+
+    struct Fixture(PathBuf);
+    impl Fixture {
+        fn new() -> Self {
+            static NEXT: AtomicU64 = AtomicU64::new(0);
+            let path = std::env::temp_dir().join(format!(
+                "qingyu-preview-test-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+            fs::create_dir(&path).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn assert_png(result: &Value) {
+        let (_, payload) = result["uri"].as_str().unwrap().split_once(',').unwrap();
+        let bytes = STANDARD.decode(payload).unwrap();
+        assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
+    }
+
+    #[test]
+    fn pdf_pages_render_to_png_using_windows() {
+        let mut pdf = b"%PDF-1.4\n".to_vec();
+        let objects = [
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 180 120] /Contents 5 0 R >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 180 120] /Contents 5 0 R >>",
+            "<< /Length 23 >>\nstream\n1 0 0 rg 2 2 60 15 re f\nendstream",
+        ];
+        let mut offset = vec![0];
+        for (index, object) in objects.iter().enumerate() {
+            offset.push(pdf.len());
+            write!(pdf, "{} 0 obj\n{object}\nendobj\n", index + 1).unwrap();
+        }
+        let xref = pdf.len();
+        write!(pdf, "xref\n0 {}\n0000000000 65535 f \n", offset.len()).unwrap();
+        for pos in offset.iter().skip(1) {
+            writeln!(pdf, "{pos:010} 00000 n ").unwrap();
+        }
+        write!(
+            pdf,
+            "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n",
+            offset.len()
+        )
+        .unwrap();
+        let result = read_member("旅行手册.pdf", pdf, 1).unwrap();
+        assert_eq!(result["kind"], "pdf");
+        assert_eq!(result["page"], 1);
+        assert_eq!(result["pageCount"], 2);
+        assert_png(&result);
+    }
+
+    #[test]
+    fn wic_decodes_local_and_archive_images() {
+        let mut bytes = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut bytes, 4, 2);
+            encoder.set_color(png::ColorType::Rgb);
+            encoder.set_depth(png::BitDepth::Eight);
+            let mut writer = encoder.write_header().unwrap();
+            writer.write_image_data(&[0x80; 24]).unwrap();
+        }
+        let sample = Fixture::new();
+        let file = sample.0.join("脚本旁的图片.png");
+        fs::write(&file, &bytes).unwrap();
+        for result in [
+            read(file.to_str().unwrap(), false, 0, false, false, false).unwrap(),
+            read_member("旅行/照片.png", bytes, 0).unwrap(),
+        ] {
+            assert_eq!(result["width"], 4);
+            assert_eq!(result["height"], 2);
+            assert_png(&result);
+        }
+    }
+
+    #[test]
+    fn word_and_nested_zip_are_previewed_without_extraction() {
+        let mut cursor = Cursor::new(Vec::new());
+        {
+            let mut writer = zip::ZipWriter::new(&mut cursor);
+            writer
+                .start_file(
+                    "word/document.xml",
+                    zip::write::SimpleFileOptions::default(),
+                )
+                .unwrap();
+            writer
+                .write_all(
+                    "<w:document xmlns:w='word'><w:p><w:t>青屿周计划</w:t></w:p></w:document>"
+                        .as_bytes(),
+                )
+                .unwrap();
+            writer.finish().unwrap();
+        }
+        let bytes = cursor.into_inner();
+        assert_eq!(
+            read_member("周计划.docx", bytes.clone(), 0).unwrap()["text"],
+            "青屿周计划"
+        );
+        assert_eq!(
+            read_member("nested.zip", bytes, 0).unwrap()["items"][0],
+            "word/document.xml"
+        );
+    }
+
+    #[test]
+    fn html_assets_are_confined_and_text_saves_preserve_bom_and_newlines() {
+        let sample = Fixture::new();
+        let directory = sample.0.join("site");
+        fs::create_dir(&directory).unwrap();
+        let html = directory.join("index.html");
+        fs::write(&html, "<p>本地预览</p>").unwrap();
+        fs::write(directory.join("theme.css"), "body{color:green}").unwrap();
+        fs::write(sample.0.join("private.css"), "do not expose").unwrap();
+        let data = web_assets(
+            html.to_str().unwrap(),
+            &["theme.css".into(), "../private.css".into()],
+        )
+        .unwrap();
+        assert_eq!(data["theme.css"]["css"], "body{color:green}");
+        assert!(data.get("../private.css").is_none());
+        let text = directory.join("日记.txt");
+        fs::write(&text, b"\xef\xbb\xbfFirst\r\nSecond\r\n").unwrap();
+        let path = text.to_str().unwrap();
+        let original = read(path, false, 0, true, false, false).unwrap();
+        let token = original["editToken"].as_str().unwrap();
+        save_text(path, token, "First\nThird\n").unwrap();
+        assert_eq!(fs::read(&text).unwrap(), b"\xef\xbb\xbfFirst\r\nThird\r\n");
+        assert!(save_text(path, token, "overwrite").is_err());
+    }
+}

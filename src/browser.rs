@@ -1,0 +1,445 @@
+use crate::files::{self, Directory, Entry};
+use crate::i18n::t;
+use crate::{Request, flag, number, text};
+use serde_json::{Value, json};
+use std::collections::{HashSet, VecDeque};
+use std::path::Path;
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::time::{Duration, Instant};
+
+const ROW_PAGE: usize = 128;
+const CACHE_LIFETIME: Duration = Duration::from_secs(12);
+
+/// The directory has one natural, folders-first order. Other columns only need
+/// permutations of that order. Each permutation is shared by all tabs and filters.
+struct Listing {
+    data: Directory,
+    orders: [OnceLock<Arc<[usize]>>; 3],
+}
+
+impl Listing {
+    fn order(&self, column: &str) -> Option<Arc<[usize]>> {
+        let slot = match column {
+            "size" => 0,
+            "modified" | "date" => 1,
+            "type" | "extension" => 2,
+            _ => return None,
+        };
+        let entries = &self.data.entries;
+        let order = self.orders[slot].get_or_init(|| {
+            let mut indices: Vec<_> = (0..entries.len()).collect();
+            indices.sort_unstable_by(|&i, &j| {
+                let (a, b) = (&entries[i], &entries[j]);
+                b.is_dir
+                    .cmp(&a.is_dir)
+                    .then_with(|| match slot {
+                        0 => a.size.cmp(&b.size),
+                        1 => a.modified.cmp(&b.modified),
+                        _ => a.extension.cmp(&b.extension),
+                    })
+                    .then_with(|| i.cmp(&j))
+            });
+            indices.into()
+        });
+        Some(Arc::clone(order))
+    }
+}
+
+struct Snapshot {
+    listing: Arc<Listing>,
+    order: Option<Arc<[usize]>>,
+    reverse_at: Option<usize>,
+}
+
+impl Snapshot {
+    fn new(listing: Arc<Listing>, args: &Value) -> Self {
+        let mut order = listing.order(text(args, "sort").unwrap_or("name"));
+        let filter = text(args, "filter").unwrap_or("").trim().to_lowercase();
+        let data = &listing.data;
+        if !filter.is_empty() {
+            let filtered: Vec<_> = (0..data.entries.len())
+                .map(|position| order.as_ref().map_or(position, |indices| indices[position]))
+                .filter(|&i| data.folded_names[i].contains(&filter))
+                .collect();
+            order = Some(filtered.into());
+        }
+        // Reverse the two groups separately, keeping directories before files.
+        let reverse_at = flag(args, "descending").then(|| match &order {
+            Some(indices) => indices.partition_point(|&i| data.entries[i].is_dir),
+            None => data.entries.partition_point(|entry| entry.is_dir),
+        });
+        Self {
+            listing,
+            order,
+            reverse_at,
+        }
+    }
+
+    fn len(&self) -> usize {
+        self.order
+            .as_ref()
+            .map_or(self.listing.data.entries.len(), |v| v.len())
+    }
+
+    fn entry(&self, position: usize) -> &Entry {
+        let index = match self.reverse_at {
+            Some(boundary) if position < boundary => boundary - 1 - position,
+            Some(boundary) => self.len() - 1 - (position - boundary),
+            None => position,
+        };
+        let slot = self.order.as_ref().map_or(index, |indices| indices[index]);
+        &self.listing.data.entries[slot]
+    }
+
+    fn position(&self, path: &str) -> Option<usize> {
+        // A case-sensitive folder may contain two names that only differ by case.
+        let mut fallback = None;
+        for i in 0..self.len() {
+            let candidate = &self.entry(i).path;
+            if candidate == path {
+                return Some(i);
+            }
+            if fallback.is_none() && candidate.eq_ignore_ascii_case(path) {
+                fallback = Some(i);
+            }
+        }
+        fallback
+    }
+
+    fn rows(&self, start: usize, limit: usize) -> Vec<&Entry> {
+        let end = start.saturating_add(limit).min(self.len());
+        (start..end).map(|position| self.entry(position)).collect()
+    }
+
+    fn retained(&self, values: &Value) -> Vec<(usize, &Entry)> {
+        let mut wanted: HashSet<_> = values
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect();
+        let mut found = Vec::with_capacity(wanted.len().min(self.len()));
+        for position in 0..self.len() {
+            if wanted.is_empty() {
+                break;
+            }
+            let entry = self.entry(position);
+            if wanted.remove(entry.path.as_str()) {
+                found.push((position, entry));
+            }
+        }
+        found
+    }
+}
+
+// Insert a new cell before starting I/O. A refresh removes that cell from the
+// cache, so a slower, older scan can finish for its caller but cannot write back.
+type Scan = Arc<OnceLock<Result<Arc<Listing>, String>>>;
+
+struct CachedDirectory {
+    path: String,
+    hidden: bool,
+    protected: bool,
+    started: Instant,
+    scan: Scan,
+}
+
+#[derive(Default)]
+struct Cache {
+    directories: VecDeque<CachedDirectory>,
+    snapshots: VecDeque<(u64, Arc<Snapshot>)>,
+}
+
+impl Cache {
+    fn scan(&mut self, path: &str, hidden: bool, protected: bool, refresh: bool) -> Scan {
+        let key = Path::new(path);
+        self.directories.retain(|other| {
+            other.started.elapsed() < CACHE_LIFETIME && !(refresh && Path::new(&other.path) == key)
+        });
+        if let Some(existing) = self.directories.iter().find(|other| {
+            Path::new(&other.path) == key && other.hidden == hidden && other.protected == protected
+        }) {
+            return Arc::clone(&existing.scan);
+        }
+        let scan = Arc::new(OnceLock::new());
+        self.directories.push_back(CachedDirectory {
+            path: path.to_owned(),
+            hidden,
+            protected,
+            started: Instant::now(),
+            scan: Arc::clone(&scan),
+        });
+        while self.directories.len() > 6 {
+            self.directories.pop_front();
+        }
+        scan
+    }
+
+    fn trim_directories(&mut self) {
+        self.directories
+            .retain(|saved| !matches!(saved.scan.get(), Some(Err(_))));
+        while self.directories.len() > 1
+            && self
+                .directories
+                .iter()
+                .filter_map(|saved| saved.scan.get()?.as_ref().ok())
+                .map(|listing| listing.data.entries.len())
+                .sum::<usize>()
+                > 420_000
+        {
+            self.directories.pop_front();
+        }
+    }
+
+    fn store_snapshot(&mut self, id: u64, snapshot: Snapshot) {
+        self.snapshots.push_back((id, Arc::new(snapshot)));
+        while self.snapshots.len() > 20 {
+            self.snapshots.pop_front();
+        }
+        // Several filtered or sorted views may share one large directory.
+        let mut seen = HashSet::new();
+        let mut entries = 0;
+        for (index, (_, snapshot)) in self.snapshots.iter().rev().enumerate() {
+            if seen.insert(Arc::as_ptr(&snapshot.listing)) {
+                entries += snapshot.listing.data.entries.len();
+            }
+            if index >= 6 && entries > 700_000 {
+                self.snapshots.drain(..self.snapshots.len() - index);
+                break;
+            }
+        }
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct Browser {
+    cache: Mutex<Cache>,
+}
+
+impl Browser {
+    fn lock(&self) -> Result<MutexGuard<'_, Cache>, String> {
+        self.cache
+            .lock()
+            .map_err(|_| t("目录缓存正忙。", "The folder cache is busy.").into())
+    }
+
+    pub fn invalidate(&self) {
+        if let Ok(mut cache) = self.lock() {
+            cache.directories.clear();
+        }
+    }
+
+    pub fn browse(&self, request: &Request) -> Result<Value, String> {
+        let args = &request.args;
+        let since = Instant::now();
+        let path = text(args, "path")?;
+        let hidden = flag(args, "showHidden");
+        let protected = flag(args, "showProtected");
+        let scan = self
+            .lock()?
+            .scan(path, hidden, protected, flag(args, "refresh"));
+        let result = scan.get_or_init(|| {
+            files::list_directory(path, hidden, protected).map(|data| {
+                Arc::new(Listing {
+                    data,
+                    orders: Default::default(),
+                })
+            })
+        });
+        self.lock()?.trim_directories();
+        let listing = result.clone()?;
+        let snapshot = Snapshot::new(listing, args);
+        let data = &snapshot.listing.data;
+        let reply = json!({"key":request.id, "path":data.path, "parent":data.parent,
+            "retained": snapshot.retained(&args["retain"]),
+            "total":snapshot.len(), "first":snapshot.rows(0, ROW_PAGE), "omitted":data.omitted,
+            "milliseconds":since.elapsed().as_secs_f64() * 1000.0});
+        self.lock()?.store_snapshot(request.id, snapshot);
+        Ok(reply)
+    }
+
+    pub fn snapshot_query(&self, args: &Value, locate: bool) -> Result<Value, String> {
+        let id = args["key"]
+            .as_u64()
+            .ok_or(t("缺少目录版本。", "The folder version is missing."))?;
+        let view = self
+            .lock()?
+            .snapshots
+            .iter()
+            .find(|(key, _)| *key == id)
+            .map(|(_, view)| Arc::clone(view))
+            .ok_or(t(
+                "目录视图已更新，请刷新。",
+                "The folder view has changed. Refresh the folder.",
+            ))?;
+        if locate {
+            Ok(json!(view.position(text(args, "path")?)))
+        } else {
+            let start = number(args, "offset", 0) as usize;
+            let limit = number(args, "limit", ROW_PAGE as u64).min(256) as usize;
+            Ok(json!(view.rows(start, limit)))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{NORMAL_MESSAGE_BYTES, parse_request};
+    use std::fs;
+
+    fn browse(browser: &Browser, id: u64, args: Value) -> Value {
+        browser
+            .browse(&Request {
+                id,
+                command: "browse".into(),
+                args,
+            })
+            .unwrap()
+    }
+
+    #[test]
+    fn refresh_invalidates_every_sort_and_preserves_old_pages() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path();
+        fs::create_dir(path.join("组2")).unwrap();
+        fs::create_dir(path.join("组10")).unwrap();
+        fs::write(path.join("笔记2.txt"), b"x").unwrap();
+        fs::write(path.join("笔记10.txt"), b"x").unwrap();
+        let browser = Browser::default();
+        let page = browse(
+            &browser,
+            1,
+            json!({"path":path,"sort":"size","descending":true}),
+        );
+        let names = page["first"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|entry| entry["name"].as_str().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(names, ["组10", "组2", "笔记10.txt", "笔记2.txt"]);
+        let new_path = path.join("笔记3.md");
+        fs::write(&new_path, b"larger").unwrap();
+        let fresh = browse(
+            &browser,
+            2,
+            json!({"path":path,"sort":"modified","refresh":true}),
+        );
+        assert_eq!(fresh["total"], 5);
+        let resized = browse(
+            &browser,
+            3,
+            json!({"path":path,"sort":"size","descending":true,
+            "filter":"笔记","retain":[new_path,path.join("笔记2.txt"),path.join("不存在")]}),
+        );
+        assert_eq!(resized["first"][0]["name"], "笔记3.md");
+        assert_eq!(resized["first"][1]["name"], "笔记10.txt");
+        assert_eq!(resized["retained"][0][0], 0);
+        assert_eq!(resized["retained"][1][0], 2);
+        assert_eq!(resized["retained"].as_array().unwrap().len(), 2);
+        assert_eq!(
+            browser
+                .snapshot_query(&json!({"key":3,"path":new_path}), true)
+                .unwrap(),
+            0
+        );
+        assert_eq!(
+            browser
+                .snapshot_query(&json!({"key":1,"offset":2}), false)
+                .unwrap()
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+        assert_eq!(
+            browser
+                .snapshot_query(&json!({"key":3,"offset":usize::MAX}), false)
+                .unwrap(),
+            json!([])
+        );
+    }
+
+    #[test]
+    fn a_late_scan_cannot_replace_a_newer_scan() {
+        let mut cache = Cache::default();
+        let older = cache.scan(r"C:\测试", false, false, false);
+        let same = cache.scan(r"C:\测试\", false, false, false);
+        assert!(Arc::ptr_eq(&older, &same));
+        let refreshed = cache.scan(r"C:\测试", false, false, true);
+        assert!(!Arc::ptr_eq(&older, &refreshed));
+        assert!(older.set(Err("旧读取失败".into())).is_ok());
+        cache.trim_directories();
+        assert!(Arc::ptr_eq(
+            &refreshed,
+            &cache.scan(r"C:\测试", false, false, false)
+        ));
+        cache.directories.clear();
+        assert!(!Arc::ptr_eq(
+            &refreshed,
+            &cache.scan(r"C:\测试", false, false, false)
+        ));
+    }
+
+    #[test]
+    fn large_selection_ipc_round_trips_and_reports_invalid_payloads() {
+        let paths: Vec<_> = (0..20_000)
+            .map(|i| format!(r"C:\项目\十二月\演示文稿和其他材料\记录-{i}.txt"))
+            .collect();
+        let envelope = json!({"id":232,"command":"browse","args":{"retain":paths}}).to_string();
+        assert!(envelope.len() > NORMAL_MESSAGE_BYTES);
+        let request = parse_request(&envelope).unwrap();
+        assert_eq!(request.args["retain"].as_array().unwrap().len(), 20_000);
+        let invalid = envelope.replace("\"browse\"", "\"caption\"");
+        assert_eq!(parse_request(&invalid).err().unwrap().0, 232);
+    }
+
+    #[test]
+    fn repeated_large_sorts_share_the_same_permutations() {
+        let mut entries = Vec::new();
+        let mut folded_names = Vec::new();
+        for i in 0..50_000 {
+            let name = format!("文件{i}.txt");
+            folded_names.push(name.clone());
+            entries.push(Entry {
+                path: format!(r"C:\文件夹\{name}"),
+                name,
+                is_dir: false,
+                size: Some((i * 101) % 371),
+                modified: Some((i * 7 % 1023) as i64),
+                extension: "txt".to_owned(),
+                attributes: 0,
+            });
+        }
+        let listing = Arc::new(Listing {
+            data: Directory {
+                path: r"C:\文件夹".into(),
+                parent: None,
+                entries,
+                folded_names,
+                omitted: 0,
+            },
+            orders: Default::default(),
+        });
+        for sort in ["name", "size", "modified", "type"] {
+            let ascending = Snapshot::new(Arc::clone(&listing), &json!({"sort":sort}));
+            let descending = Snapshot::new(
+                Arc::clone(&listing),
+                &json!({"sort":sort, "descending":true}),
+            );
+            if sort != "name" {
+                assert!(Arc::ptr_eq(
+                    ascending.order.as_ref().unwrap(),
+                    descending.order.as_ref().unwrap()
+                ));
+            }
+            for position in [0, 127, 128, 49_999] {
+                assert_eq!(
+                    ascending.entry(position).path,
+                    descending.entry(49_999 - position).path
+                );
+            }
+        }
+    }
+}

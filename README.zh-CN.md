@@ -1,0 +1,57 @@
+# 青屿文件管理器 · FileSkiff
+
+[English](README.md) · [下载 Windows x64 版](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.10/FileSkiff.exe) · [版本说明与校验值](https://github.com/shuimowang/FileSkiff/releases)
+
+青屿是一款用 Rust 开发的 Windows 文件管理器。你可以在全盘搜索里找到文件，按**空格**查看内容，再把它拖到另一栏已经打开的文件夹里。
+
+![青屿浅色界面，展示多标签、图片缩略图和右侧预览](docs/screenshots/zh-preview.png)
+
+## 开始使用
+
+1. 从 [Releases](https://github.com/shuimowang/FileSkiff/releases) 下载 `FileSkiff.exe`，双击运行即可。预览版 EXE 未签名，发布页提供 `SHA256SUMS.txt` 供校验。
+2. 打开**设置 → 语言**，选择 **简体中文** 或 **English**。切换立即生效，下次启动会记住你的选择。[查看语言设置](docs/screenshots/zh-settings.png)
+3. 按 **Ctrl+F** 搜索文件名。首次运行时，青屿会在后台建立本机索引，结果会逐步出现。下次启动直接使用已保存的索引。可以试试 `报告 ext:pdf` 或 `folder: 设计`。[查看全盘搜索](docs/screenshots/zh-search.png)
+
+应用面向 64 位 Windows，使用 [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) 和 [Visual C++ x64 运行库](https://aka.ms/vs/17/release/vc_redist.x64.exe)。界面已打包进 EXE。日常使用可以直接运行，只有在文件夹监控中选择联动 Quicker 动作时才需要安装并启动 Quicker。
+
+## 两个目录一起整理
+
+点击**双栏**，用 **F6** 切换当前操作的窗格。左右两栏可以分别打开目录、选择文件、设置排序和视图。跨栏拖动默认复制，按住 **Shift** 拖放可移动文件。标签页可以拖动排序，误关后按 **Ctrl+Shift+T** 恢复。
+
+![青屿深色双栏视图，同时打开两个文件夹并选中两张图片](docs/screenshots/zh-split.png)
+
+| 想做什么 | 怎么操作 |
+| --- | --- |
+| 只筛选当前目录 | 按 **Ctrl+K** 开始筛选，按 **Esc** 清除。 |
+| 从搜索结果回到文件所在位置 | 按 **Ctrl+Enter** 打开目录并选中文件，按 **Ctrl+Shift+Enter** 在新标签页定位。 |
+| 连续查看文件 | **Alt+P** 开关右侧预览，按**空格**打开快速预览，用方向键切换相邻项目。 |
+| 切换视图 | 通过「视图」、右下角按钮或 **Ctrl+滚轮**，切换详细信息、列表、小图标、中图标和大图标。 |
+| 复制完整路径 | 选中一个或多个项目，按 **Ctrl+Shift+C**。 |
+| 批量重命名 | 多选后按 **F2**，设置查找替换、前后缀和编号，预览结果后再应用。 |
+| 解散文件夹 | 在右键菜单选「解散文件夹」，将内容移到上一级。同名项自动编号，源文件夹清空后才会删除。 |
+| 监控文件夹 | 右键选择「监控文件夹…」，在青屿运行期间记录新建、修改、重命名和删除事件。 |
+
+## 预览、压缩与本机数据
+
+- 可预览图片、文本、PDF 和 Word 正文。音视频播放取决于系统可用的解码器。缩略图和文件图标由 Windows Shell 提供。
+- 支持创建 ZIP 和 7z，浏览 ZIP、7z、TAR、TAR.GZ 和 TGZ，按需预览和解压选中的条目。包内单个文件预览上限为 24 MiB。验证过的 ZIP 和 7z 密码可用 Windows 数据保护机制保存在本机。
+- **RAR 支持取决于 Windows 版本和系统组件。** 系统具备相应读取能力时，可以浏览和解压未加密 RAR。加密 RAR 需要使用其他支持密码的解压工具。
+- 设置和本机索引存放在 `%LOCALAPPDATA%\QingyuExplorer\Rust` 下。条件允许时，青屿会利用 NTFS 文件系统元数据和 USN 变更日志更新索引，也支持通过扫描目录建立索引。
+
+## 从源码构建
+
+在 Windows x64 上安装较新的 [Rust MSVC 稳定版工具链](https://rustup.rs/) 和 Visual Studio Build Tools，选择「使用 C++ 的桌面开发」以及 Windows SDK。在开发者 PowerShell 中运行以下命令。
+
+```powershell
+git clone https://github.com/shuimowang/FileSkiff.git
+Set-Location FileSkiff
+cargo test --locked
+.\build.ps1
+.\dist\FileSkiff.exe
+```
+
+也可以直接运行 `cargo build --release --locked`，默认输出为 `target\release\fileskiff.exe`。构建时会将 `ui/` 目录下的 HTML、CSS 和 JavaScript 嵌入 Rust 程序。可选的压缩包集成测试需要外部样本，默认跳过。
+
+## 许可证
+
+青屿按 [GNU GPL 第 3 版（GPL-3.0-only）](LICENSE) 发布。Windows 构建所用依赖的许可见[第三方组件声明](THIRD-PARTY-NOTICES.txt)。

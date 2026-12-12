@@ -1,0 +1,1468 @@
+use crate::i18n::t;
+use serde::Serialize;
+
+mod dissolve;
+pub use dissolve::dissolve;
+use std::{
+    cmp::Ordering,
+    collections::HashSet,
+    env,
+    ffi::{OsStr, OsString, c_void},
+    fs, io,
+    os::windows::{
+        ffi::{OsStrExt, OsStringExt},
+        fs::MetadataExt,
+    },
+    path::{Path, PathBuf},
+    process::Command,
+    ptr, slice,
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering as AtomicOrdering},
+    },
+    thread,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+
+const ATTR_DIRECTORY: u32 = 0x10;
+const ATTR_HIDDEN: u32 = 0x02;
+const ATTR_SYSTEM: u32 = 0x04;
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Entry {
+    pub name: String,
+    pub path: String,
+    pub is_dir: bool,
+    pub size: Option<u64>,
+    pub modified: Option<i64>,
+    pub extension: String,
+    pub attributes: u32,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Directory {
+    pub path: String,
+    pub parent: Option<String>,
+    pub entries: Vec<Entry>,
+    #[serde(skip)]
+    pub(crate) folded_names: Vec<String>,
+    pub omitted: usize,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Place {
+    pub name: String,
+    pub path: String,
+    pub kind: &'static str,
+    pub fixed: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct DriveSpace {
+    pub available: u64,
+    pub total: u64,
+}
+
+pub fn list_directory(
+    path: &str,
+    show_hidden: bool,
+    show_protected: bool,
+) -> Result<Directory, String> {
+    let path = absolute(path)?;
+    let listing = fs::read_dir(path).map_err(|error| {
+        crate::i18n::fmt!(
+            "无法读取文件夹：{error}",
+            "Could not read the folder: {error}"
+        )
+    })?;
+    let mut rows = Vec::new();
+    let mut omitted = 0;
+    for row in listing {
+        let Ok(row) = row else {
+            omitted += 1;
+            continue;
+        };
+        let Ok(meta) = row.metadata() else {
+            omitted += 1;
+            continue;
+        };
+        let attributes = meta.file_attributes();
+        if attributes & ATTR_HIDDEN != 0
+            && (!show_hidden || (!show_protected && attributes & ATTR_SYSTEM != 0))
+        {
+            continue;
+        }
+        let full_path = row.path();
+        // The JSON/GUI transport represents Unicode. Skip an undecodable name rather
+        // than presenting a lossy path that might select a different file.
+        let Some(path_text) = full_path.to_str() else {
+            omitted += 1;
+            continue;
+        };
+        let name = row
+            .file_name()
+            .into_string()
+            .map_err(|_| t("无法读取文件名。", "Could not read the file name."))?;
+        let is_dir = attributes & ATTR_DIRECTORY != 0;
+        let extension = if is_dir {
+            String::new()
+        } else {
+            full_path
+                .extension()
+                .and_then(OsStr::to_str)
+                .unwrap_or("")
+                .to_lowercase()
+        };
+        let key = name.to_lowercase();
+        rows.push((
+            key,
+            Entry {
+                name,
+                path: path_text.to_owned(),
+                is_dir,
+                size: if is_dir { None } else { Some(meta.len()) },
+                modified: meta.modified().ok().and_then(timestamp_millis),
+                extension,
+                attributes,
+            },
+        ));
+    }
+    rows.sort_unstable_by(|(ka, a), (kb, b)| {
+        b.is_dir
+            .cmp(&a.is_dir)
+            .then_with(|| natural(ka, kb))
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    let (folded_names, entries) = rows.into_iter().unzip();
+    Ok(Directory {
+        path: path.to_string_lossy().into_owned(),
+        parent: path.parent().and_then(Path::to_str).map(ToOwned::to_owned),
+        entries,
+        folded_names,
+        omitted,
+    })
+}
+
+fn timestamp_millis(time: SystemTime) -> Option<i64> {
+    match time.duration_since(UNIX_EPOCH) {
+        Ok(duration) => i64::try_from(duration.as_millis()).ok(),
+        Err(error) => i64::try_from(error.duration().as_millis())
+            .ok()
+            .map(|time| -time),
+    }
+}
+
+fn natural(a: &str, b: &str) -> Ordering {
+    let mut a = a.as_bytes();
+    let mut b = b.as_bytes();
+    while let (Some(x), Some(y)) = (a.first(), b.first()) {
+        if x.is_ascii_digit() && y.is_ascii_digit() {
+            let n = a
+                .iter()
+                .position(|c| !c.is_ascii_digit())
+                .unwrap_or(a.len());
+            let m = b
+                .iter()
+                .position(|c| !c.is_ascii_digit())
+                .unwrap_or(b.len());
+            let av = &a[a[..n].iter().position(|&c| c != b'0').unwrap_or(n)..n];
+            let bv = &b[b[..m].iter().position(|&c| c != b'0').unwrap_or(m)..m];
+            let result = av
+                .len()
+                .cmp(&bv.len())
+                .then_with(|| av.cmp(bv))
+                .then_with(|| n.cmp(&m));
+            if result != Ordering::Equal {
+                return result;
+            }
+            a = &a[n..];
+            b = &b[m..];
+        } else {
+            let result = x.cmp(y);
+            if result != Ordering::Equal {
+                return result;
+            }
+            a = &a[1..];
+            b = &b[1..];
+        }
+    }
+    a.len().cmp(&b.len())
+}
+
+pub fn locations() -> Vec<Place> {
+    let mut result = Vec::new();
+    for (name, kind, id) in [
+        (
+            t("桌面", "Desktop"),
+            "desktop",
+            guid(
+                0xb4bfcc3a,
+                0xdb2c,
+                0x424c,
+                [0xb0, 0x29, 0x7f, 0xe9, 0x9a, 0x87, 0xc6, 0x41],
+            ),
+        ),
+        (
+            t("下载", "Downloads"),
+            "downloads",
+            guid(
+                0x374de290,
+                0x123f,
+                0x4565,
+                [0x91, 0x64, 0x39, 0xc4, 0x92, 0x5e, 0x46, 0x7b],
+            ),
+        ),
+        (
+            t("文档", "Documents"),
+            "documents",
+            guid(
+                0xfdd39ad0,
+                0x238f,
+                0x46af,
+                [0xad, 0xb4, 0x6c, 0x85, 0x48, 0x03, 0x69, 0xc7],
+            ),
+        ),
+        (
+            t("图片", "Pictures"),
+            "pictures",
+            guid(
+                0x33e28130,
+                0x4e1e,
+                0x4676,
+                [0x83, 0x5a, 0x98, 0x39, 0x5c, 0x3b, 0xc3, 0xbb],
+            ),
+        ),
+        (
+            t("用户目录", "Home"),
+            "home",
+            guid(
+                0x5e6c858f,
+                0x0e22,
+                0x4760,
+                [0x9a, 0xfe, 0xea, 0x33, 0x17, 0xb6, 0x71, 0x73],
+            ),
+        ),
+    ] {
+        if let Some(path) = known_folder(&id) {
+            result.push(Place {
+                name: name.to_owned(),
+                path,
+                kind,
+                fixed: false,
+            });
+        }
+    }
+    let drives = unsafe { GetLogicalDrives() };
+    let system_drive = env::var("SystemDrive").unwrap_or_else(|_| "C:".to_owned());
+    for index in 0..26 {
+        if drives & (1 << index) == 0 {
+            continue;
+        }
+        let letter = (b'A' + index as u8) as char;
+        let volume = format!("{letter}:");
+        let kind = if volume.eq_ignore_ascii_case(&system_drive) {
+            "systemDrive"
+        } else {
+            "drive"
+        };
+        let path = format!("{volume}\\");
+        let fixed = unsafe { GetDriveTypeW(wide(&path).as_ptr()) } == 3;
+        result.push(Place {
+            name: crate::i18n::fmt!("磁盘 ({volume})", "Drive ({volume})"),
+            path,
+            kind,
+            fixed,
+        });
+    }
+    result
+}
+
+fn known_folder(id: &Guid) -> Option<String> {
+    let mut value = ptr::null_mut();
+    // KF_FLAG_DONT_VERIFY avoids contacting a redirected folder solely to list it.
+    let result = unsafe { SHGetKnownFolderPath(id, 0x4000, ptr::null_mut(), &mut value) };
+    if result < 0 || value.is_null() {
+        return None;
+    }
+    let path = unsafe { read_os_string(value).into_string().ok() };
+    unsafe { CoTaskMemFree(value.cast()) };
+    path
+}
+
+pub fn drive_space(path: &str) -> Result<DriveSpace, String> {
+    let root = absolute(path)?;
+    let mut available = 0;
+    let mut total = 0;
+    let wide = wide(root.as_os_str());
+    if unsafe { GetDiskFreeSpaceExW(wide.as_ptr(), &mut available, &mut total, ptr::null_mut()) }
+        == 0
+    {
+        return Err(crate::i18n::fmt!(
+            "磁盘容量暂不可用：{}",
+            "Drive space unavailable: {}",
+            io::Error::last_os_error()
+        ));
+    }
+    Ok(DriveSpace {
+        available: available.min(total),
+        total,
+    })
+}
+
+pub fn open(path: &str) -> Result<(), String> {
+    let path = absolute(path)?;
+    let _apartment = Apartment::enter()?;
+    let file = wide(path.as_os_str());
+    let verb = wide("open");
+    let folder = path.parent().map(|parent| wide(parent.as_os_str()));
+    let folder_ptr = folder
+        .as_ref()
+        .map_or(ptr::null(), |folder| folder.as_ptr());
+    let result = unsafe {
+        ShellExecuteW(
+            ptr::null_mut(),
+            verb.as_ptr(),
+            file.as_ptr(),
+            ptr::null(),
+            folder_ptr,
+            1,
+        )
+    };
+    if result > 32 {
+        Ok(())
+    } else {
+        Err(crate::i18n::fmt!(
+            "Windows 无法打开该项目（{result}）。",
+            "Windows could not open this item (code {result})."
+        ))
+    }
+}
+
+pub fn show_properties(path: &str) -> Result<(), String> {
+    let file = wide(absolute(path)?.as_os_str());
+    let _apartment = Apartment::enter()?;
+    if unsafe { SHObjectProperties(ptr::null_mut(), 2, file.as_ptr(), ptr::null()) } != 0 {
+        Ok(())
+    } else {
+        Err(t(
+            "Windows 无法显示该项目的属性。",
+            "Windows could not display the properties of this item.",
+        )
+        .to_owned())
+    }
+}
+
+pub fn choose_folder(owner: isize, initial: &str) -> Result<Option<String>, String> {
+    use windows_sys::Win32::Foundation::{HWND, LPARAM};
+    use windows_sys::Win32::System::Com::CoTaskMemFree;
+    use windows_sys::Win32::UI::Shell::{
+        BFFM_INITIALIZED, BFFM_SETSELECTIONW, BIF_NEWDIALOGSTYLE, BIF_RETURNONLYFSDIRS,
+        BROWSEINFOW, SHBrowseForFolderW, SHGetPathFromIDListEx,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::SendMessageW;
+
+    unsafe extern "system" fn start_folder(
+        hwnd: HWND,
+        message: u32,
+        _value: LPARAM,
+        initial: LPARAM,
+    ) -> i32 {
+        if message == BFFM_INITIALIZED && initial != 0 {
+            unsafe { SendMessageW(hwnd, BFFM_SETSELECTIONW, 1, initial) };
+        }
+        0
+    }
+
+    let _apartment = Apartment::enter()?;
+    let selected = absolute(initial)
+        .ok()
+        .filter(|path| path.is_dir())
+        .map(wide);
+    let caption = wide(t("选择目标文件夹", "Choose destination folder"));
+    let mut display_name = [0u16; 260];
+    let info = BROWSEINFOW {
+        hwndOwner: owner as HWND,
+        pszDisplayName: display_name.as_mut_ptr(),
+        lpszTitle: caption.as_ptr(),
+        ulFlags: BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE,
+        lpfn: Some(start_folder),
+        lParam: selected
+            .as_ref()
+            .map_or(0, |value| value.as_ptr() as LPARAM),
+        ..BROWSEINFOW::default()
+    };
+    let item = unsafe { SHBrowseForFolderW(&info) };
+    if item.is_null() {
+        return Ok(None);
+    }
+    let mut buffer = vec![0u16; 32768];
+    let ok = unsafe {
+        let ok = SHGetPathFromIDListEx(item, buffer.as_mut_ptr(), buffer.len() as u32, 0);
+        CoTaskMemFree(item.cast());
+        ok
+    };
+    if ok == 0 {
+        return Err(t(
+            "无法读取所选文件夹的路径。",
+            "Could not read the selected folder path.",
+        )
+        .to_owned());
+    }
+    let end = buffer
+        .iter()
+        .position(|&character| character == 0)
+        .unwrap_or(buffer.len());
+    Ok(Some(crate::clean_path(Path::new(&OsString::from_wide(
+        &buffer[..end],
+    )))))
+}
+
+pub fn open_terminal(path: &str, kind: &str) -> Result<(), String> {
+    let context = absolute(path)?;
+    if !context.is_dir() {
+        return Err(t(
+            "当前文件夹不可访问。",
+            "The current folder is inaccessible.",
+        )
+        .to_owned());
+    }
+    let system = PathBuf::from(env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into()))
+        .join("System32");
+    let terminal = env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .map(|local| local.join("Microsoft").join("WindowsApps").join("wt.exe"));
+    let explicit_terminal = matches!(kind, "terminal" | "wt" | "windowsTerminal");
+    if explicit_terminal || matches!(kind, "" | "auto" | "default") {
+        if let Some(candidate) = terminal.filter(|path| path.exists()) {
+            let launched = Command::new(candidate)
+                .args(["-w", "new", "new-tab", "-d", "."])
+                .current_dir(context)
+                .spawn();
+            if launched.is_ok() {
+                return Ok(());
+            }
+            if explicit_terminal {
+                return launched.map(|_| ()).map_err(|error| {
+                    crate::i18n::fmt!(
+                        "无法打开 Windows Terminal：{error}",
+                        "Could not open Windows Terminal: {error}"
+                    )
+                });
+            }
+        } else if explicit_terminal {
+            return Err(t(
+                "Windows Terminal 暂不可用。",
+                "Windows Terminal is unavailable.",
+            )
+            .to_owned());
+        }
+    }
+    let process = if kind.eq_ignore_ascii_case("cmd") {
+        if path.starts_with("\\\\") {
+            return Err(t(
+                "此网络路径请使用 PowerShell 或 Windows Terminal 打开。",
+                "Open this network path in PowerShell or Windows Terminal.",
+            )
+            .to_owned());
+        }
+        Command::new(system.join("cmd.exe"))
+            .arg("/d")
+            .current_dir(context)
+            .spawn()
+    } else {
+        Command::new(
+            system
+                .join("WindowsPowerShell")
+                .join("v1.0")
+                .join("powershell.exe"),
+        )
+        .args([
+            "-NoLogo",
+            "-NoExit",
+            "-Command",
+            "Set-Location -LiteralPath $env:QINGYU_TERMINAL_CWD",
+        ])
+        .env("QINGYU_TERMINAL_CWD", context)
+        .current_dir(context)
+        .spawn()
+    };
+    process.map(|_| ()).map_err(|error| {
+        crate::i18n::fmt!(
+            "无法打开终端：{error}",
+            "Could not open the terminal: {error}"
+        )
+    })
+}
+
+fn absolute(value: &str) -> Result<&Path, String> {
+    let path = Path::new(value);
+    if !path.is_absolute() || value.contains('\0') {
+        return Err(t(
+            "请选择有效的绝对文件路径。",
+            "Choose a valid absolute file path.",
+        )
+        .to_owned());
+    }
+    Ok(path)
+}
+
+pub(crate) fn child_path(parent: &Path, name: &str) -> Result<PathBuf, String> {
+    let stem = name
+        .split('.')
+        .next()
+        .unwrap_or("")
+        .trim_end()
+        .to_uppercase();
+    let device = matches!(
+        stem.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$" | "CLOCK$"
+    ) || stem
+        .strip_prefix("COM")
+        .or_else(|| stem.strip_prefix("LPT"))
+        .is_some_and(|suffix| suffix.chars().count() == 1 && "123456789¹²³".contains(suffix));
+    if name.trim().is_empty()
+        || name.ends_with(['.', ' '])
+        || name.encode_utf16().count() > 255
+        || device
+        || name
+            .chars()
+            .any(|c| c < '\u{20}' || "<>:\"/\\|?*".contains(c))
+    {
+        return Err(t(
+            "请输入有效的 Windows 文件名。",
+            "Enter a valid Windows file name.",
+        )
+        .to_owned());
+    }
+    Ok(parent.join(name))
+}
+
+pub fn rename(path: &str, name: &str) -> Result<String, String> {
+    let source = absolute(path)?;
+    let parent = source.parent().ok_or_else(|| {
+        t(
+            "驱动器根目录不能在这里重命名。",
+            "You cannot rename a drive root here.",
+        )
+        .to_owned()
+    })?;
+    let target = child_path(parent, name)?;
+    let from = wide(source.as_os_str());
+    let into = wide(target.as_os_str());
+    // An existing destination must never be overwritten by an ordinary rename.
+    if from != into && unsafe { MoveFileExW(from.as_ptr(), into.as_ptr(), 0) } == 0 {
+        return Err(name_error(
+            t("重命名", "rename this item"),
+            io::Error::last_os_error(),
+        ));
+    }
+    Ok(target.to_string_lossy().into_owned())
+}
+
+pub(crate) fn move_handle_no_replace(file: &fs::File, destination: &Path) -> io::Result<()> {
+    use std::{
+        mem::{offset_of, size_of},
+        os::windows::io::AsRawHandle,
+    };
+    use windows::Win32::{
+        Foundation::HANDLE,
+        Storage::FileSystem::{FILE_RENAME_INFO, FileRenameInfo, SetFileInformationByHandle},
+    };
+
+    let name = wide(destination);
+    let name_offset = offset_of!(FILE_RENAME_INFO, FileName);
+    let record_size =
+        (name_offset + name.len() * size_of::<u16>()).max(size_of::<FILE_RENAME_INFO>());
+    let size = u32::try_from(record_size)
+        .map_err(|_| io::Error::other(t("目标路径过长。", "The destination path is too long.")))?;
+    let mut buffer = vec![0usize; record_size.div_ceil(size_of::<usize>())];
+    let record = buffer.as_mut_ptr().cast::<FILE_RENAME_INFO>();
+    // A zeroed header leaves ReplaceIfExists false and RootDirectory null.
+    // The allocated record includes the full filename and a terminating NUL.
+    unsafe {
+        (*record).FileNameLength = (name.len() - 1) as u32 * size_of::<u16>() as u32;
+        ptr::copy_nonoverlapping(
+            name.as_ptr(),
+            record.cast::<u8>().add(name_offset).cast::<u16>(),
+            name.len(),
+        );
+        SetFileInformationByHandle(
+            HANDLE(file.as_raw_handle()),
+            FileRenameInfo,
+            record.cast(),
+            size,
+        )
+    }
+    .map_err(win32_io_error)
+}
+
+fn win32_io_error(error: windows::core::Error) -> io::Error {
+    let hresult = error.code().0 as u32;
+    if hresult & 0xffff_0000 == 0x8007_0000 {
+        io::Error::from_raw_os_error((hresult & 0xffff) as i32)
+    } else {
+        io::Error::other(error)
+    }
+}
+
+fn name_error(operation: &str, error: io::Error) -> String {
+    match error.kind() {
+        io::ErrorKind::AlreadyExists => t(
+            "此文件夹中已有同名项目，请换一个名称。",
+            "An item with this name already exists in this folder. Choose a different name.",
+        )
+        .into(),
+        io::ErrorKind::PermissionDenied => crate::i18n::fmt!(
+            "没有权限在此处{operation}，请检查文件夹权限。",
+            "You do not have permission to {operation} here. Check the folder permissions."
+        ),
+        _ if error.raw_os_error() == Some(32) => t(
+            "项目正在使用中，请先关闭占用它的程序。",
+            "This item is in use. Close the app that is using it first.",
+        )
+        .into(),
+        _ => crate::i18n::fmt!("无法{operation}：{error}", "Could not {operation}: {error}"),
+    }
+}
+
+pub fn new_folder(parent: &str, name: &str) -> Result<String, String> {
+    let target = child_path(absolute(parent)?, name)?;
+    fs::create_dir(&target)
+        .map_err(|error| name_error(t("创建文件夹", "create a folder"), error))?;
+    Ok(target.to_string_lossy().into_owned())
+}
+
+fn selection(paths: &[String]) -> Result<Vec<&Path>, String> {
+    let mut rows = Vec::new();
+    let mut seen = HashSet::new();
+    for value in paths {
+        let path = absolute(value)?;
+        if path.parent().is_none() {
+            return Err(t(
+                "驱动器根目录不能作为批量文件操作的项目。",
+                "Drive roots cannot be included in batch operations.",
+            )
+            .to_owned());
+        }
+        if seen.insert(path_key(path)) {
+            // symlink_metadata allows a dangling link itself to be selected.
+            fs::symlink_metadata(path).map_err(|error| {
+                crate::i18n::fmt!(
+                    "所选项目已变化或无法访问：{error}",
+                    "A selected item changed or is inaccessible: {error}"
+                )
+            })?;
+            rows.push(path);
+        }
+    }
+    if rows.is_empty() {
+        return Err(t("请先选择项目。", "Select an item first.").to_owned());
+    }
+    // Selecting a directory and a descendant schedules that tree just once.
+    rows.retain(|path| {
+        !path
+            .ancestors()
+            .skip(1)
+            .any(|ancestor| seen.contains(&path_key(ancestor)))
+    });
+    Ok(rows)
+}
+
+fn path_key(path: &Path) -> String {
+    path.to_string_lossy()
+        .replace('/', "\\")
+        .trim_end_matches('\\')
+        .to_lowercase()
+}
+
+pub fn transfer(
+    paths: &[String],
+    destination: &str,
+    move_files: bool,
+) -> Result<Vec<String>, String> {
+    let destination = absolute(destination)?;
+    let destination_real = fs::canonicalize(destination).map_err(|error| {
+        crate::i18n::fmt!(
+            "找不到目标文件夹：{error}",
+            "Could not find the destination folder: {error}"
+        )
+    })?;
+    if !destination_real.is_dir() {
+        return Err(t(
+            "目标位置必须是文件夹。",
+            "The destination must be a folder.",
+        )
+        .to_owned());
+    }
+    let mut paths = selection(paths)?;
+    for source in &paths {
+        let source_type = fs::symlink_metadata(source)
+            .map_err(|error| error.to_string())?
+            .file_attributes();
+        if source_type & ATTR_DIRECTORY != 0 {
+            let original = fs::canonicalize(source).ok();
+            if [Some(source.to_path_buf()), original]
+                .iter()
+                .flatten()
+                .any(|original| {
+                    [destination, destination_real.as_path()]
+                        .iter()
+                        .any(|target| {
+                            target
+                                .ancestors()
+                                .any(|ancestor| path_key(ancestor) == path_key(original))
+                        })
+                })
+            {
+                return Err(t(
+                    "无法把文件夹放到它自己或子目录里。",
+                    "You cannot place a folder inside itself or one of its subfolders.",
+                )
+                .to_owned());
+            }
+        }
+    }
+    if move_files {
+        let dest_key = path_key(&destination_real);
+        paths.retain(|path| {
+            path.parent()
+                .and_then(|parent| fs::canonicalize(parent).ok())
+                .is_none_or(|parent| path_key(&parent) != dest_key)
+        });
+        if paths.is_empty() {
+            return Ok(Vec::new());
+        }
+    }
+    shell_operation(&paths, Some(destination), move_files)
+}
+
+pub fn recycle(paths: &[String]) -> Result<(), String> {
+    shell_operation(&selection(paths)?, None, false).map(|_| ())
+}
+
+pub fn copy_text(text: &str) -> Result<(), String> {
+    if text.contains('\0') {
+        return Err(t(
+            "剪贴板文本含有无效字符。",
+            "Clipboard text contains invalid characters.",
+        )
+        .to_owned());
+    }
+    let bytes: Vec<u8> = wide(text).into_iter().flat_map(u16::to_le_bytes).collect();
+    Clipboard::write(&[(13, bytes)])
+}
+
+pub fn copy_file_paths(paths: &[String], cut: bool) -> Result<(), String> {
+    let paths = selection(paths)?;
+    let mut drop_data = vec![0u8; 20];
+    drop_data[0] = 20; // DROPFILES.pFiles
+    drop_data[16] = 1; // DROPFILES.fWide
+    for path in paths {
+        drop_data.extend(
+            wide(path.as_os_str())
+                .into_iter()
+                .flat_map(u16::to_le_bytes),
+        );
+    }
+    drop_data.extend([0, 0]);
+    let preferred = wide("Preferred DropEffect");
+    let format = unsafe { RegisterClipboardFormatW(preferred.as_ptr()) };
+    if format == 0 {
+        return Err(crate::i18n::fmt!(
+            "无法写入文件剪贴板：{}",
+            "Could not copy files to the clipboard: {}",
+            io::Error::last_os_error()
+        ));
+    }
+    Clipboard::write(&[
+        (15, drop_data),
+        (format, (if cut { 2u32 } else { 1 }).to_le_bytes().to_vec()),
+    ])
+}
+
+pub fn paste(destination: &str) -> Result<Vec<String>, String> {
+    let (paths, cut, sequence) = Clipboard::read_files()?;
+    let targets = transfer(&paths, destination, cut)?;
+    if cut && !targets.is_empty() {
+        // Do not clear newly copied data while a shell operation was in flight.
+        if let Ok(guard) = Clipboard::open() {
+            if unsafe { GetClipboardSequenceNumber() } == sequence {
+                unsafe { EmptyClipboard() };
+            }
+            drop(guard);
+        }
+    }
+    Ok(targets)
+}
+
+type Ptr = *mut c_void;
+
+struct Clipboard(Ptr);
+
+impl Clipboard {
+    fn open() -> Result<Self, String> {
+        let class = wide("STATIC");
+        let window = unsafe {
+            CreateWindowExW(
+                0,
+                class.as_ptr(),
+                ptr::null(),
+                0,
+                0,
+                0,
+                0,
+                0,
+                -3isize as Ptr,
+                ptr::null_mut(),
+                ptr::null_mut(),
+                ptr::null_mut(),
+            )
+        };
+        if window.is_null() {
+            return Err(crate::i18n::fmt!(
+                "无法创建剪贴板窗口：{}",
+                "Could not create the clipboard window: {}",
+                io::Error::last_os_error()
+            ));
+        }
+        for _ in 0..8 {
+            if unsafe { OpenClipboard(window) } != 0 {
+                return Ok(Self(window));
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        let error = io::Error::last_os_error();
+        unsafe { DestroyWindow(window) };
+        Err(crate::i18n::fmt!(
+            "剪贴板当前被占用：{error}",
+            "The clipboard is in use: {error}"
+        ))
+    }
+
+    fn write(formats: &[(u32, Vec<u8>)]) -> Result<(), String> {
+        let blocks = formats
+            .iter()
+            .map(|(_, bytes)| GlobalBlock::new(bytes))
+            .collect::<Result<Vec<_>, _>>()?;
+        let _clipboard = Self::open()?;
+        if unsafe { EmptyClipboard() } == 0 {
+            return Err(crate::i18n::fmt!(
+                "无法更新剪贴板：{}",
+                "Could not update the clipboard: {}",
+                io::Error::last_os_error()
+            ));
+        }
+        for ((format, _), block) in formats.iter().zip(blocks) {
+            if unsafe { SetClipboardData(*format, block.0) }.is_null() {
+                return Err(crate::i18n::fmt!(
+                    "无法写入剪贴板：{}",
+                    "Could not write to the clipboard: {}",
+                    io::Error::last_os_error()
+                ));
+            }
+            std::mem::forget(block); // Windows owns a successfully transferred memory block.
+        }
+        Ok(())
+    }
+
+    fn read_files() -> Result<(Vec<String>, bool, u32), String> {
+        let _clipboard = Self::open()?;
+        let drop = unsafe { GetClipboardData(15) };
+        if drop.is_null() {
+            return Err(t("剪贴板里没有文件。", "There are no files on the clipboard.").to_owned());
+        }
+        let count = unsafe { DragQueryFileW(drop, u32::MAX, ptr::null_mut(), 0) };
+        if count == 0 || count > 100_000 {
+            return Err(t(
+                "剪贴板文件列表为空或过大。",
+                "The clipboard file list is empty or too large.",
+            )
+            .to_owned());
+        }
+        let mut paths = Vec::with_capacity(count as usize);
+        for index in 0..count {
+            let length = unsafe { DragQueryFileW(drop, index, ptr::null_mut(), 0) };
+            if length == 0 || length > 32_767 {
+                return Err(t(
+                    "剪贴板中存在无效路径。",
+                    "The clipboard contains an invalid path.",
+                )
+                .to_owned());
+            }
+            let mut name = vec![0u16; length as usize + 1];
+            if unsafe { DragQueryFileW(drop, index, name.as_mut_ptr(), length + 1) } != length {
+                return Err(t(
+                    "剪贴板中的路径已变化。",
+                    "A path on the clipboard has changed.",
+                )
+                .to_owned());
+            }
+            paths.push(String::from_utf16(&name[..length as usize]).map_err(|_| {
+                t(
+                    "剪贴板中存在无法读取的文件名。",
+                    "The clipboard contains an unreadable file name.",
+                )
+            })?);
+        }
+        let name = wide("Preferred DropEffect");
+        let format = unsafe { RegisterClipboardFormatW(name.as_ptr()) };
+        let block = if format == 0 {
+            ptr::null_mut()
+        } else {
+            unsafe { GetClipboardData(format) }
+        };
+        let mut cut = false;
+        if !block.is_null() && unsafe { GlobalSize(block) } >= 4 {
+            let bits = unsafe { GlobalLock(block) };
+            if !bits.is_null() {
+                cut = unsafe { ptr::read_unaligned(bits.cast::<u32>()) } & 2 != 0;
+                unsafe { GlobalUnlock(block) };
+            }
+        }
+        Ok((paths, cut, unsafe { GetClipboardSequenceNumber() }))
+    }
+}
+
+impl Drop for Clipboard {
+    fn drop(&mut self) {
+        unsafe {
+            CloseClipboard();
+            DestroyWindow(self.0);
+        }
+    }
+}
+
+struct GlobalBlock(Ptr);
+
+impl GlobalBlock {
+    fn new(bytes: &[u8]) -> Result<Self, String> {
+        let block = Self(unsafe { GlobalAlloc(2, bytes.len()) });
+        if block.0.is_null() {
+            return Err(t(
+                "无法为剪贴板分配内存。",
+                "Could not allocate memory for the clipboard.",
+            )
+            .to_owned());
+        }
+        let address = unsafe { GlobalLock(block.0) };
+        if address.is_null() {
+            return Err(t("无法访问剪贴板内存。", "Could not access clipboard memory.").to_owned());
+        }
+        unsafe {
+            ptr::copy_nonoverlapping(bytes.as_ptr(), address.cast::<u8>(), bytes.len());
+            GlobalUnlock(block.0);
+        }
+        Ok(block)
+    }
+}
+
+impl Drop for GlobalBlock {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            unsafe { GlobalFree(self.0) };
+        }
+    }
+}
+
+#[derive(PartialEq, Eq)]
+#[repr(C)]
+struct Guid(u32, u16, u16, [u8; 8]);
+
+const fn guid(a: u32, b: u16, c: u16, d: [u8; 8]) -> Guid {
+    Guid(a, b, c, d)
+}
+const FILE_OPERATION_CLASS: Guid = guid(
+    0x3ad05575,
+    0x8857,
+    0x4850,
+    [0x92, 0x77, 0x11, 0xb8, 0x5b, 0xdb, 0x8e, 0x09],
+);
+const FILE_OPERATION_ID: Guid = guid(
+    0x947aab5f,
+    0x0a5c,
+    0x4c13,
+    [0xb4, 0xd6, 0x4b, 0xf7, 0x83, 0x6f, 0xc9, 0xf8],
+);
+const SHELL_ITEM_ID: Guid = guid(
+    0x43826d1e,
+    0xe718,
+    0x42ee,
+    [0xbc, 0x55, 0xa1, 0xe2, 0x61, 0xc3, 0x7b, 0xfe],
+);
+const SINK_ID: Guid = guid(
+    0x04b0f1a7,
+    0x9490,
+    0x44bc,
+    [0x96, 0xe1, 0x42, 0x96, 0xa3, 0x12, 0x52, 0xe2],
+);
+const UNKNOWN_ID: Guid = guid(0x00000000, 0, 0, [0xc0, 0, 0, 0, 0, 0, 0, 0x46]);
+
+struct Apartment;
+impl Apartment {
+    fn enter() -> Result<Self, String> {
+        check(unsafe { CoInitializeEx(ptr::null_mut(), 2) })?;
+        Ok(Self)
+    }
+}
+impl Drop for Apartment {
+    fn drop(&mut self) {
+        unsafe { CoUninitialize() };
+    }
+}
+
+struct ComPtr(Ptr);
+impl Drop for ComPtr {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            let table = unsafe { *self.0.cast::<*const Unknown>() };
+            unsafe { ((*table).release)(self.0) };
+        }
+    }
+}
+
+#[repr(C)]
+struct Unknown {
+    query: unsafe extern "system" fn(Ptr, *const Guid, *mut Ptr) -> i32,
+    add_ref: unsafe extern "system" fn(Ptr) -> u32,
+    release: unsafe extern "system" fn(Ptr) -> u32,
+}
+
+#[repr(C)]
+struct Operation {
+    unknown: Unknown,
+    advise: unsafe extern "system" fn(Ptr, Ptr, *mut u32) -> i32,
+    unadvise: unsafe extern "system" fn(Ptr, u32) -> i32,
+    flags: unsafe extern "system" fn(Ptr, u32) -> i32,
+    before_move: [usize; 8],
+    move_item: unsafe extern "system" fn(Ptr, Ptr, Ptr, *const u16, Ptr) -> i32,
+    move_items: usize,
+    copy_item: unsafe extern "system" fn(Ptr, Ptr, Ptr, *const u16, Ptr) -> i32,
+    copy_items: usize,
+    delete_item: unsafe extern "system" fn(Ptr, Ptr, Ptr) -> i32,
+    delete_items: usize,
+    new_item: usize,
+    perform: unsafe extern "system" fn(Ptr) -> i32,
+    aborted: unsafe extern "system" fn(Ptr, *mut i32) -> i32,
+}
+
+#[repr(C)]
+struct ShellItem {
+    unknown: Unknown,
+    bind_to_handler: usize,
+    get_parent: usize,
+    display_name: unsafe extern "system" fn(Ptr, u32, *mut *mut u16) -> i32,
+}
+
+fn shell_item(path: &Path) -> Result<ComPtr, String> {
+    let native = wide(path.as_os_str());
+    let mut out = ptr::null_mut();
+    check(unsafe {
+        SHCreateItemFromParsingName(native.as_ptr(), ptr::null_mut(), &SHELL_ITEM_ID, &mut out)
+    })?;
+    if out.is_null() {
+        Err(t(
+            "Windows 无法识别所选项目。",
+            "Windows could not identify the selected item.",
+        )
+        .to_owned())
+    } else {
+        Ok(ComPtr(out))
+    }
+}
+
+fn shell_operation(
+    paths: &[&Path],
+    destination: Option<&Path>,
+    move_files: bool,
+) -> Result<Vec<String>, String> {
+    // File operations use a worker STA, independent of the main UI dispatcher.
+    let _com = Apartment::enter()?;
+    let mut raw = ptr::null_mut();
+    check(unsafe {
+        CoCreateInstance(
+            &FILE_OPERATION_CLASS,
+            ptr::null_mut(),
+            1,
+            &FILE_OPERATION_ID,
+            &mut raw,
+        )
+    })?;
+    if raw.is_null() {
+        return Err(t(
+            "Windows 文件操作组件不可用。",
+            "Windows file operations are unavailable.",
+        )
+        .to_owned());
+    }
+    let _operation = ComPtr(raw);
+    let operation = unsafe { &**raw.cast::<*const Operation>() };
+    let recycle_only = destination.is_none();
+    let flags = 0x2000
+        | 0x20000000
+        | if recycle_only {
+            0x00080000 | 0x0010 | 0x4000 | 0x0400 | 0x00100000
+        } else {
+            0x0008 | 0x00200000
+        };
+    check(unsafe { (operation.flags)(raw, flags) })?;
+    let folder = destination.map(shell_item).transpose()?;
+    let items = paths
+        .iter()
+        .map(|item| shell_item(item))
+        .collect::<Result<Vec<_>, _>>()?;
+    let sink = SinkRef(Box::into_raw(Box::new(Sink {
+        table: &SINK_TABLE,
+        refs: AtomicU32::new(1),
+        recycle_only,
+        refused: AtomicBool::new(false),
+        first_error: AtomicI32::new(0),
+        targets: Mutex::new(Vec::new()),
+    })));
+    let mut cookie = 0;
+    check(unsafe { (operation.advise)(raw, sink.0.cast(), &mut cookie) })?;
+    let result = (|| {
+        for item in &items {
+            let status = unsafe {
+                match &folder {
+                    None => (operation.delete_item)(raw, item.0, ptr::null_mut()),
+                    Some(folder) if move_files => {
+                        (operation.move_item)(raw, item.0, folder.0, ptr::null(), ptr::null_mut())
+                    }
+                    Some(folder) => {
+                        (operation.copy_item)(raw, item.0, folder.0, ptr::null(), ptr::null_mut())
+                    }
+                }
+            };
+            check(status)?;
+        }
+        let status = unsafe { (operation.perform)(raw) };
+        let result = unsafe { &*sink.0 };
+        if result.refused.load(AtomicOrdering::Relaxed) {
+            return Err(t(
+                "此位置或项目无法使用回收站，已停止操作。",
+                "This item or location cannot use the Recycle Bin. The operation was stopped.",
+            )
+            .to_owned());
+        }
+        let error = result.first_error.load(AtomicOrdering::Relaxed);
+        check(if error < 0 { error } else { status })?;
+        let mut aborted = 0;
+        check(unsafe { (operation.aborted)(raw, &mut aborted) })?;
+        if aborted != 0 {
+            return Err(t(
+                "操作已取消或未全部完成。",
+                "The operation was cancelled or only partially completed.",
+            )
+            .to_owned());
+        }
+        let paths = result.targets.lock().map_err(|_| {
+            t(
+                "文件操作结果不可用。",
+                "The result of the file operation is unavailable.",
+            )
+        })?;
+        Ok(paths.clone())
+    })();
+    unsafe { (operation.unadvise)(raw, cookie) };
+    result
+}
+
+#[repr(C)]
+struct Sink {
+    table: *const SinkTable,
+    refs: AtomicU32,
+    recycle_only: bool,
+    refused: AtomicBool,
+    first_error: AtomicI32,
+    targets: Mutex<Vec<String>>,
+}
+
+struct SinkRef(*mut Sink);
+impl Drop for SinkRef {
+    fn drop(&mut self) {
+        unsafe { sink_release(self.0.cast()) };
+    }
+}
+
+#[repr(C)]
+struct SinkTable {
+    unknown: Unknown,
+    start: unsafe extern "system" fn(Ptr) -> i32,
+    finish: unsafe extern "system" fn(Ptr, i32) -> i32,
+    pre_rename: unsafe extern "system" fn(Ptr, u32, Ptr, *const u16) -> i32,
+    post_rename: unsafe extern "system" fn(Ptr, u32, Ptr, *const u16, i32, Ptr) -> i32,
+    pre_move: unsafe extern "system" fn(Ptr, u32, Ptr, Ptr, *const u16) -> i32,
+    post_move: unsafe extern "system" fn(Ptr, u32, Ptr, Ptr, *const u16, i32, Ptr) -> i32,
+    pre_copy: unsafe extern "system" fn(Ptr, u32, Ptr, Ptr, *const u16) -> i32,
+    post_copy: unsafe extern "system" fn(Ptr, u32, Ptr, Ptr, *const u16, i32, Ptr) -> i32,
+    pre_delete: unsafe extern "system" fn(Ptr, u32, Ptr) -> i32,
+    post_delete: unsafe extern "system" fn(Ptr, u32, Ptr, i32, Ptr) -> i32,
+    pre_new: unsafe extern "system" fn(Ptr, u32, Ptr, *const u16) -> i32,
+    post_new:
+        unsafe extern "system" fn(Ptr, u32, Ptr, *const u16, *const u16, u32, i32, Ptr) -> i32,
+    progress: unsafe extern "system" fn(Ptr, u32, u32) -> i32,
+    reset: unsafe extern "system" fn(Ptr) -> i32,
+    pause: unsafe extern "system" fn(Ptr) -> i32,
+    resume: unsafe extern "system" fn(Ptr) -> i32,
+}
+
+static SINK_TABLE: SinkTable = SinkTable {
+    unknown: Unknown {
+        query: sink_query,
+        add_ref: sink_add_ref,
+        release: sink_release,
+    },
+    start: sink_ignore,
+    finish: sink_finish,
+    pre_rename: sink_pre_named,
+    post_rename: sink_post_rename,
+    pre_move: sink_pre_transfer,
+    post_move: sink_post_transfer,
+    pre_copy: sink_pre_transfer,
+    post_copy: sink_post_transfer,
+    pre_delete: sink_pre_delete,
+    post_delete: sink_post_delete,
+    pre_new: sink_pre_named,
+    post_new: sink_post_new,
+    progress: sink_progress,
+    reset: sink_ignore,
+    pause: sink_ignore,
+    resume: sink_ignore,
+};
+
+unsafe extern "system" fn sink_query(this: Ptr, id: *const Guid, out: *mut Ptr) -> i32 {
+    if id.is_null() || out.is_null() {
+        return 0x80004003_u32 as i32;
+    }
+    unsafe { *out = ptr::null_mut() };
+    if unsafe { *id != UNKNOWN_ID && *id != SINK_ID } {
+        return 0x80004002_u32 as i32;
+    }
+    unsafe {
+        *out = this;
+        sink_add_ref(this);
+    }
+    0
+}
+unsafe extern "system" fn sink_add_ref(this: Ptr) -> u32 {
+    unsafe { &*this.cast::<Sink>() }
+        .refs
+        .fetch_add(1, AtomicOrdering::Relaxed)
+        + 1
+}
+unsafe extern "system" fn sink_release(this: Ptr) -> u32 {
+    let old = unsafe { &*this.cast::<Sink>() }
+        .refs
+        .fetch_sub(1, AtomicOrdering::AcqRel);
+    if old == 1 {
+        unsafe { drop(Box::from_raw(this.cast::<Sink>())) };
+    }
+    old.saturating_sub(1)
+}
+unsafe fn observe(this: Ptr, status: i32, created: Ptr) -> i32 {
+    let sink = unsafe { &*this.cast::<Sink>() };
+    if status < 0 {
+        let _ = sink.first_error.compare_exchange(
+            0,
+            status,
+            AtomicOrdering::Relaxed,
+            AtomicOrdering::Relaxed,
+        );
+    } else if !created.is_null() && !sink.recycle_only {
+        let vtable = unsafe { &**created.cast::<*const ShellItem>() };
+        let mut name = ptr::null_mut();
+        if unsafe { (vtable.display_name)(created, 0x80058000, &mut name) } >= 0 && !name.is_null()
+        {
+            let path = unsafe { read_os_string(name) }.into_string().ok();
+            unsafe { CoTaskMemFree(name.cast()) };
+            if let (Some(path), Ok(mut targets)) = (path, sink.targets.lock()) {
+                targets.push(path);
+            }
+        }
+    }
+    0
+}
+unsafe extern "system" fn sink_pre_delete(this: Ptr, flags: u32, _: Ptr) -> i32 {
+    let sink = unsafe { &*this.cast::<Sink>() };
+    // TSF_DELETE_RECYCLE_IF_POSSIBLE must be set on every shell deletion.
+    if sink.recycle_only && flags & 0x80 == 0 {
+        sink.refused.store(true, AtomicOrdering::Relaxed);
+        return 0x80004004_u32 as i32;
+    }
+    0
+}
+unsafe extern "system" fn sink_ignore(_: Ptr) -> i32 {
+    0
+}
+unsafe extern "system" fn sink_progress(_: Ptr, _: u32, _: u32) -> i32 {
+    0
+}
+unsafe extern "system" fn sink_pre_named(_: Ptr, _: u32, _: Ptr, _: *const u16) -> i32 {
+    0
+}
+unsafe extern "system" fn sink_pre_transfer(_: Ptr, _: u32, _: Ptr, _: Ptr, _: *const u16) -> i32 {
+    0
+}
+unsafe extern "system" fn sink_finish(this: Ptr, status: i32) -> i32 {
+    unsafe { observe(this, status, ptr::null_mut()) }
+}
+unsafe extern "system" fn sink_post_delete(this: Ptr, _: u32, _: Ptr, status: i32, _: Ptr) -> i32 {
+    unsafe { observe(this, status, ptr::null_mut()) }
+}
+unsafe extern "system" fn sink_post_rename(
+    this: Ptr,
+    _: u32,
+    _: Ptr,
+    _: *const u16,
+    status: i32,
+    created: Ptr,
+) -> i32 {
+    unsafe { observe(this, status, created) }
+}
+unsafe extern "system" fn sink_post_transfer(
+    this: Ptr,
+    _: u32,
+    _: Ptr,
+    _: Ptr,
+    _: *const u16,
+    status: i32,
+    created: Ptr,
+) -> i32 {
+    unsafe { observe(this, status, created) }
+}
+unsafe extern "system" fn sink_post_new(
+    this: Ptr,
+    _: u32,
+    _: Ptr,
+    _: *const u16,
+    _: *const u16,
+    _: u32,
+    status: i32,
+    created: Ptr,
+) -> i32 {
+    unsafe { observe(this, status, created) }
+}
+
+fn check(code: i32) -> Result<(), String> {
+    if code >= 0 {
+        return Ok(());
+    }
+    let hr = code as u32;
+    if matches!(hr, 0x800704c7 | 0x80270000 | 0x80004004) {
+        return Err(t(
+            "操作已取消或未全部完成。",
+            "The operation was cancelled or only partially completed.",
+        )
+        .to_owned());
+    }
+    if hr >> 16 == 0x8007 {
+        return Err(crate::i18n::fmt!(
+            "Windows 文件操作失败：{}",
+            "Windows file operation failed: {}",
+            io::Error::from_raw_os_error((hr & 0xffff) as i32)
+        ));
+    }
+    Err(crate::i18n::fmt!(
+        "Windows 文件操作失败（0x{hr:08X}）。",
+        "Windows file operation failed (0x{hr:08X})."
+    ))
+}
+
+fn wide(text: impl AsRef<OsStr>) -> Vec<u16> {
+    text.as_ref().encode_wide().chain([0]).collect()
+}
+unsafe fn read_os_string(text: *const u16) -> OsString {
+    let mut length = 0;
+    unsafe {
+        while *text.add(length) != 0 {
+            length += 1;
+        }
+        OsString::from_wide(slice::from_raw_parts(text, length))
+    }
+}
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn GetLogicalDrives() -> u32;
+    fn GetDriveTypeW(root: *const u16) -> u32;
+    fn GetDiskFreeSpaceExW(
+        path: *const u16,
+        available: *mut u64,
+        total: *mut u64,
+        free: *mut u64,
+    ) -> i32;
+    fn MoveFileExW(source: *const u16, destination: *const u16, flags: u32) -> i32;
+    fn GlobalAlloc(flags: u32, bytes: usize) -> Ptr;
+    fn GlobalFree(handle: Ptr) -> Ptr;
+    fn GlobalLock(handle: Ptr) -> Ptr;
+    fn GlobalUnlock(handle: Ptr) -> i32;
+    fn GlobalSize(handle: Ptr) -> usize;
+}
+
+#[link(name = "shell32")]
+unsafe extern "system" {
+    fn ShellExecuteW(
+        owner: Ptr,
+        operation: *const u16,
+        file: *const u16,
+        args: *const u16,
+        directory: *const u16,
+        show: i32,
+    ) -> isize;
+    fn SHObjectProperties(
+        owner: Ptr,
+        object_type: u32,
+        object: *const u16,
+        page: *const u16,
+    ) -> i32;
+    fn SHGetKnownFolderPath(id: *const Guid, flags: u32, token: Ptr, path: *mut *mut u16) -> i32;
+    fn SHCreateItemFromParsingName(
+        path: *const u16,
+        bind: Ptr,
+        id: *const Guid,
+        out: *mut Ptr,
+    ) -> i32;
+    fn DragQueryFileW(drop: Ptr, index: u32, file: *mut u16, size: u32) -> u32;
+}
+
+#[link(name = "ole32")]
+unsafe extern "system" {
+    fn CoInitializeEx(reserved: Ptr, apartment: u32) -> i32;
+    fn CoUninitialize();
+    fn CoCreateInstance(
+        class: *const Guid,
+        outer: Ptr,
+        context: u32,
+        id: *const Guid,
+        object: *mut Ptr,
+    ) -> i32;
+    fn CoTaskMemFree(memory: Ptr);
+}
+
+#[link(name = "user32")]
+unsafe extern "system" {
+    fn CreateWindowExW(
+        extended: u32,
+        class: *const u16,
+        title: *const u16,
+        style: u32,
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
+        parent: Ptr,
+        menu: Ptr,
+        instance: Ptr,
+        parameter: Ptr,
+    ) -> Ptr;
+    fn DestroyWindow(window: Ptr) -> i32;
+    fn OpenClipboard(window: Ptr) -> i32;
+    fn CloseClipboard() -> i32;
+    fn EmptyClipboard() -> i32;
+    fn RegisterClipboardFormatW(name: *const u16) -> u32;
+    fn GetClipboardData(format: u32) -> Ptr;
+    fn SetClipboardData(format: u32, handle: Ptr) -> Ptr;
+    fn GetClipboardSequenceNumber() -> u32;
+}

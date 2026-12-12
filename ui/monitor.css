@@ -1,0 +1,97 @@
+.dialog.monitor-dialog {
+  position: fixed;
+  inset: auto 16px 38px auto;
+  z-index: 10;
+  margin: 0;
+  max-width: min(880px, calc(100vw - 36px));
+  max-height: calc(100vh - 36px);
+  width: 780px;
+  padding: 0;
+  overflow: auto;
+}
+.monitor-shell {
+  display: grid;
+  grid-template-rows: auto auto minmax(92px, 2fr) auto minmax(108px, 3fr);
+  gap: 10px;
+  height: min(550px, calc(100vh - 58px));
+  min-height: 370px;
+  padding: 17px 18px 18px;
+}
+.monitor-header, .monitor-controls, .monitor-picker {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.monitor-header { justify-content: space-between; gap: 12px; cursor: move; touch-action: none; }
+.monitor-dialog .monitor-title { margin: 0; font-size: 18px; line-height: 1.35; }
+.monitor-status, .monitor-help { margin: 4px 0 0; color: var(--muted); }
+.monitor-status.error, .monitor-error { color: var(--danger); }
+.monitor-controls { flex-wrap: wrap; }
+.monitor-dialog .monitor-controls h3 { margin: 0 auto 0 0; font-size: 13px; font-weight: 650; }
+.monitor-dialog .tool-button, .monitor-dialog .primary {
+  min-height: 30px;
+  padding: 4px 9px;
+  white-space: nowrap;
+}
+.monitor-grid {
+  overflow: auto;
+  min-width: 0;
+  min-height: 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.monitor-grid table { font: inherit; width: 100%; border-collapse: separate; border-spacing: 0; table-layout: fixed; }
+.monitor-grid th, .monitor-grid td {
+  height: 30px;
+  padding: 4px 9px;
+  border-bottom: 1px solid var(--divider);
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.monitor-grid tr:last-child td { border-bottom-color: transparent; }
+.monitor-grid th { position: sticky; z-index: 1; top: 0; background: var(--sidebar); color: var(--muted); }
+.monitor-grid th.event-types { width: 152px; }
+.monitor-grid:lang(en) th.event-types { width: 264px; }
+.monitor-grid th.rule-state { width: 146px; }
+.monitor-grid th.event-time { width: 86px; }
+.monitor-grid th.event-kind { width: 92px; }
+.monitor-grid tbody tr:hover:not(:has(.monitor-empty)) { background: var(--row-over); }
+.monitor-grid tbody tr.chosen { background: var(--row-selected); color: var(--ink); }
+.monitor-grid td.state { color: var(--muted); }
+.monitor-grid .monitor-empty { height: 54px; color: var(--muted); text-align: center; }
+.monitor-dialog:has(.monitor-editor) { width: 528px; }
+.monitor-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 17px 18px 18px;
+}
+.monitor-editor .monitor-header { margin-bottom: 6px; }
+.monitor-label { font-weight: 650; }
+.monitor-picker .monitor-input { flex: 1; }
+.monitor-dialog .monitor-input {
+  min-width: 0;
+  min-height: 32px;
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--white);
+}
+.monitor-dialog .monitor-checkbox { display: inline-flex; align-items: center; gap: 5px; margin: 0; width: fit-content; }
+.monitor-checkbox input { accent-color: var(--accent); }
+.monitor-types {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 14px;
+  margin: 1px 0 0;
+  min-width: 0;
+  padding: 3px 0;
+  border: 0;
+}
+.monitor-types legend { padding: 0 0 2px; }
+.monitor-error { margin: 0; }
+.monitor-editor > .dialog-actions { margin-top: 4px; }

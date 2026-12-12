@@ -1,0 +1,809 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod archive;
+mod batch_rename;
+mod browser;
+mod files;
+mod i18n;
+mod index;
+mod infotip;
+mod monitor;
+mod previews;
+mod thumbnails;
+
+use base64::Engine;
+use browser::Browser;
+use files::Place;
+use i18n::t;
+use notify::{RecommendedWatcher, RecursiveMode, Watcher};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::collections::{HashMap, HashSet};
+use std::ffi::OsStr;
+use std::fs;
+use std::os::windows::ffi::OsStrExt;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, mpsc};
+use tao::{
+    dpi::LogicalSize,
+    event::{Event, WindowEvent},
+    event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy},
+    platform::windows::WindowExtWindows,
+    window::{Icon, WindowBuilder},
+};
+use wry::{DragDropEvent, NewWindowResponse, WebContext, WebViewBuilder};
+
+const BROWSER_SCHEME: &str = "qingyu";
+
+enum DesktopEvent {
+    Reply(Value),
+    FilesChanged,
+    ExternalDrop(Value),
+    Caption(String),
+    Theme(tao::window::Theme),
+    PickFolder(u64, String),
+    PreviewCompat(u64, String),
+    MonitorOpen,
+}
+
+#[derive(Deserialize)]
+struct Request {
+    id: u64,
+    command: String,
+    #[serde(default)]
+    args: Value,
+}
+
+const NORMAL_MESSAGE_BYTES: usize = 1 << 20;
+const BULK_MESSAGE_BYTES: usize = 32 << 20;
+
+fn parse_request(raw: &str) -> Result<Request, (u64, &'static str)> {
+    // A 20,000-item selection can easily exceed 1 MiB as UTF-8 paths.
+    // Inspect just the envelope for oversized messages so we can resolve the
+    // originating promise even if its payload has to be rejected.
+    if raw.len() > NORMAL_MESSAGE_BYTES {
+        #[derive(Deserialize)]
+        struct Header {
+            id: u64,
+            command: String,
+        }
+        let header: Header =
+            serde_json::from_str(raw).map_err(|_| (0, t("请求格式无效。", "Invalid request.")))?;
+        if raw.len() > BULK_MESSAGE_BYTES
+            || !matches!(
+                header.command.as_str(),
+                "browse"
+                    | "copy_files"
+                    | "copy_text"
+                    | "recycle"
+                    | "transfer"
+                    | "archive_create"
+                    | "batch_rename_preview"
+                    | "batch_rename_apply"
+            )
+        {
+            return Err((
+                header.id,
+                t(
+                    "所选项目数据过大，请分批操作。",
+                    "Too much data. Select fewer items and try again.",
+                ),
+            ));
+        }
+    }
+    let req: Request =
+        serde_json::from_str(raw).map_err(|_| (0, t("请求格式无效。", "Invalid request.")))?;
+    if req.args["retain"]
+        .as_array()
+        .is_some_and(|paths| paths.len() > 20_000)
+    {
+        return Err((
+            req.id,
+            t(
+                "一次操作最多选择 20,000 个项目。",
+                "Select up to 20,000 items at a time.",
+            ),
+        ));
+    }
+    Ok(req)
+}
+
+struct ActiveWatches {
+    watcher: RecommendedWatcher,
+    paths: HashSet<PathBuf>,
+}
+
+impl ActiveWatches {
+    fn update(&mut self, targets: HashSet<PathBuf>) {
+        for removed in self.paths.difference(&targets) {
+            let _ = self.watcher.unwatch(removed);
+        }
+        let mut watched: HashSet<PathBuf> = self.paths.intersection(&targets).cloned().collect();
+        for added in targets.difference(&self.paths) {
+            if self
+                .watcher
+                .watch(added, RecursiveMode::NonRecursive)
+                .is_ok()
+            {
+                watched.insert(added.clone());
+            }
+        }
+        self.paths = watched;
+    }
+}
+
+struct Model {
+    storage: PathBuf,
+    initial: Option<String>,
+    scopes: Vec<String>,
+    browser: Arc<Browser>,
+    prefs_guard: Mutex<u64>,
+    active_watches: Mutex<Option<ActiveWatches>>,
+    monitor: monitor::Monitor,
+    archive_home: PathBuf,
+    index: index::IndexService,
+}
+
+impl Model {
+    fn new(
+        storage: PathBuf,
+        initial: Option<String>,
+        scopes: Vec<String>,
+        proxy: EventLoopProxy<DesktopEvent>,
+    ) -> Self {
+        let home = get_profile();
+        let browser = Arc::new(Browser::default());
+        let changed_browser = Arc::clone(&browser);
+        let monitor_events = proxy.clone();
+        let watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
+            let relevant = event.as_ref().map_or(true, |event| {
+                !matches!(event.kind, notify::EventKind::Access(_))
+            });
+            if relevant {
+                changed_browser.invalidate();
+                let _ = proxy.send_event(DesktopEvent::FilesChanged);
+            }
+        })
+        .ok()
+        .map(|watcher| ActiveWatches {
+            watcher,
+            paths: HashSet::new(),
+        });
+        let monitor = monitor::Monitor::new(monitor::config_path(&home, &scopes), move || {
+            let _ = monitor_events.send_event(DesktopEvent::MonitorOpen);
+        });
+        let archive_home = if scopes.is_empty() {
+            home.clone()
+        } else {
+            storage.clone()
+        };
+        Self {
+            storage,
+            initial,
+            monitor,
+            archive_home,
+            index: index::IndexService::new(
+                index_database(&scopes),
+                scopes.iter().map(PathBuf::from).collect(),
+                home,
+            ),
+            scopes,
+            browser,
+            prefs_guard: Mutex::new(0),
+            active_watches: Mutex::new(watcher),
+        }
+    }
+
+    fn load_state(&self) -> Value {
+        let state = fs::read(self.storage.join("settings.json"))
+            .ok()
+            .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+            .unwrap_or(Value::Null);
+        match state["prefs"]["language"].as_str() {
+            Some("en") => i18n::set_english(true),
+            Some("zh-CN") => i18n::set_english(false),
+            _ => {}
+        }
+        let defaults = files::locations();
+        let path = self
+            .initial
+            .clone()
+            .or_else(|| {
+                defaults
+                    .iter()
+                    .find(|p| p.kind == "documents")
+                    .map(|p| p.path.clone())
+            })
+            .or_else(|| defaults.first().map(|p| p.path.clone()))
+            .unwrap_or_else(|| "C:\\".into());
+        let imported = import_favorites(&defaults, &self.scopes);
+        json!({"path": path, "explicitPath": self.initial.is_some(), "state": state, "favorites": imported,
+            "language": if i18n::is_english() { "en" } else { "zh-CN" },
+            "locations": defaults})
+    }
+
+    fn persist(&self, request: &Request) -> Result<Value, String> {
+        let mut last = self
+            .prefs_guard
+            .lock()
+            .map_err(|_| t("设置正忙。", "Settings are busy."))?;
+        if request.id <= *last {
+            return Ok(Value::Null);
+        }
+        let data = serde_json::to_vec(&request.args).map_err(|e| e.to_string())?;
+        if data.len() > 262_144 {
+            return Err(t(
+                "窗口状态超过保存上限。",
+                "Window settings exceed the size limit.",
+            )
+            .into());
+        }
+        let file = self.storage.join("settings.json");
+        let scratch = self.storage.join(format!(
+            ".settings-{}-{}.tmp",
+            std::process::id(),
+            request.id
+        ));
+        let saved = fs::write(&scratch, data).and_then(|_| fs::rename(&scratch, &file));
+        if let Err(error) = saved {
+            let _ = fs::remove_file(&scratch);
+            return Err(i18n::fmt!(
+                "无法保存窗口状态：{error}",
+                "Could not save window settings: {error}"
+            ));
+        }
+        *last = request.id;
+        Ok(Value::Null)
+    }
+
+    fn dispatch(&self, req: &Request) -> Result<Value, String> {
+        let a = &req.args;
+        let path = || text(a, "path");
+        let result = match req.command.as_str() {
+            "load_state" => Ok(self.load_state()),
+            "save_state" => self.persist(req),
+            "browse" => self.browser.browse(req),
+            "page" | "locate_item" => self.browser.snapshot_query(a, req.command == "locate_item"),
+            "preview" => previews::read(
+                path()?,
+                flag(a, "isDir"),
+                number(a, "page", 0).min(u32::MAX as u64) as u32,
+                flag(a, "expanded"),
+                flag(a, "showHidden"),
+                flag(a, "showProtected"),
+            ),
+            "preview_save_text" => previews::save_text(
+                path()?,
+                text(a, "token")?,
+                a["value"]
+                    .as_str()
+                    .ok_or(t("缺少文本内容。", "Missing text."))?,
+            )
+            .map(unit),
+            "preview_copy_text" => previews::copy_text(path()?).map(unit),
+            "preview_release_media" => Ok(unit(previews::release_media(text(a, "uri")?))),
+            "preview_assets" => previews::web_assets(path()?, &strings(a, "refs")?),
+            "preview_transcode" => previews::transcode_media(path()?, number(a, "start", 0)),
+            "icons" => previews::icons(a),
+            "drive_space" => files::drive_space(path()?).map(|d| json!(d)),
+            "folder_tip" => Ok(infotip::summary(
+                path()?,
+                flag(a, "showHidden"),
+                flag(a, "showProtected"),
+            )),
+            "search" => self.index.request(a),
+            "monitor" => self.monitor.request(a),
+            "archive_list" | "archive_preview" | "archive_unlock" | "archive_create"
+            | "archive_extract" | "archive_forget" | "archive_cancel" => {
+                archive::handle(&req.command, a, &self.archive_home)
+            }
+            "open" => files::open(path()?).map(unit),
+            "terminal" => {
+                files::open_terminal(path()?, text(a, "kind").unwrap_or("default")).map(unit)
+            }
+            "properties" => files::show_properties(path()?).map(unit),
+            "copy_text" => files::copy_text(text(a, "text")?).map(unit),
+            "copy_files" => files::copy_file_paths(&strings(a, "paths")?, flag(a, "cut")).map(unit),
+            "recycle" => files::recycle(&strings(a, "paths")?).map(unit),
+            "paste" => files::paste(path()?).map(|d| json!(d)),
+            "rename" => files::rename(path()?, text(a, "name")?).map(|d| json!(d)),
+            "batch_rename_preview" => batch_rename::preview(a),
+            "batch_rename_apply" => batch_rename::apply(a),
+            "dissolve" => files::dissolve(path()?).map(|d| json!(d)),
+            "new_folder" => files::new_folder(path()?, text(a, "name")?).map(|d| json!(d)),
+            "transfer" => {
+                files::transfer(&strings(a, "paths")?, path()?, flag(a, "move")).map(|d| json!(d))
+            }
+            "watch" => {
+                let roots = strings(a, "paths")?
+                    .into_iter()
+                    .take(2)
+                    .map(PathBuf::from)
+                    .collect();
+                if let Some(watches) = &mut *self
+                    .active_watches
+                    .lock()
+                    .map_err(|_| t("目录监视正忙。", "Folder monitoring is busy."))?
+                {
+                    watches.update(roots);
+                }
+                Ok(Value::Null)
+            }
+            _ => Err(t("未知文件管理命令。", "Unknown file operation.").into()),
+        };
+        // Shell notifications may arrive after the next browse or not at all
+        // (network paths, unwatched destinations, and partial multi-file writes).
+        if matches!(
+            req.command.as_str(),
+            "new_folder"
+                | "rename"
+                | "batch_rename_apply"
+                | "dissolve"
+                | "recycle"
+                | "transfer"
+                | "paste"
+                | "archive_create"
+                | "archive_extract"
+                | "preview_save_text"
+        ) {
+            self.browser.invalidate();
+        }
+        result
+    }
+}
+
+fn text<'a>(a: &'a Value, key: &str) -> Result<&'a str, String> {
+    a.get(key)
+        .and_then(Value::as_str)
+        .filter(|s| !s.contains('\0'))
+        .ok_or_else(|| i18n::fmt!("缺少参数 {key}。", "Missing parameter: {key}."))
+}
+
+fn flag(a: &Value, key: &str) -> bool {
+    a.get(key).and_then(Value::as_bool).unwrap_or(false)
+}
+
+fn number(a: &Value, key: &str, default: u64) -> u64 {
+    a.get(key).and_then(Value::as_u64).unwrap_or(default)
+}
+
+fn strings(a: &Value, key: &str) -> Result<Vec<String>, String> {
+    let values = a
+        .get(key)
+        .and_then(Value::as_array)
+        .ok_or_else(|| i18n::fmt!("缺少参数 {key}。", "Missing parameter: {key}."))?;
+    if values.len() > 20_000 {
+        return Err(t(
+            "操作超过 20,000 个项目。",
+            "This operation exceeds 20,000 items.",
+        )
+        .into());
+    }
+    values
+        .iter()
+        .map(|v| {
+            v.as_str()
+                .filter(|s| !s.contains('\0'))
+                .map(str::to_owned)
+                .ok_or_else(|| t("项目路径无效。", "Invalid item path.").into())
+        })
+        .collect()
+}
+
+fn unit(_: ()) -> Value {
+    Value::Null
+}
+
+fn get_profile() -> PathBuf {
+    std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+        .join("QingyuExplorer")
+}
+
+fn scope_key(scopes: &[String]) -> String {
+    let mut all: Vec<String> = scopes.iter().map(|s| s.to_uppercase()).collect();
+    all.sort();
+    all.dedup();
+    Sha256::digest(all.join("\n"))
+        .iter()
+        .take(12)
+        .map(|b| format!("{b:02X}"))
+        .collect()
+}
+
+fn import_favorites(locations: &[Place], scopes: &[String]) -> Vec<Value> {
+    let profile = get_profile();
+    let root = if scopes.is_empty() {
+        profile
+    } else {
+        profile.join("Index").join("Scopes").join(scope_key(scopes))
+    };
+    let make = |p: &Place| json!({"name":p.name,"path":p.path,"kind":p.kind});
+    let Ok(data) = fs::read_to_string(root.join("Favorites").join("places.v2")) else {
+        return locations
+            .iter()
+            .filter(|p| matches!(p.kind, "desktop" | "downloads" | "documents" | "pictures"))
+            .map(make)
+            .collect();
+    };
+    let mut result = Vec::new();
+    for line in data.lines().skip(1).take(500) {
+        if let Some(place) = line.strip_prefix("known\t") {
+            if let Some(location) = locations
+                .iter()
+                .find(|p| p.kind == place || (place == "user-profile" && p.kind == "home"))
+            {
+                result.push(make(location));
+            }
+        } else if let Some(path) = line
+            .strip_prefix("path\t")
+            .or_else(|| line.strip_prefix("legacy\t"))
+        {
+            let decoded = path
+                .strip_prefix("!utf16:")
+                .and_then(|s| base64::engine::general_purpose::STANDARD.decode(s).ok())
+                .and_then(|bytes| {
+                    String::from_utf16(
+                        &bytes
+                            .chunks_exact(2)
+                            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                            .collect::<Vec<_>>(),
+                    )
+                    .ok()
+                });
+            let path = decoded.as_deref().unwrap_or(path);
+            if Path::new(path).is_absolute() {
+                let name = Path::new(path)
+                    .file_name()
+                    .and_then(OsStr::to_str)
+                    .unwrap_or(path);
+                result.push(json!({"name":name,"path":path,"kind":"folder"}));
+            }
+        }
+    }
+    result
+}
+
+fn response(id: u64, result: Result<Value, String>) -> Value {
+    match result {
+        Ok(value) => json!({"id":id,"data":value}),
+        Err(error) => json!({"id":id,"error":error}),
+    }
+}
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn GetUserDefaultUILanguage() -> u16;
+}
+
+fn main() {
+    // The primary language ID occupies the low ten bits of a Windows LANGID.
+    i18n::set_english(unsafe { GetUserDefaultUILanguage() } & 0x03ff != 0x04);
+    let mut arguments = std::env::args().skip(1);
+    if arguments.next().as_deref() == Some("--index-worker") {
+        if let Err(error) = index::serve(arguments) {
+            println!("{}", json!({"error":error}));
+            std::process::exit(1);
+        }
+        return;
+    }
+    if let Err(error) = desktop() {
+        #[link(name = "user32")]
+        unsafe extern "system" {
+            fn MessageBoxW(h: isize, text: *const u16, title: *const u16, flags: u32) -> i32;
+        }
+        let welcome: Vec<u16> = OsStr::new(t("青屿文件管理器", "FileSkiff"))
+            .encode_wide()
+            .chain(Some(0))
+            .collect();
+        let details: Vec<u16> = OsStr::new(&error).encode_wide().chain(Some(0)).collect();
+        unsafe {
+            MessageBoxW(0, details.as_ptr(), welcome.as_ptr(), 0x10);
+        }
+    }
+}
+
+fn index_database(scopes: &[String]) -> PathBuf {
+    let mut root = get_profile().join("Rust").join("Index");
+    if !scopes.is_empty() {
+        root = root.join("Scopes").join(scope_key(scopes));
+    }
+    root.join("files.db")
+}
+
+fn arguments() -> Result<(Option<String>, Vec<String>), String> {
+    let mut input = std::env::args().skip(1);
+    let mut initial = None;
+    let mut roots = Vec::new();
+    while let Some(value) = input.next() {
+        if value == "--index-root" {
+            let root = input.next().ok_or(t(
+                "--index-root 后需要文件夹路径。",
+                "--index-root requires a folder path.",
+            ))?;
+            let path = fs::canonicalize(root)
+                .map_err(|e| i18n::fmt!("索引范围不可用：{e}", "Index folder unavailable: {e}"))?;
+            if !path.is_dir() {
+                return Err(t("索引范围需要文件夹。", "Select a folder to index.").into());
+            }
+            roots.push(clean_path(&path));
+        } else if initial.is_none() {
+            if value.starts_with("--") {
+                return Err(t("不支持的启动参数。", "Unsupported command-line option.").into());
+            }
+            initial = Some(value);
+        } else {
+            return Err(t(
+                "只能指定一个起始文件夹。",
+                "Specify only one starting folder.",
+            )
+            .into());
+        }
+    }
+    if initial.is_none() {
+        initial = roots.first().cloned();
+    }
+    Ok((initial, roots))
+}
+
+pub fn clean_path(path: &Path) -> String {
+    let name = path.to_string_lossy();
+    if let Some(unc) = name.strip_prefix(r"\\?\UNC\") {
+        return format!(r"\\{unc}");
+    }
+    name.strip_prefix(r"\\?\").unwrap_or(&name).to_owned()
+}
+
+fn desktop() -> Result<(), String> {
+    let (initial, roots) = arguments()?;
+    let mut storage = get_profile().join("Rust");
+    if !roots.is_empty() {
+        storage = storage.join("Scopes").join(scope_key(&roots));
+    }
+    fs::create_dir_all(&storage).map_err(|e| e.to_string())?;
+    let event_loop = EventLoopBuilder::<DesktopEvent>::with_user_event().build();
+    let proxy = event_loop.create_proxy();
+    let ico = ico::IconDir::read(std::io::Cursor::new(include_bytes!(
+        "../assets/FileSkiff.ico"
+    )))
+    .ok()
+    .and_then(|i| {
+        let decoded = i
+            .entries()
+            .iter()
+            .min_by_key(|e| e.width().abs_diff(32))?
+            .decode()
+            .ok()?;
+        Icon::from_rgba(
+            decoded.rgba_data().to_vec(),
+            decoded.width(),
+            decoded.height(),
+        )
+        .ok()
+    });
+    let window = WindowBuilder::new()
+        .with_title(t("青屿", "FileSkiff"))
+        .with_inner_size(LogicalSize::new(1240.0, 780.0))
+        .with_min_inner_size(LogicalSize::new(760.0, 500.0))
+        .with_window_icon(ico)
+        .build(&event_loop)
+        .map_err(|e| i18n::fmt!("无法打开窗口：{e}", "Could not open window: {e}"))?;
+    let model = Arc::new(Model::new(storage.clone(), initial, roots, proxy.clone()));
+    model.monitor.set_owner_window(window.hwnd());
+    let (jobs, pending) = mpsc::sync_channel::<Request>(80);
+    let pending = Arc::new(Mutex::new(pending));
+    let newest = Arc::new(Mutex::new(HashMap::<String, u64>::new()));
+    for _ in 0..4 {
+        let pending = Arc::clone(&pending);
+        let model = Arc::clone(&model);
+        let newest = Arc::clone(&newest);
+        let events = proxy.clone();
+        std::thread::spawn(move || {
+            loop {
+                let req = pending.lock().expect("worker queue").recv();
+                let Ok(req) = req else {
+                    break;
+                };
+                let stale = req
+                    .args
+                    .get("slot")
+                    .and_then(Value::as_str)
+                    .is_some_and(|slot| {
+                        newest
+                            .lock()
+                            .ok()
+                            .and_then(|map| map.get(slot).copied())
+                            .is_some_and(|latest| latest != req.id)
+                    });
+                let result = if stale {
+                    Err(t("请求已更新。", "The request was superseded.").into())
+                } else {
+                    model.dispatch(&req)
+                };
+                let _ = events.send_event(DesktopEvent::Reply(response(req.id, result)));
+            }
+        });
+    }
+    let view_shell = include_str!("../ui/index.html")
+        .replace(
+            "<!--QINGYU_STYLE-->",
+            &format!(
+                "<style>{}</style>",
+                [
+                    include_str!("../ui/style.css"),
+                    include_str!("../ui/grid.css"),
+                    include_str!("../ui/infotip.css"),
+                    include_str!("../ui/preview.css"),
+                    include_str!("../ui/archive.css"),
+                    include_str!("../ui/batch_rename.css"),
+                    include_str!("../ui/monitor.css"),
+                ]
+                .join("\n")
+            ),
+        )
+        .replace(
+            "<!--QINGYU_SCRIPT-->",
+            &[
+                include_str!("../ui/i18n.js"),
+                include_str!("../ui/app.js"),
+                include_str!("../ui/preview.js"),
+                include_str!("../ui/archive.js"),
+                include_str!("../ui/batch_rename.js"),
+                include_str!("../ui/monitor.js"),
+                include_str!("../ui/actions.js"),
+                include_str!("../ui/infotip.js"),
+            ]
+            .iter()
+            .map(|script| format!("<script>{script}\n;</script>"))
+            .collect::<String>(),
+        );
+    let mut context = WebContext::new(Some(storage.join("WebView")));
+    let drop_proxy = proxy.clone();
+    let thumbnails = thumbnails::ThumbnailService::new();
+    let web=WebViewBuilder::new_with_web_context(&mut context)
+        .with_autoplay(true)
+        .with_asynchronous_custom_protocol(BROWSER_SCHEME.into(),move |_, request, responder| {
+            if request.uri().path().starts_with("/preview-media/") {
+                std::thread::spawn(move || responder.respond(previews::serve_media(&request)));
+                return;
+            }
+            let page = request.uri().path()=="/" || request.uri().path()=="/index.html";
+            let response = wry::http::Response::builder().status(if page {200}else{404})
+                .header("Content-Type","text/html; charset=utf-8")
+                .header("Content-Security-Policy","default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; font-src data:; media-src 'self'; frame-src 'self';")
+                .body(if page { std::borrow::Cow::Owned(view_shell.as_bytes().to_vec()) } else { std::borrow::Cow::Borrowed(&[] as &[u8]) })
+                .expect("static response headers");
+            responder.respond(response);
+        })
+        .with_url("qingyu://app/index.html")
+        .with_navigation_handler(|url| url == "http://qingyu.app/index.html" || url == "qingyu://app/index.html")
+        .with_new_window_req_handler(|_,_| NewWindowResponse::Deny)
+        .with_devtools(false)
+        .with_ipc_handler(move |message| {
+            let raw = message.body();
+            let origin = message.uri().host().unwrap_or_default();
+            if !["qingyu.app","app"].contains(&origin) { return; }
+            let req = match parse_request(raw) {
+                Ok(request) => request,
+                Err((id, error)) => {
+                    let _ = proxy.send_event(DesktopEvent::Reply(response(id, Err(error.into()))));
+                    return;
+                }
+            };
+            if req.command == "thumbnails" {
+                let id = req.id;
+                let preview_proxy = proxy.clone();
+                if let Err(error) = thumbnails.submit(req.args, move |result| {
+                    let _ = preview_proxy.send_event(DesktopEvent::Reply(response(id, result)));
+                }) {
+                    let _ = proxy.send_event(DesktopEvent::Reply(response(id, Err(error))));
+                }
+                return;
+            }
+            if req.command == "pick_folder" {
+                let initial = text(&req.args, "path").unwrap_or("").to_owned();
+                let _ = proxy.send_event(DesktopEvent::PickFolder(req.id, initial));
+                return;
+            }
+            if req.command == "preview_compat" {
+                match text(&req.args, "path") {
+                    Ok(path) => {
+                        let _ = proxy.send_event(DesktopEvent::PreviewCompat(req.id, path.to_owned()));
+                    }
+                    Err(error) => {
+                        let _ = proxy.send_event(DesktopEvent::Reply(response(req.id, Err(error))));
+                    }
+                }
+                return;
+            }
+            if req.command == "language" {
+                match req.args["language"].as_str() {
+                    Some("en") => i18n::set_english(true),
+                    Some("zh-CN") => i18n::set_english(false),
+                    _ => return,
+                }
+                let _ = proxy.send_event(DesktopEvent::Reply(response(req.id, Ok(Value::Null))));
+                return;
+            }
+            if req.command == "appearance" {
+                let theme = if flag(&req.args, "dark") {
+                    tao::window::Theme::Dark
+                } else {
+                    tao::window::Theme::Light
+                };
+                let _ = proxy.send_event(DesktopEvent::Theme(theme));
+                let _ = proxy.send_event(DesktopEvent::Reply(response(req.id, Ok(Value::Null))));
+                return;
+            }
+            if req.command=="caption" {
+                if let Ok(label)=text(&req.args,"text") { let _=proxy.send_event(DesktopEvent::Caption(label.chars().take(160).collect())); }
+                let _=proxy.send_event(DesktopEvent::Reply(response(req.id,Ok(Value::Null))));
+                return;
+            }
+            if let Some(slot)=req.args.get("slot").and_then(Value::as_str).filter(|s| s.len()<40) {
+                if let Ok(mut current)=newest.lock() { current.insert(slot.to_owned(),req.id); }
+            }
+            let id=req.id;
+            if jobs.try_send(req).is_err() {
+                let _=proxy.send_event(DesktopEvent::Reply(response(id,Err(t("文件操作较多，请稍后重试。", "Too many file operations. Try again shortly.").into()))));
+            }
+        })
+        .with_drag_drop_handler(move |event| {
+            if let DragDropEvent::Drop {paths,position} = event {
+                let paths:Vec<String>=paths.iter().map(|p| clean_path(p)).collect();
+                let _=drop_proxy.send_event(DesktopEvent::ExternalDrop(json!({"paths":paths,"x":position.0,"y":position.1})));
+            }
+            true
+        })
+        .build(&window).map_err(|e| i18n::fmt!("无法初始化 Windows WebView2：{e}", "Could not initialize WebView2: {e}"))?;
+    let mut native_player = None;
+    event_loop.run(move |event, _, flow| {
+        *flow = ControlFlow::Wait;
+        match event {
+            Event::WindowEvent {
+                event: WindowEvent::CloseRequested,
+                ..
+            } => {
+                native_player.take();
+                model.monitor.shutdown();
+                *flow = ControlFlow::Exit;
+            }
+            Event::UserEvent(DesktopEvent::Reply(data)) => {
+                let _ = web.evaluate_script(&format!("window.qingyuReceive?.({data})"));
+            }
+            Event::UserEvent(DesktopEvent::FilesChanged) => {
+                let _ = web.evaluate_script("window.qingyuChanged?.()");
+            }
+            Event::UserEvent(DesktopEvent::ExternalDrop(data)) => {
+                let _ = web.evaluate_script(&format!("window.qingyuDrop?.({data})"));
+            }
+            Event::UserEvent(DesktopEvent::Caption(data)) => window.set_title(&data),
+            Event::UserEvent(DesktopEvent::Theme(theme)) => window.set_theme(Some(theme)),
+            Event::UserEvent(DesktopEvent::PickFolder(id, initial)) => {
+                let reply = response(
+                    id,
+                    files::choose_folder(window.hwnd(), &initial).map(|p| json!(p)),
+                );
+                let _ = web.evaluate_script(&format!("window.qingyuReceive?.({reply})"));
+            }
+            Event::UserEvent(DesktopEvent::PreviewCompat(id, path)) => {
+                native_player.take();
+                let opened = previews::CompatPlayer::open(window.hwnd(), &path).map(|player| {
+                    native_player = Some(player);
+                    Value::Null
+                });
+                let reply = response(id, opened);
+                let _ = web.evaluate_script(&format!("window.qingyuReceive?.({reply})"));
+            }
+            Event::UserEvent(DesktopEvent::MonitorOpen) => {
+                window.set_minimized(false);
+                window.set_visible(true);
+                window.set_focus();
+                let _ = web.evaluate_script("window.QingyuMonitor?.show()");
+            }
+            _ => {}
+        }
+    });
+}
