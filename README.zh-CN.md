@@ -1,23 +1,24 @@
 # 青屿文件管理器 · FileSkiff
 
-[English](README.md) · [下载 Windows x64 版](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.14/FileSkiff.exe) · [版本说明与校验值](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.14)
+[English](README.md) · [下载 Windows x64 版](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.15/FileSkiff.exe) · [版本说明与校验值](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.15)
 
 青屿是一款用 Rust 开发的 Windows 文件管理器。你可以在全盘搜索里找到文件，按**空格**查看内容，再把它拖到另一栏已经打开的文件夹里。
 
-**2.0.0-preview.14 新增[系统集成](#系统集成与外部调用)**。打开「设置 → 系统集成」，可为 Windows 的文件夹、文件夹空白处和磁盘添加「用青屿打开此目录」右键菜单。
+**2.0.0-preview.15** 重新设计了设置页。左侧可直接切换「常规」「文件与预览」「手机互传」「系统集成」和「关于」。
 
-- **Quicker**　直接复制「打开所在位置」和「打开文件夹」两条命令，青屿会自动填好当前 EXE 的完整路径。
-- **终端**　可选将 `fileskiff` 加入用户 PATH。重新打开终端，运行 `fileskiff --select "D:\Work\Plan.pdf"` 即可定位并选中文件。
-- **窗口信息**　按需允许本机程序[读取当前目录、选中路径和标签页](#只读窗口查询)。默认关闭，仅对当前窗口生效。Quicker 两条启动命令都无需此权限。
+- **系统集成**　将 `fileskiff` 加入用户 PATH 后，同一 Quicker 动作升级并首次启动新版时，命令会自动指向新版青屿。
+- **操作记录**　查看本次运行最近 100 条文件操作。可验证的单项重命名和同卷移动支持撤销与重做。
+- **搜索**　可限定到当前目录和子目录，再按文件大小筛选。
+- **压缩包与媒体预览**　跨目录查找包内文件，预览后只解压所选内容。音视频可按需关闭自动播放。
 
-[开始使用](#开始使用) · [启动参数](#替换常用的-explorer-命令) · [电脑与手机局域网互传](#局域网互传)
+[开始使用](#开始使用) · [系统集成](#系统集成与外部调用) · [操作记录与搜索](#文件操作记录与搜索) · [局域网互传](#局域网互传) · [压缩包预览](#预览压缩与本机数据)
 
-![地址栏星标亮起，当前目录已加入左侧常用位置，右侧显示图片预览](docs/screenshots/zh-preview.png)
+![新版常规设置，可以切换外观和语言、恢复标签页以及减少界面动效](docs/screenshots/zh-settings.png)
 
 ## 开始使用
 
-1. 从 [2.0.0-preview.14 发布页](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.14) 下载 `FileSkiff.exe`，放到准备长期使用的目录，双击运行即可。预览版 EXE 未签名，发布页提供 `SHA256SUMS.txt` 供校验。
-2. 打开**设置 → 语言**，选择 **简体中文** 或 **English**。切换立即生效，下次启动会记住你的选择。[查看语言设置](docs/screenshots/zh-settings.png)
+1. 从 [2.0.0-preview.15 发布页](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.15) 下载 `FileSkiff.exe`，放到准备长期使用的目录，双击运行即可。预览版 EXE 未签名，发布页提供 `SHA256SUMS.txt` 供校验。
+2. 打开「设置 → 常规 → 语言」，选择 **简体中文** 或 **English**。切换立即生效，下次启动会记住你的选择。
 3. 按 **Ctrl+F** 搜索文件名。首次运行时，青屿会在后台建立本机索引，结果会逐步出现。下次启动直接使用已保存的索引。可以试试 `报告 ext:pdf` 或 `folder: 设计`。[查看全盘搜索](docs/screenshots/zh-search.png)
 
 应用面向 64 位 Windows，使用 [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) 和 [Visual C++ x64 运行库](https://aka.ms/vs/17/release/vc_redist.x64.exe)。界面已打包进 EXE。日常使用和电脑间互传都可直接运行。手机互传和文件夹监控中的动作联动需要安装并启动 Quicker。
@@ -35,7 +36,7 @@
 
 打开「设置 → 系统集成」。Windows 右键菜单、用户 PATH 和窗口信息读取可以分别启用。三个开关都关闭时，仍然可以复制并使用两条 Quicker 命令。
 
-![系统集成中的 Windows 右键菜单、Quicker 命令、用户 PATH 和窗口读取选项](docs/screenshots/zh-integration.png)
+![系统集成中已启用用户 PATH，下面两条 Quicker 命令可以直接复制](docs/screenshots/zh-integration.png)
 
 ### 替换常用的 Explorer 命令
 
@@ -55,14 +56,14 @@
 
 ### 配置 Quicker
 
-在青屿的「Quicker 自定义命令」区域，分别点击两条命令旁的「复制」，粘贴到 Quicker 的「设置 → 动作 → 模块功能选项 → 资源管理器」对应设置项。下表以 EXE 放在 `D:\FileSkiff` 为例。保留引号和小写 `%path%`。
+先在「设置 → 系统集成」启用用户 PATH，完全退出并重开一次 Quicker。在「Quicker 自定义命令」下复制以下命令，粘贴到 Quicker「设置 → 动作 → 模块功能选项 → 资源管理器」对应位置。之前填写过含版本号路径的用户，只需手动替换一次。
 
 | 设置项 | 命令 |
 | --- | --- |
-| 自定义“打开所在位置”命令 | `"D:\FileSkiff\FileSkiff.exe" --select "%path%"` |
-| 自定义“打开文件夹”命令 | `"D:\FileSkiff\FileSkiff.exe" --open "%path%"` |
+| 自定义“打开所在位置”命令 | `fileskiff --select "%path%"` |
+| 自定义“打开文件夹”命令 | `fileskiff --open "%path%"` |
 
-[Quicker 的文件管理器说明](https://docs.getquicker.net/v2/features/settings/#file-managers)列出了每个内置选项的适配范围。移动 EXE 或升级 Quicker 动作导致缓存路径变化时，请从新位置打开青屿，重新复制两条命令，并修复已启用的右键菜单和 PATH 命令。
+[Quicker 文件管理器说明](https://docs.getquicker.net/v2/features/settings/#file-managers)列出了各内置选项的适配范围。暂时无法重启 Quicker 时，可展开「暂时无法重启 Quicker？」复制使用固定启动器路径的命令。未启用 PATH 时，命令使用当前 EXE 的完整路径，动作升级后路径可能变化。
 
 ### Windows 右键菜单
 
@@ -79,7 +80,7 @@ fileskiff --select "D:\工作资料\项目计划.pdf"
 fileskiff --preview "D:\工作资料\项目计划.pdf"
 ```
 
-开关默认关闭。启用后仅向当前账户的 PATH 追加专用目录 `%LOCALAPPDATA%\QingyuExplorer\Commands`，里面的启动程序把参数传给青屿。即使 EXE 改了名字，也能用同一个命令。青屿移动位置或 Quicker 缓存路径改变后，打开新位置的 EXE 并点击「修复命令」。删除青屿前请先关闭此开关，原有 PATH 条目会保留。若有同名程序，先用 `Get-Command fileskiff -All` 核对命令来源。Quicker 自定义命令仍建议使用完整路径。
+开关默认关闭。启用后，在当前用户 PATH 末尾添加专用目录 `%LOCALAPPDATA%\QingyuExplorer\Commands`。同一 Quicker 动作的新版 EXE 首次启动时只更新转发目标，不会改写 PATH。旧版本不会接管新版本的命令。独立 EXE 在原位置更新也可继续使用。手动移动 EXE、换到另一份安装或切换动作后，可选择「修复命令」或「绑定当前版本」。用 `Get-Command fileskiff -All` 可排查同名命令。关闭开关会移除青屿注册的命令并保留原有 PATH 条目。
 
 ### 只读窗口查询
 
@@ -111,6 +112,14 @@ fileskiff --preview "D:\工作资料\项目计划.pdf"
 | 批量重命名 | 多选后按 **F2**，设置查找替换、前后缀和编号，预览结果后再应用。 |
 | 解散文件夹 | 在右键菜单选「解散文件夹」，将内容移到上一级。同名项自动编号，源文件夹清空后才会删除。 |
 | 监控文件夹 | 右键选择「监控文件夹…」，在青屿运行期间记录新建、修改、重命名和删除事件。 |
+
+## 文件操作记录与搜索
+
+点击状态栏的「操作记录」，可查看本次运行最近 100 条复制、移动、粘贴、重命名和回收操作。按 **Ctrl+Z** 撤销、**Ctrl+Y** 重做。仅支持可验证的单项重命名和同卷移动，包括在同一卷内剪切并粘贴单个项目。
+
+复制、删除、批量重命名和跨卷移动不能在这里撤销。如果 **Ctrl+Z** 需要跳过较新的操作，青屿会先打开记录，让你核对可撤销的项目。遇到目标位置被占用、无法核实原项目或父目录等情况，青屿会停止操作。「清空记录」会移除撤销历史，保留文件。
+
+按 **Ctrl+F** 打开搜索，再选择「全盘」或「当前目录及子目录」。可组合使用 `报告 ext:pdf size:>10mb` 等条件，鼠标悬停在大小上可查看完整字节数。两种范围共用本机索引，当前目录未收录时会有提示。
 
 ## 局域网互传
 
@@ -148,8 +157,10 @@ fileskiff --preview "D:\工作资料\项目计划.pdf"
 
 ## 预览、压缩与本机数据
 
-- 可预览图片、文本、PDF 和 Word 正文。音视频播放取决于系统可用的解码器。缩略图和文件图标由 Windows Shell 提供。
-- 支持创建 ZIP 和 7z，浏览 ZIP、7z、TAR、TAR.GZ 和 TGZ，按需预览和解压选中的条目。包内单个文件预览上限为 24 MiB。验证过的 ZIP 和 7z 密码可用 Windows 数据保护机制保存在本机。
+- 可预览[图片](docs/screenshots/zh-preview.png)、文本、PDF 和 Word 正文。缩略图和文件图标由 Windows Shell 提供。
+- 在[设置 → 文件与预览](docs/screenshots/zh-files.png)中，可分别设置「悬停时显示信息」和「预览时自动播放音视频」。关闭自动播放后，侧栏、空格预览和压缩包内的音视频都可以手动播放。播放能力取决于 Windows 可用的解码器。
+- 支持创建 ZIP 和 7z，浏览 ZIP、7z、TAR、TAR.GZ、TAR.BZ2、TAR.XZ 和 TAR.ZST。单文件 GZ、BZ2、XZ、ZST 可直接解压为文件。包内单个文件的预览上限为 24 MiB。验证过的 ZIP 和 7z 密码可用 Windows 数据保护机制保存在本机。
+- 打开压缩包后，用 **Ctrl+F** 按文件名或路径跨目录查找。选中结果即可预览，按 **Ctrl+Enter** 定位到包内原目录。「全选结果」可选中所有页面的匹配文件，再点「解压所选到…」即可保留目录结构，只提取所选内容。[查看 ZIP 内的 PDF 预览](docs/screenshots/zh-archive.png)
 - **RAR 支持取决于 Windows 版本和系统组件。** 系统具备相应读取能力时，可以浏览和解压未加密 RAR。加密 RAR 需要使用其他支持密码的解压工具。
 - 设置和本机索引存放在 `%LOCALAPPDATA%\QingyuExplorer\Rust` 下。条件允许时，青屿会利用 NTFS 文件系统元数据和 USN 变更日志更新索引，也支持通过扫描目录建立索引。
 

@@ -1,23 +1,24 @@
 # FileSkiff · 青屿
 
-[简体中文](README.zh-CN.md) · [Download for Windows x64](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.14/FileSkiff.exe) · [Release notes and checksums](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.14)
+[简体中文](README.zh-CN.md) · [Download for Windows x64](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.15/FileSkiff.exe) · [Release notes and checksums](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.15)
 
 FileSkiff is a Windows file manager built with Rust. Find a file across your drives, press **Space** to check its contents, then drag it into the folder open in the other pane.
 
-**New in 2.0.0-preview.14** — Open [Settings → System integration](#system-integration-and-launch-arguments) to add **Open in FileSkiff** to the Windows context menu for folders, folder backgrounds and drives.
+**New in 2.0.0-preview.15** — The redesigned Settings sidebar puts appearance, file previews, phone transfers, system integration and updates within reach.
 
-- **Quicker** — Copy the two commands for **Open file location** and **Open folder**. Both use the path of the running EXE.
-- **Terminal** — Optionally add `fileskiff` to your user PATH. Reopen the terminal and run `fileskiff --select "D:\Work\Plan.pdf"` to reveal a file.
-- **Window information** — Allow local apps to [read the current folder, selection and tabs](#read-a-window-snapshot) for one window. Access is off by default. Neither Quicker command needs it.
+- **System integration** — Add `fileskiff` to your user PATH once. After a Quicker action update, the command points to the new version the first time you launch it from that same action.
+- **History** — Review the last 100 file operations in this session. Undo and redo apply to verified single-item renames and moves on the same volume.
+- **Search** — Limit results to the active folder and its subfolders, then narrow them by file size.
+- **Archives and media** — Search names and paths inside an archive, preview a match and extract just the selected files. Choose whether audio and video play automatically.
 
-[Get started](#get-started) · [Launch arguments](#launch-arguments) · [LAN transfers between PCs and Android](#lan-transfers)
+[Get started](#get-started) · [System integration](#system-integration-and-launch-arguments) · [History and search](#file-history-and-search) · [LAN transfers](#lan-transfers) · [Archive previews](#previews-archives-and-local-data)
 
-![A starred folder in Favorites, with image thumbnails and a preview on the right](docs/screenshots/en-preview.png)
+![General settings with appearance, language, tab restoration and motion controls](docs/screenshots/en-settings.png)
 
 ## Get started
 
-1. Download `FileSkiff.exe` from [2.0.0-preview.14](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.14), save it in a folder you plan to keep, and run it as your regular Windows user. The preview build is unsigned. You can check its SHA-256 against `SHA256SUMS.txt` on the release page.
-2. Open **Settings → Language** to choose **English** or **简体中文**. The interface switches immediately. FileSkiff remembers the selection for your next launch. [See the language picker](docs/screenshots/en-settings.png)
+1. Download `FileSkiff.exe` from [2.0.0-preview.15](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.15), save it in a folder you plan to keep, and run it as your regular Windows user. The preview build is unsigned. You can check its SHA-256 against `SHA256SUMS.txt` on the release page.
+2. Open **Settings → General → Language** to choose **English** or **简体中文**. The interface switches immediately. FileSkiff remembers the selection for your next launch.
 3. Press **Ctrl+F** to search by name. FileSkiff builds its own local index in the background and reuses it on subsequent launches. Results appear as progress is made. Try `report ext:pdf` or `folder: design`. [See search in action](docs/screenshots/en-search.png)
 
 The app targets 64-bit Windows and uses the [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) and the [Visual C++ x64 runtime](https://aka.ms/vs/17/release/vc_redist.x64.exe). The interface is bundled into the executable. PC-to-PC transfers work independently. Quicker is optional for everyday use and required for Android transfers and folder rules that trigger Quicker actions.
@@ -35,7 +36,7 @@ Double-clicking the EXE opens a normal window. For a maximized shortcut, add `--
 
 Open **Settings → System integration**. The Windows menu, user PATH and local window access are independent options. You can copy both Quicker commands with all three switches off.
 
-![System integration with Windows context menu, Quicker commands, user PATH and local window access](docs/screenshots/en-integration.png)
+![System integration with the user PATH command enabled and both Quicker commands ready to copy](docs/screenshots/en-integration.png)
 
 ### Launch arguments
 
@@ -53,14 +54,14 @@ Each invocation opens a window. Items sharing a parent are selected together. Di
 
 ### Quicker and Windows Explorer
 
-Under **Quicker commands** in FileSkiff, click **Copy** next to each command and paste it into the corresponding field in [Quicker’s file manager settings](https://docs.getquicker.net/v2/features/settings/#file-managers). The examples below assume you saved the EXE in `D:\FileSkiff`. Keep the quotes and the lowercase `%path%` placeholder.
+Enable the user PATH option, then quit and reopen Quicker once. Copy both commands from **Settings → System integration** to [Quicker’s file manager settings](https://docs.getquicker.net/v2/features/settings/#file-managers). Replace any old version-specific commands once.
 
 | Setting | Example |
 | --- | --- |
-| Open file location | `"D:\FileSkiff\FileSkiff.exe" --select "%path%"` |
-| Open folder | `"D:\FileSkiff\FileSkiff.exe" --open "%path%"` |
+| Open file location | `fileskiff --select "%path%"` |
+| Open folder | `fileskiff --open "%path%"` |
 
-If you move the EXE or a Quicker action update changes its cache path, reopen FileSkiff from the new location and copy both commands again. Update the context menu and repair the PATH command if you enabled them.
+If you cannot restart Quicker yet, expand **Can’t restart Quicker yet?** to copy the stable launcher path. When PATH is disabled, copy the commands that use the full path of the running EXE. Those paths may change after an action update.
 
 The optional Explorer menu applies to the current Windows user and covers folders, folder backgrounds and drives. On Windows 11, check **Show more options**. The default application stays unchanged. Use the same page to repair an entry after moving the EXE or to remove it before deleting the program.
 
@@ -75,7 +76,7 @@ fileskiff --select "D:\Work files\Plan.pdf"
 fileskiff --preview "D:\Work files\Plan.pdf"
 ```
 
-The option is off by default. It appends a dedicated command directory, `%LOCALAPPDATA%\QingyuExplorer\Commands`, to the current user's PATH. A small launcher forwards arguments to the configured EXE. If the EXE moves or a Quicker update changes its path, run the new EXE and choose **Repair command**. Disable this option before deleting FileSkiff. Existing PATH entries are preserved. Use `Get-Command fileskiff -All` in PowerShell to check for other commands with the same name. Prefer absolute EXE paths for Quicker templates.
+The optional command uses a dedicated folder, `%LOCALAPPDATA%\QingyuExplorer\Commands`, appended to the current user’s PATH. On the first launch of a new version from the same Quicker action, FileSkiff updates only the launcher target. Older builds cannot revert it. In-place updates of standalone builds also preserve the command. After moving the EXE or switching installations, choose **Repair command** or **Use this version**. To check for name conflicts, run `Get-Command fileskiff -All` in PowerShell.
 
 ### Read a window snapshot
 
@@ -107,6 +108,14 @@ Click the address-bar star or press **Ctrl+D** to toggle the active folder in Fa
 | Rename a group | Select files and press **F2**. Preview replacements, prefixes, suffixes and numbering before applying them. |
 | Move contents up one level | Right-click a folder and choose **Move contents up and remove folder**. Conflicting names are numbered and the source is removed only once empty. |
 | Track changes | Right-click a folder and choose **Monitor folder**. Watch creation, modification, rename and deletion events while the app runs. |
+
+## File history and search
+
+Click **History** in the status bar to see the last 100 copy, move, paste, rename and recycle operations in this session. **Ctrl+Z** undoes and **Ctrl+Y** redoes a verified single-item rename or same-volume move, including a cut and paste of one item on that volume.
+
+Copies, recycling, batch renames and cross-volume moves cannot be undone here. If **Ctrl+Z** would skip over a newer operation, FileSkiff opens History for you to check the earlier item. It stops if the destination is occupied or it cannot verify the item or its parent folders. **Clear history** removes the records and undo steps while keeping your files.
+
+Press **Ctrl+F**, then choose **All drives** or **Folder + subfolders**. Try `report ext:pdf size:>10mb`. Hover over a size to see the exact byte count. Both scopes use the local index. FileSkiff warns you if the current folder is outside the index.
 
 ## LAN transfers
 
@@ -144,8 +153,10 @@ Paste the local ID, share ID or share link of a trusted action you have installe
 
 ## Previews, archives and local data
 
-- Preview images, text, PDFs and Word document text. Audio and video playback depends on available Windows codecs. Thumbnails and file icons come from Windows Shell.
-- Create ZIP and 7z archives. Browse ZIP, 7z, TAR, TAR.GZ and TGZ, preview individual files up to 24 MiB, and extract selected entries. You can remember verified ZIP and 7z passwords using Windows data protection.
+- [Preview images](docs/screenshots/en-preview.png), text, PDFs and Word document text. Thumbnails and file icons come from Windows Shell.
+- In [Settings → Files & preview](docs/screenshots/en-files.png), control **Show details on hover** and **Autoplay audio and video** separately. Turn autoplay off to start playback manually in the preview pane, Quick Look and archive previews. Playback depends on the codecs available in Windows.
+- Create ZIP and 7z archives. Browse ZIP, 7z, TAR, TAR.GZ, TAR.BZ2, TAR.XZ and TAR.ZST. Single-file GZ, BZ2, XZ and ZST streams extract directly to a file. Preview up to 24 MiB per archive entry. FileSkiff can remember verified ZIP and 7z passwords using Windows data protection.
+- Inside an archive, **Ctrl+F** searches file names and paths across folders. Select a match to preview it or press **Ctrl+Enter** to reveal it in its folder. **Select results** selects matching files across all pages. **Extract selection to…** extracts only those files and preserves the folder structure. [See a PDF preview inside a ZIP](docs/screenshots/en-archive.png)
 - **RAR support depends on Windows.** FileSkiff uses the system archive reader for unencrypted RAR files when available. Encrypted RAR files require another archive application.
 - Settings and the local search index live under `%LOCALAPPDATA%\QingyuExplorer\Rust`. Search uses NTFS metadata and the USN change journal where accessible, with directory scanning as a fallback.
 
