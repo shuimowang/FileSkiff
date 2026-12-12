@@ -50,7 +50,7 @@
   let thumbnailFrame = 0, thumbnailBusy = false, thumbnailBytes = 0;
   let iconFrame = 0, iconRequest = false, iconRetryTimer;
   let nextRequest = 0, nextTab = 0, saveTimer, previewTimer, previewEpoch = 0, toastTimer, filterTimer;
-  let searchTimer, indexTimer, changeTimer, searchPending = false, watched = "", lastCaption = "";
+  let searchTimer, indexTimer, changeTimer, searchPending = null, watched = "", lastCaption = "";
   let gesture = null, gestureFrame = 0, suppressClick = false, driveTipTimer, driveTipTarget;
 
   function rpc(command, args = {}) {
@@ -1807,8 +1807,10 @@
   function closeSearch() {
     if (!searchOpen()) return;
     ++search.epoch;
-    searchPending = false;
+    searchPending = null;
     clearTimeout(searchTimer);
+    dom.searchResults.inert = dom.searchStatus.inert = false;
+    dom.searchResults.setAttribute("aria-busy", "false");
     dom.searchPanel.hidden = true;
     document.querySelector(".app").inert = false;
     scheduleThumbnails();
@@ -1834,7 +1836,24 @@
       toast(t("未在该目录中找到目标，文件可能已移动。", "The item was not found in this folder. It may have moved."));
   }
 
-  const searchKind = /^\s*(file:|folder:)\s*/i;
+  // Mirror SearchTerms::parse: quotes group whitespace, and each word
+  // can start with a type filter, even after another search term.
+  function searchParts(text) {
+    const words = [];
+    let kind = "", highlight = "";
+    for (const [raw] of text.matchAll(/(?:[^\s"]|"[^"]*"?)+/gu)) {
+      const word = raw.replaceAll('"', "");
+      const prefix = word.match(/^(file:|folder:)/i)?.[0].toLowerCase() || "";
+      if (prefix) kind = kind === "" || kind === prefix ? prefix : null;
+      const value = word.slice(prefix.length);
+      if (!value) continue;
+      if (!highlight && !/^(ext:|size:|\*\.)/i.test(value)) highlight = value;
+      // Strip only the type prefix. Keep quotes around phrases and all
+      // other operators when replacing the current type with a button.
+      words.push(!prefix ? raw : raw.includes('"') ? '"' + value + '"' : value);
+    }
+    return { kind, highlight, withoutKind: words.join(" ") };
+  }
   function switchSearchScope(scope) {
     if (search.scope === scope) return;
     // A narrower query must not leave a stale row available to Enter, drag
@@ -1870,7 +1889,7 @@
       ? t("搜索当前目录及子目录", "Search this folder and its subfolders")
       : t("全盘搜索文件名", "Search all drives by name"));
     dom.searchInput.placeholder = t("搜索文件名，例如 报告 ext:pdf size:>1mb", "Search by name, e.g. report ext:pdf size:>1mb");
-    const kind = dom.searchInput.value.match(searchKind)?.[1].toLowerCase() || "";
+    const { kind } = searchParts(dom.searchInput.value);
     for (const control of dom.searchPanel.querySelectorAll("[data-kind]"))
       control.setAttribute("aria-pressed", String(control.dataset.kind === kind));
     const status = byId("indexStatus");
@@ -1897,14 +1916,17 @@
     byId("searchPrev").parentElement.style.visibility = search.offset || search.more ? "" : "hidden";
     byId("searchLocate").disabled = byId("searchOpen").disabled = count !== 1;
   }
-  async function requestSearch({ preserve = false } = {}) {
+  function requestSearch(options) {
     if (!searchOpen()) return;
     clearTimeout(searchTimer);
-    const epoch = ++search.epoch;
+    const job = searchPending = { epoch: ++search.epoch };
+    job.done = runSearch(job.epoch, options);
+    return job.done;
+  }
+  async function runSearch(epoch, { preserve = false } = {}) {
     const query = dom.searchInput.value.trim();
     preserve = preserve && query === search.text;
     search.text = query;
-    searchPending = true;
     dom.searchResults.setAttribute("aria-busy", "true");
     syncSearchTools();
     if (!preserve || !query) {
@@ -1960,7 +1982,7 @@
     } finally {
       if (epoch === search.epoch) {
         clearTimeout(searchTimer);
-        searchPending = false;
+        searchPending = null;
         dom.searchResults.inert = dom.searchStatus.inert = false;
         dom.searchResults.setAttribute("aria-busy", "false");
       }
@@ -1994,7 +2016,7 @@
       }
       fragment.append(empty);
     } else {
-      const term = search.text.replace(searchKind, "").split(/\s+/).find(word => !/^(ext:|size:|\*\.)/i.test(word))?.replaceAll('"', "");
+      const term = searchParts(search.text).highlight;
       const match = term && new RegExp(term.replace(/[.*+?^$(){}|[\]\\]/g, "\\$&"), "iu");
       search.items.forEach((item, index) => {
         const row = el("div", "search-row");
@@ -2180,7 +2202,8 @@
     clearTimeout(searchTimer);
     ++search.epoch;
     search.offset = 0;
-    searchPending = true;
+    searchPending = { epoch: search.epoch };
+    dom.searchResults.setAttribute("aria-busy", "true");
     search.selected.clear();
     search.items = [];
     search.anchor = search.cursor = -1;
@@ -2205,7 +2228,7 @@
   for (const button of dom.searchPanel.querySelectorAll("[data-kind]")) {
     button.addEventListener("click", () => {
       const prefix = button.dataset.kind ? button.dataset.kind + " " : "";
-      setSearchQuery(prefix + dom.searchInput.value.replace(searchKind, ""));
+      setSearchQuery(prefix + searchParts(dom.searchInput.value).withoutKind);
     });
   }
   async function turnSearchPage(step) {
@@ -2237,8 +2260,15 @@
     if (e.isComposing || e.altKey || e.metaKey || e.repeat) return;
     if (!["ArrowUp", "ArrowDown", "Enter"].includes(e.key)) return;
     e.preventDefault();
-    // Enter during the debounce window must never open a result of the previous query.
-    if (searchPending && !await requestSearch()) return;
+    // Flush a pending debounce once. An in-flight query already owns the
+    // reader, so wait for it instead of submitting the same SQL again.
+    if (searchPending) {
+      if (!searchPending.done) requestSearch();
+      const job = searchPending;
+      if (!job || job.handlingKey) return;
+      job.handlingKey = true;
+      if (!await job.done || job.epoch !== search.epoch || document.activeElement !== dom.searchInput) return;
+    }
     if (!searchOpen() || !search.items.length) return;
     if (e.key === "Enter") {
       const item = search.items[search.cursor] || search.items[0];
@@ -2308,13 +2338,15 @@
         switchTab(state.tabs[Math.min(state.tabs.length - 1, Math.max(0, Number(old.active) || 0))].id);
       }
       rpc("search", { action: "status", slot: "index-status" }).then(data => {
-        if (!data) return; search.status = data.status; search.version = data.version; search.building = data.building;
+        if (!data || search.epoch) return;
+        search.status = data.status; search.version = data.version; search.building = data.building;
       }).catch(() => {});
       indexTimer = setInterval(async () => {
         if (!searchOpen() || searchPending || floating() || document.hidden) return;
+        const epoch = search.epoch;
         try {
           const data = await rpc("search", { action: "status", slot: "index-status" });
-          if (!data || !searchOpen() || searchPending || floating()) return;
+          if (!data || epoch !== search.epoch || !searchOpen() || searchPending || floating()) return;
           if (search.text && (data.version !== search.version || data.building !== search.building)) requestSearch({ preserve: true });
           else if (search.status !== data.status) { search.status = data.status; search.building = data.building; syncSearchTools(); }
         } catch (_) { /* An explicit search surfaces any connection error. */ }

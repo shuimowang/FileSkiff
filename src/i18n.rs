@@ -36,16 +36,12 @@ macro_rules! pack {
     };
 }
 
-static LANGUAGES: [Language; 9] = [
+static LANGUAGES: [Language; 5] = [
     pack!("zh-CN", "简体中文", &[]),
     pack!("en", "English", &[]),
     pack!("zh-TW", "繁體中文"),
     pack!("ja", "日本語"),
     pack!("ko", "한국어"),
-    pack!("de", "Deutsch"),
-    pack!("es", "Español"),
-    pack!("fr", "Français"),
-    pack!("pt-BR", "Português (Brasil)"),
 ];
 
 impl Language {
@@ -82,12 +78,8 @@ pub(crate) fn system_language(id: u16) -> &'static str {
     match id & 0x03ff {
         0x04 if matches!(id >> 10, 1 | 3 | 5 | 31) => "zh-TW",
         0x04 => "zh-CN",
-        0x07 => "de",
-        0x0a => "es",
-        0x0c => "fr",
         0x11 => "ja",
         0x12 => "ko",
-        0x16 => "pt-BR",
         _ => "en",
     }
 }
@@ -167,10 +159,8 @@ mod tests {
             (0x1404, "zh-TW"),
             (0x0411, "ja"),
             (0x0412, "ko"),
-            (0x0407, "de"),
-            (0x0c0a, "es"),
-            (0x0c0c, "fr"),
-            (0x0416, "pt-BR"),
+            (0x0409, "en"),
+            (0x0809, "en"),
             (0x0408, "en"),
         ] {
             assert_eq!(system_language(id), expected);
@@ -179,6 +169,10 @@ mod tests {
 
     #[test]
     fn embedded_catalogs_decode_and_preserve_literals() {
+        assert_eq!(
+            LANGUAGES.each_ref().map(|language| language.tag),
+            ["zh-CN", "en", "zh-TW", "ja", "ko"]
+        );
         for lang in &LANGUAGES[2..] {
             let catalog = lang.catalog();
             assert!(catalog.len() > 1100, "{}", lang.tag);

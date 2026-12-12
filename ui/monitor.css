@@ -54,7 +54,7 @@
 .monitor-grid tr:last-child td { border-bottom-color: transparent; }
 .monitor-grid th { position: sticky; z-index: 1; top: 0; background: var(--sidebar); color: var(--muted); }
 .monitor-grid th.event-types { width: 152px; }
-.monitor-grid:is(:lang(en),:lang(fr),:lang(de),:lang(es),:lang(pt)) th.event-types { width: 264px; }
+.monitor-grid:lang(en) th.event-types { width: 264px; }
 .monitor-grid th.rule-state { width: 146px; }
 .monitor-grid th.event-time { width: 86px; }
 .monitor-grid th.event-kind { width: 92px; }
