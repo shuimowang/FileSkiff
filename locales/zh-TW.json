@@ -1162,5 +1162,12 @@
   "Unverified": "未驗證",
   "Windows could not remove this app. Close any open copies and check the file.": "Windows 無法移除下列程式，請關閉使用中的副本並檢查檔案。",
   "• Explorer context menu\n": "• 檔案總管快顯功能表\n",
-  "Index and cache": "索引與快取"
+  "Index and cache": "索引與快取",
+  "Choose a subfolder": "選擇子資料夾",
+  "File details only. Contents were not read.": "僅顯示檔案資訊，未讀取內容。",
+  "Location": "所在位置",
+  "No content preview. Press Alt+Enter for properties.": "無內容預覽，按 Alt+Enter 檢視內容資訊。",
+  "No subfolders available.": "沒有可切換的子資料夾。",
+  "Only file details are available.": "此檔案僅顯示基本資訊。",
+  "Preview timed out. Retry or open the file in its default app.": "預覽逾時，請重試或使用預設程式開啟。"
 }

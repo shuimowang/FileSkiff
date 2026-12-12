@@ -211,6 +211,24 @@ impl Store {
             .map_err(db_error)
     }
 
+    // A deletion may be reported via an 8.3 alias, or an item may already
+    // have disappeared before its initial create notification was drained.
+    // Confirm only exact names incrementally; otherwise re-list the parent.
+    pub(super) fn contains_item(&self, root: &Path, path: &Path) -> Result<bool> {
+        let (Some(parent), Some(name)) = (path.parent(), path.file_name().and_then(|s| s.to_str()))
+        else {
+            return Ok(false);
+        };
+        let (root, parent) = (key_for(root)?, key_for(parent)?);
+        self.connection
+            .prepare_cached(
+                "SELECT EXISTS(SELECT 1 FROM dirs d JOIN items i ON i.dir=d.id
+                 WHERE d.root=? AND d.key=? AND i.name=?)",
+            )
+            .and_then(|mut q| q.query_row(params![root, parent, name], |r| r.get(0)))
+            .map_err(db_error)
+    }
+
     pub(crate) fn checkpoint(&self, root: &Path) -> Result<Option<String>> {
         self.connection
             .query_row(

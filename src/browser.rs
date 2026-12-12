@@ -18,6 +18,49 @@ struct Listing {
 }
 
 impl Listing {
+    // Breadcrumbs share the scan, not the pane's filtered/sorted snapshot.
+    // Only the requested page crosses IPC, even for very large directories.
+    fn folder_page(&self, args: &Value) -> Value {
+        let data = &self.data;
+        let count = data.entries.partition_point(|row| row.is_dir);
+        let filter = text(args, "filter")
+            .unwrap_or_default()
+            .trim()
+            .to_lowercase();
+        let filtered = (!filter.is_empty()).then(|| {
+            data.folded_names[..count]
+                .iter()
+                .enumerate()
+                .filter_map(|(i, name)| name.contains(&filter).then_some(i))
+                .collect::<Vec<_>>()
+        });
+        let total = filtered.as_ref().map_or(count, Vec::len);
+        let entry = |i: usize| &data.entries[filtered.as_ref().map_or(i, |ids| ids[i])];
+        let current = args["currentChild"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .and_then(|path| {
+                (0..total)
+                    .find(|&i| entry(i).path == path)
+                    .or_else(|| (0..total).find(|&i| entry(i).path.eq_ignore_ascii_case(path)))
+            });
+        // Start at the selected child only when opening an unfiltered menu.
+        let initial = if filter.is_empty() {
+            current.unwrap_or(0)
+        } else {
+            0
+        };
+        let requested = number(args, "offset", initial as u64) as usize;
+        let offset = requested.min(total.saturating_sub(1)) / ROW_PAGE * ROW_PAGE;
+        let folders = (offset..(offset + ROW_PAGE).min(total))
+            .map(|i| {
+                let row = entry(i);
+                json!({"name":row.name,"path":row.path})
+            })
+            .collect::<Vec<_>>();
+        json!({"folders":folders,"offset":offset,"pageSize":ROW_PAGE,"total":total,"current":current})
+    }
+
     fn order(&self, column: &str) -> Option<Arc<[usize]>> {
         let slot = match column {
             "size" => 0,
@@ -235,8 +278,10 @@ impl Browser {
         let path = text(args, "path")?;
         let hidden = flag(args, "showHidden");
         let protected = flag(args, "showProtected");
+        let folders_only = flag(args, "foldersOnly");
         let reveal: HashSet<_> = args["reveal"]
             .as_array()
+            .filter(|_| !folders_only)
             .into_iter()
             .flatten()
             .filter_map(Value::as_str)
@@ -259,6 +304,9 @@ impl Browser {
         });
         self.lock()?.trim_directories();
         let listing = result.clone()?;
+        if folders_only {
+            return Ok(listing.folder_page(args));
+        }
         let snapshot = Snapshot::new(listing, args);
         let data = &snapshot.listing.data;
         let reply = json!({"key":request.id, "path":data.path, "parent":data.parent,
@@ -310,6 +358,81 @@ mod tests {
                 args,
             })
             .unwrap()
+    }
+
+    #[test]
+    fn breadcrumb_pages_cover_all_folders_without_evicting_pane_snapshots() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path();
+        for i in 1..=300 {
+            fs::create_dir(path.join(format!("组{i}"))).unwrap();
+        }
+        fs::write(path.join("组301.txt"), b"file").unwrap();
+        let browser = Browser::default();
+        let pane = browse(
+            &browser,
+            1,
+            json!({"path":path,"filter":"301","sort":"size"}),
+        );
+        assert_eq!(pane["total"], 1);
+        let current = path.join("组289");
+        let args = json!({"path":path, "foldersOnly":true, "currentChild":current});
+        let menu = browse(&browser, 2, args.clone());
+        assert_eq!(menu["total"], 300);
+        assert_eq!(menu["current"], 288);
+        assert_eq!(menu["offset"], 256);
+        assert_eq!(menu["folders"][32]["path"], json!(current));
+        assert_eq!(menu["folders"].as_array().unwrap().len(), 44);
+        let mut first = args.clone();
+        first["offset"] = json!(0);
+        let menu = browse(&browser, 3, first);
+        assert_eq!(menu["folders"][1]["name"], "组2");
+        assert_eq!(menu["folders"][9]["name"], "组10");
+        let mut filter = args;
+        filter["filter"] = json!("289");
+        for id in 4..=30 {
+            let result = browse(&browser, id, filter.clone());
+            assert_eq!(result["offset"], 0);
+            assert_eq!(result["folders"][0]["path"], json!(current));
+        }
+        filter["filter"] = json!("301");
+        assert_eq!(browse(&browser, 31, filter)["folders"], json!([]));
+        let cache = browser.lock().unwrap();
+        assert_eq!(cache.directories.len(), 1);
+        assert_eq!(cache.snapshots.len(), 1);
+        assert_eq!(cache.snapshots[0].0, 1);
+    }
+
+    #[test]
+    fn breadcrumb_menu_honors_visibility_without_pane_reveal_exceptions() {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::Storage::FileSystem::{
+            FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_SYSTEM, SetFileAttributesW,
+        };
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path();
+        let hidden = path.join("Private");
+        let system = path.join("System");
+        let set = |dir: &Path, value| {
+            let name: Vec<u16> = dir.as_os_str().encode_wide().chain([0]).collect();
+            assert_ne!(unsafe { SetFileAttributesW(name.as_ptr(), value) }, 0);
+        };
+        fs::create_dir(&hidden).unwrap();
+        fs::create_dir(&system).unwrap();
+        let browser = Browser::default();
+        let mut args =
+            json!({"path":path,"foldersOnly":true,"currentChild":hidden,"reveal":[hidden,system]});
+        set(&hidden, FILE_ATTRIBUTE_HIDDEN);
+        set(&system, FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM);
+        assert_eq!(browse(&browser, 10, args.clone())["total"], 0);
+        args["showHidden"] = json!(true);
+        assert_eq!(browse(&browser, 11, args.clone())["total"], 1);
+        args["showProtected"] = json!(true);
+        assert_eq!(browse(&browser, 12, args.clone())["total"], 2);
+        args["filter"] = json!("priVATE");
+        assert_eq!(browse(&browser, 13, args)["folders"][0]["name"], "Private");
+        set(&hidden, FILE_ATTRIBUTE_NORMAL);
+        set(&system, FILE_ATTRIBUTE_NORMAL);
     }
 
     #[test]

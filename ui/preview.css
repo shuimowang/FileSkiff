@@ -185,3 +185,9 @@ video.preview-player { max-height: 100%; flex: 1 1 auto; min-height: 0; backgrou
 @media (prefers-reduced-motion: reduce) {
   .quick-look[open], .quick-look::backdrop { animation: none; }
 }
+
+.preview-info { display:grid; justify-items:start; gap:12px; padding:12px 0; min-width:0; }
+.preview-info .preview-properties { min-width:0; max-width:100%; }
+.preview-info dd { white-space:normal; overflow-wrap:anywhere; }
+.preview-info .tool-button { border:1px solid var(--border); padding:5px 10px; }
+.quick-look-body > .preview-info { margin:auto; max-width: min(100%, 480px); }

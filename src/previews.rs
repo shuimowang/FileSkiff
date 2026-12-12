@@ -35,18 +35,20 @@ pub fn read(
     show_protected: bool,
 ) -> Result<Value, String> {
     let path = Path::new(path);
-    let metadata = fs::metadata(path).map_err(|e| e.to_string())?;
-    if folder || metadata.is_dir() {
+    if folder {
         return read_folder(path, expanded, show_hidden, show_protected);
     }
     let ext = extension(path);
-    let file = File::open(path).map_err(|e| e.to_string())?;
-    let size = metadata.len();
+    // Route by type before touching the filesystem. In particular, an APK
+    // is not a ZIP preview request, even if it has a ZIP signature.
+    let open = || File::open(path).map_err(|e| e.to_string());
     if image_mime(&ext).is_some() {
-        let bytes = get_bytes(file, IMAGE_CAP, t("图片", "Image"))?;
+        let bytes = get_bytes(open()?, IMAGE_CAP, t("图片", "Image"))?;
         return image(&ext, &bytes, expanded, page);
     }
     if let Some((mime, video)) = media_mime(&ext) {
+        let file = open()?;
+        let size = file.metadata().map_err(|e| e.to_string())?.len();
         let mut preview = media::register_file(file, size, mime, video)?;
         preview["canTranscode"] = json!(legacy_media(&ext));
         preview["canCompatPlay"] = json!(compatibility::supports(&ext));
@@ -54,18 +56,17 @@ pub fn read(
     }
     match ext.as_str() {
         "pdf" => native::pdf(
-            &get_bytes(file, PDF_CAP, t("PDF 文件", "PDF"))?,
+            &get_bytes(open()?, PDF_CAP, t("PDF 文件", "PDF"))?,
             page,
             expanded,
         ),
-        "docx" | "docm" => text::word(file),
+        "docx" | "docm" => text::word(open()?),
         "lnk" => native::shortcut(path),
-        "zip" => text::zip_listing(file),
-        "7z" | "rar" | "tar" | "gz" | "tgz" | "bz2" | "tbz" | "tbz2" | "xz" | "txz" | "zst"
-        | "tzst" | "cab" | "iso" => Ok(json!({"kind":"archive"})),
+        "zip" => text::zip_listing(open()?),
+        _ if ARCHIVE_EXTS.contains(&ext.as_str()) => Ok(json!({"kind":"archive"})),
         _ if is_text(path, &ext) => {
             let cap = if expanded { FULL_TEXT_CAP } else { TEXT_CAP };
-            let bytes = read_prefix(file, cap)?;
+            let bytes = read_prefix(open()?, cap)?;
             Ok(text::preview(&ext, &bytes, cap, expanded))
         }
         _ => Ok(external(t(
@@ -221,18 +222,29 @@ fn read_folder(
     Ok(json!({"kind":"folder","items":items,"more":more}))
 }
 
+const IMAGES: &[(&str, Option<&str>)] = &[
+    ("jpg", Some("image/jpeg")),
+    ("jpeg", Some("image/jpeg")),
+    ("jfif", Some("image/jpeg")),
+    ("png", Some("image/png")),
+    ("gif", Some("image/gif")),
+    ("webp", Some("image/webp")),
+    ("bmp", Some("image/bmp")),
+    ("dib", Some("image/bmp")),
+    ("ico", Some("image/x-icon")),
+    ("avif", Some("image/avif")),
+    ("tif", None),
+    ("tiff", None),
+    ("heic", None),
+    ("heif", None),
+    ("wdp", None),
+    ("jxr", None),
+];
+
 fn image_mime(ext: &str) -> Option<Option<&'static str>> {
-    Some(match ext {
-        "jpg" | "jpeg" | "jfif" => Some("image/jpeg"),
-        "png" => Some("image/png"),
-        "gif" => Some("image/gif"),
-        "webp" => Some("image/webp"),
-        "bmp" | "dib" => Some("image/bmp"),
-        "ico" => Some("image/x-icon"),
-        "avif" => Some("image/avif"),
-        "tif" | "tiff" | "heic" | "heif" | "wdp" | "jxr" => None,
-        _ => return None,
-    })
+    IMAGES
+        .iter()
+        .find_map(|(suffix, value)| (*suffix == ext).then_some(*value))
 }
 
 fn image(ext: &str, bytes: &[u8], expanded: bool, page: u32) -> Result<Value, String> {
@@ -249,25 +261,33 @@ fn image(ext: &str, bytes: &[u8], expanded: bool, page: u32) -> Result<Value, St
     }
 }
 
+const MEDIA: &[(&str, (&str, bool))] = &[
+    ("mp3", ("audio/mpeg", false)),
+    ("wav", ("audio/wav", false)),
+    ("m4a", ("audio/mp4", false)),
+    ("aac", ("audio/aac", false)),
+    ("wma", ("audio/x-ms-wma", false)),
+    ("ogg", ("audio/ogg", false)),
+    ("oga", ("audio/ogg", false)),
+    ("opus", ("audio/ogg", false)),
+    ("flac", ("audio/flac", false)),
+    ("mid", ("audio/midi", false)),
+    ("midi", ("audio/midi", false)),
+    ("mp4", ("video/mp4", true)),
+    ("m4v", ("video/mp4", true)),
+    ("mov", ("video/quicktime", true)),
+    ("avi", ("video/x-msvideo", true)),
+    ("wmv", ("video/x-ms-wmv", true)),
+    ("mpg", ("video/mpeg", true)),
+    ("mpeg", ("video/mpeg", true)),
+    ("mkv", ("video/x-matroska", true)),
+    ("webm", ("video/webm", true)),
+];
+
 fn media_mime(ext: &str) -> Option<(&'static str, bool)> {
-    Some(match ext {
-        "mp3" => ("audio/mpeg", false),
-        "wav" => ("audio/wav", false),
-        "m4a" => ("audio/mp4", false),
-        "aac" => ("audio/aac", false),
-        "wma" => ("audio/x-ms-wma", false),
-        "ogg" | "oga" | "opus" => ("audio/ogg", false),
-        "flac" => ("audio/flac", false),
-        "mid" | "midi" => ("audio/midi", false),
-        "mp4" | "m4v" => ("video/mp4", true),
-        "mov" => ("video/quicktime", true),
-        "avi" => ("video/x-msvideo", true),
-        "wmv" => ("video/x-ms-wmv", true),
-        "mpg" | "mpeg" => ("video/mpeg", true),
-        "mkv" => ("video/x-matroska", true),
-        "webm" => ("video/webm", true),
-        _ => return None,
-    })
+    MEDIA
+        .iter()
+        .find_map(|(suffix, value)| (*suffix == ext).then_some(*value))
 }
 
 fn legacy_media(ext: &str) -> bool {
@@ -315,24 +335,62 @@ fn extension(path: &Path) -> String {
         .to_ascii_lowercase()
 }
 
+const TEXT: &str = "txt md markdown log rst csv tsv json jsonl jsonc yaml yml toml ini cfg conf config xml xaml xshd html htm svg py rs js ts jsx tsx css scss less c h cc cpp hpp cs csproj fs fsproj vb vbproj go java sh ps1 cmd bat sql reg diff patch lua tex srt vtt asm java kt gradle swift vue dart properties env gitignore gitmodules editorconfig gitattributes props targets sln slnx rb php";
+
+const TEXT_NAMES: &[&str] = &[
+    ".editorconfig",
+    ".gitignore",
+    ".gitattributes",
+    ".env",
+    "dockerfile",
+    "makefile",
+    "license",
+    "notice",
+];
+const ARCHIVE_EXTS: &[&str] = &[
+    "7z", "rar", "tar", "gz", "tgz", "bz2", "tbz", "tbz2", "xz", "txz", "zst", "tzst", "cab", "iso",
+];
+const DOCUMENTS: &[&str] = &["pdf", "docx", "docm", "zip"];
+
 fn is_text(path: &Path, ext: &str) -> bool {
-    const TEXT: &str = "txt md markdown log rst csv tsv json jsonl jsonc yaml yml toml ini cfg conf config xml xaml xshd html htm svg py rs js ts jsx tsx css scss less c h cc cpp hpp cs csproj fs fsproj vb vbproj go java sh ps1 cmd bat sql reg diff patch lua tex srt vtt asm java kt gradle swift vue dart properties env gitignore gitmodules editorconfig gitattributes props targets sln slnx rb php";
-    if ext.is_empty() || TEXT.split_ascii_whitespace().any(|item| item == ext) {
-        return true;
+    ext.is_empty()
+        || TEXT.split_ascii_whitespace().any(|item| item == ext)
+        || path
+            .file_name()
+            .and_then(OsStr::to_str)
+            .is_some_and(|name| TEXT_NAMES.iter().any(|s| name.eq_ignore_ascii_case(s)))
+}
+
+fn common_extensions() -> impl Iterator<Item = &'static str> {
+    TEXT.split_ascii_whitespace()
+        .chain(IMAGES.iter().map(|(suffix, _)| *suffix))
+        .chain(MEDIA.iter().map(|(suffix, _)| *suffix))
+        .chain(DOCUMENTS.iter().copied())
+}
+
+/// Send only supported names to the UI. Unknown binaries never need to be
+/// opened just to find out whether Quick Look can display them.
+pub(crate) fn formats() -> Value {
+    json!({"common":common_extensions().collect::<Vec<_>>(),
+        "local":ARCHIVE_EXTS.iter().copied().chain(["lnk"]).collect::<Vec<_>>(),
+        "names":TEXT_NAMES})
+}
+
+pub(crate) fn supports_member(name: &str) -> bool {
+    let path = Path::new(name);
+    let ext = extension(path);
+    is_text(path, &ext) || common_extensions().any(|s| s == ext)
+}
+
+fn check_size(size: u64, cap: u64, label: &str) -> Result<(), String> {
+    if size > cap {
+        let limit = cap / (1024 * 1024);
+        return Err(crate::i18n::fmt!(
+            "{label}超过 {limit} MiB，请用默认程序打开。",
+            "{label} exceeds {limit} MiB. Open it in its default app."; label, limit
+        ));
     }
-    let name = path.file_name().and_then(OsStr::to_str).unwrap_or("");
-    [
-        ".editorconfig",
-        ".gitignore",
-        ".gitattributes",
-        ".env",
-        "dockerfile",
-        "makefile",
-        "license",
-        "notice",
-    ]
-    .iter()
-    .any(|item| name.eq_ignore_ascii_case(item))
+    Ok(())
 }
 
 fn read_prefix(reader: impl Read, cap: u64) -> Result<Vec<u8>, String> {
@@ -344,15 +402,15 @@ fn read_prefix(reader: impl Read, cap: u64) -> Result<Vec<u8>, String> {
     Ok(buffer)
 }
 
-fn get_bytes(reader: impl Read, cap: u64, label: &str) -> Result<Vec<u8>, String> {
+fn get_bytes(reader: File, cap: u64, label: &str) -> Result<Vec<u8>, String> {
+    check_size(
+        reader.metadata().map_err(|e| e.to_string())?.len(),
+        cap,
+        label,
+    )?;
     let bytes = read_prefix(reader, cap)?;
-    if bytes.len() as u64 > cap {
-        let limit = cap / (1024 * 1024);
-        return Err(crate::i18n::fmt!(
-            "{label}超过 {limit} MiB，请用默认程序打开。",
-            "{label} exceeds {limit} MiB. Open it in its default app."; label, limit
-        ));
-    }
+    // The source may grow while it is being read.
+    check_size(bytes.len() as u64, cap, label)?;
     Ok(bytes)
 }
 
@@ -725,5 +783,65 @@ mod tests {
         save_text(path, token, "First\nThird\n").unwrap();
         assert_eq!(fs::read(&text).unwrap(), b"\xef\xbb\xbfFirst\r\nThird\r\n");
         assert!(save_text(path, token, "overwrite").is_err());
+    }
+}
+
+#[cfg(test)]
+mod preview_policy_tests {
+    use super::*;
+
+    #[test]
+    fn unsupported_files_need_neither_metadata_nor_content() {
+        let root = tempfile::tempdir().unwrap();
+        for name in [
+            "sample.apk",
+            "MULTI.APK",
+            "a.zip.apks",
+            "a.XAPK",
+            "program.exe",
+            "bin.dll",
+            "random.xyz",
+        ] {
+            let p = root.path().join(name);
+            assert!(!p.exists());
+            assert_eq!(
+                read(p.to_str().unwrap(), false, 0, true, false, false).unwrap()["kind"],
+                "external"
+            );
+            assert!(!supports_member(name));
+        }
+        let folder = root.path().join("reports.apk");
+        fs::create_dir(&folder).unwrap();
+        assert_eq!(
+            read(folder.to_str().unwrap(), true, 0, true, false, false).unwrap()["kind"],
+            "folder"
+        );
+    }
+
+    #[test]
+    fn member_and_local_support_match_the_ui() {
+        let types = formats();
+        for suffix in types["common"].as_array().unwrap() {
+            assert!(supports_member(&format!(
+                "demo.{}",
+                suffix.as_str().unwrap()
+            )));
+        }
+        for name in [
+            "sample.jpg",
+            "DEMO.pdf",
+            "中文.WEBP",
+            "record.MP4",
+            "sheet.csv",
+            "readme",
+            "document.docx",
+            "source.zip",
+        ] {
+            assert!(supports_member(name));
+        }
+        assert!(!supports_member("target.lnk"));
+        assert!(!supports_member("nested.7z"));
+        assert!(check_size(PDF_CAP, PDF_CAP, "PDF").is_ok());
+        assert!(check_size(PDF_CAP + 1, PDF_CAP, "PDF").is_err());
     }
 }

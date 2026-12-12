@@ -1162,5 +1162,12 @@
   "Unverified": "미확인",
   "Windows could not remove this app. Close any open copies and check the file.": "Windows에서 이 앱을 제거할 수 없습니다. 실행 중인 사본을 닫고 파일을 확인하세요.",
   "• Explorer context menu\n": "• 파일 탐색기 바로 가기 메뉴\n",
-  "Index and cache": "색인 및 캐시"
+  "Index and cache": "색인 및 캐시",
+  "Choose a subfolder": "하위 폴더 선택",
+  "File details only. Contents were not read.": "파일 정보만 표시합니다. 내용은 읽지 않았습니다.",
+  "Location": "위치",
+  "No content preview. Press Alt+Enter for properties.": "내용을 미리 볼 수 없습니다. Alt+Enter로 속성을 확인하세요.",
+  "No subfolders available.": "하위 폴더가 없습니다.",
+  "Only file details are available.": "파일 정보만 표시할 수 있습니다.",
+  "Preview timed out. Retry or open the file in its default app.": "미리 보기 시간이 초과되었습니다. 다시 시도하거나 기본 앱에서 여세요."
 }

@@ -7,6 +7,7 @@
   let menuEpoch = 0;
   let openMenu = false;
   let menuAnchor = null;
+  let crumbMenu;
 
   const e = (tag, name, content) => {
     const element = document.createElement(tag);
@@ -24,6 +25,8 @@
 
   function hideMenu() {
     if (!openMenu) return;
+    crumbMenu?.dispose();
+    crumbMenu = null;
     openMenu = false;
     menuAnchor?.setAttribute('aria-expanded', 'false');
     menuAnchor = null;
@@ -33,11 +36,15 @@
       || matchMedia('(prefers-reduced-motion: reduce)').matches;
     if (!reduced) ui.animate([{opacity: 1}, {opacity: 0}], {duration: 85, easing: 'ease-out'});
     setTimeout(() => {
-      if (revision === menuEpoch) { ui.hidden = true; ui.replaceChildren(); }
+      if (revision === menuEpoch) { ui.hidden = true; ui.replaceChildren(); ui.classList.remove('crumb-menu'); }
     }, reduced ? 0 : 90);
   }
   function beginMenu(event) {
     if (event) event.preventDefault();
+    crumbMenu?.dispose();
+    crumbMenu = null;
+    ui.classList.remove('crumb-menu');
+    ui.removeAttribute('aria-label');
     menuAnchor?.setAttribute('aria-expanded', 'false');
     menuAnchor = null;
     menuEpoch += 1;
@@ -69,6 +76,211 @@
     ui.append(b);
     return b;
   }
+
+  q.openCrumbMenu = (anchor, parentPath, currentChildPath = '') => {
+    if (openMenu && menuAnchor === anchor) return hideMenu();
+    const pane = q.activePane();
+    if (!pane || !parentPath || !anchor.isConnected) return;
+    const originalPath = pane.path;
+    beginMenu();
+    const epoch = menuEpoch;
+    menuAnchor = anchor;
+    anchor.setAttribute('aria-expanded','true');
+    ui.classList.add('crumb-menu');
+    ui.setAttribute('aria-label',parentPath);
+    const bar = e('div','crumb-filter');
+    const filter = e('input');
+    filter.type = 'search';
+    filter.placeholder = t('筛选当前目录','Filter this folder');
+    filter.setAttribute('aria-label',filter.placeholder);
+    filter.autocomplete = 'off';
+    filter.spellcheck = false;
+    filter.maxLength = 255;
+    const count = e('span','crumb-count');
+    const list = e('div','crumb-options');
+    list.setAttribute('role','group');
+    list.setAttribute('aria-label',parentPath);
+    const footer = e('div','crumb-pages');
+    const prev = pageButton(t('上一页','Previous page'), 'back', -1);
+    const next = pageButton(t('下一页','Next page'), 'forward', 1);
+    const page = e('span');
+    footer.append(prev,page,next);
+    bar.append(icon('search'),filter,count);
+    ui.append(bar,list,footer);
+
+    let result, timer, pendingOpen = null, revision = 0;
+    const current = () => openMenu && epoch === menuEpoch && menuAnchor === anchor &&
+      anchor.isConnected && q.activePane() === pane && pane.path === originalPath;
+    const observer = new MutationObserver(() => { if (!current()) hideMenu(); });
+    observer.observe(anchor.parentNode,{childList:true});
+    crumbMenu = { keydown, dispose() { clearTimeout(timer); observer.disconnect(); } };
+
+    function pageButton(label, glyph, delta) {
+      const b = e('button');
+      b.type = 'button';
+      b.title = label;
+      b.setAttribute('aria-label',label);
+      b.append(icon(glyph));
+      b.addEventListener('click', () => {
+        if (result) load(result.offset + delta * result.pageSize, delta > 0 ? 'first' : 'last');
+      });
+      return b;
+    }
+    function position() {
+      const rect = anchor.getBoundingClientRect();
+      ui.style.left = Math.max(6,Math.min(rect.left,innerWidth-ui.offsetWidth-8))+'px';
+      ui.style.top = Math.max(6,Math.min(rect.bottom+5,innerHeight-ui.offsetHeight-8))+'px';
+    }
+    function note(text) {
+      const row = e('div','crumb-note',text);
+      row.setAttribute('role','status');
+      list.replaceChildren(row);
+      footer.hidden = true;
+      count.textContent = '';
+      position();
+    }
+    function choose(entry, newTab) {
+      if (!current() || !result || !entry) return;
+      hideMenu();
+      if (newTab) q.addTab(entry.path);
+      else q.navigate(entry.path,pane).then(ok => {
+        if (ok && pane === q.activePane() && pane.path === entry.path)
+          pane.viewport.focus({preventScroll:true});
+      }).catch(error => liveToast(error.message || String(error),true));
+    }
+    function focus(index) {
+      if (!result || result.total === 0) return;
+      const {total,offset,folders} = result;
+      const target = (index + total) % total;
+      if (target < offset || target >= offset + folders.length) {
+        load(target,target);
+        return;
+      }
+      const row = list.children[target-offset];
+      row.focus({preventScroll:true});
+      row.scrollIntoView({block:'nearest'});
+    }
+    function paint(data,where) {
+      result = data;
+      const {folders,offset,total,pageSize,current:checked} = data;
+      const requested = pendingOpen;
+      pendingOpen = null;
+      if (!total) {
+        note(filter.value.trim() ? t('没有匹配的项目。','No items match the filter.') :
+          t('没有可切换的子文件夹。','No subfolders available.'));
+        return;
+      }
+      if (requested && requested.value === filter.value) {
+        choose(folders[0],requested.newTab);
+        return;
+      }
+      count.textContent = quantity(total,'folder');
+      const rows = document.createDocumentFragment();
+      folders.forEach((entry,i) => {
+        const row = e('button','crumb-option');
+        row.type = 'button';
+        row.title = entry.path;
+        row.setAttribute('role','menuitemradio');
+        row.setAttribute('aria-checked',String(offset+i===checked));
+        row.append(icon('folder'), e('span','',entry.name));
+        row.addEventListener('click',event => choose(entry,event.ctrlKey));
+        row.addEventListener('auxclick',event => {
+          if (event.button === 1) { event.preventDefault(); choose(entry,true); }
+        });
+        rows.append(row);
+      });
+      list.replaceChildren(rows);
+      footer.hidden = total <= pageSize;
+      prev.disabled = offset === 0;
+      next.disabled = offset + folders.length >= total;
+      page.textContent = (Math.floor(offset/pageSize)+1)+' / '+Math.ceil(total/pageSize);
+      position();
+      list.scrollTop = 0;
+      if (where === 'first') focus(offset);
+      else if (where === 'last') focus(offset+folders.length-1);
+      else if (typeof where === 'number') focus(where);
+      else if (!filter.value.trim() && checked !== null)
+        list.children[checked-offset]?.scrollIntoView({block:'center'});
+    }
+    async function load(offset, where, refresh = false) {
+      if (!current()) return;
+      clearTimeout(timer);
+      const id = ++revision;
+      result = null;
+      filter.focus({preventScroll:true});
+      note(t('正在读取…','Loading…'));
+      try {
+        const data = await q.rpc('browse',{
+          foldersOnly:true, path:parentPath, currentChild:currentChildPath,
+          showHidden:!!q.state.prefs.showHidden, showProtected:!!q.state.prefs.showProtected,
+          filter:filter.value, offset, refresh, slot:'crumb'
+        });
+        if (id === revision && current()) paint(data,where);
+      } catch (error) {
+        if (id !== revision || !current()) return;
+        pendingOpen = null;
+        note(error.message || String(error));
+        const retry = e('button','crumb-retry',t('重试','Retry'));
+        retry.type = 'button';
+        retry.addEventListener('click', () => load(undefined,undefined,true));
+        list.append(retry);
+        position();
+      }
+    }
+    function keydown(event) {
+      const key = event.key;
+      if (event.ctrlKey && key.toLowerCase() === 'l') {
+        event.preventDefault();
+        hideMenu();
+        q.focusAddress();
+        return;
+      }
+      if (key === 'F5') { event.preventDefault(); load(undefined,undefined,true); return; }
+      // Enter may arrive before the filter timer fires. Open only the first
+      // result for this exact input and only while this menu is still active.
+      if (event.target === filter && key === 'Enter' && !result && !event.altKey &&
+          filter.value.trim() && !list.querySelector('.crumb-retry')) {
+        event.preventDefault();
+        pendingOpen = {value:filter.value,newTab:event.ctrlKey};
+        return;
+      }
+      if (!result?.total || event.altKey) return;
+      const {offset,folders,total,pageSize} = result;
+      const i = Array.prototype.indexOf.call(list.children,event.target);
+      const selected = i >= 0 ? offset+i : (!filter.value.trim() ? result.current : null);
+      let target;
+      if (key === 'ArrowDown') target = selected === null ? offset : selected+1;
+      else if (key === 'ArrowUp') target = selected === null ? offset+folders.length-1 : selected-1;
+      else if (key === 'PageDown') target = Math.min(total-1,offset+pageSize);
+      else if (key === 'PageUp') target = Math.max(0,offset-pageSize);
+      else if (key === 'Home' && i >= 0) target = 0;
+      else if (key === 'End' && i >= 0) target = total-1;
+      else if (key === 'Enter' && (i >= 0 || event.target === filter)) {
+        event.preventDefault();
+        choose(folders[(selected ?? offset)-offset],event.ctrlKey);
+        return;
+      } else {
+        if (i >= 0 && !event.ctrlKey && (key === 'Backspace' || (key.length === 1 && key !== ' ')))
+          filter.focus({preventScroll:true});
+        return;
+      }
+      event.preventDefault();
+      focus(target);
+    }
+    filter.addEventListener('input',event => {
+      clearTimeout(timer);
+      ++revision;
+      pendingOpen = null;
+      result = null;
+      note(t('正在读取…','Loading…'));
+      if (!event.isComposing) timer = setTimeout(() => load(0),75);
+    });
+    filter.addEventListener('compositionend', () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => load(0),75);
+    });
+    load();
+  };
 
   function sortMenu(control) {
     if (openMenu && menuAnchor === control) return hideMenu();
@@ -301,7 +513,7 @@
         add(q.isPinned(hit.path)?t('从常用位置移除', 'Remove from favorites'):t('添加到常用位置', 'Add to favorites'),'pin','',()=>pin(hit.path));
         add(t('监控文件夹…', 'Monitor folder…'),'monitor','',()=>monitor(hit.path,true));
       }
-      add(t('完整预览', 'Quick Look'),'preview','Space',()=>preview(hit),!single);
+      if (!single || window.QingyuPreview.supports(hit)) add(t('完整预览', 'Quick Look'),'preview','Space',()=>preview(hit),!single);
       sep();
       add(t('复制路径', 'Copy path'),'copy','Ctrl+Shift+C',()=>copyPath(items));
       add(t('加入暂存清单', 'Add to file shelf'),'shelf','Alt+S',()=>window.FileSkiffShelf.add(items.map(item=>item.path)));
@@ -393,6 +605,7 @@
     if(openMenu){
       if(key==='Escape'){event.preventDefault();const anchor=menuAnchor;hideMenu();anchor?.focus();return;}
       if(key==='Tab'){event.preventDefault();hideMenu();q.activePane()?.viewport.focus({preventScroll:true});return;}
+      if(crumbMenu) return crumbMenu.keydown(event);
       if(['ArrowDown','ArrowUp','ArrowLeft','ArrowRight'].includes(key)){
         const set=[...ui.querySelectorAll('button:not([disabled])')];
         const index=set.indexOf(document.activeElement);

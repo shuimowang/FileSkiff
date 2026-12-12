@@ -5,7 +5,7 @@ mod usn;
 
 use crate::files::Entry;
 use notify::{
-    Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher,
+    Event, EventKind, RecursiveMode, Watcher,
     event::{ModifyKind, RenameMode},
 };
 use serde::Deserialize;
@@ -44,11 +44,6 @@ struct Request {
     scopes: Option<Vec<PathBuf>>,
 }
 
-enum Work {
-    Changed(Event),
-    Wake,
-}
-
 struct State {
     count: u64,
     version: u64,
@@ -76,7 +71,6 @@ impl Default for State {
 struct Shared {
     stopped: AtomicBool,
     force: AtomicBool,
-    overflow: AtomicBool,
     state: Mutex<State>,
 }
 
@@ -85,17 +79,16 @@ pub struct IndexService {
     scopes: Vec<PathBuf>,
     reader: Mutex<Option<Store>>,
     shared: Arc<Shared>,
-    commands: SyncSender<Work>,
+    commands: SyncSender<()>,
     worker: Option<JoinHandle<()>>,
 }
 
 impl IndexService {
     pub fn new(database: PathBuf, scopes: Vec<PathBuf>, excluded: PathBuf) -> Self {
-        let (send, receive) = mpsc::sync_channel(2048);
+        let (send, receive) = mpsc::sync_channel(1);
         let shared = Arc::new(Shared {
             stopped: AtomicBool::new(false),
             force: AtomicBool::new(false),
-            overflow: AtomicBool::new(false),
             state: Mutex::new(State::default()),
         });
         let start = Worker {
@@ -153,7 +146,7 @@ impl IndexService {
             if let Ok(mut state) = self.shared.state.lock() {
                 state.building = true;
             }
-            let _ = self.commands.try_send(Work::Wake);
+            let _ = self.commands.try_send(());
             return self.status(Vec::new(), false, None);
         }
         if action == "status" {
@@ -268,10 +261,16 @@ impl IndexService {
     }
 }
 
+impl IndexService {
+    pub(crate) fn request_stop(&self) {
+        self.shared.stopped.store(true, Ordering::Release);
+        let _ = self.commands.try_send(());
+    }
+}
+
 impl Drop for IndexService {
     fn drop(&mut self) {
-        self.shared.stopped.store(true, Ordering::Release);
-        let _ = self.commands.try_send(Work::Wake);
+        self.request_stop();
         // Filesystem calls may block on offline devices. Do not wait on the UI
         // thread; SQLite commits and checkpoints define the restart boundary.
         if let Some(worker) = self.worker.take() {
@@ -288,14 +287,176 @@ struct Worker {
     scopes: Vec<PathBuf>,
     excluded: PathBuf,
     shared: Arc<Shared>,
-    events: Receiver<Work>,
-    commands: SyncSender<Work>,
+    events: Receiver<()>,
+    commands: SyncSender<()>,
+}
+
+// The channel only wakes the worker. Queue paths, not notifications: a hot
+// file can be written thousands of times during one directory scan. Each
+// drive has its own budget and loss marker so one drive cannot starve another.
+const MAX_PENDING: usize = 4096;
+const RENAME_FROM: u8 = 1;
+const RENAME_TO: u8 = 2;
+const REPLACED: u8 = 4;
+const RECOVERY_DELAY: Duration = Duration::from_secs(3);
+const SCAN_COOLDOWN: Duration = Duration::from_secs(60);
+
+#[derive(Default)]
+struct Pending {
+    paths: BTreeMap<PathBuf, u8>,
+    lost: bool,
+}
+
+#[derive(Default)]
+struct Inbox(BTreeMap<PathBuf, Pending>);
+
+impl Inbox {
+    fn push(&mut self, event: notify::Result<Event>, excluded: &Path, private: &[PathBuf]) -> bool {
+        let (paths, fragment, lost) = match event {
+            Ok(ev) => {
+                let lost = ev.need_rescan();
+                let fragment = match ev.kind {
+                    EventKind::Access(_) if !lost => return false,
+                    EventKind::Modify(ModifyKind::Name(RenameMode::From)) => RENAME_FROM,
+                    EventKind::Modify(ModifyKind::Name(RenameMode::To)) => RENAME_TO,
+                    EventKind::Create(_) | EventKind::Remove(_) => REPLACED,
+                    _ => 0,
+                };
+                (ev.paths, fragment, lost)
+            }
+            Err(e) => (e.paths, 0, true),
+        };
+        if paths.is_empty() {
+            for pending in self.0.values_mut() {
+                pending.lost = true;
+            }
+            return true;
+        }
+        let mut wake = false;
+        for raw in paths {
+            let representable = raw.to_str().is_some();
+            let path = PathBuf::from(crate::clean_path(&raw));
+            if !lost && ignored(&path, excluded, private) {
+                continue;
+            }
+            let Some((root, queue)) = self.0.iter_mut().find(|(root, _)| within(&path, root))
+            else {
+                // A backend can report only a device, or an unqualified path,
+                // for a lost-event notification.
+                if lost {
+                    for pending in self.0.values_mut() {
+                        pending.lost = true;
+                    }
+                    wake = true;
+                }
+                continue;
+            };
+            wake |= !queue.lost && queue.paths.is_empty();
+            if lost || same_path(&path, root) || !representable {
+                queue.lost = true;
+            } else if let Some(bits) = queue.paths.get_mut(&path) {
+                *bits |= fragment;
+            } else if queue.paths.len() < MAX_PENDING {
+                queue.paths.insert(path, fragment);
+            } else {
+                queue.lost = true;
+            }
+        }
+        wake
+    }
+}
+
+fn ignored(path: &Path, excluded: &Path, private: &[PathBuf]) -> bool {
+    within(path, excluded)
+        || path.file_name().is_some_and(|leaf| {
+            private.iter().any(|file| {
+                file.file_name()
+                    .is_some_and(|name| name.eq_ignore_ascii_case(leaf))
+                    && same_path(path, file)
+            })
+        })
+}
+
+struct Walk {
+    start: PathBuf,
+    queue: VecDeque<PathBuf>,
+    complete: bool,
+    generation: i64,
+    checkpoint: Option<String>,
+    skipped: usize,
+}
+
+impl Walk {
+    fn new(start: &Path, generation: i64, checkpoint: Option<String>) -> Self {
+        Self {
+            start: start.into(),
+            queue: VecDeque::from([start.to_owned()]),
+            complete: true,
+            generation,
+            checkpoint,
+            skipped: 0,
+        }
+    }
 }
 
 struct Watch {
     attached: bool,
     retry: Instant,
     fallback: Instant,
+    pending: bool,
+    force: bool,
+    earliest: Instant,
+    backoff: Duration,
+    scan: Option<Walk>,
+    journal: bool,
+    skipped: usize,
+    error: Option<String>,
+}
+
+impl Watch {
+    fn new(now: Instant) -> Self {
+        Self {
+            attached: false,
+            retry: now,
+            fallback: now + FALLBACK_INTERVAL,
+            pending: true,
+            force: false,
+            earliest: now,
+            backoff: SCAN_COOLDOWN,
+            scan: None,
+            journal: false,
+            skipped: 0,
+            error: None,
+        }
+    }
+
+    // Delaying the first repair is enough. Do not postpone it forever on
+    // a busy drive, and never clear a lost-event marker without a repair.
+    fn schedule(&mut self, now: Instant) {
+        if !self.pending {
+            self.pending = true;
+            self.earliest = self.earliest.max(now + RECOVERY_DELAY);
+        }
+    }
+
+    fn defer(&mut self, now: Instant) {
+        self.scan = None;
+        self.pending = true;
+        self.earliest = now + self.backoff;
+        self.backoff = (self.backoff * 2).min(FALLBACK_INTERVAL);
+    }
+
+    fn finished(&mut self, now: Instant, full: bool) {
+        self.scan = None;
+        self.earliest = if self.force {
+            now
+        } else {
+            now + if full { SCAN_COOLDOWN } else { RECOVERY_DELAY }
+        };
+        self.backoff = SCAN_COOLDOWN;
+        self.journal = !full;
+        self.error = None;
+    }
 }
 
 impl Worker {
@@ -317,7 +478,13 @@ impl Worker {
                         state.error = Some(error);
                         state.building = false;
                     });
-                    let _ = self.events.recv_timeout(Duration::from_secs(1));
+                    // A queued notification cannot bypass the retry delay.
+                    let until = Instant::now() + WATCH_RETRY;
+                    while !self.stop() && Instant::now() < until {
+                        let _ = self
+                            .events
+                            .recv_timeout(until.saturating_duration_since(Instant::now()));
+                    }
                 }
             }
         }
@@ -390,149 +557,189 @@ impl Worker {
     }
 
     fn excluded(&self, path: &Path) -> bool {
-        within(path, &self.excluded)
-            || path.file_name().is_some_and(|leaf| {
-                self.private_files.iter().any(|file| {
-                    file.file_name()
-                        .is_some_and(|name| name.eq_ignore_ascii_case(leaf))
-                        && same_path(path, file)
-                })
-            })
+        ignored(path, &self.excluded, &self.private_files)
     }
 
     fn maintain(&self) -> Result<(), String> {
         let mut db = Store::open(&self.database)?;
+        let inbox = Arc::new(Mutex::new(Inbox::default()));
+        let callback = Arc::clone(&inbox);
         let stop = Arc::clone(&self.shared);
         let sender = self.commands.clone();
+        let excluded = self.excluded.clone();
+        let private = self.private_files.clone();
         let mut watcher = notify::recommended_watcher(move |value: notify::Result<Event>| {
-            if stop.stopped.load(Ordering::Relaxed) {
-                return;
+            if !stop.stopped.load(Ordering::Acquire)
+                && callback
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .push(value, &excluded, &private)
+            {
+                let _ = sender.try_send(());
             }
-            if let Ok(event) = value {
-                if matches!(event.kind, EventKind::Access(_)) {
-                    return;
-                }
-                if !event.need_rescan() && sender.try_send(Work::Changed(event)).is_ok() {
-                    return;
-                }
-            }
-            stop.overflow.store(true, Ordering::Release);
         })
         .ok();
-        let mut roots = self.roots();
-        let mut slots = BTreeMap::new();
-        for stale in db.roots()? {
-            if !roots.iter().any(|p| same_path(p, &stale)) {
-                let _ = db.drop_root(&stale)?;
-            }
-        }
-        for root in &roots {
-            self.attach(root, &mut watcher, &mut slots);
-        }
-        self.reconcile_roots(&mut db, &roots, false)?;
-        let mut next_topology = Instant::now() + WATCH_RETRY;
+        let mut slots = BTreeMap::<PathBuf, Watch>::new();
+        let mut next_topology = Instant::now();
+        let mut first = true;
+        self.progress(&db);
         while !self.stop() {
-            if self.shared.force.swap(false, Ordering::AcqRel) {
-                self.reconcile_roots(&mut db, &roots, true)?;
-            }
-            if self.shared.overflow.swap(false, Ordering::AcqRel) {
-                self.reconcile_roots(&mut db, &roots, false)?;
-            }
-            let mut batch = Vec::new();
-            if let Ok(Work::Changed(event)) = self.events.recv_timeout(Duration::from_millis(180)) {
-                let mut rename = matches!(event.kind, EventKind::Modify(ModifyKind::Name(_)));
-                batch.push(event);
-                let start = Instant::now();
-                let hard_limit = start + Duration::from_millis(30);
-                let mut quiet = start + Duration::from_millis(if rename { 17 } else { 9 });
-                while !self.stop() {
-                    let Some(remaining) =
-                        quiet.min(hard_limit).checked_duration_since(Instant::now())
-                    else {
-                        break;
-                    };
-                    match self.events.recv_timeout(remaining) {
-                        Ok(Work::Changed(event)) => {
-                            rename |= matches!(event.kind, EventKind::Modify(ModifyKind::Name(_)));
-                            batch.push(event);
-                            quiet =
-                                Instant::now() + Duration::from_millis(if rename { 17 } else { 9 });
-                        }
-                        Ok(Work::Wake) | Err(_) => break,
-                    }
-                    if batch.len() >= 2048 {
-                        break;
-                    }
-                }
-            }
-            if !batch.is_empty() && !self.stop() {
-                if let Err(error) = self.incremental(&mut db, &roots, batch) {
-                    self.set_state(|s| s.error = Some(error));
-                    self.reconcile_roots(&mut db, &roots, false)?;
-                }
-            }
             let now = Instant::now();
-            if now >= next_topology && !self.stop() {
+            if now >= next_topology {
                 next_topology = now + WATCH_RETRY;
-                let current = self.roots();
-                for removed in roots
-                    .iter()
-                    .filter(|r| !current.iter().any(|p| same_path(p, r)))
-                {
-                    if let Some(watcher) = watcher.as_mut() {
-                        let _ = watcher.unwatch(removed);
+                let roots = self.roots();
+                for stale in db.roots()? {
+                    if self.stop() {
+                        return Ok(());
                     }
-                    slots.remove(removed);
-                    db.drop_root(removed)?;
+                    if !roots.iter().any(|r| same_path(&stale, r)) {
+                        db.drop_root(&stale)?;
+                    }
                 }
-                let mut dirty = Vec::new();
-                for root in &current {
-                    if !slots.contains_key(root) {
-                        self.attach(root, &mut watcher, &mut slots);
-                        dirty.push(root.clone());
+                slots.retain(|path, _| {
+                    if roots.contains(path) {
+                        return true;
                     }
-                    let Some(slot) = slots.get(root) else {
-                        continue;
-                    };
+                    if let Some(w) = watcher.as_mut() {
+                        let _ = w.unwatch(path);
+                    }
+                    inbox
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .0
+                        .remove(path);
+                    false
+                });
+                for root in roots {
+                    if self.stop() {
+                        return Ok(());
+                    }
+                    let slot = slots.entry(root.clone()).or_insert_with(|| {
+                        inbox
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .0
+                            .entry(root.clone())
+                            .or_default();
+                        Watch::new(now)
+                    });
                     if !slot.attached && now >= slot.retry {
-                        let prior = slot.fallback;
-                        self.attach(root, &mut watcher, &mut slots);
-                        let retried = slots.get_mut(root).expect("a watch slot was added");
-                        if retried.attached || now >= prior {
-                            dirty.push(root.clone());
-                        } else {
-                            retried.fallback = prior;
+                        slot.attached = watcher
+                            .as_mut()
+                            .is_some_and(|w| w.watch(&root, RecursiveMode::Recursive).is_ok());
+                        slot.retry = now + WATCH_RETRY;
+                        if slot.attached || now >= slot.fallback {
+                            // A reattached watcher missed changes from the
+                            // start of any in-progress scan until attachment.
+                            slot.schedule(now);
+                            slot.fallback = now + FALLBACK_INTERVAL;
                         }
                     }
-                }
-                roots = current;
-                if !dirty.is_empty() {
-                    self.reconcile_roots(&mut db, &dirty, false)?;
                 }
                 self.progress(&db);
             }
+            if self.shared.force.swap(false, Ordering::AcqRel) {
+                for slot in slots.values_mut() {
+                    slot.pending = true;
+                    slot.force = true;
+                    slot.earliest = now;
+                }
+            }
+            // Keep a short coalescing window for a split rename pair.
+            // Between full-scan slices the scan itself already provides it.
+            if !first
+                && !slots
+                    .values()
+                    .any(|s| s.scan.is_some() || (s.force && now >= s.earliest))
+                && self.events.recv_timeout(Duration::from_millis(180)).is_ok()
+                && !self.stop()
+                && !self.shared.force.load(Ordering::Acquire)
+            {
+                thread::sleep(Duration::from_millis(17));
+            }
+            first = false;
+            let mut building = false;
+            for (root, slot) in &mut slots {
+                if self.stop() {
+                    return Ok(());
+                }
+                if slot.scan.is_none() && slot.pending && Instant::now() >= slot.earliest {
+                    slot.pending = false;
+                    slot.skipped = 0;
+                    self.set_state(|s| s.building = true);
+                    match self.begin_root(&mut db, root, slot.force) {
+                        Ok(Some(pass)) => {
+                            slot.scan = Some(pass);
+                            slot.journal = false;
+                            slot.force = false;
+                        }
+                        Ok(None) => slot.finished(Instant::now(), false),
+                        Err(e) => {
+                            slot.error = Some(e);
+                            slot.defer(Instant::now());
+                        }
+                    }
+                }
+                if let Some(pass) = slot.scan.as_mut() {
+                    let result = self.walk_batch(&mut db, root, pass);
+                    slot.skipped = pass.skipped;
+                    match result {
+                        Ok(()) if !pass.queue.is_empty() => {
+                            building = true;
+                            continue;
+                        }
+                        Ok(()) if !pass.complete => slot.defer(Instant::now()),
+                        Ok(()) if !self.stop() => {
+                            let result = db
+                                .finish_scan(root, pass.generation)
+                                .and_then(|_| db.set_checkpoint(root, pass.checkpoint.as_deref()));
+                            match result {
+                                Ok(()) => slot.finished(Instant::now(), true),
+                                Err(e) => {
+                                    slot.error = Some(e);
+                                    slot.defer(Instant::now());
+                                }
+                            }
+                        }
+                        Ok(()) => return Ok(()),
+                        Err(e) => {
+                            slot.error = Some(e);
+                            slot.defer(Instant::now());
+                        }
+                    }
+                }
+                if self.stop() {
+                    return Ok(());
+                }
+                // Consume queued changes after the full pass, never before its
+                // generation sweep. New events arrive in a fresh buffer.
+                let changes = {
+                    let mut queue = inbox.lock().unwrap_or_else(|e| e.into_inner());
+                    std::mem::take(queue.0.get_mut(root).expect("live watch"))
+                };
+                if changes.lost {
+                    slot.schedule(Instant::now());
+                }
+                if !changes.paths.is_empty() {
+                    match self.incremental(&mut db, root, changes.paths) {
+                        Ok(true) => {}
+                        Ok(false) => slot.schedule(Instant::now()),
+                        Err(e) => {
+                            slot.error = Some(e);
+                            slot.schedule(Instant::now());
+                        }
+                    }
+                }
+            }
+            self.progress(&db);
+            self.set_state(|s| {
+                s.building = building || self.shared.force.load(Ordering::Acquire);
+                s.error = slots.values().find_map(|watch| watch.error.clone());
+                s.skipped = slots.values().map(|watch| watch.skipped).sum();
+                s.journal_roots = slots.values().filter(|watch| watch.journal).count();
+            });
         }
         Ok(())
-    }
-
-    fn attach(
-        &self,
-        root: &Path,
-        watcher: &mut Option<RecommendedWatcher>,
-        slots: &mut BTreeMap<PathBuf, Watch>,
-    ) {
-        let attached = watcher
-            .as_mut()
-            .is_some_and(|w| w.watch(root, RecursiveMode::Recursive).is_ok());
-        let now = Instant::now();
-        slots.insert(
-            root.to_owned(),
-            Watch {
-                attached,
-                retry: now + WATCH_RETRY,
-                fallback: now + FALLBACK_INTERVAL,
-            },
-        );
     }
 
     fn set_state(&self, edit: impl FnOnce(&mut State)) {
@@ -550,64 +757,41 @@ impl Worker {
         }
     }
 
-    fn reconcile_roots(
-        &self,
-        db: &mut Store,
-        roots: &[PathBuf],
-        force: bool,
-    ) -> Result<(), String> {
-        self.set_state(|s| {
-            s.building = true;
-            s.journal_roots = 0;
-            s.skipped = 0;
-            s.error = None;
-        });
-        self.progress(db);
-        for root in roots {
-            if self.stop() {
-                break;
-            }
-            let volume = Journal::open(root);
-            let start = volume.as_ref().and_then(Journal::checkpoint);
-            if !force {
-                if let (Some(volume), Some(end)) = (&volume, &start) {
-                    let saved = db
-                        .checkpoint(root)?
-                        .and_then(|value| serde_json::from_str::<Checkpoint>(&value).ok());
-                    if let Some(prior) = saved {
-                        if let Some(plan) = volume.plan(&prior, end, &self.shared.stopped) {
-                            if self.apply_journal(db, root, plan).is_ok()
-                                && volume.checkpoint().is_some_and(|check| {
-                                    check.journal_id == end.journal_id
-                                        && check.next_usn >= end.next_usn
-                                })
-                            {
-                                let token =
-                                    serde_json::to_string(end).map_err(|e| e.to_string())?;
-                                db.set_checkpoint(root, Some(&token))?;
-                                self.set_state(|s| s.journal_roots += 1);
-                                self.progress(db);
-                                continue;
-                            }
+    fn begin_root(&self, db: &mut Store, root: &Path, force: bool) -> Result<Option<Walk>, String> {
+        let volume = Journal::open(root);
+        let start = volume.as_ref().and_then(Journal::checkpoint);
+        if !force {
+            if let (Some(volume), Some(end)) = (&volume, &start) {
+                let saved = db
+                    .checkpoint(root)?
+                    .and_then(|value| serde_json::from_str::<Checkpoint>(&value).ok());
+                if let Some(prior) = saved {
+                    if let Some(plan) = volume.plan(&prior, end, &self.shared.stopped) {
+                        if self.apply_journal(db, root, plan).is_ok()
+                            && volume.checkpoint().is_some_and(|check| {
+                                check.journal_id == end.journal_id && check.next_usn >= end.next_usn
+                            })
+                        {
+                            let token = serde_json::to_string(end).map_err(|e| e.to_string())?;
+                            db.set_checkpoint(root, Some(&token))?;
+                            self.progress(db);
+                            return Ok(None);
                         }
                     }
                 }
             }
-            let generation = db.begin_scan(root)?;
-            let complete = self.walk(db, root, root, generation)?;
-            if complete && !self.stop() {
-                db.finish_scan(root, generation)?;
-                let token = start
-                    .as_ref()
-                    .map(serde_json::to_string)
-                    .transpose()
-                    .map_err(|e| e.to_string())?;
-                db.set_checkpoint(root, token.as_deref())?;
-            }
-            self.progress(db);
         }
-        self.set_state(|s| s.building = false);
-        Ok(())
+
+        if self.stop() {
+            return Ok(None);
+        }
+        let generation = db.begin_scan(root)?;
+        let checkpoint = start
+            .as_ref()
+            .map(serde_json::to_string)
+            .transpose()
+            .map_err(|e| e.to_string())?;
+        Ok(Some(Walk::new(root, generation, checkpoint)))
     }
 
     fn walk(
@@ -617,62 +801,67 @@ impl Worker {
         start: &Path,
         generation: i64,
     ) -> Result<bool, String> {
-        let mut queue = VecDeque::from([start.to_owned()]);
+        let mut pass = Walk::new(start, generation, None);
+        while !pass.queue.is_empty() && !self.stop() {
+            self.walk_batch(db, root, &mut pass)?;
+        }
+        Ok(pass.complete && !self.stop())
+    }
+
+    // One bounded BFS slice per root per turn. Inaccessible directories
+    // count against the time budget too, even when no snapshot was built.
+    fn walk_batch(&self, db: &mut Store, root: &Path, pass: &mut Walk) -> Result<(), String> {
+        let mut records = 0;
         let mut collection = Vec::new();
-        let mut records = 0usize;
-        let mut complete = true;
-        let mut last = Instant::now();
-        while let Some(dir) = queue.pop_front() {
+        let started = Instant::now();
+        while let Some(dir) = pass.queue.pop_front() {
             if self.stop() {
-                return Ok(false);
+                return Ok(());
             }
             match scan::directory(&dir, &|p| self.excluded(p), &self.shared.stopped) {
                 Ok(Some(entries)) => {
                     for entry in &entries {
                         if entry.attributes & (scan::DIRECTORY | scan::REPARSE) == scan::DIRECTORY {
-                            queue.push_back(PathBuf::from(&entry.path));
+                            pass.queue.push_back(PathBuf::from(&entry.path));
                         }
                     }
                     records += entries.len();
                     collection.push(DirSnapshot { dir, entries });
                 }
                 Ok(None) => {
-                    if same_path(&dir, start) {
-                        complete = false;
+                    if same_path(&dir, &pass.start) {
+                        pass.complete = false;
                     }
                 }
                 Err(error) => {
                     if self.stop() {
-                        return Ok(false);
+                        return Ok(());
                     }
                     if !matches!(
                         error.kind(),
                         io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied
-                    ) || same_path(&dir, start)
+                    ) || same_path(&dir, &pass.start)
                     {
-                        complete = false;
+                        pass.complete = false;
                     }
                     if error.kind() != io::ErrorKind::NotFound {
-                        self.set_state(|s| s.skipped = s.skipped.saturating_add(1));
+                        pass.skipped += 1;
                     }
                 }
             }
-            if !collection.is_empty()
-                && (records >= BATCH_FILES
-                    || collection.len() >= BATCH_DIRS
-                    || last.elapsed() >= Duration::from_millis(180))
+
+            if records >= BATCH_FILES
+                || collection.len() >= BATCH_DIRS
+                || started.elapsed() >= Duration::from_millis(180)
             {
-                db.apply_snapshots(root, generation, &collection)?;
-                collection.clear();
-                records = 0;
-                last = Instant::now();
-                self.progress(db);
+                break;
             }
         }
-        if !collection.is_empty() {
-            db.apply_snapshots(root, generation, &collection)?;
+        if !collection.is_empty() && !self.stop() {
+            db.apply_snapshots(root, pass.generation, &collection)?;
+            self.progress(db);
         }
-        Ok(complete)
+        Ok(())
     }
 
     fn apply_journal(
@@ -682,12 +871,18 @@ impl Worker {
         plan: usn::ReplayPlan,
     ) -> Result<(), String> {
         for path in plan.reparse {
+            if self.stop() {
+                return Err(t("索引已停止。", "Indexing stopped.").into());
+            }
             if within(&path, root) && !same_path(&path, root) && !self.excluded(&path) {
                 db.purge_descendants(root, &path)?;
             }
         }
         let mut snapshots = Vec::new();
         for path in plan.directories {
+            if self.stop() {
+                return Err(t("索引已停止。", "Indexing stopped.").into());
+            }
             if !within(&path, root) || self.excluded(&path) {
                 continue;
             }
@@ -717,6 +912,9 @@ impl Worker {
             db.apply_snapshots(root, 0, &snapshots)?;
         }
         for subtree in plan.subtrees {
+            if self.stop() {
+                return Err(t("索引已停止。", "Indexing stopped.").into());
+            }
             if !within(&subtree, root) || self.excluded(&subtree) {
                 continue;
             }
@@ -738,6 +936,9 @@ impl Worker {
         }
         let mut links = Vec::new();
         for change in plan.links {
+            if self.stop() {
+                return Err(t("索引已停止。", "Indexing stopped.").into());
+            }
             if !within(&change.path, root) || self.excluded(&change.path) {
                 continue;
             }
@@ -767,97 +968,136 @@ impl Worker {
     fn incremental(
         &self,
         db: &mut Store,
-        roots: &[PathBuf],
-        events: Vec<Event>,
-    ) -> Result<(), String> {
-        let mut changed: BTreeMap<PathBuf, BTreeSet<PathBuf>> = BTreeMap::new();
-        let mut rename_fragments = BTreeMap::<String, u8>::new();
-        for event in events {
-            let fragment = match event.kind {
-                EventKind::Modify(ModifyKind::Name(RenameMode::From)) => 1,
-                EventKind::Modify(ModifyKind::Name(RenameMode::To)) => 2,
-                _ => 0,
-            };
-            for path in event.paths {
-                let path = PathBuf::from(crate::clean_path(&path));
-                if self.excluded(&path) {
-                    continue;
-                }
-                if let Some(root) = roots.iter().find(|r| within(&path, r)) {
-                    if same_path(&path, root) {
-                        self.shared.overflow.store(true, Ordering::Release);
-                    } else {
-                        if fragment != 0 {
-                            if let Some(parent) = path.parent() {
-                                *rename_fragments.entry(path_key(parent)).or_default() |= fragment;
-                            }
-                        }
-                        changed.entry(root.clone()).or_default().insert(path);
-                    }
-                }
+        root: &Path,
+        events: BTreeMap<PathBuf, u8>,
+    ) -> Result<bool, String> {
+        let mut complete = true;
+        let mut parents = BTreeMap::<PathBuf, (BTreeMap<PathBuf, u8>, u8)>::new();
+        for (path, fragment) in events {
+            if let Some(parent) = path.parent() {
+                let group = parents.entry(parent.to_owned()).or_default();
+                group.0.insert(path, fragment);
+                group.1 |= fragment & (RENAME_FROM | RENAME_TO);
             }
         }
-        for (root, paths) in changed {
+        let mut snapshots = Vec::new();
+        let mut changes = Vec::new();
+        let mut subtrees = BTreeSet::new();
+        let mut repaired = BTreeSet::new();
+        for (parent, (paths, fragments)) in parents {
             if self.stop() {
-                break;
+                return Ok(false);
             }
-            let mut parents = BTreeMap::<PathBuf, Vec<PathBuf>>::new();
-            for path in paths {
-                if let Some(parent) = path.parent() {
-                    parents.entry(parent.to_owned()).or_default().push(path);
+            // Transient directories often vanish before a burst is consumed.
+            // Relist their nearest accessible ancestor, not the entire volume.
+            if !scan::reachable(&parent, root) {
+                let found = parent
+                    .ancestors()
+                    .skip(1)
+                    .take_while(|p| within(p, root))
+                    .find(|p| scan::reachable(p, root));
+                if let Some(folder) = found {
+                    if repaired.insert(folder.to_owned()) {
+                        match scan::directory(folder, &|p| self.excluded(p), &self.shared.stopped) {
+                            Ok(Some(entries)) => snapshots.push(DirSnapshot {
+                                dir: folder.to_owned(),
+                                entries,
+                            }),
+                            _ => complete = false,
+                        }
+                    }
+                } else {
+                    complete = false;
                 }
+                continue;
             }
-            let mut snapshots = Vec::new();
-            let mut changes = Vec::new();
-            let mut subtrees = BTreeSet::new();
-            for (parent, paths) in parents {
+            let names = paths.keys().map(|p| path_key(p)).collect::<BTreeSet<_>>();
+            let case_change =
+                matches!(fragments, RENAME_FROM | RENAME_TO) || names.len() != paths.len();
+            let new_parent = !db.contains_directory(root, &parent)?;
+            let mut relist = case_change || new_parent;
+            let before = changes.len();
+            for (path, flags) in &paths {
                 if self.stop() {
-                    return Ok(());
+                    return Ok(false);
                 }
-                if !scan::reachable(&parent, &root) {
-                    self.shared.overflow.store(true, Ordering::Release);
-                    continue;
+                let Ok(entry) = scan::item(path) else {
+                    // An individual file may deny opening but still be
+                    // visible in its parent's directory enumeration.
+                    relist = true;
+                    break;
+                };
+                if !relist && entry.is_none() && !db.contains_item(root, path)? {
+                    relist = true;
+                    break;
                 }
-                let mut names = BTreeSet::new();
-                let incomplete_rename = rename_fragments
-                    .get(&path_key(&parent))
-                    .is_some_and(|bits| *bits != 3);
-                let case_change =
-                    incomplete_rename || paths.iter().any(|path| !names.insert(path_key(path)));
-                let indexed_parent = db.contains_directory(&root, &parent)?;
-                if case_change || !indexed_parent {
-                    if let Some(entries) =
-                        scan::directory(&parent, &|p| self.excluded(p), &self.shared.stopped)
-                            .map_err(|e| e.to_string())?
-                    {
+                if entry.as_ref().is_some_and(|e| {
+                    e.attributes & (scan::DIRECTORY | scan::REPARSE) == scan::DIRECTORY
+                }) && (*flags != 0 || !db.contains_directory(root, path)?)
+                {
+                    subtrees.insert(path.clone());
+                }
+                if !relist {
+                    changes.push(FileChange {
+                        path: path.clone(),
+                        entry,
+                    });
+                }
+            }
+            if relist {
+                changes.truncate(before);
+                match scan::directory(&parent, &|p| self.excluded(p), &self.shared.stopped) {
+                    Ok(Some(entries)) => {
+                        // A locked file must not make us walk every unrelated
+                        // or access-restricted sibling on a system drive.
+                        for entry in &entries {
+                            if entry.attributes & (scan::DIRECTORY | scan::REPARSE)
+                                != scan::DIRECTORY
+                            {
+                                continue;
+                            }
+                            let path = Path::new(&entry.path);
+                            if (new_parent || names.contains(&path_key(path)))
+                                && (case_change
+                                    || paths.get(path).is_some_and(|bits| *bits != 0)
+                                    || !db.contains_directory(root, path)?)
+                            {
+                                subtrees.insert(path.to_owned());
+                            }
+                        }
                         snapshots.push(DirSnapshot {
-                            dir: parent.clone(),
+                            dir: parent,
                             entries,
                         });
                     }
-                }
-                for path in paths {
-                    let entry = scan::item(&path).map_err(|e| e.to_string())?;
-                    if entry.as_ref().is_some_and(|e| {
-                        e.attributes & (scan::DIRECTORY | scan::REPARSE) == scan::DIRECTORY
-                    }) && (case_change || !db.contains_directory(&root, &path)?)
-                    {
-                        subtrees.insert(path.clone());
-                    }
-                    if !case_change && indexed_parent {
-                        changes.push(FileChange { path, entry });
-                    }
-                }
-            }
-            db.reconcile(&root, &snapshots, &changes)?;
-            for subtree in subtrees {
-                if scan::reachable(&subtree, &root) && !self.walk(db, &root, &subtree, 0)? {
-                    self.shared.overflow.store(true, Ordering::Release);
+                    _ => complete = false,
                 }
             }
         }
-        self.progress(db);
-        Ok(())
+        if self.stop() {
+            return Ok(false);
+        }
+        // A vanished subdirectory and its child can be reported together.
+        // Its parent's snapshot already accounts for the deletion. Applying
+        // that exact delete a second time would invalidate the entire batch.
+        if !snapshots.is_empty() && !changes.is_empty() {
+            let authoritative: BTreeSet<_> = snapshots.iter().map(|s| path_key(&s.dir)).collect();
+            changes.retain(|c| {
+                !c.path
+                    .parent()
+                    .is_some_and(|p| authoritative.contains(&path_key(p)))
+            });
+        }
+        db.reconcile(root, &snapshots, &changes)?;
+        for subtree in subtrees {
+            if self.stop() {
+                return Ok(false);
+            }
+            if !scan::reachable(&subtree, root) || !self.walk(db, root, &subtree, 0)? {
+                complete = false;
+            }
+        }
+        Ok(complete)
     }
 }
 
@@ -972,4 +1212,154 @@ pub fn serve(args: impl Iterator<Item = String>) -> Result<(), String> {
         output.flush().map_err(|e| e.to_string())?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod maintenance_tests {
+    use super::*;
+    use notify::event::{CreateKind, Flag, RemoveKind};
+    use tempfile::tempdir;
+
+    #[test]
+    fn own_io_is_filtered_before_queue_and_overflow_is_per_drive() {
+        let mut inbox = Inbox::default();
+        let c = PathBuf::from(r"C:\");
+        let d = PathBuf::from(r"D:\");
+        inbox.0.insert(c.clone(), Pending::default());
+        inbox.0.insert(d.clone(), Pending::default());
+        let hidden = c.join("profile");
+        let internal = private_files(&c.join("db").join("files.db"));
+        let event = |path| Ok(Event::new(EventKind::Modify(ModifyKind::Any)).add_path(path));
+        for i in 0..MAX_PENDING + 100 {
+            assert!(!inbox.push(
+                event(hidden.join(format!("WebView/Cache/{i}"))),
+                &hidden,
+                &internal
+            ));
+            assert!(!inbox.push(
+                event(internal[i % internal.len()].clone()),
+                &hidden,
+                &internal
+            ));
+        }
+        assert!(inbox.0[&c].paths.is_empty() && !inbox.0[&c].lost);
+        for _ in 0..MAX_PENDING + 100 {
+            inbox.push(event(c.join("hot.log")), &hidden, &internal);
+        }
+        assert_eq!(inbox.0[&c].paths.len(), 1);
+        assert!(!inbox.0[&c].lost);
+        for i in 0..MAX_PENDING {
+            inbox.push(event(c.join(i.to_string())), &hidden, &internal);
+        }
+        assert!(inbox.0[&c].lost);
+        assert_eq!(inbox.0[&c].paths.len(), MAX_PENDING);
+        assert!(inbox.push(event(d.join("kept")), &hidden, &internal));
+        assert_eq!(inbox.0[&d].paths.len(), 1);
+        assert!(!inbox.0[&d].lost);
+        inbox.push(
+            Ok(Event::new(EventKind::Any).set_flag(Flag::Rescan)),
+            &hidden,
+            &internal,
+        );
+        assert!(inbox.0[&d].lost);
+    }
+
+    #[test]
+    fn repeated_losses_neither_force_immediate_scans_nor_starve_recovery() {
+        let now = Instant::now();
+        let mut slot = Watch::new(now);
+        slot.pending = false;
+        slot.finished(now, true);
+        for n in 0..80 {
+            slot.schedule(now + Duration::from_secs(n));
+        }
+        assert!(slot.pending);
+        assert_eq!(slot.earliest, now + SCAN_COOLDOWN);
+        let mut last = now;
+        for delay in [60, 120, 180, 180] {
+            slot.defer(last);
+            assert_eq!(
+                slot.earliest.duration_since(last),
+                Duration::from_secs(delay)
+            );
+            last = slot.earliest;
+        }
+    }
+
+    #[test]
+    fn worker_handles_live_changes_while_a_different_root_is_unavailable() {
+        let dir = tempdir().unwrap();
+        let root = dir.path().join("test");
+        fs::create_dir(&root).unwrap();
+        let absent = dir.path().join("absent");
+        let profile = root.join("private");
+        fs::create_dir(&profile).unwrap();
+        let database = root.join("files.db");
+        let mut service = IndexService::new(
+            database.clone(),
+            vec![absent.clone(), root.clone()],
+            profile.clone(),
+        );
+        let wait = |name: &str, expected: usize| {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            loop {
+                let state = service.request(&json!({"query":name})).unwrap();
+                if !state["building"].as_bool().unwrap()
+                    && state["items"].as_array().unwrap().len() == expected
+                {
+                    return;
+                }
+                assert!(Instant::now() < deadline, "{state}");
+                thread::sleep(Duration::from_millis(40));
+            }
+        };
+        wait("created.txt", 0);
+        let sub = root.join("short-lived");
+        fs::create_dir(&sub).unwrap();
+        fs::write(sub.join("created.txt"), "ok").unwrap();
+        wait("created.txt", 1);
+        fs::remove_file(sub.join("created.txt")).unwrap();
+        fs::remove_dir(&sub).unwrap();
+        wait("created.txt", 0);
+        for _ in 0..150 {
+            fs::write(profile.join("noise.txt"), "noise").unwrap();
+        }
+        fs::write(root.join("final.txt"), "ok").unwrap();
+        wait("final.txt", 1);
+        wait("noise.txt", 0);
+        let store = Store::reader(&database).unwrap();
+        assert_eq!(store.indexed_count().unwrap(), 1);
+        assert!(store.checkpoint(&absent).unwrap().is_none());
+        let worker = service.worker.take().unwrap();
+        drop(service);
+        let deadline = Instant::now() + Duration::from_secs(4);
+        while !worker.is_finished() && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(12));
+        }
+        assert!(worker.is_finished());
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn case_rename_and_both_sides_of_a_move_survive_coalescing() {
+        let root = PathBuf::from(r"D:\scope");
+        let mut inbox = Inbox::default();
+        inbox.0.insert(root.clone(), Pending::default());
+        let ignore = root.join("private");
+        let p = root.join("old");
+        let q = root.join("OLD");
+        let mut push = |kind, path| inbox.push(Ok(Event::new(kind).add_path(path)), &ignore, &[]);
+        push(EventKind::Remove(RemoveKind::Any), p.clone());
+        push(
+            EventKind::Modify(ModifyKind::Name(RenameMode::From)),
+            p.clone(),
+        );
+        push(
+            EventKind::Modify(ModifyKind::Name(RenameMode::To)),
+            q.clone(),
+        );
+        push(EventKind::Create(CreateKind::Any), q.clone());
+        assert_eq!(inbox.0[&root].paths[&p], REPLACED | RENAME_FROM);
+        assert_eq!(inbox.0[&root].paths[&q], REPLACED | RENAME_TO);
+    }
 }

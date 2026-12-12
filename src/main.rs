@@ -60,6 +60,7 @@ enum DesktopEvent {
     PreviewCompat(u64, String),
     MonitorOpen,
     StartUninstall(u64),
+    ShutdownComplete,
 }
 
 #[derive(Deserialize)]
@@ -247,7 +248,7 @@ impl Model {
         let imported = import_favorites(&defaults, &self.scopes);
         json!({"path": path, "launch": self.initial, "state": state, "favorites": imported,
             "language": i18n::tag(), "locale": i18n::ui(),
-            "locations": defaults, "about": self.updater.about()})
+            "locations": defaults, "previewFormats": previews::formats(), "about": self.updater.about()})
     }
 
     fn persist(&self, request: &Request) -> Result<Value, String> {
@@ -620,16 +621,22 @@ fn writes_files(req: &Request) -> bool {
             | "paste"
             | "recycle"
             | "transfer"
-            | "integration"
             | "packages_remove"
     ) || (req.command == "shelf" && req.args["action"] == "copy")
-        || (req.command == "operations" && req.args["action"] != "list")
+        || (req.command == "operations"
+            && matches!(req.args["action"].as_str(), Some("undo" | "redo" | "clear")))
+        || (req.command == "integration"
+            && matches!(req.args["action"].as_str(), Some("set" | "path")))
         || (req.command == "lan"
-            && !matches!(req.args["action"].as_str(), Some("status" | "discover")))
+            && matches!(
+                req.args["action"].as_str(),
+                Some("send" | "receive" | "accept" | "phone" | "custom")
+            ))
 }
 
 fn desktop() -> Result<(), String> {
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::time::{Duration, Instant};
     let _session = uninstall::Guard::desktop()?;
     let mut arguments = std::env::args().skip(1).peekable();
     let managed_hash = if arguments.peek().map(String::as_str) == Some("--quicker-sha256") {
@@ -710,27 +717,44 @@ fn desktop() -> Result<(), String> {
                 let Ok(req) = req else {
                     break;
                 };
-                let stale = req
-                    .args
-                    .get("slot")
-                    .and_then(Value::as_str)
-                    .is_some_and(|slot| {
-                        newest
-                            .lock()
-                            .ok()
-                            .and_then(|map| map.get(slot).copied())
-                            .is_some_and(|latest| latest != req.id)
-                    });
-                let result = if stale {
-                    Err(t("请求已更新。", "The request was superseded.").into())
+                let stale = || {
+                    req.args
+                        .get("slot")
+                        .and_then(Value::as_str)
+                        .is_some_and(|slot| {
+                            newest
+                                .lock()
+                                .ok()
+                                .and_then(|map| map.get(slot).copied())
+                                .is_some_and(|latest| latest != req.id)
+                        })
+                };
+                let mut superseded = stale();
+                let obsolete = || Err(t("请求已更新。", "The request was superseded.").into());
+                let mut result = if superseded {
+                    obsolete()
                 } else {
                     model.dispatch(&req)
                 };
+                // A slow codec can finish after the selection has moved. Avoid
+                // sending its large result to the UI, and release any media token.
+                if !superseded
+                    && matches!(req.command.as_str(), "preview" | "preview_transcode")
+                    && stale()
+                {
+                    if let Ok(data) = &result {
+                        if let Some(uri) = data["uri"].as_str() {
+                            previews::release_media(uri);
+                        }
+                    }
+                    result = obsolete();
+                    superseded = true;
+                }
                 if writes_files(&req) {
                     writing.fetch_sub(1, Ordering::AcqRel);
                 }
                 let mut reply = response(req.id, result);
-                if stale {
+                if superseded {
                     reply["code"] = json!("superseded");
                 }
                 let _ = events.send_event(DesktopEvent::Reply(reply));
@@ -785,6 +809,9 @@ fn desktop() -> Result<(), String> {
         );
     let mut context = WebContext::new(Some(storage.join("WebView")));
     let drop_proxy = proxy.clone();
+    let shutdown_proxy = proxy.clone();
+    let closing = Arc::new(AtomicBool::new(false));
+    let ipc_closing = closing.clone();
     let queued = Arc::clone(&writing);
     let managed_hash = Mutex::new(managed_hash);
     let thumbnails = thumbnails::ThumbnailService::new();
@@ -808,6 +835,7 @@ fn desktop() -> Result<(), String> {
         .with_new_window_req_handler(|_,_| NewWindowResponse::Deny)
         .with_devtools(false)
         .with_ipc_handler(move |message| {
+            if ipc_closing.load(Ordering::Acquire) { return; }
             let raw = message.body();
             let origin = message.uri().host().unwrap_or_default();
             if !["qingyu.app","app"].contains(&origin) { return; }
@@ -884,6 +912,11 @@ fn desktop() -> Result<(), String> {
             if let Some(slot)=req.args.get("slot").and_then(Value::as_str).filter(|s| s.len()<40) {
                 if let Ok(mut current)=newest.lock() { current.insert(slot.to_owned(),req.id); }
             }
+            // The new slot ID also invalidates a preview that is still queued.
+            if req.command == "preview_cancel" {
+                let _=proxy.send_event(DesktopEvent::Reply(response(req.id,Ok(Value::Null))));
+                return;
+            }
             let id=req.id;
             let writing= writes_files(&req);
             if writing { queued.fetch_add(1,Ordering::AcqRel); }
@@ -901,7 +934,20 @@ fn desktop() -> Result<(), String> {
         })
         .build(&window).map_err(|e| i18n::fmt!("无法初始化 Windows WebView2：{e}", "Could not initialize WebView2: {e}"; e))?;
     let mut native_player = None;
+    let mut close_deadline = None;
     event_loop.run(move |event, _, flow| {
+        // Keep pumping window messages during shutdown. No new file commands
+        // or preview replies are accepted after an explicit close.
+        if let Some(deadline) = close_deadline {
+            *flow = if matches!(event, Event::UserEvent(DesktopEvent::ShutdownComplete))
+                || Instant::now() >= deadline
+            {
+                ControlFlow::Exit
+            } else {
+                ControlFlow::WaitUntil(deadline)
+            };
+            return;
+        }
         *flow = ControlFlow::Wait;
         match event {
             Event::WindowEvent {
@@ -928,12 +974,30 @@ fn desktop() -> Result<(), String> {
                 } else if task_active && !uninstall::confirm_close(window.hwnd()) {
                     return;
                 }
-                let _ = model.publish_context(u64::MAX, None);
-                model.lan.shutdown();
-                model.updater.cancel();
+                closing.store(true, Ordering::Release);
+                model.index.request_stop();
                 native_player.take();
-                model.monitor.shutdown();
-                *flow = ControlFlow::Exit;
+                // Let an update already committing its verified file finish.
+                model.updater.cancel();
+                let worker = Arc::clone(&model);
+                let finished = shutdown_proxy.clone();
+                let cleanup = std::thread::Builder::new()
+                    .name("fileskiff-shutdown".into())
+                    .spawn(move || {
+                        let _ = worker.publish_context(u64::MAX, None);
+                        worker.lan.shutdown();
+                        worker.monitor.shutdown();
+                        let _ = finished.send_event(DesktopEvent::ShutdownComplete);
+                    });
+                if cleanup.is_err() {
+                    *flow = ControlFlow::Exit;
+                } else {
+                    // A stalled device or a tray callback must not leave a
+                    // closed window resident forever.
+                    let deadline = Instant::now() + Duration::from_secs(3);
+                    close_deadline = Some(deadline);
+                    *flow = ControlFlow::WaitUntil(deadline);
+                }
             }
             Event::UserEvent(DesktopEvent::UpdateProgress(received, total)) => {
                 let _ = web.evaluate_script(&format!(
@@ -976,4 +1040,41 @@ fn desktop() -> Result<(), String> {
             _ => {}
         }
     });
+}
+
+#[cfg(test)]
+mod activity_tests {
+    use super::*;
+
+    #[test]
+    fn status_queries_do_not_block_close_or_uninstall() {
+        let busy = |command: &str, action: &str| {
+            writes_files(&Request {
+                id: 1,
+                command: command.to_owned(),
+                args: json!({"action":action}),
+            })
+        };
+        for key in [
+            "integration",
+            "operations",
+            "shelf",
+            "lan",
+            "preview",
+            "search",
+        ] {
+            assert!(!busy(key, "status"), "{key}");
+        }
+        assert!(!busy("lan", "phone_help"));
+        for (key, action) in [
+            ("integration", "path"),
+            ("integration", "set"),
+            ("operations", "undo"),
+            ("lan", "receive"),
+            ("shelf", "copy"),
+            ("preview_save_text", ""),
+        ] {
+            assert!(busy(key, action), "{key}");
+        }
+    }
 }

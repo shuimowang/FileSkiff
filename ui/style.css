@@ -166,10 +166,25 @@ input::placeholder { color: var(--subtle); }
   gap: 1px; overflow: hidden; white-space: nowrap; background: var(--chrome); pointer-events: none;
 }
 .crumbs:empty { display: none; }
+.crumbs::after { content: ""; flex: 0 0 20px; } /* Click through to edit even on long paths. */
 .crumbs button { flex: none; padding: 3px 5px; border-radius: 4px; pointer-events: auto; }
+.crumbs button:not(.crumb-divider) {
+  max-width: clamp(32px, calc(100% - 68px), 240px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .crumbs button:hover { background: var(--accent-soft); color: var(--accent); }
 .crumbs .last-crumb { font-weight: 600; }
-.crumb-divider { color: var(--subtle); margin: 0 2px; }
+.crumbs button.crumb-divider {
+  width: 19px; height: 24px; padding: 0; display: grid; place-items: center;
+  color: var(--muted); font-size: 0;
+}
+.crumb-divider::before {
+  content: "\e76c"; font: 10px "Segoe Fluent Icons", "Segoe MDL2 Assets";
+  transition: transform var(--quick);
+}
+.crumbs .crumb-divider[aria-expanded=true] { background: var(--accent-soft); color: var(--accent); }
+.crumb-divider[aria-expanded=true]::before { transform: rotate(90deg); }
 .filter-field { width: clamp(142px,18vw,275px); padding: 0 6px 0 9px; flex: none; }
 .operation-bar { height: 36px; padding: 1px 10px 5px; gap: 7px; }
 .operation-group { flex: none; gap: 2px; }
@@ -296,6 +311,30 @@ body.resizing, body.resizing * { cursor: col-resize; }
 .context-menu .icon-recycle { color: var(--danger); }
 .context-menu [role="menuitemradio"][aria-checked="true"] { background: var(--accent-soft); color: var(--accent); }
 .context-menu [role="menuitemradio"][aria-checked="true"]::after { content: "\e73e"; font: 13px/1 "Segoe Fluent Icons", "Segoe MDL2 Assets"; margin-left: auto; }
+
+.context-menu.crumb-menu {
+  display: flex; flex-direction: column; overflow: hidden;
+  width: min(326px, calc(100vw - 16px));
+  max-height: min(418px, calc(100vh - 118px));
+}
+.crumb-filter, .crumb-pages { display: flex; flex: none; align-items: center; gap: 7px; }
+.crumb-filter {
+  margin: 2px 2px 5px; padding: 0 8px;
+  color: var(--muted); background: var(--chrome); border: 1px solid var(--border); border-radius: 6px;
+}
+.crumb-filter:focus-within { border-color: var(--accent-focus); }
+.crumb-filter input { flex: 1; min-width: 0; height: 29px; color: var(--ink); outline: none; }
+.crumb-filter .icon::before { font-size: 13px; }
+.crumb-count, .crumb-pages { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.crumb-options { overflow: auto; min-height: 0; overscroll-behavior: contain; }
+.crumb-options .icon-folder { color: #d08b19; }
+.dark .crumb-options .icon-folder { color: #ffca66; }
+.crumb-options .crumb-option { gap: 8px; }
+.crumb-pages { margin-top: 5px; padding-top: 4px; justify-content: center; border-top: 1px solid var(--divider); }
+.crumb-pages button { width: 30px; min-height: 24px; justify-content: center; }
+.crumb-pages .icon::before { font-size: 12px; }
+.crumb-note { padding: 7px 9px; color: var(--muted); overflow-wrap: anywhere; line-height: 1.5; }
+.crumb-options .crumb-retry { color: var(--accent); justify-content: center; }
 
 .search-panel {
   position: fixed;

@@ -394,6 +394,10 @@
       resetPreview();
       const one = selected.size === 1 ? entries[selected.values().next().value] : null;
       if (one && !one.isDir) {
+        if (!window.QingyuPreview.supports(one, true)) {
+          window.QingyuPreview.info(preview, one, true);
+          return;
+        }
         const epoch = previewEpoch;
         const playbackEpoch = window.QingyuPreview.playbackEpoch();
         previewTimer = setTimeout(() => showMember(one, preview, () => epoch === previewEpoch && dialog.open, playbackEpoch), 140);
@@ -602,6 +606,10 @@
       if (busy || filterTimer) return;
       if (entry.isDir) { navigate(entry.path); return; }
       if (popup?.open) return;
+      if (!window.QingyuPreview.supports(entry, true)) {
+        window.QingyuPreview.info(preview, entry, true);
+        return;
+      }
       if (entry.encrypted && !password.value && !savedPassword) {
         failed(new Error('ARCHIVE_PASSWORD_REQUIRED'));
         return;
@@ -662,6 +670,10 @@
       const showPage = async (page = 0) => {
         if (!valid()) return;
         stopPreview(surface);
+        if (!window.QingyuPreview.supports(entry, true)) {
+          if (surface) window.QingyuPreview.info(surface, entry, true);
+          return;
+        }
         const previewJob = newJob();
         previewJobs.set(surface,previewJob);
         if (surface) {

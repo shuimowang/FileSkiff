@@ -1162,5 +1162,12 @@
   "Unverified": "未確認",
   "Windows could not remove this app. Close any open copies and check the file.": "Windows がアプリを削除できません。開いているコピーを閉じてファイルを確認してください。",
   "• Explorer context menu\n": "• エクスプローラーの右クリックメニュー\n",
-  "Index and cache": "索引とキャッシュ"
+  "Index and cache": "索引とキャッシュ",
+  "Choose a subfolder": "サブフォルダーを選択",
+  "File details only. Contents were not read.": "ファイル情報のみ。内容は読み込んでいません。",
+  "Location": "場所",
+  "No content preview. Press Alt+Enter for properties.": "プレビューできません。Alt+Enter でプロパティを表示します。",
+  "No subfolders available.": "サブフォルダーはありません。",
+  "Only file details are available.": "ファイル情報のみ表示できます。",
+  "Preview timed out. Retry or open the file in its default app.": "プレビューがタイムアウトしました。再試行するか、既定のアプリで開いてください。"
 }

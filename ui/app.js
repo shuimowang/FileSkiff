@@ -80,7 +80,10 @@
   }
   window.qingyuReceive = reply => {
     const request = waiters.get(reply?.id);
-    if (!request) return;
+    if (!request) {
+      if (reply?.data?.uri) window.QingyuPreview?.release(reply.data);
+      return;
+    }
     waiters.delete(reply.id);
     clearTimeout(request.timer);
     if (reply.error) request.reject(Object.assign(new Error(reply.error), {code:reply.code}));
@@ -466,11 +469,19 @@
     const fragments = document.createDocumentFragment();
     const parts = pathParts(pane.path);
     parts.forEach((part, index) => {
-      if (index) fragments.append(el("span", "crumb-divider", "›"));
       const crumb = button(part.name, index + 1 === parts.length ? "last-crumb" : "");
       crumb.title = part.path;
       crumb.addEventListener("click", () => navigate(part.path, pane));
-      fragments.append(crumb);
+      const menu = button("›", "crumb-divider");
+      menu.title = t("切换子文件夹", "Choose a subfolder") + " · " + part.name;
+      menu.setAttribute("aria-label", menu.title);
+      menu.setAttribute("aria-haspopup", "menu");
+      menu.setAttribute("aria-expanded", "false");
+      menu.addEventListener("click", event => {
+        event.stopPropagation();
+        api.openCrumbMenu(menu, part.path, parts[index + 1]?.path);
+      });
+      fragments.append(crumb, menu);
     });
     dom.crumbs.replaceChildren(fragments);
     scrollToLeaf();
@@ -1738,11 +1749,14 @@
   function paintPreview(force = false) {
     const items = selection(activePane());
     const item = items.length === 1 ? items[0] : null;
-    const key = item ? JSON.stringify([item.path, item.size, item.modified]) : "";
+    const key = item ? JSON.stringify([item.path, item.size, item.modified, state.prefs.autoPlay]) : "";
     const previous = dom.preview.querySelector(".preview-content");
     dom.preview.hidden = !state.prefs.preview;
     byId("previewWidth").hidden = dom.preview.hidden;
-    if (!force && state.prefs.preview && item && previous?.dataset.entry === key && previous.querySelector(".preview-player")) return;
+    // Repeated directory notifications should not restart the debounce for
+    // the same selected file. A new key, a failed load or a forced repaint can retry.
+    if (!force && state.prefs.preview && item && !item.isDir && previous?.dataset.entry === key &&
+        (previous.dataset.pending || previous.querySelector(".preview-player"))) return;
     clearTimeout(previewTimer);
     const epoch = ++previewEpoch;
     const preview = window.QingyuPreview;
@@ -1764,22 +1778,32 @@
       return;
     }
     dom.preview.append(el("h2", "", item.name), el("p", "preview-meta", typeOf(item) + "　" + (item.isDir ? "" : formatSize(item.size))));
-    const body = el("div", "preview-content", t("正在预览…", "Loading preview…"));
+    const body = el("div", "preview-content");
     body.dataset.entry = key;
     dom.preview.append(body);
+    if (!preview.supports(item)) {
+      preview.info(body, item);
+      return;
+    }
+    body.textContent = t("正在预览…", "Loading preview…");
+    body.dataset.pending = "true";
     const playbackEpoch = preview.playbackEpoch();
     const playMedia = !searchOpen() && !document.querySelector("dialog:modal");
     function load(page = 0) {
-      preview.request(item, page, false, "inline-preview").then(data => {
-        if (epoch !== previewEpoch || !data) {
+      body.dataset.pending = "true";
+      preview.request(item, page, false, "inline-preview", body).then(data => {
+        if (epoch !== previewEpoch) {
           preview.release(data);
           return;
         }
+        if (!data) { preview.info(body, item); return; }
         preview.render(body, data, item, {page, onPage:load, playMedia:playMedia && playbackEpoch === preview.playbackEpoch(),
           onArchive:() => window.QingyuArchive.show(item.path, otherPane()?.path),
           onItem:entry => open(entry)});
       }).catch(error => {
-        if (epoch === previewEpoch) body.textContent = error.message;
+        if (epoch === previewEpoch) preview.failure(body, error, () => load(page));
+      }).finally(() => {
+        if (epoch === previewEpoch) delete body.dataset.pending;
       });
     }
     const full = button(t("完整预览", "Quick Look"), "tool-button");
@@ -2307,6 +2331,7 @@
       state.prefs.language = result.locale.tag;
       setLanguage(result.locale);
       state.about = result.about;
+      window.QingyuPreview.configure(result.previewFormats);
       state.defaultPath = result.path;
       const old = result.state || {};
       state.locations = Array.isArray(result.locations) ? result.locations : [];

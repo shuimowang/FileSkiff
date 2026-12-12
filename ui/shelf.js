@@ -258,12 +258,17 @@
   }
 
   function preview(item) {
+    if (!window.QingyuPreview.supports(item)) {
+      say(t('此文件仅显示基本信息。','Only file details are available.'));
+      return;
+    }
     return run(async()=>{
       const fresh=await validate([item.id]);
       if(!fresh || !dialog.open) return;
       const quick=document.getElementById('quickLook');
-      await window.QingyuPreview.show(fresh[0],{nested:true,edit:false});
+      const shown = window.QingyuPreview.show(fresh[0],{nested:true,edit:false});
       if(quick.open)quick.addEventListener('close',()=>{if(dialog.open)check();},{once:true});
+      await shown;
     });
   }
 
@@ -328,7 +333,7 @@
         adopt.classList.add('shelf-adopt');
         tools.append(adopt);
       } else {
-        tools.append(button('','preview',t('预览','Preview'),()=>preview(item),true));
+        if(window.QingyuPreview.supports(item)) tools.append(button('','preview',t('预览','Preview'),()=>preview(item),true));
       }
       tools.append(button('','folder',t('定位到来源','Show in folder'),()=>locate(item),true),
         button('','close',t('移出清单','Remove from shelf'),()=>remove([item.id]),true));

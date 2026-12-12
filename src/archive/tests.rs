@@ -604,3 +604,38 @@ fn external_fixtures() {
         println!("已核对：{file}");
     }
 }
+
+#[test]
+fn unsupported_archive_entries_skip_decompression_even_when_large() {
+    use std::io::Write;
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("application.zip");
+    let mut zip = zip::ZipWriter::new(File::create(&path).unwrap());
+    let options = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated);
+    zip.start_file("nested/installer.APK", options).unwrap();
+    std::io::copy(&mut std::io::repeat(0).take(PREVIEW_LIMIT + 1), &mut zip).unwrap();
+    zip.start_file("notes.txt", options).unwrap();
+    zip.write_all(b"ordinary text").unwrap();
+    zip.finish().unwrap();
+    let listing = open(&path, json!({}), root.path(), "archive_list").unwrap();
+    let preview = |name: &str| {
+        let entry = listing["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|v| v["name"] == name)
+            .unwrap();
+        open(
+            &path,
+            json!({"id":entry["id"]}),
+            root.path(),
+            "archive_preview",
+        )
+        .unwrap()
+    };
+    let apk = preview("installer.APK");
+    assert_eq!(apk["preview"]["kind"], "external");
+    let txt = preview("notes.txt");
+    assert_eq!(txt["preview"]["text"], "ordinary text");
+}

@@ -5,6 +5,64 @@
   const q = window.Qingyu;
   const { t, onChange, quantity } = window.FileSkiffI18n;
   const context = new WeakMap();
+  const pendingReads = new WeakMap();
+  let commonFormats = new Set(), localFormats = new Set(), textNames = new Set();
+
+  function configure(formats) {
+    commonFormats = new Set(formats.common);
+    localFormats = new Set(formats.local);
+    textNames = new Set(formats.names);
+  }
+  function supports(entry, member = false) {
+    if (!entry) return false;
+    if (entry.isDir) return true;
+    const name = q.basename(entry.name || entry.path).toLowerCase();
+    const dot = name.lastIndexOf(".");
+    // Keep extensionless files and dotfiles eligible for bounded text detection.
+    if (dot <= 0 || textNames.has(name)) return true;
+    const suffix = name.slice(dot + 1);
+    return commonFormats.has(suffix) || (!member && localFormats.has(suffix));
+  }
+
+  function info(target, entry, member = false) {
+    clear(target);
+    const summary = node("section", "preview-info");
+    const fields = node("dl", "preview-properties");
+    function field(title, value) {
+      if (value) fields.append(node("dt", "", title), node("dd", "", value));
+    }
+    if (member) {
+      field(t("名称", "Name"), entry.name);
+      if (Number.isFinite(entry.size)) field(t("大小", "Size"), q.formatSize(entry.size));
+    } else {
+      field(t("所在位置", "Location"), q.parentOf(entry.path));
+      const modified = entry.modified ?? entry.modifiedUnixMs;
+      if (Number.isFinite(modified) && modified > 0) {
+        field(t("修改时间", "Modified"), new Date(modified).toLocaleString(document.documentElement.lang));
+      }
+    }
+    summary.append(fields, note(t("仅显示文件信息，未读取内容。", "File details only. Contents were not read.")));
+    if (!member) {
+      const props = button(t("属性", "Properties"), () => {
+        q.rpc("properties", {path:entry.path}).catch(error => notify(error.message, true));
+      });
+      props.title = "Alt+Enter";
+      summary.append(props);
+    }
+    target.append(summary);
+  }
+
+  function failure(target, error, retry) {
+    clear(target);
+    target.append(note(error.message));
+    if (error.previewTimeout) {
+      const again = button(t("重试", "Retry"), () => {
+        again.disabled = true;
+        retry();
+      });
+      target.append(again);
+    }
+  }
   let item, modalOptions, lastData, epoch = 0, stepping = false, editor = null;
   let feedbackTimer;
   const trail = [];
@@ -60,6 +118,8 @@
   }
 
   function clear(container) {
+    pendingReads.get(container)?.cancel();
+    container.removeAttribute("aria-busy");
     const state = context.get(container);
     context.delete(container);
     state?.observer?.disconnect();
@@ -92,13 +152,37 @@
     return !modal || modal.contains(container);
   }
 
-  function request(entry, page, expanded, slot) {
-    return q.rpc("preview", {
-      path: entry.path,
-      isDir: !!entry.isDir,
-      page, expanded, slot,
-      showHidden: !!q.state.prefs.showHidden,
-      showProtected: !!q.state.prefs.showProtected
+  function request(entry, page, expanded, slot, target) {
+    pendingReads.get(target)?.cancel();
+    if (!supports(entry)) return Promise.resolve(null);
+    target.setAttribute("aria-busy", "true");
+    return new Promise((resolve, reject) => {
+      const job = { cancel: error => {
+        q.rpc("preview_cancel", {slot}).catch(() => {});
+        finish(null, error);
+      } };
+      pendingReads.set(target, job);
+      const timer = setTimeout(() => {
+        const error = new Error(t("预览超时，可重试或用默认程序打开。", "Preview timed out. Retry or open the file in its default app."));
+        error.previewTimeout = true;
+        job.cancel(error);
+      }, 8000);
+      function finish(data, error) {
+        if (pendingReads.get(target) !== job) {
+          release(data);
+          return;
+        }
+        clearTimeout(timer);
+        pendingReads.delete(target);
+        target.removeAttribute("aria-busy");
+        if (error) reject(error);
+        else resolve(data);
+      }
+      q.rpc("preview", {
+        path: entry.path, isDir: !!entry.isDir, page, expanded, slot,
+        showHidden: !!q.state.prefs.showHidden,
+        showProtected: !!q.state.prefs.showProtected
+      }).then(data => finish(data), error => finish(null, error));
     });
   }
 
@@ -737,16 +821,20 @@
     if (body.contains(document.activeElement)) dialog.focus({ preventScroll: true });
     clear(body);
     body.scrollTop = 0;
-    body.setAttribute("aria-busy", "true");
+    if (!supports(item)) {
+      info(body, item);
+      return;
+    }
     const pending = note(t("正在读取预览…", "Loading preview…"));
     pending.classList.add("quick-look-pending");
     body.append(pending);
     try {
-      const data = await request(item, page, true, "quick-look");
+      const data = await request(item, page, true, "quick-look", body);
       if (current !== epoch || !dialog.open) {
         release(data);
         return;
       }
+      if (!data) { info(body, item); return; }
       lastData = data;
       render(body, data, item, { expanded: true, edit: true, reload: () => load(), onPage: load,
         onItem: entry => {
@@ -754,7 +842,7 @@
           show(entry, { nested: true });
         }, ...modalOptions });
     } catch (error) {
-      if (current === epoch) body.replaceChildren(note(error.message));
+      if (current === epoch) failure(body, error, () => load(page));
     } finally {
       if (current === epoch) body.removeAttribute("aria-busy");
     }
@@ -810,6 +898,11 @@
 
   async function show(entry, options = {}) {
     if (!entry?.path || !canNavigate()) return;
+    if (!dialog.open && !supports(entry)) {
+      const size = Number.isFinite(entry.size) ? q.formatSize(entry.size) + " · " : "";
+      notify(size + t("无内容预览，按 Alt+Enter 查看属性。", "No content preview. Press Alt+Enter for properties."));
+      return;
+    }
     editor = null;
     feedback.hidden = true;
     if (!options.nested) trail.length = 0;
@@ -900,6 +993,6 @@
     }
   });
 
-  window.QingyuPreview = { render, request, release, clear, show, close, pausePlayback,
+  window.QingyuPreview = { configure, supports, info, failure, render, request, release, clear, show, close, pausePlayback,
     playbackEpoch: () => playbackEpoch, isOpen: () => dialog.open };
 })();

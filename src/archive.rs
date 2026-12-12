@@ -464,6 +464,9 @@ pub fn handle(op: &str, args: &Value, home: &Path) -> Result<Value> {
         }
         "archive_preview" => {
             let member = index.get(&args["id"])?;
+            if !member.is_dir && !crate::previews::supports_member(&member.name) {
+                return Ok(json!({"preview":{"kind":"external"},"name":member.name,"path":member.path}));
+            }
             if member.is_dir || member.size > PREVIEW_LIMIT {
                 return Err(t(
                     "单个预览文件上限为 24 MiB。",

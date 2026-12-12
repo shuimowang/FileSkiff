@@ -1,4 +1,4 @@
-FileSkiff 2.0.0-preview.18
+FileSkiff 2.0.0-preview.19
 Third-party licenses and notices for Windows x64
 =================================================
 
