@@ -1,16 +1,22 @@
 # FileSkiff · 青屿
 
-[简体中文](README.zh-CN.md) · [Download for Windows x64](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.13/FileSkiff.exe) · [Release notes and checksums](https://github.com/shuimowang/FileSkiff/releases)
+[简体中文](README.zh-CN.md) · [Download for Windows x64](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.14/FileSkiff.exe) · [Release notes and checksums](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.14)
 
 FileSkiff is a Windows file manager built with Rust. Find a file across your drives, press **Space** to check its contents, then drag it into the folder open in the other pane.
 
-**New in 2.0.0-preview.13** — [Transfer files over your LAN](#lan-transfers). Send files directly between two Windows PCs or use [Quicker Link](https://getquicker.net/Sharedaction?code=b02b2732-f087-4e45-416d-08deee3e76ba) to exchange files with an Android phone.
+**New in 2.0.0-preview.14** — Open [Settings → System integration](#system-integration-and-launch-arguments) to add **Open in FileSkiff** to the Windows context menu for folders, folder backgrounds and drives.
+
+- **Quicker** — Copy the two commands for **Open file location** and **Open folder**. Both use the path of the running EXE.
+- **Terminal** — Optionally add `fileskiff` to your user PATH. Reopen the terminal and run `fileskiff --select "D:\Work\Plan.pdf"` to reveal a file.
+- **Window information** — Allow local apps to [read the current folder, selection and tabs](#read-a-window-snapshot) for one window. Access is off by default. Neither Quicker command needs it.
+
+[Get started](#get-started) · [Launch arguments](#launch-arguments) · [LAN transfers between PCs and Android](#lan-transfers)
 
 ![A starred folder in Favorites, with image thumbnails and a preview on the right](docs/screenshots/en-preview.png)
 
 ## Get started
 
-1. Download `FileSkiff.exe` from [Releases](https://github.com/shuimowang/FileSkiff/releases) and run it as your regular Windows user. The preview build is unsigned. You can check its SHA-256 against `SHA256SUMS.txt` on the release page.
+1. Download `FileSkiff.exe` from [2.0.0-preview.14](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.14), save it in a folder you plan to keep, and run it as your regular Windows user. The preview build is unsigned. You can check its SHA-256 against `SHA256SUMS.txt` on the release page.
 2. Open **Settings → Language** to choose **English** or **简体中文**. The interface switches immediately. FileSkiff remembers the selection for your next launch. [See the language picker](docs/screenshots/en-settings.png)
 3. Press **Ctrl+F** to search by name. FileSkiff builds its own local index in the background and reuses it on subsequent launches. Results appear as progress is made. Try `report ext:pdf` or `folder: design`. [See search in action](docs/screenshots/en-search.png)
 
@@ -24,6 +30,64 @@ Open **Settings → About** to see the running version, open or copy the GitHub 
 - **Quicker** — Update the [FileSkiff action](https://getquicker.net/Sharedaction?code=8203df46-3205-4466-a393-944edd208461) from its share page when prompted. The action opens a maximized window on both first launch and subsequent launches.
 
 Double-clicking the EXE opens a normal window. For a maximized shortcut, add `--maximized` after the executable path. You can also supply a folder, for example `FileSkiff.exe --maximized "D:\Work files"`.
+
+## System integration and launch arguments
+
+Open **Settings → System integration**. The Windows menu, user PATH and local window access are independent options. You can copy both Quicker commands with all three switches off.
+
+![System integration with Windows context menu, Quicker commands, user PATH and local window access](docs/screenshots/en-integration.png)
+
+### Launch arguments
+
+| Task | Example |
+| --- | --- |
+| Browse a folder | `FileSkiff.exe --open "D:\Work files"` or `FileSkiff.exe "D:\Work files"` |
+| Reveal a file | `FileSkiff.exe --select "D:\Work files\Plan.pdf"` |
+| Select a folder in its parent | `FileSkiff.exe --select "D:\Work files"` |
+| Use Explorer-style selection | `FileSkiff.exe /select,"D:\Work files\Plan.pdf"` |
+| Select multiple items | `FileSkiff.exe --select "D:\Work files\A.txt" "D:\Work files\B.txt"` |
+| Open Quick Look | `FileSkiff.exe --preview "D:\Work files\Plan.pdf"` |
+| Maximize the window at Downloads | `FileSkiff.exe --maximized shell:Downloads` |
+
+Each invocation opens a window. Items sharing a parent are selected together. Different directories open in separate tabs, up to 24. A bare file path selects the item without executing it. Hidden targets are revealed in the current pane only. Use `--help` for a summary. FileSkiff understands `/n` and `/e` prefixes and common filesystem aliases such as `shell:Desktop` and `shell:Downloads`. Keep using Explorer for virtual folders such as This PC and Recycle Bin, `/root` restrictions and special Shell objects.
+
+### Quicker and Windows Explorer
+
+Under **Quicker commands** in FileSkiff, click **Copy** next to each command and paste it into the corresponding field in [Quicker’s file manager settings](https://docs.getquicker.net/v2/features/settings/#file-managers). The examples below assume you saved the EXE in `D:\FileSkiff`. Keep the quotes and the lowercase `%path%` placeholder.
+
+| Setting | Example |
+| --- | --- |
+| Open file location | `"D:\FileSkiff\FileSkiff.exe" --select "%path%"` |
+| Open folder | `"D:\FileSkiff\FileSkiff.exe" --open "%path%"` |
+
+If you move the EXE or a Quicker action update changes its cache path, reopen FileSkiff from the new location and copy both commands again. Update the context menu and repair the PATH command if you enabled them.
+
+The optional Explorer menu applies to the current Windows user and covers folders, folder backgrounds and drives. On Windows 11, check **Show more options**. The default application stays unchanged. Use the same page to repair an entry after moving the EXE or to remove it before deleting the program.
+
+### Run fileskiff from a terminal
+
+Turn on **Settings → System integration → Add fileskiff to your PATH**. Restart your terminal and, if necessary, its parent application (for example, an editor or Windows Terminal).
+
+```powershell
+fileskiff --version
+fileskiff --open "D:\Work files"
+fileskiff --select "D:\Work files\Plan.pdf"
+fileskiff --preview "D:\Work files\Plan.pdf"
+```
+
+The option is off by default. It appends a dedicated command directory, `%LOCALAPPDATA%\QingyuExplorer\Commands`, to the current user's PATH. A small launcher forwards arguments to the configured EXE. If the EXE moves or a Quicker update changes its path, run the new EXE and choose **Repair command**. Disable this option before deleting FileSkiff. Existing PATH entries are preserved. Use `Get-Command fileskiff -All` in PowerShell to check for other commands with the same name. Prefer absolute EXE paths for Quicker templates.
+
+### Read a window snapshot
+
+In the target window, open **Settings → System integration** and turn on **Allow local access to window information**. Other programs in the same Windows user session can then read the directory, selected paths and tabs. Access ends when you disable it or close that window. Every new window starts with access off.
+
+Expand **Example query command** to copy the command for that window. Run `FileSkiff.exe --query <HWND>` using the same executable path and capture stdout as one line of UTF-8 JSON. Supply the top-level window handle in decimal or hexadecimal with a `0x` prefix. On failure the process exits with a nonzero code and returns an `error` field.
+
+```json
+{"schema":1,"hwnd":123456,"view":"directory","path":"D:\\Work","selection":["D:\\Work\\A.txt"],"selectionCount":1,"truncated":false,"activeTab":0,"tabs":[{"left":"D:\\Work","right":null,"active":"left"}]}
+```
+
+`activeTab` is zero-based. A null `right` means a single pane. In the `search` view, `selection` contains search results while `path` stays at the active directory. If `truncated` is true, only the count is available. Ask the user for a smaller selection before acting. This interface neither changes the active window nor uses the clipboard.
 
 ## Organize files side by side
 
@@ -97,7 +161,9 @@ cargo test --locked
 .\dist\FileSkiff.exe
 ```
 
-You can also run `cargo build --release --locked` directly. The default Cargo output is `target\release\fileskiff.exe`. The Rust host embeds the HTML, CSS and JavaScript from `ui/` at compile time. The optional archive integration test uses external fixtures and is skipped by default.
+You can also run `cargo build --release --locked` directly. The default Cargo output is `target\release\fileskiff.exe`. The Rust host embeds the HTML, CSS and JavaScript from `ui/`. During the build, `build.rs` automatically compiles `tools/fileskiff_command.rs` and the app embeds the resulting command launcher. The portable download remains a single EXE.
+
+By default, `cargo test --locked` skips the archive test that requires external fixtures and the command launcher test that requires a release EXE specified by `FILESKIFF_COMMAND_TEST_EXE`.
 
 ## License
 

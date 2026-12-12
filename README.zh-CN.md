@@ -1,16 +1,22 @@
 # 青屿文件管理器 · FileSkiff
 
-[English](README.md) · [下载 Windows x64 版](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.13/FileSkiff.exe) · [版本说明与校验值](https://github.com/shuimowang/FileSkiff/releases)
+[English](README.md) · [下载 Windows x64 版](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.14/FileSkiff.exe) · [版本说明与校验值](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.14)
 
 青屿是一款用 Rust 开发的 Windows 文件管理器。你可以在全盘搜索里找到文件，按**空格**查看内容，再把它拖到另一栏已经打开的文件夹里。
 
-**2.0.0-preview.13** 新增[局域网互传](#局域网互传)。两台 Windows 电脑可以直接互传文件，电脑和 Android 手机之间则沿用 [Quicker Link](https://getquicker.net/Sharedaction?code=b02b2732-f087-4e45-416d-08deee3e76ba) 的配对和发送队列。
+**2.0.0-preview.14 新增[系统集成](#系统集成与外部调用)**。打开「设置 → 系统集成」，可为 Windows 的文件夹、文件夹空白处和磁盘添加「用青屿打开此目录」右键菜单。
+
+- **Quicker**　直接复制「打开所在位置」和「打开文件夹」两条命令，青屿会自动填好当前 EXE 的完整路径。
+- **终端**　可选将 `fileskiff` 加入用户 PATH。重新打开终端，运行 `fileskiff --select "D:\Work\Plan.pdf"` 即可定位并选中文件。
+- **窗口信息**　按需允许本机程序[读取当前目录、选中路径和标签页](#只读窗口查询)。默认关闭，仅对当前窗口生效。Quicker 两条启动命令都无需此权限。
+
+[开始使用](#开始使用) · [启动参数](#替换常用的-explorer-命令) · [电脑与手机局域网互传](#局域网互传)
 
 ![地址栏星标亮起，当前目录已加入左侧常用位置，右侧显示图片预览](docs/screenshots/zh-preview.png)
 
 ## 开始使用
 
-1. 从 [Releases](https://github.com/shuimowang/FileSkiff/releases) 下载 `FileSkiff.exe`，双击运行即可。预览版 EXE 未签名，发布页提供 `SHA256SUMS.txt` 供校验。
+1. 从 [2.0.0-preview.14 发布页](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.14) 下载 `FileSkiff.exe`，放到准备长期使用的目录，双击运行即可。预览版 EXE 未签名，发布页提供 `SHA256SUMS.txt` 供校验。
 2. 打开**设置 → 语言**，选择 **简体中文** 或 **English**。切换立即生效，下次启动会记住你的选择。[查看语言设置](docs/screenshots/zh-settings.png)
 3. 按 **Ctrl+F** 搜索文件名。首次运行时，青屿会在后台建立本机索引，结果会逐步出现。下次启动直接使用已保存的索引。可以试试 `报告 ext:pdf` 或 `folder: 设计`。[查看全盘搜索](docs/screenshots/zh-search.png)
 
@@ -24,6 +30,68 @@
 - **通过 Quicker 启动**　发现新版后按提示打开[青屿动作页](https://getquicker.net/Sharedaction?code=8203df46-3205-4466-a393-944edd208461)更新。首次下载完成或再次从缓存启动时，青屿都会直接最大化打开。
 
 双击 EXE 仍按普通窗口打开。想让快捷方式也默认最大化，可以在程序路径后添加 `--maximized`。也可以同时指定目录，例如 `FileSkiff.exe --maximized "D:\工作资料"`。
+
+## 系统集成与外部调用
+
+打开「设置 → 系统集成」。Windows 右键菜单、用户 PATH 和窗口信息读取可以分别启用。三个开关都关闭时，仍然可以复制并使用两条 Quicker 命令。
+
+![系统集成中的 Windows 右键菜单、Quicker 命令、用户 PATH 和窗口读取选项](docs/screenshots/zh-integration.png)
+
+### 替换常用的 Explorer 命令
+
+| 操作 | 命令示例 |
+| --- | --- |
+| 进入文件夹 | `FileSkiff.exe "D:\工作资料"` 或 `FileSkiff.exe --open "D:\工作资料"` |
+| 定位文件，打开父目录并选中 | `FileSkiff.exe --select "D:\工作资料\项目计划.pdf"` |
+| 定位文件夹，在上一级选中它 | `FileSkiff.exe --select "D:\工作资料"` |
+| 沿用 Explorer 定位写法 | `FileSkiff.exe /select,"D:\工作资料\项目计划.pdf"` |
+| 选中多个文件 | `FileSkiff.exe --select "D:\工作资料\A.txt" "D:\工作资料\B.txt"` |
+| 快速预览 | `FileSkiff.exe --preview "D:\工作资料\项目计划.pdf"` |
+| 最大化打开下载目录 | `FileSkiff.exe --maximized shell:Downloads` |
+
+每次调用新开窗口。同目录的目标会一起选中，跨目录的目标分组到至多 24 个标签页。直接传文件路径会定位文件，不会运行它。定位隐藏文件时，只在当前窗格临时显示指定项目。可用 `--help` 查看参数。
+
+支持普通文件系统路径，以及桌面、下载、文档、图片和用户目录等常用 `shell:` 别名。可识别 `/n`、`/e` 前缀。需要回收站、此电脑等虚拟目录、`/root` 限定浏览范围或特殊 Shell 对象时，请保留原来的 Explorer 调用。
+
+### 配置 Quicker
+
+在青屿的「Quicker 自定义命令」区域，分别点击两条命令旁的「复制」，粘贴到 Quicker 的「设置 → 动作 → 模块功能选项 → 资源管理器」对应设置项。下表以 EXE 放在 `D:\FileSkiff` 为例。保留引号和小写 `%path%`。
+
+| 设置项 | 命令 |
+| --- | --- |
+| 自定义“打开所在位置”命令 | `"D:\FileSkiff\FileSkiff.exe" --select "%path%"` |
+| 自定义“打开文件夹”命令 | `"D:\FileSkiff\FileSkiff.exe" --open "%path%"` |
+
+[Quicker 的文件管理器说明](https://docs.getquicker.net/v2/features/settings/#file-managers)列出了每个内置选项的适配范围。移动 EXE 或升级 Quicker 动作导致缓存路径变化时，请从新位置打开青屿，重新复制两条命令，并修复已启用的右键菜单和 PATH 命令。
+
+### Windows 右键菜单
+
+启用后，当前 Windows 用户可右键单击文件夹、窗口内空白处或磁盘来打开相应目录。Windows 11 有时需要点击「显示更多选项」。默认打开方式保持不变。移动 EXE 后可以在原页面更新菜单，删除程序前可在此关闭菜单。
+
+### 在终端里直接运行 fileskiff
+
+在「设置 → 系统集成」中启用「将 fileskiff 加入用户 PATH」。重新打开终端后即可运行以下命令。若终端由常驻的编辑器或 Windows Terminal 启动，需要退出并重新打开相应程序，让它读取新的环境变量。
+
+```powershell
+fileskiff --version
+fileskiff --open "D:\工作资料"
+fileskiff --select "D:\工作资料\项目计划.pdf"
+fileskiff --preview "D:\工作资料\项目计划.pdf"
+```
+
+开关默认关闭。启用后仅向当前账户的 PATH 追加专用目录 `%LOCALAPPDATA%\QingyuExplorer\Commands`，里面的启动程序把参数传给青屿。即使 EXE 改了名字，也能用同一个命令。青屿移动位置或 Quicker 缓存路径改变后，打开新位置的 EXE 并点击「修复命令」。删除青屿前请先关闭此开关，原有 PATH 条目会保留。若有同名程序，先用 `Get-Command fileskiff -All` 核对命令来源。Quicker 自定义命令仍建议使用完整路径。
+
+### 只读窗口查询
+
+在需要查询的窗口中进入「设置 → 系统集成」，开启「允许本机读取窗口信息」。此选项只对本窗口生效，默认关闭。启用期间，同一 Windows 用户会话中的其他程序也能读取当前目录、选中路径和标签页。关闭开关或窗口后立即停止提供信息。
+
+展开「查询命令示例」，即可复制当前窗口的实际命令。使用同一路径的 EXE 调用 `FileSkiff.exe --query <HWND>`，通过管道读取标准输出中的一行 UTF-8 JSON。传入青屿顶层窗口句柄，接受十进制或 `0x` 前缀的十六进制。返回非零退出码及 `error` 表示读取失败。
+
+```json
+{"schema":1,"hwnd":123456,"view":"directory","path":"D:\\Work","selection":["D:\\Work\\A.txt"],"selectionCount":1,"truncated":false,"activeTab":0,"tabs":[{"left":"D:\\Work","right":null,"active":"left"}]}
+```
+
+`activeTab` 从 0 开始，`right` 为 `null` 表示单栏。`view` 为 `search` 时，选区来自搜索结果，`path` 仍是活动窗格的目录。选区过大时，`truncated` 为 `true`，只返回选中数量，调用方应停止文件操作并提示缩小选区。该接口不切换目录、不修改选区，也不使用剪贴板。
 
 ## 两个目录一起整理
 
@@ -97,7 +165,9 @@ cargo test --locked
 .\dist\FileSkiff.exe
 ```
 
-也可以直接运行 `cargo build --release --locked`，默认输出为 `target\release\fileskiff.exe`。构建时会将 `ui/` 目录下的 HTML、CSS 和 JavaScript 嵌入 Rust 程序。可选的压缩包集成测试需要外部样本，默认跳过。
+也可以直接运行 `cargo build --release --locked`，默认输出为 `target\release\fileskiff.exe`。构建时，`build.rs` 会自动编译 `tools/fileskiff_command.rs`。生成的命令启动器和 `ui/` 目录下的 HTML、CSS、JavaScript 一起嵌入主程序，便携版仍只需下载一个 EXE。
+
+`cargo test --locked` 默认跳过两项测试。压缩包测试需要外部样本，命令启动器测试需要通过 `FILESKIFF_COMMAND_TEST_EXE` 指定实际的发布版 EXE。
 
 ## 许可证
 
