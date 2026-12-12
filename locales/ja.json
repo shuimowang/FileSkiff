@@ -1209,5 +1209,17 @@
   "Phone transfers are optional. PCs can transfer files directly. For Android, use Quicker with Quicker Link or choose a trusted custom Quicker action.": "パソコン同士では直接転送できます。Android との転送には Quicker と Quicker Link、または信頼できるカスタム Quicker アクションを設定してください。",
   "Run a Quicker action automatically on matching events": "条件に合うときに Quicker アクションを自動実行",
   "Set up phone transfers": "スマホ転送の設定",
-  "Use these commands only if Quicker is installed. They do not require access to window information.": "Quicker がインストールされている場合に使えます。ウィンドウ情報の共有は不要です。"
+  "Use these commands only if Quicker is installed. They do not require access to window information.": "Quicker がインストールされている場合に使えます。ウィンドウ情報の共有は不要です。",
+  "Already enabled. Manage it in Settings → System integration.": "有効です。「設定 → システム統合」で管理できます。",
+  "Check the command in Settings → System integration.": "「設定 → システム統合」でコマンドの状態を確認してください。",
+  "Get started": "使い始める",
+  "Preview files": "プレビュー",
+  "Quick setup": "初期設定",
+  "Reopen your terminal and run this command to open the current folder. You can turn it off in System integration.": "ターミナルを開き直し、次のコマンドで現在のフォルダーを開けます。「システム統合」で無効にできます。",
+  "Save folder to favorites": "お気に入りに追加",
+  "Search all drives": "全ドライブを検索",
+  "Skip": "スキップ",
+  "Space": "スペース",
+  "The fileskiff command is ready. Reopen your terminal.": "fileskiff コマンドを有効にしました。ターミナルを開き直してください。",
+  "Welcome to FileSkiff": "FileSkiff へようこそ"
 }

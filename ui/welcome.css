@@ -1,0 +1,56 @@
+/* First run shares the theme samples and system colors with General settings. */
+.dialog.welcome {
+  width: min(558px, calc(100vw - 28px)); max-height: calc(100vh - 28px);
+  border-radius: 15px; padding: 0; overflow: hidden;
+  box-shadow: 0 22px 75px #0a233336, 0 4px 14px #0a23331c;
+}
+.welcome[open] { display: flex; flex-direction: column; }
+.welcome > header, .welcome > footer {
+  display: flex; align-items: center; flex: none; gap: 12px;
+  padding: 20px 24px;
+}
+.welcome > header { padding-bottom: 16px; }
+.welcome header img { width: 36px; height: 36px; }
+.welcome header h2 { flex: 1; margin: 0; font-size: 20px; font-weight: 620; line-height: 1.3; }
+.welcome #guideClose { min-height: 30px; width: 30px; padding: 0; border: 0; }
+.welcome #guideClose:hover { color: var(--danger); background: var(--row-over); }
+.welcome #guideLanguage { width: auto; max-width: 40%; border-radius: 7px; background: var(--chrome); }
+.guide-body { overflow: auto; overscroll-behavior: contain; padding: 0 24px 18px; }
+.welcome .pref-themes { margin-bottom: 18px; gap: 10px; }
+.welcome label.pref-theme { position: relative; min-width: 0; margin: 0; text-align: center; }
+.welcome .theme-sample { height: clamp(52px, 11vh, 82px); }
+.welcome .theme-caption { line-height: 1.35; padding-top: 6px; }
+.welcome .guide-path {
+  display: grid; align-items: center; grid-template-columns: 17px 1fr; gap: 5px 11px;
+  padding: 14px 16px; margin: 0; line-height: 1.48; color: var(--muted);
+  background: var(--chrome); border: 1px solid var(--border); border-radius: 10px;
+}
+.welcome .guide-path:has(input:enabled:hover), .welcome .guide-path:has(input:focus-visible) { border-color: var(--accent-focus); }
+.welcome .guide-path:has(input:checked:enabled) { border-color: var(--accent-focus); }
+.guide-path input { width: 16px; height: 16px; margin: 0; }
+.welcome .guide-path label { width: fit-content; margin: 0; font-size: 14px; color: var(--ink); font-weight: 600; }
+.guide-path span,.guide-path code { grid-column: 2; }
+.guide-path code { font: 12px/1.5 Consolas, monospace; color: var(--accent); user-select: text; }
+.guide-tips { display: flex; flex-wrap: wrap; gap: 10px 14px; justify-content: space-between; padding-top: 18px; }
+.guide-tips > span { display: flex; align-items: center; gap: 7px; color: var(--muted); font-size: 12px; }
+.guide-tips kbd {
+  display: inline-flex; align-items: center; min-height: 22px; padding: 0 6px; font: 600 11px "Segoe UI",sans-serif;
+  color: var(--ink); background: var(--chrome); border: 1px solid var(--border); border-bottom-width: 2px;
+  border-radius: 5px; white-space: nowrap;
+}
+.guide-error:not(:empty) { padding-top: 12px; color: var(--danger); overflow-wrap: anywhere; }
+.welcome > footer { padding-block: 14px; border-top: 1px solid var(--divider); background: var(--chrome); justify-content: flex-end; gap: 8px; }
+.welcome footer button { min-height: 34px; padding: 0 18px; border-radius: 7px; }
+.welcome #guideStart { font-weight: 600; background: var(--accent); color: var(--white); border-color: transparent; }
+.welcome #guideStart:hover { filter: brightness(1.07); }
+.welcome #guideSkip { border: 0; }
+.preferences #guideAgain { width: auto; padding-inline: 10px; color: var(--accent); font-weight: 500; }
+@media (max-height: 520px), (max-width: 520px) {
+  .welcome > header,.welcome > footer { padding: 12px 16px; }
+  .welcome header h2 { font-size: 17px; }
+  .welcome header img { width: 29px; height: 29px; }
+  .guide-body { padding: 0 16px 13px; }
+  .welcome .guide-path { padding: 11px 12px; }
+  .guide-tips { padding-top: 12px; gap: 8px; }
+  .welcome .pref-themes { margin-bottom: 12px; }
+}

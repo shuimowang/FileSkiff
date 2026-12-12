@@ -39,7 +39,7 @@
     "addressForm", "address", "crumbs", "filter", "searchPanel", "searchInput", "searchResults",
     "searchStatus", "toast", "menu", "dialog"].map(id => [id, byId(id)]));
   const state = { tabs: [], activeTab: "", favorites: [], locations: [], defaultPath: "",
-    prefs: { language: "zh-CN", showHidden: false, showProtected: false, showExtensions: true, showTips: true, autoPlay: true, preview: false, restoreTabs: true, reduceMotion: false, sidebarHidden: false, theme: "system", viewMode: "details" } };
+    prefs: { language: "zh-CN", setupPending: false, showHidden: false, showProtected: false, showExtensions: true, showTips: true, autoPlay: true, preview: false, restoreTabs: true, reduceMotion: false, sidebarHidden: false, theme: "system", viewMode: "details" } };
   // Window sharing is permission for this one running window only. Neither
   // settings serialization nor the generic preference loader sees this flag.
   Object.defineProperty(state.prefs, "shareWindow", { value: false, writable: true });
@@ -2489,6 +2489,9 @@
       window.QingyuPreview.configure(result.previewFormats);
       state.defaultPath = result.path;
       const old = result.state || {};
+      // Older profiles have no onboarding flag and should open as usual.
+      // An explicit launch target defers setup to the next ordinary window.
+      state.prefs.setupPending = result.state == null;
       state.locations = Array.isArray(result.locations) ? result.locations : [];
       state.favorites = (Array.isArray(old.favorites) ? old.favorites : result.favorites || [])
         .filter(place => typeof place?.path === "string" && typeof place?.name === "string").slice(0, 500);
@@ -2532,7 +2535,10 @@
         } catch (_) { /* An explicit search surfaces any connection error. */ }
       }, 400);
       // The Quicker copy has loaded the UI and restored the session.
-      requestAnimationFrame(() => rpc("ready").catch(() => {}));
+      requestAnimationFrame(() => {
+        rpc("ready").catch(() => {});
+        if (!launch.length && state.prefs.setupPending) window.FileSkiffWelcome.show();
+      });
     } catch (error) {
       dom.workspace.replaceChildren(el("p", "empty", error.message));
       report(error);

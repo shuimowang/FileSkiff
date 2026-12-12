@@ -816,6 +816,7 @@ fn desktop() -> Result<(), String> {
                     include_str!("../ui/integration.css"),
                     include_str!("../ui/operations.css"),
                     include_str!("../ui/settings.css"),
+                    include_str!("../ui/welcome.css"),
                     include_str!("../ui/shelf.css"),
                 ]
                 .join("\n")
@@ -835,6 +836,7 @@ fn desktop() -> Result<(), String> {
                 include_str!("../ui/lan.js"),
                 include_str!("../ui/integration.js"),
                 include_str!("../ui/settings.js"),
+                include_str!("../ui/welcome.js"),
                 include_str!("../ui/operations.js"),
                 include_str!("../ui/shelf.js"),
                 include_str!("../ui/actions.js"),

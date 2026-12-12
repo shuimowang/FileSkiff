@@ -1209,5 +1209,17 @@
   "Phone transfers are optional. PCs can transfer files directly. For Android, use Quicker with Quicker Link or choose a trusted custom Quicker action.": "電腦之間可直接傳輸。若要與 Android 手機互傳，請搭配 Quicker 和 Quicker Link，或選擇信任的自訂 Quicker 動作。",
   "Run a Quicker action automatically on matching events": "符合條件時自動執行 Quicker 動作",
   "Set up phone transfers": "設定手機互傳",
-  "Use these commands only if Quicker is installed. They do not require access to window information.": "僅在已安裝 Quicker 時使用這些命令，無須開放讀取視窗資訊。"
+  "Use these commands only if Quicker is installed. They do not require access to window information.": "僅在已安裝 Quicker 時使用這些命令，無須開放讀取視窗資訊。",
+  "Already enabled. Manage it in Settings → System integration.": "已啟用。可在「設定 → 系統整合」中管理。",
+  "Check the command in Settings → System integration.": "請在「設定 → 系統整合」中檢查命令狀態。",
+  "Get started": "開始使用",
+  "Preview files": "預覽檔案",
+  "Quick setup": "新手導覽",
+  "Reopen your terminal and run this command to open the current folder. You can turn it off in System integration.": "重新開啟終端機後，輸入下方命令即可用青嶼開啟目前的資料夾。可隨時在「系統整合」中關閉。",
+  "Save folder to favorites": "加入常用位置",
+  "Search all drives": "搜尋所有磁碟",
+  "Skip": "略過",
+  "Space": "空白鍵",
+  "The fileskiff command is ready. Reopen your terminal.": "已啟用 fileskiff 命令，請重新開啟終端機。",
+  "Welcome to FileSkiff": "歡迎使用青嶼"
 }

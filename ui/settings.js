@@ -106,6 +106,10 @@
         t('减少菜单、标签和窗口的过渡动画。', 'Reduce menu, tab and window transitions.'),
         value => document.documentElement.classList.toggle('reduce-motion', value))
     );
+    controls.append(button('guideAgain', t('新手向导', 'Quick setup'), () => {
+      context.close();
+      window.FileSkiffWelcome.show();
+    }));
     host.append(themePicker(), rows);
   }
 
@@ -387,5 +391,5 @@
     dialog.showModal();
     nav.querySelector('[aria-selected=true]').focus({preventScroll:true});
   }
-  window.FileSkiffSettings = { show };
+  window.FileSkiffSettings = { show, themePicker };
 })();
