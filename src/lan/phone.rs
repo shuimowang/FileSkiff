@@ -10,6 +10,29 @@ const SHARE: &str = "b02b2732-f087-4e45-416d-08deee3e76ba";
 const MAX_BATCH: usize = 32;
 const LIMIT: u64 = 256 * 1024 * 1024;
 
+pub(super) fn hold_outgoing(args: &Value) -> Result<Option<crate::shelf::Guard>> {
+    if args.get("shelf").is_none() || (args["action"] == "custom" && args["direction"] != "send") {
+        return Ok(None);
+    }
+    let paths = crate::strings(args, "paths")?;
+    if paths.is_empty() {
+        // An empty Link draft opens pairing, without any file handoff.
+        return Ok(None);
+    }
+    let limit = if args["action"] == "phone" {
+        MAX_BATCH
+    } else {
+        super::MAX_FILES
+    };
+    if paths.len() > limit {
+        return Err(crate::i18n::fmt!(
+            "每批最多发送 {limit} 个文件。",
+            "Send at most {limit} files at a time."
+        ));
+    }
+    crate::shelf::hold(args, &paths).map(Some)
+}
+
 pub(super) fn help() -> Result<Value> {
     let link = format!("https://getquicker.net/Sharedaction?code={SHARE}");
     files::shell_open(OsStr::new(&link), None)?;
@@ -202,6 +225,42 @@ pub(super) fn custom(args: &Value) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shelf_is_checked_only_for_file_handoffs() {
+        let _fixture = crate::shelf::fixture();
+        let root = tempfile::tempdir().unwrap();
+        let original = root.path().join("待发送.txt");
+        let moved = root.path().join("original.txt");
+        std::fs::write(&original, b"sample").unwrap();
+        let path = crate::clean_path(&original);
+        let added = crate::shelf::request(&json!({"action":"add", "paths":[path]})).unwrap();
+        let mut request = json!({
+            "action":"phone","paths":[path],
+            "shelf":{"revision":added["revision"],"ids":[added["items"][0]["id"]]}
+        });
+        // Stop at validation: the test never starts Quicker or dispatches an action.
+        let guard = hold_outgoing(&request).unwrap().unwrap();
+        assert!(std::fs::rename(&original, &moved).is_err());
+        drop(guard);
+        request["action"] = "custom".into();
+        request["direction"] = "send".into();
+        assert!(hold_outgoing(&request).unwrap().is_some());
+        std::fs::rename(&original, &moved).unwrap();
+        std::fs::write(&original, b"changed").unwrap();
+        assert!(hold_outgoing(&request).is_err());
+        request["direction"] = "receive".into();
+        assert!(hold_outgoing(&request).unwrap().is_none());
+        request["action"] = "phone".into();
+        assert!(hold_outgoing(&request).is_err());
+        request["paths"] = json!([]);
+        assert!(hold_outgoing(&request).unwrap().is_none());
+        assert!(
+            hold_outgoing(&json!({"action":"phone","paths":[path]}))
+                .unwrap()
+                .is_none()
+        );
+    }
 
     #[test]
     fn custom_actions_keep_selected_paths_in_order_and_separate_the_directions() {

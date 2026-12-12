@@ -1,4 +1,5 @@
 use super::*;
+use serde_json::json;
 use std::sync::Arc;
 use tempfile::{TempDir, tempdir};
 
@@ -51,6 +52,7 @@ fn approve_before_writing_and_receipt_after_save() {
     let code = server.code.clone();
     let (rx, listener) = start(Task::Receive(server));
     let (tx, sender) = start(Task::Send {
+        sources: Default::default(),
         paths,
         address,
         code,
@@ -80,6 +82,69 @@ fn approve_before_writing_and_receipt_after_save() {
     );
     assert_eq!(fs::metadata(dest.path().join("empty")).unwrap().len(), 0);
     assert_eq!(fs::read_dir(dest.path()).unwrap().count(), 3);
+}
+
+#[test]
+fn shelf_batch_keeps_same_names_and_rejects_stale_items_before_connect() {
+    use crate::{lan::Service, shelf};
+
+    let _fixture = shelf::fixture();
+    let (dest, server, address) = listen();
+    let src = tempdir().unwrap();
+    let name = "清单 #1.txt";
+    let files = ["A", "B", "C"].map(|part| {
+        let folder = src.path().join(part);
+        fs::create_dir(&folder).unwrap();
+        let file = folder.join(name);
+        fs::write(&file, part).unwrap();
+        crate::clean_path(&file)
+    });
+    let added = shelf::request(&json!({"action":"add","paths":files})).unwrap();
+    let ids = added["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["id"].as_u64().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(ids.len(), 3);
+    fs::write(dest.path().join(name), b"original").unwrap();
+    let tx = Service::default();
+    // Remove the middle draft entry. The active shelf itself must stay intact.
+    let args = json!({
+        "action":"send","address":address.to_string(),"code":server.code,
+        "paths":[files[0],files[2]],
+        "shelf":{"revision":added["revision"],"ids":[ids[0],ids[2]]},
+    });
+    let mut mismatch = args.clone();
+    mismatch["shelf"]["ids"][1] = ids[1].into();
+    assert!(tx.request(&mismatch).is_err());
+    mismatch["shelf"]["ids"] = args["shelf"]["ids"].clone();
+    mismatch["shelf"]["revision"] = serde_json::Value::Null;
+    assert!(tx.request(&mismatch).is_err());
+    assert!(tx.active.lock().unwrap().is_none());
+    let (rx, listener) = start(Task::Receive(server));
+    tx.request(&args).unwrap();
+    wait(&rx, "confirm");
+    assert_eq!(fs::read_dir(dest.path()).unwrap().count(), 1);
+    rx.decision(true).unwrap();
+    listener.join().unwrap();
+    let job = tx.active.lock().unwrap().as_ref().unwrap().job.clone();
+    wait(&job, "done");
+    tx.shutdown();
+    assert_eq!(fs::read(dest.path().join(name)).unwrap(), b"original");
+    assert_eq!(fs::read(dest.path().join("清单 #1 (1).txt")).unwrap(), b"A");
+    assert_eq!(fs::read(dest.path().join("清单 #1 (2).txt")).unwrap(), b"C");
+    assert_eq!(fs::read_dir(dest.path()).unwrap().count(), 3);
+    let shelf_now = shelf::request(&json!({"action":"status"})).unwrap();
+    assert_eq!(shelf_now["revision"], added["revision"]);
+    assert_eq!(shelf_now["items"], added["items"]);
+
+    // A new file occupying the old name must not inherit its approval.
+    fs::rename(&files[2], src.path().join("previous.txt")).unwrap();
+    fs::write(&files[2], b"replacement").unwrap();
+    let second = Service::default();
+    assert!(second.request(&args).is_err());
+    assert!(second.active.lock().unwrap().is_none());
 }
 
 #[test]

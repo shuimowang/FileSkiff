@@ -80,6 +80,18 @@
 .archive-folder-field button { white-space: nowrap; }
 .archive-form > label { margin-top: 9px; }
 .archive-form .archive-status { margin-top: 12px; }
+.archive-name-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 10px;
+  border-radius: 7px;
+  color: var(--ink);
+  background: var(--accent-soft);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.archive-name-note .icon { color: var(--accent); }
 @media (max-width: 880px) {
   .archive-browser { padding: 11px; width: calc(100vw - 26px); }
   .archive-browser .archive-tools { gap: 5px; }

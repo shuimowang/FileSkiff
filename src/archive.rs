@@ -718,6 +718,73 @@ fn commit_numbered(
     .into())
 }
 
+// Reserve the original names before allocating aliases. For example, the
+// second A.txt must not take A (2).txt from a later item on the shelf.
+fn archive_roots(group: &[PathBuf], number_duplicates: bool) -> Result<Vec<String>> {
+    let mut reserved = HashSet::with_capacity(group.len());
+    let mut original = Vec::with_capacity(group.len());
+    for source in group {
+        let name = basename(source);
+        validate_name(name)?;
+        original.push((name, reserved.insert(name.to_uppercase())));
+    }
+    let mut counters = HashMap::new();
+    let mut roots = Vec::with_capacity(group.len());
+    for (source, (name, first)) in group.iter().zip(original) {
+        if first {
+            roots.push(name.to_owned());
+            continue;
+        }
+        if !number_duplicates {
+            return Err(crate::i18n::fmt!(
+                "所选项目含有相同的顶层名称：{name}",
+                "Selected items have the same top-level name: {name}"
+            ));
+        }
+        let stem = if source.is_dir() {
+            name
+        } else {
+            let base = Path::new(name)
+                .file_stem()
+                .and_then(OsStr::to_str)
+                .unwrap_or(name);
+            // Keep compound TAR extensions usable after extraction.
+            if matches!(Format::of(source), Some(Format::Tar(Some(_))))
+                && base.len() > 4
+                && base.to_ascii_lowercase().ends_with(".tar")
+            {
+                &base[..base.len() - 4]
+            } else {
+                base
+            }
+        };
+        let ext = &name[stem.len()..];
+        let number = counters
+            .entry((stem.to_uppercase(), ext.to_uppercase()))
+            .or_insert(1usize);
+        loop {
+            *number += 1;
+            let suffix = format!(" ({number}){ext}");
+            let available = 255usize.saturating_sub(suffix.encode_utf16().count());
+            let prefix = truncate_name(stem, available);
+            if prefix.is_empty() {
+                return Err(t(
+                    "文件名太长，无法在保留扩展名的同时编号。",
+                    "This name is too long to number while keeping the extension.",
+                )
+                .into());
+            }
+            let candidate = format!("{prefix}{suffix}");
+            validate_name(&candidate)?;
+            if reserved.insert(candidate.to_uppercase()) {
+                roots.push(candidate);
+                break;
+            }
+        }
+    }
+    Ok(roots)
+}
+
 fn create(args: &Value, job: &job::Job) -> Result<Value> {
     let selected = args["paths"]
         .as_array()
@@ -729,15 +796,21 @@ fn create(args: &Value, job: &job::Job) -> Result<Value> {
             )
             .to_string()
         })?;
-    let paths = selected
+    let inputs = selected
         .iter()
         .map(|path| {
-            let path = path
-                .as_str()
-                .filter(|s| !s.is_empty())
-                .ok_or_else(|| t("文件路径无效。", "Invalid file path.").to_string())?;
-            std::path::absolute(path).map_err(display)
+            path.as_str()
+                .filter(|s| !s.is_empty() && !s.contains('\0'))
+                .map(str::to_owned)
+                .ok_or_else(|| t("文件路径无效。", "Invalid file path.").to_string())
         })
+        .collect::<Result<Vec<_>>>()?;
+    // Validate the exact revision, order and paths before any source reads.
+    // The writers reopen files as they stream them, so keep the guards alive.
+    let _guard = crate::shelf::hold(args, &inputs)?;
+    let paths = inputs
+        .iter()
+        .map(|path| std::path::absolute(path).map_err(display))
         .collect::<Result<Vec<_>>>()?;
     let explicit = args["target"]
         .as_str()
@@ -759,6 +832,22 @@ fn create(args: &Value, job: &job::Job) -> Result<Value> {
         }
     };
     let suffix = if format == Format::Zip { ".zip" } else { ".7z" };
+    if let Some(target) = &explicit {
+        validate_name(basename(target))?;
+        if Format::of(target) != Some(format) {
+            return Err(crate::i18n::fmt!(
+                "请使用 {suffix} 扩展名。",
+                "Use the {suffix} extension."
+            ));
+        }
+        if fs::symlink_metadata(target).is_ok() {
+            return Err(t(
+                "目标位置已有同名项目，请更换文件名。",
+                "An item with this name already exists. Choose another name.",
+            )
+            .into());
+        }
+    }
     let parent = explicit
         .as_deref()
         .and_then(Path::parent)
@@ -781,25 +870,22 @@ fn create(args: &Value, job: &job::Job) -> Result<Value> {
     let mut outputs = Vec::with_capacity(groups.len());
     for group in groups {
         let mut members = Vec::new();
-        let mut roots = HashSet::new();
+        let roots = archive_roots(group, !separate && args["shelf"].is_object())?;
         let mut total = 0;
-        for source in group {
-            let name = basename(source);
+        for (source, name) in group.iter().zip(roots) {
             let canonical = fs::canonicalize(source).map_err(display)?;
-            if !roots.insert(name.to_uppercase()) {
-                return Err(crate::i18n::fmt!(
-                    "所选项目含有相同的顶层名称：{name}",
-                    "Selected items have the same top-level name: {name}"
-                ));
-            }
-            if resolved_parent.starts_with(&canonical) {
+            if resolved_parent.ancestors().any(|ancestor| {
+                ancestor
+                    .as_os_str()
+                    .eq_ignore_ascii_case(canonical.as_os_str())
+            }) {
                 return Err(t(
                     "请将压缩包保存到所选文件夹以外的位置。",
                     "Save the archive outside the selected folder.",
                 )
                 .into());
             }
-            collect_sources(source, name.to_string(), &mut members, &mut total, job)?;
+            collect_sources(source, name, &mut members, &mut total, job)?;
         }
         let mut names = HashSet::with_capacity(members.len());
         for member in &members {
@@ -821,13 +907,6 @@ fn create(args: &Value, job: &job::Job) -> Result<Value> {
         job.check()?;
         let staged = staged.into_temp_path();
         let target = if let Some(target) = &explicit {
-            validate_name(basename(target))?;
-            if Format::of(target) != Some(format) {
-                return Err(crate::i18n::fmt!(
-                    "请使用 {suffix} 扩展名。",
-                    "Use the {suffix} extension."
-                ));
-            }
             verify_dirs(&parent)?;
             password::move_file(&staged, target, false).map_err(display)?;
             target.clone()

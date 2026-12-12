@@ -115,6 +115,118 @@ fn smart_compression_round_trips_chinese_paths_and_keeps_conflicts() {
 }
 
 #[test]
+fn shelf_archives_preserve_contents_and_reserved_names_for_zip_and_7z() {
+    use sha2::{Digest, Sha256};
+    let _shelf = crate::shelf::fixture();
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    let mut sources = Vec::new();
+    let mut expected = Vec::new();
+    for (i, (name, stored, dir)) in [
+        ("Plan.txt", "Plan.txt", false),
+        ("plan.TXT", "plan (3).TXT", false),
+        ("Plan (2).txt", "Plan (2).txt", false),
+        ("PLAN.TXT", "PLAN (4).TXT", false),
+        ("图册.v1", "图册.v1", true),
+        ("图册.v1", "图册.v1 (2)", true),
+        ("备份.tar.gz", "备份.tar.gz", false),
+        ("备份.tar.gz", "备份 (2).tar.gz", false),
+        (".env", ".env", false),
+        (".env", ".env (2)", false),
+        ("Plan.txt", "Plan.txt (2)", true),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let source = home.join(format!("地点{i}")).join(name);
+        let file = if dir {
+            source.join("目录/内容.md")
+        } else {
+            source.clone()
+        };
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, format!("Source {i} — {name}")).unwrap();
+        let inside = if dir {
+            Path::new(stored).join("目录/内容.md")
+        } else {
+            PathBuf::from(stored)
+        };
+        expected.push((
+            file.clone(),
+            inside,
+            Sha256::digest(fs::read(file).unwrap()),
+        ));
+        sources.push(source);
+    }
+    let snapshot = crate::shelf::request(&json!({"action":"add","paths":sources})).unwrap();
+    let items = snapshot["items"].as_array().unwrap();
+    let paths = items.iter().map(|item| &item["path"]).collect::<Vec<_>>();
+    let ids = items.iter().map(|item| &item["id"]).collect::<Vec<_>>();
+    let ticket = json!({"revision":snapshot["revision"],"ids":ids});
+    assert_eq!(ids.len(), sources.len());
+    for format in ["zip", "7z"] {
+        let target = home.join(format!("合包.{format}"));
+        let mut args = json!({"paths":paths,"target":target,"format":format});
+        // The ordinary dialog still rejects duplicate top-level names.
+        assert!(handle("archive_create", &args, home).is_err());
+        args["shelf"] = ticket.clone();
+        handle("archive_create", &args, home).unwrap();
+        let digest = Sha256::digest(fs::read(&target).unwrap());
+        assert!(handle("archive_create", &args, home).is_err());
+        assert_eq!(digest, Sha256::digest(fs::read(&target).unwrap()));
+        let extracted = open(&target, json!({}), home, "archive_extract").unwrap();
+        let output = Path::new(extracted["path"].as_str().unwrap());
+        for (source, inside, hash) in &expected {
+            assert_eq!(&Sha256::digest(fs::read(source).unwrap()), hash);
+            let data = fs::read(output.join(inside))
+                .unwrap_or_else(|err| panic!("{format}: {inside:?}: {err}"));
+            assert_eq!(&Sha256::digest(data), hash, "{format}: {inside:?}");
+        }
+    }
+    let nested = sources[4].join("目录").join("递归.zip");
+    let mut args = json!({"paths":paths,"target":nested,"shelf":ticket});
+    assert!(handle("archive_create", &args, home).is_err());
+    assert!(!nested.exists());
+    let target = home.join("rejected.zip");
+    args["target"] = json!(target);
+    args["shelf"]["ids"].as_array_mut().unwrap().swap(0, 1);
+    assert!(handle("archive_create", &args, home).is_err());
+    args["shelf"] = ticket.clone();
+    args["shelf"]["revision"] = json!(snapshot["revision"].as_u64().unwrap() + 1);
+    assert!(handle("archive_create", &args, home).is_err());
+    let unchanged = crate::shelf::request(&json!({"action":"status"})).unwrap();
+    assert_eq!(unchanged["items"], snapshot["items"]);
+    assert_eq!(unchanged["revision"], snapshot["revision"]);
+    args["shelf"] = ticket;
+    fs::rename(&sources[0], home.join("original.txt")).unwrap();
+    fs::write(&sources[0], b"replacement").unwrap();
+    assert!(handle("archive_create", &args, home).is_err());
+    assert!(!target.exists());
+    assert!(!fs::read_dir(home).unwrap().any(|item| {
+        item.unwrap()
+            .file_name()
+            .to_string_lossy()
+            .starts_with(".qingyu-")
+    }));
+}
+
+#[test]
+fn shelf_numbering_respects_utf16_component_length() {
+    let file = format!("{}a.txt", "🌲".repeat(125));
+    let roots = archive_roots(
+        &[
+            PathBuf::from("a").join(&file),
+            PathBuf::from("b").join(&file),
+        ],
+        true,
+    )
+    .unwrap();
+    assert_eq!(roots[0], file);
+    assert!(roots[1].ends_with(" (2).txt"));
+    assert!(roots[1].encode_utf16().count() <= 255);
+}
+
+#[test]
 fn tar_and_tgz_preserve_selection_implicit_folders_and_download_zone() {
     let root = tempfile::tempdir().unwrap();
     for compressed in [false, true] {

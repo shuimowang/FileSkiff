@@ -13,6 +13,7 @@ mod monitor;
 mod path_entry;
 mod previews;
 mod quicker;
+mod shelf;
 mod shell_menu;
 mod thumbnails;
 mod update;
@@ -83,6 +84,7 @@ fn parse_request(raw: &str) -> Result<Request, (u64, &'static str)> {
             || !matches!(
                 header.command.as_str(),
                 "browse"
+                    | "shelf"
                     | "copy_files"
                     | "copy_text"
                     | "recycle"
@@ -312,6 +314,7 @@ impl Model {
             "load_state" => Ok(self.load_state()),
             "integration" => launch::integration(a, self.hwnd),
             "operations" => files::operations(a),
+            "shelf" => shelf::request(a),
             "window_context" => self.publish_context(req.id, a.get("snapshot")).map(unit),
             "lan" => self.lan.request(a),
             "update_check" => self.updater.check(),
@@ -402,8 +405,9 @@ impl Model {
                 | "archive_create"
                 | "archive_extract"
                 | "preview_save_text"
-        ) || (req.command == "operations"
-            && matches!(a["action"].as_str(), Some("undo" | "redo")))
+        ) || (req.command == "shelf" && a["action"] == "copy")
+            || (req.command == "operations"
+                && matches!(a["action"].as_str(), Some("undo" | "redo")))
         {
             self.browser.invalidate();
         }
@@ -700,6 +704,7 @@ fn desktop() -> Result<(), String> {
                     include_str!("../ui/integration.css"),
                     include_str!("../ui/operations.css"),
                     include_str!("../ui/settings.css"),
+                    include_str!("../ui/shelf.css"),
                 ]
                 .join("\n")
             ),
@@ -718,6 +723,7 @@ fn desktop() -> Result<(), String> {
                 include_str!("../ui/integration.js"),
                 include_str!("../ui/settings.js"),
                 include_str!("../ui/operations.js"),
+                include_str!("../ui/shelf.js"),
                 include_str!("../ui/actions.js"),
                 include_str!("../ui/infotip.js"),
             ]

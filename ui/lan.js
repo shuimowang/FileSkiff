@@ -70,6 +70,7 @@
 
   let snapshot = { phase: 'idle', files: [] };
   let mode = 'send', selection = [], folder = '', address = '', code = '';
+  let shelfRevision = null;
   let busy = false, epoch = 0, pollTimer, nearby;
   let progressRows = [], progressBar, counter, countdown;
   let alertPending = false, dismissed = 0;
@@ -105,6 +106,16 @@
     return el;
   }
 
+  // Each item carries its own shelf ID. Removing a draft row, switching
+  // routes or retrying never changes the original shelf or reorders its IDs.
+  function outgoing() {
+    const args = { paths: selection.map(file => file.path) };
+    if (shelfRevision !== null) {
+      args.shelf = { revision: shelfRevision, ids: selection.map(file => file.shelfId) };
+    }
+    return args;
+  }
+
   function fileProblem(file, link) {
     if (file.isDir) return t('请先压缩文件夹', 'Compress the folder first');
     if (link) {
@@ -122,17 +133,33 @@
     const list = node('ul', 'lan-file-list');
     list.tabIndex = 0;
     list.setAttribute('aria-label', t('文件清单', 'Files'));
+    // Only distinguish colliding draft names locally. The receiver is never
+    // shown the sender's folders or the shelf IDs.
+    const counts = new Map();
+    const parentLabel = file => q.basename(q.parentOf(file.path)) + '\\' + file.name;
+    if (draft && shelfRevision !== null) {
+      for (const file of files) {
+        for (const key of [file.name.toLowerCase(), parentLabel(file).toLowerCase()]) {
+          counts.set(key, (counts.get(key) || 0) + 1);
+        }
+      }
+    }
     progressRows = [];
     for (const file of files) {
       const row = node('li', 'lan-file');
-      const name = node('span', 'lan-filename', file.name);
+      let label = file.name;
+      if (counts.get(label.toLowerCase()) > 1) {
+        label = parentLabel(file);
+        if (counts.get(label.toLowerCase()) > 1) label = file.path;
+      }
+      const name = node('span', 'lan-filename', label);
       name.title = file.path || file.name;
       const size = node('span', 'lan-bytes', file.isDir ? '' : q.formatSize(file.size));
       const state = node('span', 'lan-file-state', draft ? fileProblem(file, link) : '');
       row.append(icon(file.isDir ? 'folder' : 'lan-file'), name, size, state);
       if (draft) {
         if (state.textContent) row.classList.add('invalid');
-        const remove = iconButton('', 'close', t('移除 ', 'Remove ') + file.name, () => {
+        const remove = iconButton('', 'close', t('移除 ', 'Remove ') + label, () => {
           const offset = list.scrollTop;
           selection = selection.filter(item => item !== file);
           render();
@@ -157,6 +184,7 @@
     }
     const limit = link ? 32 : 128;
     if (selection.length > limit) {
+      if (shelfRevision !== null) fileList(selection, true, link);
       feedback(t('一次最多发送 ' + limit + ' 个文件，请分批选择。', 'Select up to ' + limit + ' files at a time.'), true);
       return false;
     }
@@ -193,7 +221,7 @@
     if (valid) feedback(t('请在对方电脑的青屿中选择「电脑接收」并开启接收。',
       'Open FileSkiff on the other PC and start receiving.'));
     const send = action('lanSend', t('发送请求', 'Request transfer'), () => {
-      if (!send.disabled && !busy) run('send', { paths: selection.map(f => f.path), address, code });
+      if (!send.disabled && !busy) run('send', { ...outgoing(), address, code });
     }, true, 'lan-send');
     function update() {
       address = target.input.value.trim();
@@ -457,7 +485,8 @@
     const ready = send.provider !== 'off' && selection.length > 0 && draftList(send.provider === 'link');
     if (link) action('lanPhoneHelp', t('安装动作', 'Get action'), () => handoff('phone_help'), false, 'external');
     if (send.provider === 'custom') {
-      const request = { id: send.id, format: send.format, direction: 'send', paths: ready ? selection.map(f => f.path) : [], folder: '' };
+      const request = { id: send.id, format: send.format, direction: 'send', folder: '',
+        ...(ready ? outgoing() : { paths: [] }) };
       customRoute(send, 'send', request);
       if (selection.length) {
         const run = action('lanCustomSend', t('运行发送动作', 'Run send action'), () => runCustom(request), true, 'lan-send');
@@ -471,11 +500,11 @@
       const run = action('lanCustomReceive', t('运行接收动作', 'Run receive action'), () => runCustom(request), !ready, 'lan-receive');
       run.disabled = !receive.id || (receive.format === 'folder' && !request.folder);
     } else if (receive.provider === 'link') {
-      action('lanPair', t('接收与配对', 'Receive & pair'), () => handoff('phone', []), !selection.length || send.provider === 'off');
+      action('lanPair', t('接收与配对', 'Receive & pair'), () => handoff('phone', { paths: [] }), !selection.length || send.provider === 'off');
     }
     if (send.provider === 'link' && selection.length) {
       const hand = action('lanPhone', t('加入发送队列', 'Queue files'),
-        () => handoff('phone', selection.map(item => item.path)), true, 'lan-send');
+        () => handoff('phone', outgoing()), true, 'lan-send');
       hand.disabled = !ready;
     }
     if (!controls.children.length) action('lanReturn', t('返回', 'Back'), () => dialog.close(), true);
@@ -486,15 +515,15 @@
       else if (link) feedback(t('需安装 Quicker 和 Quicker Link 动作。', 'Requires Quicker and Quicker Link.'));
     }
   }
-  async function handoff(action, paths) {
+  async function handoff(action, args = {}) {
     if (busy) return;
     lock(true);
     try {
-      const reply = await rpc(action, { paths });
+      const reply = await rpc(action, args);
       if (action === 'phone') {
         if (!reply?.ok) throw new Error(t('无法打开 Quicker Link。', 'Could not open Quicker Link.'));
         dialog.close();
-        if (!paths.length) q.toast(t('已打开 Quicker Link 配对页。', 'Opened Quicker Link pairing.'));
+        if (!args.paths.length) q.toast(t('已打开 Quicker Link 配对页。', 'Opened Quicker Link pairing.'));
         else if (reply.count) q.toast(t(
           '已加入 ' + count(reply.count) + '，请在 Quicker Link 中确认发送。',
           'Added ' + count(reply.count) + '. Confirm the transfer in Quicker Link.'));
@@ -713,13 +742,20 @@
     }
   }
 
-  async function show(items = [], initial = 'send') {
+  async function show(items = [], initial = 'send', { shelf } = {}) {
     if (dialog.open) return;
     if (busy) {
       dialog.showModal();
       return;
     }
-    selection = items.slice();
+    if (shelf !== undefined && (!Number.isSafeInteger(shelf?.revision) ||
+      !Array.isArray(shelf.ids) || shelf.ids.length !== items.length ||
+      !shelf.ids.every(Number.isSafeInteger))) {
+      q.toast(t('暂存清单已变化，请重新选择。', 'The shelf changed. Select the files again.'), true);
+      return;
+    }
+    shelfRevision = shelf?.revision ?? null;
+    selection = shelf ? items.map((item, i) => ({ ...item, shelfId: shelf.ids[i] })) : items.slice();
     code = '';
     address = '';
     nearby = null;
@@ -747,7 +783,7 @@
     } catch (error) {
       if (dialog.open) {
         feedback(error.message, true);
-        action('lanRetry', t('重试', 'Retry'), () => { dialog.close(); show(selection, initial); }, true);
+        action('lanRetry', t('重试', 'Retry'), () => { dialog.close(); show(selection, initial, outgoing()); }, true);
       }
     } finally { lock(false); }
   }

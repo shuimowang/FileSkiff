@@ -1,34 +1,25 @@
 //! Session-local history. A successful shell call is not enough to make an
 //! operation reversible. Replays always move the verified handle, never delete.
-use super::{ATTR_DIRECTORY, child_path, move_handle_no_replace, path_key};
+use super::{
+    child_path,
+    identity::{Identity, canonical, identify, inspect, local, open, stable},
+    move_handle_no_replace, path_key,
+};
 use crate::i18n::t;
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
     collections::VecDeque,
-    fs::{self, File, OpenOptions},
-    io,
-    os::windows::{fs::OpenOptionsExt, io::AsRawHandle},
-    path::{Component, Path, PathBuf, Prefix},
+    fs, io,
+    path::{Path, PathBuf},
     sync::Mutex,
     time::{SystemTime, UNIX_EPOCH},
 };
 use windows_sys::Win32::Storage::FileSystem::{
-    BY_HANDLE_FILE_INFORMATION, DELETE, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS,
-    FILE_FLAG_OPEN_REPARSE_POINT, FILE_ID_INFO, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE,
-    FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_TRAVERSE, FileIdInfo, GetFileInformationByHandle,
-    GetFileInformationByHandleEx, GetVolumeInformationByHandleW,
+    DELETE, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_TRAVERSE,
 };
 
 const LIMIT: usize = 100;
-
-#[derive(Clone, Copy, Eq, PartialEq)]
-struct Identity {
-    volume: u64,
-    id: [u8; 16],
-    created: u64,
-    directory: bool,
-}
 
 fn changed() -> String {
     t(
@@ -44,71 +35,6 @@ fn occupied() -> String {
         "An item already occupies the destination. Nothing was replaced.",
     )
     .into()
-}
-
-fn identify(file: &File) -> Option<Identity> {
-    let mut basic = BY_HANDLE_FILE_INFORMATION::default();
-    let mut info = FILE_ID_INFO::default();
-    let handle = file.as_raw_handle();
-    if unsafe { GetFileInformationByHandle(handle, &mut basic) } == 0
-        || basic.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0
-        || basic.nNumberOfLinks != 1
-        || unsafe {
-            GetFileInformationByHandleEx(
-                handle,
-                FileIdInfo,
-                (&raw mut info).cast(),
-                size_of::<FILE_ID_INFO>() as u32,
-            )
-        } == 0
-        || info.VolumeSerialNumber == 0
-        || info.FileId.Identifier == [0; 16]
-    {
-        return None;
-    }
-    Some(Identity {
-        volume: info.VolumeSerialNumber,
-        id: info.FileId.Identifier,
-        created: ((basic.ftCreationTime.dwHighDateTime as u64) << 32)
-            | basic.ftCreationTime.dwLowDateTime as u64,
-        directory: basic.dwFileAttributes & ATTR_DIRECTORY != 0,
-    })
-}
-
-fn open(path: &Path, access: u32, share: u32) -> io::Result<File> {
-    OpenOptions::new()
-        .access_mode(FILE_READ_ATTRIBUTES | access)
-        .share_mode(share)
-        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
-        .open(path)
-}
-
-fn inspect(path: &Path) -> Option<Identity> {
-    identify(
-        &open(
-            path,
-            0,
-            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-        )
-        .ok()?,
-    )
-}
-
-fn local(path: &Path) -> bool {
-    let Some(Component::Prefix(prefix)) = path.components().next() else {
-        return false;
-    };
-    let Prefix::Disk(letter) = prefix.kind() else {
-        return false;
-    };
-    let root = [letter as u16, 58, 92, 0];
-    matches!(unsafe { super::GetDriveTypeW(root.as_ptr()) }, 2 | 3 | 6)
-}
-
-fn canonical(path: &Path) -> Option<PathBuf> {
-    let actual = fs::canonicalize(path).ok()?;
-    let plain = PathBuf::from(crate::clean_path(&actual));
-    (local(&plain) && path_key(&plain) == path_key(path)).then_some(plain)
 }
 
 #[derive(Clone)]
@@ -134,28 +60,7 @@ impl Step {
             FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
         )
         .ok()?;
-        // Avoid volumes whose file IDs are derived from directory slots.
-        let mut fs_name = [0u16; 32];
-        if unsafe {
-            GetVolumeInformationByHandleW(
-                file.as_raw_handle(),
-                std::ptr::null_mut(),
-                0,
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                fs_name.as_mut_ptr(),
-                fs_name.len() as u32,
-            )
-        } == 0
-        {
-            return None;
-        }
-        let fs_name = String::from_utf16(&fs_name[..fs_name.iter().position(|v| *v == 0)?]).ok()?;
-        if !matches!(fs_name.as_str(), "NTFS" | "ReFS") {
-            return None;
-        }
-        let item = identify(&file)?;
+        let item = stable(&file)?;
         let old_parent = inspect(from.parent()?)?;
         let new_parent = inspect(&parent)?;
         if old_parent.volume != item.volume || new_parent.volume != item.volume {
@@ -409,19 +314,21 @@ pub fn operations(args: &Value) -> Result<Value, String> {
 }
 
 #[cfg(test)]
+pub(crate) static TEST_LOCK: Mutex<()> = Mutex::new(());
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::files::{rename, transfer};
     use tempfile::{TempDir, tempdir};
 
-    static SERIAL: Mutex<()> = Mutex::new(());
     struct Sample {
         _lock: std::sync::MutexGuard<'static, ()>,
         root: TempDir,
     }
     impl Sample {
         fn new() -> Self {
-            let lock = SERIAL.lock().unwrap_or_else(|p| p.into_inner());
+            let lock = TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
             command("clear").unwrap();
             Self {
                 _lock: lock,

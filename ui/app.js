@@ -56,7 +56,7 @@
   function rpc(command, args = {}) {
     const task = new Promise((resolve, reject) => {
       const id = ++nextRequest;
-      const waitsForUserOrDisk = ["update_install", "update_check", "transfer", "paste", "recycle", "pick_folder", "archive_create", "archive_extract", "archive_list", "archive_unlock", "batch_rename_apply", "dissolve"].includes(command)
+      const waitsForUserOrDisk = command === "shelf" || ["update_install", "update_check", "transfer", "paste", "recycle", "pick_folder", "archive_create", "archive_extract", "archive_list", "archive_unlock", "batch_rename_apply", "dissolve"].includes(command)
         || (command === "monitor" && args.action === "choose");
       const timer = waitsForUserOrDisk ? undefined : setTimeout(() => {
         waiters.delete(id);
@@ -72,6 +72,8 @@
         reject(error);
       }
     });
+    if (command === "shelf" && args.action === "copy")
+      window.FileSkiffOperations?.track("transfer", { paths: window.FileSkiffShelf?.pathNames(args.ids) || [], path: args.path, move: false }, task);
     if (["transfer", "paste", "recycle", "rename"].includes(command))
       window.FileSkiffOperations?.track(command, args, task);
     return task;
@@ -258,13 +260,14 @@
     const split = !!saved?.split;
     return { id, left, right, path: left.path, split, active: split && saved.active === "right" ? "right" : "left" };
   }
-  function addTab(path = activePane()?.path || state.defaultPath) {
+  function addTab(path = activePane()?.path || state.defaultPath, revealed) {
     if (!path) return;
     if (state.tabs.length >= MAX_TABS) {
       toast(t("已达到 " + MAX_TABS + " 个标签页。", "Limit of " + MAX_TABS + " tabs reached."), true);
       return;
     }
     const tab = tabObject(path);
+    if (revealed) tab.left.revealed = [revealed];
     state.tabs.push(tab);
     switchTab(tab.id);
     return tab;
@@ -1495,6 +1498,8 @@
   }
   function dropTarget(hit) {
     const tab = currentTab(), host = hit?.closest(".pane"), sidebar = hit?.closest(".place-row");
+    const shelf = hit?.closest("#shelfButton, #shelfSearchButton, #shelfDialog");
+    if (shelf) return { shelf: true, node: shelf };
     if (!tab || (!host && !sidebar)) return null;
     const pane = host?.dataset.pane === tab.right.id ? tab.right : tab.left;
     const row = host ? hit.closest(".file-row[data-position]") : null;
@@ -1505,7 +1510,8 @@
     if (!Array.isArray(data?.paths) || !data.paths.length) return;
     const scale = devicePixelRatio || 1;
     const target = dropTarget(document.elementFromPoint(Number(data.x) / scale, Number(data.y) / scale));
-    if (target) api.drop?.(data.paths, data, target.pane, target.item);
+    if (target?.shelf) window.FileSkiffShelf.add(data.paths);
+    else if (target) api.drop?.(data.paths, data, target.pane, target.item);
   };
 
   document.addEventListener("mouseup", event => {
@@ -1607,9 +1613,10 @@
     const drop = g.kind === "files" ? dropTarget(node) : null;
     const target = g.kind === "files" ? drop?.node : node?.closest(".place-row[data-favorite]");
     if (g.kind === "files") {
-      const destination = drop?.item?.isDir ? drop.item.path : drop?.pane.path;
+      const destination = drop?.item?.isDir ? drop.item.path : drop?.pane?.path;
       const action = g.move ? t("移动到 ", "Move to ") : t("复制到 ", "Copy to ");
-      g.overlay.textContent = destination ? action + basename(destination) + " · " + itemCount(g.paths.length) : t("请选择目标文件夹", "Choose a destination folder");
+      g.overlay.textContent = drop?.shelf ? t("加入暂存清单", "Add to file shelf") + " · " + itemCount(g.paths.length)
+        : destination ? action + basename(destination) + " · " + itemCount(g.paths.length) : t("请选择目标文件夹", "Choose a destination folder");
     }
     if (g.hint !== target) {
       g.hint?.classList.remove("qingyu-drop-target");
@@ -1661,7 +1668,8 @@
     const hit = document.elementFromPoint(event.clientX, event.clientY);
     if (g.kind === "files") {
       const picked = dropTarget(hit);
-      if (picked && g.paths.length) api.drop?.(g.paths, event, picked.pane, picked.item);
+      if (picked?.shelf) window.FileSkiffShelf.add(g.paths);
+      else if (picked && g.paths.length) api.drop?.(g.paths, event, picked.pane, picked.item);
     } else {
       const row = hit?.closest(".place-row[data-favorite]");
       if (!row) return;
@@ -1796,7 +1804,7 @@
   async function locateSearchItem(item, newTab = false) {
     const folder = item && parentOf(item.path);
     if (!folder) return;
-    const pane = newTab ? addTab(folder)?.left : activePane();
+    const pane = newTab ? addTab(folder, (item.attributes & 2) ? item.path : null)?.left : activePane();
     if (!pane) return;
     closeSearch();
     if (newTab) {
@@ -2094,7 +2102,7 @@
       throw err;
     }
   }
-  const api = window.Qingyu = { rpc, toast, state, setWindowSharing, searchPane: search, locateSearchItem, setTheme, toggleSidebar, activePane, otherPane, selection, navigate, refresh, open, addTab, closeTab,
+  const api = window.Qingyu = { rpc, toast, state, fileIcon, scheduleIcons, setWindowSharing, searchPane: search, locateSearchItem, setTheme, toggleSidebar, activePane, otherPane, selection, navigate, refresh, open, addTab, closeTab,
     switchTab, cycleTab, reopenTab, sortBy, get headerColumns() { return headerColumns(); }, changeLanguage, revealPath, isPinned, same, toggleSplit, togglePreview, viewMode, setViewMode, showSearch, closeSearch, searchOpen, save, saveNow, renderSidebar, select, selectAll,
     moveSelection, history, up, focusAddress, formatSize, parentOf, basename, repaint: () => {
       for (const pane of [currentTab()?.left, currentTab()?.right].filter(Boolean)) queueRows(pane);

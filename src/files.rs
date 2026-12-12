@@ -3,7 +3,10 @@ use serde::Serialize;
 
 mod dissolve;
 mod history;
+pub(crate) mod identity;
 pub use dissolve::dissolve;
+#[cfg(test)]
+pub(crate) use history::TEST_LOCK as HISTORY_TEST_LOCK;
 pub use history::operations;
 use std::{
     cmp::Ordering,
@@ -149,7 +152,7 @@ pub fn list_directory(
     })
 }
 
-fn timestamp_millis(time: SystemTime) -> Option<i64> {
+pub(crate) fn timestamp_millis(time: SystemTime) -> Option<i64> {
     match time.duration_since(UNIX_EPOCH) {
         Ok(duration) => i64::try_from(duration.as_millis()).ok(),
         Err(error) => i64::try_from(error.duration().as_millis())
@@ -703,7 +706,7 @@ fn selection(paths: &[String]) -> Result<Vec<&Path>, String> {
     Ok(rows)
 }
 
-fn path_key(path: &Path) -> String {
+pub(crate) fn path_key(path: &Path) -> String {
     path.to_string_lossy()
         .replace('/', "\\")
         .trim_end_matches('\\')

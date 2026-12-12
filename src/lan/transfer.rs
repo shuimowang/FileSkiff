@@ -30,6 +30,7 @@ const MAX_ATTEMPTS: u32 = 5;
 pub(super) enum Task {
     Receive(Server),
     Send {
+        sources: crate::shelf::Guard,
         paths: Vec<String>,
         address: SocketAddrV4,
         code: String,
@@ -40,10 +41,11 @@ impl Task {
     pub(super) fn run(self, job: &Job) -> Result<()> {
         match self {
             Self::Send {
+                sources,
                 paths,
                 address,
                 code,
-            } => send(job, paths, address, &code),
+            } => send(job, paths, address, &code, sources),
             Self::Receive(server) => server.receive(job),
         }
     }
@@ -227,8 +229,17 @@ fn sources(paths: Vec<String>, job: &Job) -> Result<(Vec<FileInfo>, Vec<File>)> 
     Ok((files, opened))
 }
 
-fn send(job: &Job, paths: Vec<String>, address: SocketAddrV4, code: &str) -> Result<()> {
+fn send(
+    job: &Job,
+    paths: Vec<String>,
+    address: SocketAddrV4,
+    code: &str,
+    guard: crate::shelf::Guard,
+) -> Result<()> {
     let (files, mut opened) = sources(paths, job)?;
+    // The read-only handles above now deny writes and replacement. Release
+    // the shelf handles before waiting for a connection or user confirmation.
+    drop(guard);
     job.lock().view.files = files.iter().map(FileInfo::progress).collect();
     job.check()?;
     let stream =

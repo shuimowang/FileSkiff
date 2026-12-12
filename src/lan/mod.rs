@@ -219,6 +219,9 @@ impl Service {
                         "A phone action is already running.",
                     )
                 })?;
+                // Keep the exact shelf selection pinned until Quicker has
+                // acknowledged the handoff. Never pass shelf IDs to a device.
+                let _sources = phone::hold_outgoing(args)?;
                 return if action == "custom" {
                     phone::custom(args)
                 } else {
@@ -267,6 +270,7 @@ impl Service {
                 view.phase = "connecting";
                 view.peer = address.to_string();
                 transfer::Task::Send {
+                    sources: crate::shelf::hold(args, &paths)?,
                     paths,
                     address,
                     code: code.to_owned(),

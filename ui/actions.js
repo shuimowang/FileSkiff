@@ -304,6 +304,7 @@
       add(t('完整预览', 'Quick Look'),'preview','Space',()=>preview(hit),!single);
       sep();
       add(t('复制路径', 'Copy path'),'copy','Ctrl+Shift+C',()=>copyPath(items));
+      add(t('加入暂存清单', 'Add to file shelf'),'shelf','Alt+S',()=>window.FileSkiffShelf.add(items.map(item=>item.path)));
       if (items.every(entry=>!entry.isDir)) {
         add(t('局域网发送…', 'Send over LAN…'),'lan','',()=>window.FileSkiffLan.show(items,'send'));
       }
@@ -404,7 +405,9 @@
     const ctrl=event.ctrlKey,shift=event.shiftKey,alt=event.altKey;
     const lower=key.toLowerCase();
     let run;
-    if (ctrl&&!alt&&lower==='f') run=()=>q.showSearch();
+    if (ctrl&&shift&&!alt&&lower==='s'&&!event.repeat) run=()=>window.FileSkiffShelf.show();
+    else if (alt&&!ctrl&&!shift&&lower==='s'&&!event.repeat&&(!typing||q.searchOpen())) run=()=>window.FileSkiffShelf.add(q.selection().map(item=>item.path));
+    else if (ctrl&&!alt&&lower==='f') run=()=>q.showSearch();
     else if (ctrl&&!alt&&lower==='l'&&!q.searchOpen()) run=()=>q.focusAddress();
     else if (ctrl&&!alt&&lower==='t'&&!q.searchOpen()) run=shift ? q.reopenTab : ()=>q.addTab(activePath());
     else if (ctrl&&!alt&&key==='Tab'&&!q.searchOpen()) run=()=>q.cycleTab(shift ? -1 : 1);

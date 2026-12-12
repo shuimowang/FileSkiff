@@ -607,6 +607,7 @@ fn source_file(member: &SourceMember) -> Result<File> {
     let file = OpenOptions::new()
         .read(true)
         .share_mode(1)
+        .custom_flags(windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT)
         .open(&member.path)
         .map_err(display)?;
     let metadata = file.metadata().map_err(display)?;

@@ -110,11 +110,23 @@
     field.append(folder, choose);
     return {field, folder, choose};
   }
-  function create(items, destination) {
+  function create(items, destination, options = {}) {
     if (!items.length || !destination) return;
-    const {dialog, close} = modal('archive-small', t('新建压缩包', 'New archive'));
+    if (options.shelf !== undefined && (!Number.isSafeInteger(options.shelf?.revision) ||
+      !Array.isArray(options.shelf.ids) || options.shelf.ids.length !== items.length ||
+      !options.shelf.ids.every(Number.isSafeInteger))) {
+      q.toast(t('暂存清单已变化，请重新选择。', 'The shelf changed. Select the files again.'), true);
+      return;
+    }
+    // Keep shelf IDs and source paths in the same order as when the dialog opened.
+    const paths = items.map(item => item.path);
+    const shelf = options.shelf && {revision:options.shelf.revision, ids:options.shelf.ids.slice()};
+    const {dialog, close} = modal('archive-small', shelf
+      ? t('从暂存清单创建压缩包', 'Create archive from file shelf')
+      : t('新建压缩包', 'New archive'));
     const form = node('form', undefined, 'archive-form');
-    const file = input('text', suggestedName(items,destination));
+    const file = input('text', shelf && paths.length > 1
+      ? t('暂存清单.zip', 'File shelf.zip') : suggestedName(items,destination));
     file.required = true;
     form.noValidate = true;
     file.ariaLabel = t('压缩包文件名', 'Archive file name');
@@ -137,6 +149,18 @@
     const stop = button(t('取消压缩', 'Cancel compression'), () => cancelJob(job,status,stop));
     stop.hidden = true;
     actions.append(dismiss, stop, submit);
+    if (shelf) {
+      const seen = new Set(paths.map(path => q.basename(path).toUpperCase()));
+      if (seen.size < paths.length) {
+        const warning = node('aside', undefined, 'archive-name-note');
+        const icon = node('span', undefined, 'icon icon-info');
+        icon.setAttribute('aria-hidden','true');
+        warning.append(icon, node('span', t(
+          '清单中有同名项目。仅在压缩包内自动编号，保留文件扩展名，原文件和文件夹名称不变。',
+          'Duplicate names will be numbered inside the archive. File extensions and original names on disk stay unchanged.')));
+        form.append(warning);
+      }
+    }
     form.append(node('label', t('保存目录', 'Save to')), dest.field,
       node('label', t('文件名', 'File name')), file, node('label', t('格式', 'Format')), format, status, actions);
     dialog.append(form);
@@ -146,6 +170,11 @@
       event.preventDefault();
       if (busy) return;
       const name = file.value.trim();
+      if (!dest.folder.value.trim()) {
+        status.textContent = t('请选择保存目录。', 'Choose a destination folder.');
+        dest.folder.focus();
+        return;
+      }
       if (!name || /[<>:"/\\|?*\u0000-\u001f]/u.test(name) || /[. ]$/u.test(name)) {
         status.textContent = t('请输入有效的 Windows 文件名。', 'Enter a valid Windows file name.');
         file.focus();
@@ -161,7 +190,7 @@
       const filename = name.toLowerCase().endsWith('.' + format.value) ? name : name + '.' + format.value;
       try {
         const output = await q.rpc('archive_create', {
-          paths:items.map(item => item.path), destination:dest.folder.value.trim(), job,
+          paths, shelf, destination:dest.folder.value.trim(), job,
           target:dest.folder.value.trim().replace(/[\\/]+$/u,'') + '\\' + filename, format:format.value
         });
         dialog.close();
