@@ -1,20 +1,22 @@
 # 青屿文件管理器 · FileSkiff
 
-[English](README.md) · [下载 Windows x64 版](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.21/FileSkiff.exe) · [版本说明与校验值](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.21)
+[English](README.md) · [下载 Windows x64 版](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.22/FileSkiff.exe) · [版本说明与校验值](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.22)
 
 青屿是一款用 Rust 开发的 Windows 文件管理器。**双击 `FileSkiff.exe` 即可独立运行，无需安装 Quicker。** 本机搜索、文件预览、压缩解压、文件夹监控和两台 Windows 电脑之间的互传都能直接使用。
 
-**2.0.0-preview.21 新增组合筛选。** 按 **Ctrl+F** 搜索「海边市集」，同时选中「图片」和「视频」，再选「近 7 天」，把大小设为 2–40 MB，排除「初稿」，就能从多个目录里找出这次市集的照片和视频。不记得文件名也可以把搜索框留空。
+**2.0.0-preview.22** 优化了地址栏和工具栏。路径过长时，点「…」可以打开收起的上级目录。按 **Ctrl+L** 可查看或复制完整路径。独立版优先显示电脑互传，外部程序也可以按窗口授权读取当前目录和选择项。
+
+**组合筛选** 按 **Ctrl+F** 搜索「海边市集」，同时选中「图片」和「视频」，再选「近 7 天」，把大小设为 2–40 MB，排除「初稿」，就能从多个目录里找出这次市集的照片和视频。不记得文件名也可以把搜索框留空。
 
 ![筛选近七天修改、大小为 2–40 MB 的海边市集图片和视频，排除初稿后找到四项](docs/screenshots/zh-combined-search.png)
 
-本次发布也包含 **preview.20** 的预览改进。遇到读取缓慢的文件，可以切换文件或关闭快速预览来停止任务。长文本分页显示，大型压缩包的目录分批加载。
+遇到读取缓慢的文件，可以切换文件或关闭快速预览来停止任务。长文本分页显示，大型压缩包的目录分批加载。
 
 [开始使用](#开始使用) · [搜索](#文件操作记录与搜索) · [目录切换](#两个目录一起整理) · [暂存清单](#跨目录暂存清单) · [预览与压缩](#预览压缩与本机数据) · [局域网互传](#局域网互传) · [系统集成](#系统集成与外部调用) · [清理与卸载](#清理与卸载)
 
 ## 开始使用
 
-1. 从 [2.0.0-preview.21 发布页](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.21) 下载 `FileSkiff.exe`，放到准备长期使用的目录，双击运行即可。预览版 EXE 未签名，发布页提供 `SHA256SUMS.txt` 供校验。
+1. 从 [2.0.0-preview.22 发布页](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.22) 下载 `FileSkiff.exe`，放到准备长期使用的目录，双击运行即可。预览版 EXE 未签名，发布页提供 `SHA256SUMS.txt` 供校验。
 2. 在「设置 → 常规 → 语言」选择简体中文、English、繁體中文、日本語或 한국어。首次启动时，青屿会匹配支持的 Windows 显示语言。手动切换立即生效，下次启动会记住你的选择。[查看常规设置](docs/screenshots/zh-settings.png)
 3. 按 **Ctrl+F** 搜索文件名。试试输入 `报告 file:` 找文件，或输入 `报告 folder:` 找文件夹。首次运行时，青屿会在后台建立本机索引，结果会逐步出现。下次启动直接使用已保存的索引。[查看搜索示例](docs/screenshots/zh-search.png)
 
@@ -47,7 +49,7 @@
 
 打开「设置 → 系统集成」。Windows 右键菜单、用户 PATH 和窗口信息读取可以分别启用。三个开关都关闭时，仍然可以复制并使用两条 Quicker 命令。
 
-![系统集成中已启用用户 PATH，下面两条 Quicker 命令可以直接复制](docs/screenshots/zh-integration.png)
+![系统集成中的右键菜单、用户 PATH 与窗口读取权限](docs/screenshots/zh-integration.png)
 
 ### 替换常用的 Explorer 命令
 
@@ -104,6 +106,28 @@ fileskiff --preview "D:\工作资料\项目计划.pdf"
 ```
 
 `activeTab` 从 0 开始，`right` 为 `null` 表示单栏。`view` 为 `search` 时，选区来自搜索结果，`path` 仍是活动窗格的目录。选区过大时，`truncated` 为 `true`，只返回选中数量，调用方应停止文件操作并提示缩小选区。该接口不切换目录、不修改选区，也不使用剪贴板。
+
+### 给外部程序的可选接口
+
+日常调用继续用 `--open` 和 `--select`。需要结构化回执时，外部程序可以按照 [Quicker 文件管理器通用接入协议 v1 评审稿](https://github.com/QuickerOrg/Quicker2-issues/blob/main/docs/integrations/file-manager-protocol-v1.md) 调用青屿。首次接入请先查询能力。独立 EXE 可以直接处理请求，无需安装 Quicker。
+
+```text
+FileSkiff.exe --quicker-fm describe
+FileSkiff.exe --quicker-fm call --request-file "C:\Users\Alice\AppData\Local\Temp\request-9ec1.json"
+```
+
+下方每行代表一次请求，每次只写入一个对象。调用方在用户私有临时目录新建随机命名的文件，使用 UTF-8 无 BOM 写入并关闭，传入绝对路径，读取标准输出，在进程退出后删除请求文件。
+
+```jsonl
+{"version":1,"requestId":"a1","op":"openFolder","args":{"path":"D:\\工作资料"}}
+{"version":1,"requestId":"a2","op":"reveal","args":{"paths":["D:\\工作资料\\预算 & 计划.pdf"]}}
+{"version":1,"requestId":"a3","op":"context","target":{"hwnd":"123456","pid":4321},"args":{"fields":["location","selection"]}}
+```
+
+- 打开文件夹和定位单项会新建窗口。回执 `requested` 仅确认派发成功，界面可能还在加载。超时或回执丢失时请勿自动重试。仅支持普通本机盘符绝对路径，暂不支持 UNC 和长路径。
+- 读取窗口前，先在该窗口的「设置 → 系统集成」中启用窗口信息读取。传入真实的十进制顶层窗口句柄和进程 ID。只返回请求的字段，拒绝访问时不会转读其他窗口。搜索页返回虚拟位置。无权远程切换目录、修改选区或读取历史。
+- 请求与响应各限 256 KiB。选区过大会返回 `tooLarge`，可以单独请求 `location`。退出码 0 仍需检查 `status` 和 `error.code`。握手与查询不会打开主窗口。
+- 如果较早版本安装的 `fileskiff` 短命令无法返回协议输出，请在「设置 → 系统集成」中点击「修复命令」，也可直接用新版 EXE 的完整路径。
 
 ## 两个目录一起整理
 
@@ -181,6 +205,8 @@ fileskiff --preview "D:\工作资料\项目计划.pdf"
 每批最多 **128 个本机普通文件**，发送文件夹请先压缩。关闭面板仍可传输，退出青屿会中止传输。设备发现使用局域网 IPv4 广播，只有在开启接收后才回应附近设备。接收码只告诉预期的发送方。
 
 ### 电脑与 Android 手机互传
+
+独立 EXE 默认显示电脑互传。需要连接手机时，点击互传面板的「设置手机互传」，为发送或接收选择 Quicker Link。已保存的收发设置会分别保留。
 
 手机只需安装 [Quicker Link 安卓版](https://github.com/shuimowang/QuickerLink/releases)。在电脑端的 Quicker 中启用安全 WebSocket，允许其他设备连接，并安装或更新 [Quicker Link 动作](https://getquicker.net/Sharedaction?code=b02b2732-f087-4e45-416d-08deee3e76ba)。首次配对时，手机和电脑连到同一局域网，在青屿中点击「互传 → 手机互传 → 接收与配对」，用手机上的 Quicker Link 扫码。
 

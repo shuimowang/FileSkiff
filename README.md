@@ -1,20 +1,22 @@
 # FileSkiff · 青屿
 
-[简体中文](README.zh-CN.md) · [Download for Windows x64](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.21/FileSkiff.exe) · [Release notes and checksums](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.21)
+[简体中文](README.zh-CN.md) · [Download for Windows x64](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.22/FileSkiff.exe) · [Release notes and checksums](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.22)
 
 FileSkiff is a Windows file manager built with Rust. **Run `FileSkiff.exe` directly. Quicker is optional.** Local search, previews, archives, folder monitoring and transfers between Windows PCs all work on their own.
 
-**2.0.0-preview.21** adds visual filters to **Ctrl+F**. Search for “Harbor Market”, select **Images** and **Videos**, choose **Last 7 days**, set a custom range of **2–40 MB** and exclude “Draft”. Leave the search box empty if you don’t remember the name.
+**2.0.0-preview.22** keeps long paths readable. Click **…** to open a hidden parent folder or press **Ctrl+L** to see the entire path. Standalone copies start with PC transfers. External tools can now query a window with your permission.
+
+**Visual filters** are available with **Ctrl+F**. Search for “Harbor Market”, select **Images** and **Videos**, choose **Last 7 days**, set a custom range of **2–40 MB** and exclude “Draft”. Leave the search box empty if you don’t remember the name.
 
 ![Four Harbor Market photos and videos from the last seven days, sized 2–40 MB, with drafts excluded](docs/screenshots/en-combined-search.png)
 
-This release also includes the preview changes from **preview.20**. Switch files or close Quick Look to stop a slow preview. Long text opens in pages, and large archive listings load in batches.
+Switch files or close Quick Look to stop a slow preview. Long text opens in pages, and large archive listings load in batches.
 
 [Get started](#get-started) · [Search](#file-history-and-search) · [Folder navigation](#organize-files-side-by-side) · [File shelf](#file-shelf) · [Previews and archives](#previews-archives-and-local-data) · [LAN transfers](#lan-transfers) · [System integration](#system-integration-and-launch-arguments) · [Cleanup and uninstall](#cleanup-and-uninstall)
 
 ## Get started
 
-1. Download `FileSkiff.exe` from [2.0.0-preview.21](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.21), save it in a folder you plan to keep, and run it as your regular Windows user. The preview build is unsigned. You can check its SHA-256 against `SHA256SUMS.txt` on the release page.
+1. Download `FileSkiff.exe` from [2.0.0-preview.22](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.22), save it in a folder you plan to keep, and run it as your regular Windows user. The preview build is unsigned. You can check its SHA-256 against `SHA256SUMS.txt` on the release page.
 2. Open **Settings → General → Language** to choose 简体中文, English, 繁體中文, 日本語 or 한국어. FileSkiff uses the Windows display language on first launch when supported. A manual selection takes effect immediately and is saved for future sessions. [See General settings](docs/screenshots/en-settings.png)
 3. Press **Ctrl+F** to search by name. Try `report file:` for files or `report folder:` for folders. FileSkiff builds its own local index in the background and reuses it on subsequent launches. Results appear as indexing progresses. [See search in action](docs/screenshots/en-search.png)
 
@@ -47,7 +49,7 @@ Transfer folders, user documents, unrelated programs and unrecognized data are p
 
 Open **Settings → System integration**. The Windows menu, user PATH and local window access are independent options. You can copy both Quicker commands with all three switches off.
 
-![System integration with the user PATH command enabled and both Quicker commands ready to copy](docs/screenshots/en-integration.png)
+![System integration with Explorer, the user PATH and window access controls](docs/screenshots/en-integration.png)
 
 ### Launch arguments
 
@@ -100,6 +102,28 @@ Expand **Example query command** to copy the command for that window. Run `FileS
 ```
 
 `activeTab` is zero-based. A null `right` means a single pane. In the `search` view, `selection` contains search results while `path` stays at the active directory. If `truncated` is true, only the count is available. Ask the user for a smaller selection before acting. This interface neither changes the active window nor uses the clipboard.
+
+### Optional file manager interface
+
+Use `--open` and `--select` for everyday shortcuts. For structured responses, clients can use the [Quicker file manager v1 draft](https://github.com/QuickerOrg/Quicker2-issues/blob/main/docs/integrations/file-manager-protocol-v1.md). Discover supported operations first. FileSkiff handles each request locally without a Quicker installation.
+
+```text
+FileSkiff.exe --quicker-fm describe
+FileSkiff.exe --quicker-fm call --request-file "C:\Users\Alice\AppData\Local\Temp\request-9ec1.json"
+```
+
+Each line below represents a separate request. Create a new randomly named file in the user's private temporary directory. Write one UTF-8 JSON object without a BOM, close the file and pass its absolute path. Capture stdout and delete the request file after the process exits.
+
+```jsonl
+{"version":1,"requestId":"a1","op":"openFolder","args":{"path":"D:\\Work files"}}
+{"version":1,"requestId":"a2","op":"reveal","args":{"paths":["D:\\Work files\\Budget & plans.pdf"]}}
+{"version":1,"requestId":"a3","op":"context","target":{"hwnd":"123456","pid":4321},"args":{"fields":["location","selection"]}}
+```
+
+- Opening a folder or revealing one item starts a new window. An effect of `requested` confirms dispatch only. The UI may still be loading. Avoid automatic retries after a timeout or a lost reply. Use ordinary absolute local drive paths. UNC and long paths are unsupported.
+- Enable local window access in **Settings → System integration** for each window you want to read. Supply the actual decimal top-level window handle and process ID. Only requested fields are returned. Access errors never redirect the query to another window. Search reports a virtual location. Remote navigation, selection changes and history access are unavailable.
+- Each request and response is limited to 256 KiB. An oversized selection returns `tooLarge`. You can still request `location` alone. Check `status` and `error.code` even if the exit code is zero. Discovery and queries never open the GUI.
+- If an older `fileskiff` launcher fails to forward protocol output, use **Repair command** under **Settings → System integration** or invoke the new EXE by its absolute path.
 
 ## Organize files side by side
 
@@ -177,6 +201,8 @@ Run FileSkiff 2.0.0-preview.13 or later on both PCs and connect them to the same
 Select up to **128 regular local files** per batch. Archive folders first. Closing the panel keeps the transfer running. Exiting FileSkiff stops it. Discovery uses local IPv4 broadcasts. FileSkiff only responds while waiting for a sender. Share the code only with the intended sender.
 
 ### Between a PC and an Android phone
+
+Standalone users start with PC transfers. Choose **Set up phone transfers** in the transfer panel, then select Quicker Link for sending or receiving. FileSkiff keeps existing choices for each direction.
 
 Install [Quicker Link for Android](https://github.com/shuimowang/QuickerLink/releases) on your phone. FileSkiff uses its existing pairing and outgoing queue. On the PC, enable secure WebSocket in Quicker, allow other devices to connect and install or update the [Quicker Link action](https://getquicker.net/Sharedaction?code=b02b2732-f087-4e45-416d-08deee3e76ba). For first-time pairing, connect both devices to the same LAN, open **Transfer → Phone → Receive & pair** and scan the code with Quicker Link on Android.
 
