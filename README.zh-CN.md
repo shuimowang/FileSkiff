@@ -1,10 +1,10 @@
 # 青屿文件管理器 · FileSkiff
 
-[English](README.md) · [下载 Windows x64 版](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.11/FileSkiff.exe) · [版本说明与校验值](https://github.com/shuimowang/FileSkiff/releases)
+[English](README.md) · [下载 Windows x64 版](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.12/FileSkiff.exe) · [版本说明与校验值](https://github.com/shuimowang/FileSkiff/releases)
 
 青屿是一款用 Rust 开发的 Windows 文件管理器。你可以在全盘搜索里找到文件，按**空格**查看内容，再把它拖到另一栏已经打开的文件夹里。
 
-**2.0.0-preview.11 新增地址栏收藏。** 点击地址栏右侧、复制路径按钮左边的空心星标，就能把当前文件夹加入「常用位置」。收藏后星标变成金色实心，再点一次即可取消，也可以按 **Ctrl+D** 切换。下次启动会恢复收藏和排列顺序。
+**2.0.0-preview.12** 新增「设置 → 关于」，可查看当前版本并检查更新。从 [Quicker 动作](https://getquicker.net/Sharedaction?code=8203df46-3205-4466-a393-944edd208461) 启动时，青屿会直接最大化打开。
 
 ![地址栏星标亮起，当前目录已加入左侧常用位置，右侧显示图片预览](docs/screenshots/zh-preview.png)
 
@@ -16,11 +16,20 @@
 
 应用面向 64 位 Windows，使用 [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) 和 [Visual C++ x64 运行库](https://aka.ms/vs/17/release/vc_redist.x64.exe)。界面已打包进 EXE。日常使用可以直接运行，只有在文件夹监控中选择联动 Quicker 动作时才需要安装并启动 Quicker。
 
+## 检查更新
+
+打开「设置 → 关于」，可以查看当前版本、打开或复制 GitHub 开源地址。点击「检查更新」后，预览版会同时检查正式版和预发布版。[查看关于页面](docs/screenshots/zh-about.png)
+
+- **直接下载 EXE**　发现新版后点击「下载并更新」。青屿会按 GitHub 发布记录校验文件大小和 SHA-256，再替换原位置的程序。关闭并重新打开即可生效。使用 preview.11 或更早版本的用户，需要先从 Releases 手动升级一次。
+- **通过 Quicker 启动**　发现新版后按提示打开动作页更新。首次下载完成或再次从缓存启动时，青屿都会直接最大化打开。
+
+双击 EXE 仍按普通窗口打开。想让快捷方式也默认最大化，可以在程序路径后添加 `--maximized`。也可以同时指定目录，例如 `FileSkiff.exe --maximized "D:\工作资料"`。
+
 ## 两个目录一起整理
 
 点击**双栏**，用 **F6** 切换当前操作的窗格。左右两栏可以分别打开目录、选择文件、设置排序和视图。跨栏拖动默认复制，按住 **Shift** 拖放可移动文件。标签页可以拖动排序，误关后按 **Ctrl+Shift+T** 恢复。
 
-切换标签页或左右栏时，星标会跟随当前目录。即使选中了目录里的文件，点击星标收藏的也是当前文件夹。
+点击地址栏星标或按 **Ctrl+D** 收藏当前目录，金色实心星表示已收藏，再点一次即可移除。星标会跟随当前标签页和活动窗格。「常用位置」支持拖动排序，重启后保留。
 
 ![青屿深色双栏视图，地址栏星标显示当前操作栏的收藏状态](docs/screenshots/zh-split.png)
 

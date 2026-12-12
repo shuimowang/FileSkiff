@@ -1,10 +1,10 @@
 # FileSkiff · 青屿
 
-[简体中文](README.zh-CN.md) · [Download for Windows x64](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.11/FileSkiff.exe) · [Release notes and checksums](https://github.com/shuimowang/FileSkiff/releases)
+[简体中文](README.zh-CN.md) · [Download for Windows x64](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.12/FileSkiff.exe) · [Release notes and checksums](https://github.com/shuimowang/FileSkiff/releases)
 
 FileSkiff is a Windows file manager built with Rust. Find a file across your drives, press **Space** to check its contents, then drag it into the folder open in the other pane.
 
-**New in 2.0.0-preview.11** — Click the star next to **Copy folder path** in the address bar to add the current folder to **Favorites**. The star turns gold. Click it again to remove the shortcut, or press **Ctrl+D** to toggle it. Your favorites and their order are saved between sessions.
+**New in 2.0.0-preview.12** — Check for updates in **Settings → About**. The [Quicker action](https://getquicker.net/Sharedaction?code=8203df46-3205-4466-a393-944edd208461) now opens FileSkiff maximized.
 
 ![A starred folder in Favorites, with image thumbnails and a preview on the right](docs/screenshots/en-preview.png)
 
@@ -16,11 +16,20 @@ FileSkiff is a Windows file manager built with Rust. Find a file across your dri
 
 The app targets 64-bit Windows and uses the [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) and the [Visual C++ x64 runtime](https://aka.ms/vs/17/release/vc_redist.x64.exe). The interface is bundled into the executable. Quicker is optional and only needed to trigger a Quicker action from a folder monitor.
 
+## Check for updates
+
+Open **Settings → About** to see the running version, open or copy the GitHub address, and check for updates. Preview builds check both stable and preview releases. [See the About screen](docs/screenshots/en-about.png)
+
+- **Standalone EXE** — Choose **Download and update** to install a newer build in place. FileSkiff checks the size and SHA-256 against the GitHub release before replacing the EXE. Close and reopen it to finish. If you use preview.11 or earlier, download the new EXE from Releases once.
+- **Quicker** — Update the action from its share page when prompted. The action opens a maximized window on both first launch and subsequent launches.
+
+Double-clicking the EXE opens a normal window. For a maximized shortcut, add `--maximized` after the executable path. You can also supply a folder, for example `FileSkiff.exe --maximized "D:\Work files"`.
+
 ## Organize files side by side
 
 Open **Split** and press **F6** to change the active pane. Each pane has its own location, selection, sort order and view. Drag between panes to copy, or hold **Shift** while dropping to move. Drag tabs to reorder them, or press **Ctrl+Shift+T** to reopen a closed tab.
 
-The star follows the active tab and pane. Selecting a file inside a folder still lets you favorite the folder itself.
+Click the address-bar star or press **Ctrl+D** to toggle the active folder in Favorites. A gold star marks a saved folder. Drag favorites to reorder them. The order is saved between sessions.
 
 ![Two folders open in dark mode, with the star showing the active pane’s favorite status](docs/screenshots/en-split.png)
 
