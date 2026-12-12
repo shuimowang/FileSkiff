@@ -2,11 +2,19 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[Download for Windows x64](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.25/FileSkiff.exe) · [Release notes and checksums](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.25)
+[Download for Windows x64](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.26/FileSkiff.exe) · [Release notes and checksums](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.26)
 
 FileSkiff is a Windows file manager built with Rust. **Run `FileSkiff.exe` directly. Quicker is optional.** Local search, previews, archives, folder monitoring and transfers between Windows PCs all work on their own.
 
-**2.0.0-preview.25** brings picture tools to Quick Look and the preview pane. Rotate, flip, inspect pixels or export a PNG copy. When a file is in use, check the app and window, request a normal close, then retry.
+**2.0.0-preview.26** helps you find misspelled filenames and keeps incomplete local file copies from appearing under their final names.
+
+Press **Ctrl+F** and type `Summry`. If there is no literal match in the current scope, FileSkiff waits about 200 ms before looking for close matches such as `Summary`. These results are labeled and start with nothing selected. Click a spelling suggestion to search again with the same filters.
+
+![A search for Summry suggests Summary and shows three close matches](docs/screenshots/en-match.png)
+
+- **Filename** uses the existing index. The fallback applies to one alphanumeric term of 4–40 characters, including Chinese characters. Numbers alone, quoted phrases and multiple words keep literal matching. The candidate list is bounded.
+- **Pinyin** accepts Mandarin spellings and initials such as `qingyu`, `qy` and `gzzj`. FileSkiff builds this optional index on the first pinyin query. It remains available and updated after you switch back.
+- **Local copies** use temporary files in the destination directory when the whole batch consists of verifiable regular files on local NTFS volumes and the destination is also local NTFS. Watch progress or cancel while keeping completed files. An abrupt exit can leave a `.partial` file. This path does not register a copy undo step in Windows Explorer. Folders, network destinations, moves, encrypted files and other special cases continue to use Windows file operations.
 
 ![Image preview with zoom, rotation, background and export controls](docs/screenshots/en-picture.png)
 
@@ -22,7 +30,7 @@ Switch files or close Quick Look to stop a slow preview. Long text opens in page
 
 ## Get started
 
-1. Download `FileSkiff.exe` from [2.0.0-preview.25](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.25), save it in a folder you plan to keep, and run it as your regular Windows user. The preview build is unsigned. You can check its SHA-256 against `SHA256SUMS.txt` on the release page.
+1. Download `FileSkiff.exe` from [2.0.0-preview.26](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.26), save it in a folder you plan to keep, and run it as your regular Windows user. The preview build is unsigned. You can check its SHA-256 against `SHA256SUMS.txt` on the release page.
 2. Open **Settings → General → Language** to choose 简体中文, English, 繁體中文, 日本語 or 한국어. FileSkiff uses the Windows display language on first launch when supported. A manual selection takes effect immediately and is saved for future sessions. [See General settings](docs/screenshots/en-settings.png)
 3. Press **Ctrl+F** to search by name. Try `report file:` for files or `report folder:` for folders. FileSkiff builds its own local index in the background and reuses it on subsequent launches. Results appear as indexing progresses. [See search in action](docs/screenshots/en-search.png)
 

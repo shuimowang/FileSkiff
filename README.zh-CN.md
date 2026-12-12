@@ -2,11 +2,19 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[下载 Windows x64 版](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.25/FileSkiff.exe) · [版本说明与校验值](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.25)
+[下载 Windows x64 版](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.26/FileSkiff.exe) · [版本说明与校验值](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.26)
 
 青屿是一款用 Rust 开发的 Windows 文件管理器。**双击 `FileSkiff.exe` 即可独立运行，无需安装 Quicker。** 本机搜索、文件预览、压缩解压、文件夹监控和两台 Windows 电脑之间的互传都能直接使用。
 
-**2.0.0-preview.25** 把图片查看工具放进了侧栏和空格预览。旋转、镜像、查看原始像素，或把当前方向另存为 PNG。遇到文件被占用时，可以核对应用和窗口，请求正常关闭，释放后再重试。
+**2.0.0-preview.26** 让你不用切换模式就能找到打错字的文件，也减少了复制中断留下不完整副本的风险。
+
+按 **Ctrl+F**，默认按「文件名」查找。输入「工作总节」时，如果当前范围里没有原文命中，停下约 200 毫秒后就能看到「工作总结」的近似结果。点击建议词可保留筛选条件重新查询。模糊结果会单独标明，不自动选中文件。
+
+![输入工作总节，青屿显示三个工作总结候选和更正建议](docs/screenshots/zh-match.png)
+
+- **文件名** 复用原索引。自动补查适用于 4–40 个字符的单个字母数字词，支持中文。纯数字、带引号或多个关键词仍按原文查找。近似候选数量有限。
+- **拼音** 支持全拼和首字母。试试 `qingyu`、`qy` 或 `gzzj`。只有主动使用拼音查询时才建立辅助索引。切回文件名模式后，已有拼音索引会保留并随文件变化更新。
+- **本地复制** 在整批均为可核验的本地 NTFS 普通文件、目标也是本地 NTFS 时，先写入目标目录的临时文件，再以不覆盖的方式提交。可查看进度并取消，已完成的文件保留。强制退出可能留下带 `.partial` 后缀的临时文件。这条路径不登记资源管理器的复制撤销记录。目录、网络位置、移动、加密或其他特殊文件仍由 Windows 处理。
 
 ![在青屿中预览归舟插画，底部可旋转、缩放和另存副本](docs/screenshots/zh-picture.png)
 
@@ -22,7 +30,7 @@
 
 ## 开始使用
 
-1. 从 [2.0.0-preview.25 发布页](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.25) 下载 `FileSkiff.exe`，放到准备长期使用的目录，双击运行即可。预览版 EXE 未签名，发布页提供 `SHA256SUMS.txt` 供校验。
+1. 从 [2.0.0-preview.26 发布页](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.26) 下载 `FileSkiff.exe`，放到准备长期使用的目录，双击运行即可。预览版 EXE 未签名，发布页提供 `SHA256SUMS.txt` 供校验。
 2. 在「设置 → 常规 → 语言」选择简体中文、English、繁體中文、日本語或 한국어。首次启动时，青屿会匹配支持的 Windows 显示语言。手动切换立即生效，下次启动会记住你的选择。[查看常规设置](docs/screenshots/zh-settings.png)
 3. 按 **Ctrl+F** 搜索文件名。试试输入 `报告 file:` 找文件，或输入 `报告 folder:` 找文件夹。首次运行时，青屿会在后台建立本机索引，结果会逐步出现。下次启动直接使用已保存的索引。[查看搜索示例](docs/screenshots/zh-search.png)
 
