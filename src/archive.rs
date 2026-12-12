@@ -30,21 +30,43 @@ pub enum Format {
     Zip,
     SevenZ,
     Rar,
-    Tar,
-    Tgz,
+    Tar(Option<Compression>),
+    Stream(Compression),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Compression {
+    Gzip,
+    Bzip2,
+    Xz,
+    Zstd,
 }
 
 impl Format {
     pub fn of(path: &Path) -> Option<Self> {
+        use Compression::*;
         let name = path.file_name()?.to_string_lossy().to_ascii_lowercase();
-        if name.ends_with(".tar.gz") || name.ends_with(".tgz") {
-            return Some(Self::Tgz);
-        }
-        match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
+        let (stem, extension) = name.rsplit_once('.')?;
+        let compressed = |codec| {
+            if stem.ends_with(".tar") {
+                Self::Tar(Some(codec))
+            } else {
+                Self::Stream(codec)
+            }
+        };
+        match extension {
             "zip" => Some(Self::Zip),
             "7z" => Some(Self::SevenZ),
             "rar" => Some(Self::Rar),
-            "tar" => Some(Self::Tar),
+            "tar" => Some(Self::Tar(None)),
+            "tgz" => Some(Self::Tar(Some(Gzip))),
+            "tbz" | "tbz2" => Some(Self::Tar(Some(Bzip2))),
+            "txz" => Some(Self::Tar(Some(Xz))),
+            "tzst" => Some(Self::Tar(Some(Zstd))),
+            "gz" => Some(compressed(Gzip)),
+            "bz2" => Some(compressed(Bzip2)),
+            "xz" => Some(compressed(Xz)),
+            "zst" => Some(compressed(Zstd)),
             _ => None,
         }
     }
@@ -403,8 +425,15 @@ pub fn handle(op: &str, args: &Value, home: &Path) -> Result<Value> {
     let secret = supplied.or_else(|| stored.as_ref().map(|s| s.as_str()));
     let remember = supplied.is_some() && args["remember"].as_bool().unwrap_or(false);
     let encoding = args["encoding"].as_u64().unwrap_or(0);
-    let (mut source, index, header_encrypted) =
-        codecs::open(&file, format, encoding, secret, &job)?;
+    let (mut source, index, header_encrypted) = codecs::open(
+        &file,
+        &path,
+        format,
+        encoding,
+        secret,
+        &job,
+        op == "archive_preview",
+    )?;
     let encrypted = index.encrypted || header_encrypted;
     let mut verified = header_encrypted;
     let mut result = match op {
@@ -586,6 +615,22 @@ fn extract(
     })?;
     job.check()?;
     verify_dirs(parent)?;
+    // A plain compressed stream contains one file. Publish it directly next
+    // to the archive, with the same staging and no-overwrite rules as folders.
+    if matches!(Format::of(path), Some(Format::Stream(_))) {
+        let name = &chosen
+            .first()
+            .ok_or_else(|| t("没有可解压的文件。", "No file to extract.").to_string())?
+            .name;
+        let stem = Path::new(name)
+            .file_stem()
+            .and_then(OsStr::to_str)
+            .unwrap_or(name);
+        let source = stage.path().join(name);
+        return commit_numbered(parent, stem, &name[stem.len()..], |target| {
+            password::move_file(&source, target, false)
+        });
+    }
     let label = archive_stem(path);
     commit_numbered(parent, &label, "", |target| {
         password::move_file(stage.path(), target, false)
@@ -616,11 +661,12 @@ fn create_relative_dirs(stage: &Path, path: &str) -> Result<PathBuf> {
 
 fn archive_stem(path: &Path) -> String {
     let name = basename(path);
-    let stem = if name.to_ascii_lowercase().ends_with(".tar.gz") {
-        &name[..name.len() - 7]
-    } else {
-        path.file_stem().and_then(OsStr::to_str).unwrap_or(name)
-    };
+    let mut stem = path.file_stem().and_then(OsStr::to_str).unwrap_or(name);
+    if matches!(Format::of(path), Some(Format::Tar(Some(_))))
+        && stem.to_ascii_lowercase().ends_with(".tar")
+    {
+        stem = &stem[..stem.len() - 4];
+    }
     let stem = truncate_name(stem, 150).trim_end_matches([' ', '.']);
     if validate_name(stem).is_ok() {
         stem.to_owned()
@@ -652,8 +698,11 @@ fn commit_numbered(
         } else {
             format!(" ({n}){ext}")
         };
-        let name = truncate_name(stem, 255 - suffix.len()).trim_end_matches([' ', '.']);
-        let target = parent.join(format!("{name}{suffix}"));
+        let name = truncate_name(stem, 255usize.saturating_sub(suffix.encode_utf16().count()))
+            .trim_end_matches([' ', '.']);
+        let published = format!("{name}{suffix}");
+        validate_name(&published)?;
+        let target = parent.join(published);
         match commit(&target) {
             Ok(()) => return Ok(target),
             Err(error)

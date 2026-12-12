@@ -298,9 +298,21 @@ pub(crate) fn integration(
         Err(e) if path_change.is_none() => serde_json::json!({"error":e}),
         other => other?,
     };
-    value["quickerOpen"] = format!(r#""{path}" --open "%path%""#).into();
-    value["quickerSelect"] = format!(r#""{path}" --select "%path%""#).into();
-    value["queryCommand"] = format!(r#""{path}" --query {hwnd}"#).into();
+    let alias = value["pathEntry"]["available"] == true && value["pathEntry"]["shadowed"] != true;
+    let program = if alias {
+        "fileskiff".to_owned()
+    } else {
+        format!(r#""{path}""#)
+    };
+    value["shortCommands"] = alias.into();
+    value["quickerOpen"] = format!(r#"{program} --open "%path%""#).into();
+    value["quickerSelect"] = format!(r#"{program} --select "%path%""#).into();
+    value["queryCommand"] = if alias && value["pathEntry"]["enabled"] == true {
+        format!("fileskiff --query {hwnd}")
+    } else {
+        format!(r#""{path}" --query {hwnd}"#)
+    }
+    .into();
     value["hwnd"] = hwnd.into();
     value["exe"] = path.into();
     value["managed"] = managed.into();

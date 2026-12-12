@@ -304,15 +304,9 @@
     };
   }
 
-  function phoneSettings() {
-    if (document.getElementById('lanSettings')) return;
-    const panel = node('dialog', 'dialog lan-dialog lan-settings');
+  function mountPhone(host, changed) {
+    const panel = node('section', 'lan-settings');
     panel.id = 'lanSettings';
-    const heading = node('header', 'lan-header');
-    const caption = node('h2', '', t('手机互传设置', 'Phone transfer settings'));
-    caption.id = 'lanSettingsTitle';
-    panel.setAttribute('aria-labelledby', caption.id);
-    heading.append(icon('lan-phone'), caption);
     const main = node('div', 'lan-body');
     main.append(node('p', 'lan-hint', t(
       '只绑定已安装且信任的 Quicker 动作。保存设置不会执行动作，点击收发按钮后才会运行。',
@@ -373,38 +367,37 @@
         return { provider: provider.select.value, id, format: format.select.value };
       };
     }
-    const bottom = node('footer', 'lan-footer');
     const message = node('div', 'lan-status error');
     message.setAttribute('role', 'alert');
     const send = editor('send'), receive = editor('receive');
-    const actions = node('div', 'lan-actions');
-    const cancel = button('lanCancelSettings', t('取消', 'Cancel'), () => panel.close());
-    const save = button('lanSaveSettings', t('保存', 'Save'), async () => {
-      const outgoing = send();
-      if (!outgoing) return;
-      const incoming = receive();
-      if (!incoming) return;
-      const previous = q.state.prefs.phone;
-      main.inert = actions.inert = true;
-      q.state.prefs.phone = { send: outgoing, receive: incoming };
-      try {
-        await q.saveNow({ propagateError: true });
-      } catch (error) {
-        q.state.prefs.phone = previous;
-        message.textContent = error.message;
-        main.inert = actions.inert = false;
-        return;
-      }
-      panel.close();
-      if (dialog.open && mode === 'phone') render();
-    }, '', 'primary');
-    actions.append(cancel, save);
-    bottom.append(message, actions);
-    panel.append(heading, main, bottom);
-    panel.addEventListener('cancel', event => { if (actions.inert) event.preventDefault(); });
-    panel.addEventListener('close', () => panel.remove(), { once: true });
-    document.body.append(panel);
-    panel.showModal();
+    panel.append(main, message);
+    host.append(panel);
+    const signature = () => JSON.stringify([...panel.querySelectorAll('input,select')].map(el => el.value));
+    let baseline = signature();
+    const dirty = () => signature() !== baseline;
+    for (const event of ['input', 'change']) panel.addEventListener(event, () => changed(dirty()));
+    return {
+      dirty,
+      async save() {
+        const outgoing = send();
+        if (!outgoing) return false;
+        const incoming = receive();
+        if (!incoming) return false;
+        const previous = q.state.prefs.phone;
+        q.state.prefs.phone = { send: outgoing, receive: incoming };
+        try {
+          await q.saveNow({ propagateError: true });
+        } catch (error) {
+          q.state.prefs.phone = previous;
+          message.textContent = error.message;
+          return false;
+        }
+        baseline = signature();
+        changed(false);
+        if (dialog.open && mode === 'phone') render();
+        return true;
+      },
+    };
   }
 
   function customRoute(route, direction, request) {
@@ -450,7 +443,7 @@
     const text = node('div');
     const heading = node('div', 'lan-section-title');
     heading.append(node('strong', '', link && !custom ? 'Quicker Link' : t('手机互传', 'Phone transfers')),
-      button('lanPhoneSettings', t('设置', 'Settings'), phoneSettings, 'settings', 'lan-link'));
+      button('lanPhoneSettings', t('设置', 'Settings'), () => window.FileSkiffSettings.show('phone'), 'settings', 'lan-link'));
     text.append(heading);
     if (send.provider === 'link') text.append(node('p', 'lan-hint', t(
       '在 Quicker Link 中确认发送。所有已连接的手机都可接收，请先核对设备。',
@@ -766,5 +759,5 @@
       code = '';
     }
   });
-  window.FileSkiffLan = { show, settings: phoneSettings };
+  window.FileSkiffLan = { show, mountPhone };
 })();

@@ -39,6 +39,8 @@ struct Request {
     show_hidden: bool,
     show_protected: bool,
     include_count: bool,
+    // Restricts this query, never the persisted index or the background worker.
+    scope: Option<PathBuf>,
     scopes: Option<Vec<PathBuf>>,
 }
 
@@ -202,15 +204,10 @@ impl IndexService {
             }
         }
         let database = channel.as_ref().expect("reader was opened");
-        let page = database.search(
-            query,
-            request.offset,
-            limit,
-            request.show_hidden,
-            request.show_protected,
-            request.include_count,
-        )?;
-        self.status(page.items, page.has_more, page.count)
+        let page = database.search_request(&request, limit)?;
+        let mut response = self.status(page.items, page.has_more, page.count)?;
+        response["scopeCovered"] = page.scope_covered.into();
+        Ok(response)
     }
 
     fn status(

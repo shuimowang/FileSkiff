@@ -131,8 +131,8 @@
     const toggle = switchButton('pathToggle', title, 'pathHint pathStatus', () => request('path', toggle.getAttribute('aria-checked') !== 'true'));
     line.append(node('strong', '', title), state, toggle);
     const hint = node('p', 'integration-note', t(
-      '仅在当前用户的 PATH 末尾追加专用命令目录。更改后请重新打开终端。',
-      'Appends a dedicated command folder to your user PATH. Reopen your terminal after changes.'));
+      '注册固定命令，首次启用后请重新打开终端。通过同一 Quicker 动作升级时，会自动跟随新版本。',
+      'Register a stable command and reopen your terminal. It follows updates launched from the same Quicker action.'));
     hint.id = 'pathHint';
     const message = node('p', 'integration-note');
     message.id = 'pathStatus';
@@ -145,17 +145,19 @@
     const directory = node('code', 'integration-exe');
     directory.id = 'pathDirectory';
     const details = node('details', 'integration-directory');
-    details.append(node('summary', '', t('命令目录', 'Command folder')), directory);
-    section.append(line, hint, message, fixes,
+    details.append(node('summary', '', t('命令目录与示例', 'Folder and examples')), directory);
+    section.append(line, hint, message, fixes, details);
+    details.append(
       command('pathOpen', t('打开文件夹', 'Open folder'), 'fileskiff --open "D:\\Work"'),
-      command('pathSelect', t('定位并选中', 'Select item'), 'fileskiff --select "D:\\Work\\Plan.pdf"'),
-      details);
+      command('pathSelect', t('定位并选中', 'Select item'), 'fileskiff --select "D:\\Work\\Plan.pdf"'));
     section.hidden = true;
 
     function update(entry) {
       section.hidden = !entry;
       if (!entry) return;
-      const { enabled, conflict, external, stale, shadowed, error } = entry;
+      const { enabled, conflict, external, stale, shadowed, error, available } = entry;
+      const elsewhere = stale && available;
+      repair.textContent = elsewhere ? t('绑定当前版本', 'Use this version') : t('修复命令', 'Repair command');
       const issues = [];
       if (error) {
         issues.push(error);
@@ -165,13 +167,14 @@
       } else {
         if (external) issues.push(t('此目录已在 PATH 中。关闭时只移除青屿创建的命令，保留原有 PATH 项。',
           'This folder is already on your PATH. Turning this off removes only the FileSkiff command and keeps your existing PATH entry.'));
-        if (stale) issues.push(t('命令缺失或已过期，请修复以使用当前程序。',
+        if (elsewhere) issues.push(t('命令已指向另一份青屿。需要切换时再绑定当前版本。', 'The command points to another installation. Switch only if you want to use this one.'));
+        else if (stale) issues.push(t('命令缺失或已过期，请修复以使用当前程序。',
           'The command is missing or outdated. Repair it to use the current EXE.'));
         if (shadowed) issues.push(t('PATH 中的其他同名程序可能优先运行。请检查 PATH 顺序，或使用完整的 EXE 路径。',
           'Another fileskiff command on your PATH may run first. Check your PATH order or use the full EXE path.'));
       }
       state.textContent = error ? t('读取失败', 'Unavailable') : conflict ? t('目录冲突', 'Conflict')
-        : stale ? t('待修复', 'Needs repair')
+        : elsewhere ? t('已绑定', 'Linked') : stale ? t('待修复', 'Needs repair')
         : enabled ? t('已启用', 'On') : t('已关闭', 'Off');
       state.classList.toggle('active', enabled && !stale && !conflict && !error);
       toggle.setAttribute('aria-checked', String(Boolean(enabled && !error)));
@@ -191,18 +194,11 @@
     return { section, message, update, lock };
   }
 
-  function show(dialog, settings) {
+  function mount(host, tools) {
     const panel = node('section', 'integration-panel');
     panel.id = 'integrationPanel';
-    const header = node('header', 'integration-header');
-    const back = button('integrationBack', t('返回设置', 'Back to settings'), () => {
-      settings();
-      dialog.querySelector('#integrationButton').focus({ preventScroll: true });
-    }, 'back');
     const refresh = button('integrationRefresh', t('刷新状态', 'Refresh status'), () => request(), 'refresh');
-    const close = button('integrationClose', t('关闭', 'Close'), () => dialog.close(), 'close');
-    header.append(back, node('h2', '', t('系统集成', 'System integration')), refresh, close);
-
+    tools.append(refresh);
     const body = node('div', 'integration-body');
     const menu = node('section', 'integration-menu');
     const line = node('div', 'integration-line');
@@ -225,15 +221,14 @@
     exe.id = 'integrationExe';
     menu.append(line, description, message, fixes, exe);
     const managed = node('p', 'integration-note', t(
-      '当前程序位于 Quicker 缓存，动作升级可能改变路径。更换程序路径后，请重新复制命令并修复已启用的右键菜单和 PATH 命令。',
-      'Quicker may move the EXE when the action updates. If the path changes, copy the commands again and repair the context menu and PATH command if enabled.'));
+      '建议启用 PATH 后复制短命令。同一 Quicker 动作首次启动新版时会自动更新命令目标。',
+      'Enable PATH for short commands. The same Quicker action updates the command target on first launch of a newer build.'));
     const commands = node('section', 'integration-commands');
     const path = pathTools(request);
     const access = windowAccess();
-    body.append(menu, managed, commands, path.section, access.section);
-    panel.append(header, body);
-    dialog.replaceChildren(panel);
-    back.focus({ preventScroll: true });
+    body.append(path.section, commands, menu, access.section);
+    panel.append(body);
+    host.append(panel);
 
     let status;
     function render(info) {
@@ -265,14 +260,27 @@
       repair.textContent = partial ? t('修复菜单', 'Repair menu') : t('更新菜单', 'Update menu');
       exe.textContent = info.exe;
       exe.title = info.exe;
-      managed.hidden = !info.managed;
+      managed.hidden = !info.managed || info.shortCommands;
       commands.replaceChildren(
-        node('strong', '', t('Quicker 自定义命令', 'Quicker commands')),
+        node('strong', info.shortCommands ? 'short-commands' : '', t('Quicker 自定义命令', 'Quicker commands')),
         node('p', 'integration-note', t(
           '在 Quicker「设置 → 动作 → 模块功能选项 → 资源管理器」中，分别粘贴以下命令，保留引号和 %path%。',
           'In Quicker, go to Settings → Actions → Module options → File Explorer. Paste each command with the quotes and %path% intact.')),
+        managed,
         command('quickerSelect', t('打开所在位置', 'Open file location'), info.quickerSelect),
         command('quickerOpen', t('打开文件夹', 'Open folder'), info.quickerOpen));
+      if (info.shortCommands) {
+        commands.append(node('p', 'integration-note', t(
+          '长命令只需替换一次。首次启用 PATH 后请重启 Quicker，以后升级无需修改命令。',
+          'Replace the old commands once. Restart Quicker after enabling PATH for the first time.')));
+        const alternate = node('details');
+        const launcher = '"' + info.pathEntry.directory + '\\fileskiff.exe"';
+        alternate.append(node('summary', '', t('暂时无法重启 Quicker？', 'Can’t restart Quicker yet?')),
+          node('p','integration-note',t('也可以先用以下固定路径，无需随版本更改。','These stable paths also work without a restart.')),
+          command('fallbackSelect', t('打开所在位置', 'Open file location'), launcher + ' --select "%path%"'),
+          command('fallbackOpen', t('打开文件夹', 'Open folder'), launcher + ' --open "%path%"'));
+        commands.append(alternate);
+      }
       access.update(info.queryCommand);
       path.update(info.pathEntry);
     }
@@ -318,5 +326,5 @@
     request();
   }
 
-  window.FileSkiffIntegration = { show };
+  window.FileSkiffIntegration = { mount };
 })();

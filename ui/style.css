@@ -507,15 +507,6 @@ body.resizing, body.resizing * { cursor: col-resize; }
   transition-duration: .01ms !important;
 }
 
-.dialog .settings-form { padding: 4px; }
-.settings-form h2 { font-size: 18px; margin-bottom: 13px; }
-.dialog .settings-form label { display: flex; align-items: center; justify-content: space-between; gap: 14px; min-height: 39px; border-bottom: 1px solid var(--divider); color: var(--ink); }
-.dialog .settings-form .theme-choice select { width: 128px; min-height: 28px; background: var(--white); }
-.settings-form input[type=checkbox] { appearance: none; position: relative; margin: 0 4px 0 0; border-radius: 20px; width: 32px; height: 18px; background: var(--subtle); transition: background var(--motion); }
-.settings-form input[type=checkbox]::before { content:""; position: absolute; top: 3px; left: 3px; width: 12px; height: 12px; border-radius: 50%; background: var(--white); transition: transform var(--motion) var(--ease); }
-.settings-form input:checked { background: var(--accent); }
-.settings-form input:checked::before { transform: translateX(14px); }
-
 .icon-sort { --glyph: "\e8cb"; }
 .sidebar-heading { display: flex; justify-content: space-between; align-items: baseline; }
 .drive-label { font-size: 11px; font-weight: 400; }
@@ -540,13 +531,9 @@ body.resizing, body.resizing * { cursor: col-resize; }
 
 :lang(en) .operation-group .tool-button { padding-inline: 5px; }
 :lang(en) .menu-quick button { min-width: 68px; }
-:lang(en) .settings-form .theme-choice select { width: 150px; }
 :lang(en) .preview-header .tool-button { padding-inline: 3px; }
 :lang(en) .sidebar .place-row { gap: 6px; }
 :lang(en) .filter-field { min-width: 154px; }
 @media (max-width: 1100px) {
   :lang(en) .view-operations .tool-button > span + span { display: none; }
-}
-@media (max-height: 560px) {
-  .dialog .settings-form label { min-height: 33px; }
 }

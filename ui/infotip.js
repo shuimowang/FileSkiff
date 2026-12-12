@@ -122,7 +122,7 @@
   }
 
   workspace.addEventListener("pointermove", event => {
-    if (event.buttons || event.pointerType === "touch" || !event.isPrimary) return hide();
+    if (!q.state.prefs.showTips || event.buttons || event.pointerType === "touch" || !event.isPrimary) return hide();
     const row = event.target.closest(".file-row[data-position]");
     if (!row?.entry) return hide();
     const x = event.clientX, y = event.clientY;

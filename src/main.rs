@@ -311,6 +311,7 @@ impl Model {
         let result = match req.command.as_str() {
             "load_state" => Ok(self.load_state()),
             "integration" => launch::integration(a, self.hwnd),
+            "operations" => files::operations(a),
             "window_context" => self.publish_context(req.id, a.get("snapshot")).map(unit),
             "lan" => self.lan.request(a),
             "update_check" => self.updater.check(),
@@ -401,7 +402,9 @@ impl Model {
                 | "archive_create"
                 | "archive_extract"
                 | "preview_save_text"
-        ) {
+        ) || (req.command == "operations"
+            && matches!(a["action"].as_str(), Some("undo" | "redo")))
+        {
             self.browser.invalidate();
         }
         result
@@ -595,6 +598,9 @@ fn desktop() -> Result<(), String> {
         roots,
         maximized,
     } = launch::parse(std::env::args().skip(1))?;
+    // Only an already enrolled, newer build within the very same Quicker
+    // action may advance the command. Index scopes do not affect that binding.
+    path_entry::follow_quicker_update();
     let mut storage = get_profile().join("Rust");
     if !roots.is_empty() {
         storage = storage.join("Scopes").join(scope_key(&roots));
@@ -682,6 +688,7 @@ fn desktop() -> Result<(), String> {
                 "<style>{}</style>",
                 [
                     include_str!("../ui/style.css"),
+                    include_str!("../ui/search.css"),
                     include_str!("../ui/about.css"),
                     include_str!("../ui/grid.css"),
                     include_str!("../ui/infotip.css"),
@@ -691,6 +698,8 @@ fn desktop() -> Result<(), String> {
                     include_str!("../ui/monitor.css"),
                     include_str!("../ui/lan.css"),
                     include_str!("../ui/integration.css"),
+                    include_str!("../ui/operations.css"),
+                    include_str!("../ui/settings.css"),
                 ]
                 .join("\n")
             ),
@@ -707,6 +716,8 @@ fn desktop() -> Result<(), String> {
                 include_str!("../ui/about.js"),
                 include_str!("../ui/lan.js"),
                 include_str!("../ui/integration.js"),
+                include_str!("../ui/settings.js"),
+                include_str!("../ui/operations.js"),
                 include_str!("../ui/actions.js"),
                 include_str!("../ui/infotip.js"),
             ]

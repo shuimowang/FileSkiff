@@ -1,25 +1,17 @@
 .icon-info { --glyph: "\e946"; }
 .icon-external { --glyph: "\e8a7"; }
 .icon-download { --glyph: "\e896"; }
-.dialog .about-button, .about-controls button {
+.about-controls button {
   display: inline-flex;
   align-items: center;
   gap: 7px;
 }
-.dialog .about-button {
-  margin-right: auto;
-  padding-inline: 6px;
-  border-color: transparent;
-  color: var(--muted);
-}
 .about-panel { padding: 1px 4px 4px; }
-.about-header, .about-identity, .about-link-row, .about-controls {
+.about-identity, .about-link-row, .about-controls {
   display: flex;
   align-items: center;
   gap: 8px;
 }
-.about-header h2 { flex: 1; }
-.dialog .about-header h2 { margin: 0; font-size: 17px; }
 .dialog .about-panel .icon-button { border-color: transparent; padding: 0; }
 .about-identity { gap: 15px; padding: 20px 4px; }
 .about-identity img { width: 54px; height: 54px; }

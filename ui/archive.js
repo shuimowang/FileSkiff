@@ -7,7 +7,7 @@
   const pageSize = 240;
   let jobCounter = 0;
   const newJob = () => Date.now().toString(36) + '-' + (++jobCounter).toString(36);
-  const formats = /\.(zip|7z|rar|tar|tar\.gz|tgz)$/iu;
+  const formats = /\.(zip|7z|rar|tar|t?gz|bz2|tbz2?|t?xz|t?zst)$/iu;
   const isArchive = path => formats.test(path || '');
   const node = (tag, label, css) => {
     const element = document.createElement(tag);
@@ -179,10 +179,19 @@
     dialog.showModal();
     file.select();
   }
-  function show(path, destination) {
+  function show(path, destination, initialMember = '') {
     const {dialog, close} = modal('archive-browser', q.basename(path));
+    const find = input('search');
+    find.className = 'archive-search';
+    find.placeholder = t('搜索包内文件名或路径', 'Search files by name or path');
+    find.ariaLabel = find.placeholder;
+    find.title = find.placeholder + ' (Ctrl+F)';
+    find.spellcheck = false;
+    find.autocomplete = 'off';
+    find.maxLength = 256;
+    close.before(find);
     const fields = node('div', undefined, 'archive-tools');
-    const up = button(t('上一级', 'Up'), () => navigate(parent(folder)));
+    const up = button(t('上一级', 'Up'), () => navigate(matches ? folder : parent(folder)));
     const here = button('', () => extract(false, false));
     const all = button(t('解压全部到…', 'Extract all to…'), () => extract(false, true));
     const chosen = button(t('解压所选到…', 'Extract selection to…'), () => extract(true, true));
@@ -205,6 +214,12 @@
     fields.append(up, here, all, chosen, stop, encoding);
     const breadcrumb = node('div', undefined, 'archive-breadcrumb');
     breadcrumb.ariaLabel = t('压缩包内当前位置', 'Current location in archive');
+    const found = node('span', undefined, 'archive-found');
+    const selectMatches = button(t('全选结果', 'Select results'), selectAll);
+    const reveal = button(t('打开所在目录', 'Show in folder'), locate);
+    reveal.title = reveal.textContent + ' (Ctrl+Enter)';
+    const leaveSearch = button(t('清除搜索', 'Clear search'), () => navigate(folder));
+    leaveSearch.title = leaveSearch.textContent + ' (Esc)';
     const lock = node('form', undefined, 'archive-password');
     const password = input('password');
     password.ariaLabel = t('压缩包密码', 'Archive password');
@@ -268,7 +283,8 @@
     let entries = [], groups = new Map(), selected = new Set(), rows = new Map(), folder = '', page = 0;
     let savedPassword = false, typedVerified = false, headerEncrypted = false, seenEncryption = false, loaded = false, stamp;
     let busy = false, job, blockedForPassword = false, previewEpoch = 0, previewTimer, anchor = -1, popup;
-    const currentEntries = () => groups.get(folder) || [];
+    let matches = null, filterTimer;
+    const currentEntries = () => matches ?? groups.get(folder) ?? [];
     const parent = value => value.includes('/') ? value.slice(0,value.lastIndexOf('/')) : '';
     const say = value => { status.textContent = value; };
     const args = extra => ({path,encoding:Number(codec.value),password:password.value || undefined,
@@ -278,14 +294,25 @@
       if (query.password && query.password === password.value && result.passwordVerified) typedVerified = true;
     }
     function controls() {
-      const enabled = loaded && !!entries.length && !busy;
-      up.disabled = busy || !folder;
-      all.disabled = !enabled;
-      here.disabled = !enabled;
+      const enabled = loaded && !!entries.length && !busy && !filterTimer;
+      const filtering = matches !== null;
+      find.disabled = !loaded || busy;
+      up.disabled = busy || (!folder && !filtering);
+      up.textContent = filtering ? t('返回目录', 'Back') : t('上一级', 'Up');
+      all.disabled = !enabled || filtering;
+      all.hidden = filtering;
+      here.disabled = !enabled || (filtering && !selected.size);
       chosen.disabled = !enabled || !selected.size;
       here.textContent = destination
-        ? (selected.size ? t('解压所选到另一栏', 'Extract selection to other pane') : t('解压全部到另一栏', 'Extract all to other pane'))
-        : (selected.size ? t('解压所选到此处', 'Extract selection here') : t('解压全部到此处', 'Extract all here'));
+        ? (selected.size || filtering ? t('解压所选到另一栏', 'Extract selection to other pane') : t('解压全部到另一栏', 'Extract all to other pane'))
+        : (selected.size || filtering ? t('解压所选到此处', 'Extract selection here') : t('解压全部到此处', 'Extract all here'));
+      if (filtering) {
+        found.textContent = t(matches.length + ' 个匹配文件', matches.length + (matches.length === 1 ? ' match' : ' matches')) +
+          (selected.size ? ' · ' + selectedCount(selected.size) : '');
+        reveal.disabled = !enabled || selected.size !== 1;
+        selectMatches.disabled = !enabled || !matches.length;
+        leaveSearch.disabled = busy;
+      }
       here.title = defaultDirectory || '';
       codec.disabled = busy;
       forget.disabled = busy || !savedPassword;
@@ -317,8 +344,16 @@
       catch (error) { failed(error); }
       finally { job = undefined; busy = false; controls(); }
     }
+    const previewJobs = new Map();
+    function stopPreview(surface) {
+      const active = previewJobs.get(surface);
+      if (!active) return;
+      previewJobs.delete(surface);
+      q.rpc('archive_cancel', {job:active}).catch(() => {});
+    }
     function resetPreview() {
       clearTimeout(previewTimer);
+      stopPreview(preview);
       ++previewEpoch;
       window.QingyuPreview.clear(preview);
       preview.replaceChildren(node('p',t('选择一个文件以预览。', 'Select a file to preview it.')));
@@ -328,7 +363,7 @@
       controls();
       if (!autopreview) return;
       resetPreview();
-      const one = currentEntries().find(entry => selected.size === 1 && selected.has(entry.id));
+      const one = selected.size === 1 ? entries[selected.values().next().value] : null;
       if (one && !one.isDir) {
         const epoch = previewEpoch;
         const playbackEpoch = window.QingyuPreview.playbackEpoch();
@@ -342,7 +377,7 @@
       } else if (selected.size > 1) preview.replaceChildren(node('p',selectedCount(selected.size) + t('。', '.')));
     }
     function pick(entry, index, event) {
-      if (busy) return;
+      if (busy || filterTimer) return;
       if (event.shiftKey && anchor >= 0) {
         selected = new Set(currentEntries().slice(Math.min(anchor,index),Math.max(anchor,index)+1).map(item => item.id));
       } else if (event.ctrlKey || event.metaKey) {
@@ -360,7 +395,8 @@
       const children = currentEntries();
       rows = new Map();
       list.replaceChildren();
-      if (!children.length) list.append(node('p',loaded?t('此目录为空。', 'This folder is empty.'):t('正在列出压缩包…', 'Loading archive contents…'),'archive-empty'));
+      if (!children.length) list.append(node('p', matches ? t('没有匹配的文件。', 'No matching files.') :
+        loaded ? t('此目录为空。', 'This folder is empty.') : t('正在列出压缩包…', 'Loading archive contents…'), 'archive-empty'));
       const start = page * pageSize;
       for (const [offset,entry] of children.slice(start,start+pageSize).entries()) {
         const index = start + offset;
@@ -370,19 +406,24 @@
         row.setAttribute('aria-selected',String(selected.has(entry.id)));
         const glyph = node('span',undefined,'icon icon-' + (entry.isDir?'folder':'preview'));
         glyph.setAttribute('aria-hidden','true');
-        row.append(glyph, node('span',entry.name || entry.path.split('/').at(-1),'archive-entry-name'),
-          node('span',entry.isDir?'':q.formatSize(entry.size),'archive-entry-size'));
+        const title = node('span',entry.name || entry.path.split('/').at(-1),'archive-entry-name');
+        if (matches) {
+          const label = node('span', undefined, 'archive-entry-location');
+          label.append(title, node('span', entry.parentPath || '/', 'archive-entry-path'));
+          row.append(glyph, label);
+        } else row.append(glyph, title);
+        row.append(node('span',entry.isDir?'':q.formatSize(entry.size),'archive-entry-size'));
         row.title = entry.path;
         row.addEventListener('click',event => pick(entry,index,event));
         row.addEventListener('dblclick',() => openEntry(entry));
         row.addEventListener('keydown',event => {
-          if (busy) return;
+          if (busy || filterTimer) return;
+          if (event.key === 'Enter' && event.ctrlKey && matches) { event.preventDefault(); locate(); return; }
           if (event.key === 'Enter' && !event.ctrlKey) { event.preventDefault(); openEntry(entry); }
           if (event.key === ' ' && !event.ctrlKey) { event.preventDefault(); if (!entry.isDir && !event.repeat) openEntry(entry); }
           if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
             event.preventDefault();
-            const next = children[index + (event.key === 'ArrowDown' ? 1 : -1)];
-            if (next && rows.has(next.id)) rows.get(next.id).focus();
+            focusEntry(index + (event.key === 'ArrowDown' ? 1 : -1), event);
           }
         });
         rows.set(entry.id,row);
@@ -401,9 +442,84 @@
       }
       controls();
     }
-    function navigate(value) {
-      folder = value;
+    function selectAll() {
+      if (busy || filterTimer) return;
+      selected = new Set(currentEntries().map(item => item.id));
+      anchor = -1;
+      renderSelection();
+    }
+    function focusEntry(index, event = {}) {
+      const next = currentEntries()[index];
+      if (!next) return;
+      if (!rows.has(next.id)) {
+        page = Math.floor(index / pageSize);
+        draw();
+      }
+      const row = rows.get(next.id);
+      row.focus({preventScroll:true});
+      row.scrollIntoView({block:'nearest'});
+      if (!event.ctrlKey) pick(next,index,event);
+    }
+    function locate() {
+      if (busy || !matches || selected.size !== 1) return;
+      const entry = entries[selected.values().next().value];
+      navigate(entry.parentPath,entry);
+    }
+    function filterFiles() {
+      clearTimeout(filterTimer);
+      filterTimer = undefined;
+      const words = find.value.toLowerCase().replaceAll('\\','/').trim().split(/\s+/u).filter(Boolean);
+      if (!words.length) { navigate(folder); return; }
+      // Search the in-memory paths, not the compressed payloads. Returning only
+      // files keeps selection extraction from silently including whole subtrees.
+      matches = entries.filter(entry => {
+        if (entry.isDir) return false;
+        const path = entry.path.toLowerCase();
+        return words.every(word => path.includes(word));
+      });
+      anchor = -1;
+      selected.clear();
       page = 0;
+      breadcrumb.replaceChildren(found, selectMatches, reveal, leaveSearch);
+      resetPreview();
+      draw();
+      list.scrollTop = 0;
+    }
+    find.addEventListener('input', () => {
+      clearTimeout(filterTimer);
+      filterTimer = setTimeout(filterFiles, entries.length > 10000 ? 105 : 45);
+      controls();
+    });
+    function archiveKey(event) {
+      if (!dialog.open || popup?.open || event.defaultPrevented || event.isComposing || busy || !loaded) return;
+      if (event.ctrlKey && event.key.toLowerCase() === 'f') {
+        event.preventDefault();
+        find.focus();
+        find.select();
+      } else if (event.key === 'Escape' && (matches || filterTimer)) {
+        event.preventDefault();
+        navigate(folder);
+        find.focus();
+      } else if (event.target === find && ['Enter','ArrowDown'].includes(event.key)) {
+        event.preventDefault();
+        if (filterTimer) filterFiles();
+        if (!currentEntries().length) return;
+        focusEntry(0);
+        if (event.ctrlKey && event.key === 'Enter') locate();
+      } else if (event.ctrlKey && event.key.toLowerCase() === 'a' && list.contains(event.target)) {
+        event.preventDefault();
+        selectAll();
+      }
+    }
+    document.addEventListener('keydown',archiveKey);
+    function navigate(value, target) {
+      clearTimeout(filterTimer);
+      filterTimer = undefined;
+      find.value = '';
+      matches = null;
+      folder = value;
+      const index = target ? currentEntries().indexOf(target) : -1;
+      page = index < 0 ? 0 : Math.floor(index / pageSize);
       selected = new Set();
       anchor = -1;
       breadcrumb.replaceChildren(button(t('压缩包根目录', 'Archive root'),() => navigate('')));
@@ -416,6 +532,7 @@
       resetPreview();
       draw();
       list.scrollTop = 0;
+      if (index >= 0) focusEntry(index);
     }
     async function load(unlocking = false) {
       await run(t('正在读取压缩包…', 'Reading archive…'),async () => {
@@ -436,14 +553,24 @@
           groups.get(key).push(entry);
         }
         for (const group of groups.values()) group.sort((a,b) => Number(b.isDir)-Number(a.isDir)||collator.compare(a.name || a.path,b.name || b.path));
-        navigate(groups.has(folder) ? folder : '');
+        if (find.value.trim()) {
+          if (!groups.has(folder)) folder = '';
+          filterFiles();
+        } else navigate(groups.has(folder) ? folder : '');
         const note = unlocking ? (savedPassword ? t('密码已保存。 ', 'Password saved. ') : t('已解锁。 ', 'Unlocked. ')) : '';
         const count = t(entries.length + ' 个条目', entries.length + (entries.length === 1 ? ' entry' : ' entries'));
         say(note + count + (result.warning ? ' · ' + result.warning : ''));
       }, true);
+      if (initialMember && loaded && dialog.open) {
+        const relative = initialMember.replaceAll('\\','/').replace(/^(\.\/)+|\/+$/gu,'');
+        const target = entries.find(entry => entry.path === relative);
+        initialMember = '';
+        if (target) navigate(target.isDir ? target.path : target.parentPath, target.isDir ? undefined : target);
+      }
+      if (loaded && dialog.open && !dialog.contains(document.activeElement)) find.focus();
     }
     function openEntry(entry) {
-      if (busy) return;
+      if (busy || filterTimer) return;
       if (entry.isDir) { navigate(entry.path); return; }
       if (popup?.open) return;
       if (entry.encrypted && !password.value && !savedPassword) {
@@ -493,7 +620,10 @@
       });
       window.QingyuPreview.pausePlayback();
       item.dialog.showModal();
-      item.dialog.addEventListener('close', () => window.QingyuPreview.clear(surface), {once:true});
+      item.dialog.addEventListener('close', () => {
+        stopPreview(surface);
+        window.QingyuPreview.clear(surface);
+      }, {once:true});
       surface.tabIndex = 0;
       surface.focus();
       render();
@@ -502,14 +632,17 @@
       const valid = active || (() => dialog.open);
       const showPage = async (page = 0) => {
         if (!valid()) return;
+        stopPreview(surface);
+        const previewJob = newJob();
+        previewJobs.set(surface,previewJob);
         if (surface) {
           window.QingyuPreview.clear(surface);
           surface.replaceChildren(node('p',t('正在预览…', 'Loading preview…')));
         }
         try {
-          const query = args({id:entry.id,page});
+          const query = args({id:entry.id,page,job:previewJob});
           const result = await q.rpc('archive_preview',query);
-          if (!valid()) {
+          if (!valid() || previewJobs.get(surface) !== previewJob) {
             window.QingyuPreview.release(result.preview);
             return;
           }
@@ -521,17 +654,19 @@
           else window.QingyuPreview.release(result.preview);
           if (result.warning) say(result.warning);
         } catch (error) {
-          if (!valid()) return;
+          if (!valid() || previewJobs.get(surface) !== previewJob) return;
           const text = passwordError(error);
           if (surface) surface.replaceChildren(node('p',text || message(error)));
           if (text) failed(error);
+        } finally {
+          if (previewJobs.get(surface) === previewJob) previewJobs.delete(surface);
         }
       };
       return showPage();
     }
     async function extract(selection, choose) {
-      if (busy || !loaded) return;
-      const ids = (selection || (!choose && selected.size)) ? [...selected] : undefined;
+      if (busy || !loaded || filterTimer || (matches && !selected.size)) return;
+      const ids = (matches || selection || (!choose && selected.size)) ? [...selected] : undefined;
       let root = defaultDirectory;
       await run(choose?t('请选择解压位置。', 'Choose a destination folder.'):t('正在解压…', 'Extracting…'),async () => {
         if (choose) root = await q.rpc('pick_folder',{path:root});
@@ -547,7 +682,12 @@
       });
     }
     dialog.addEventListener('cancel',event => { if (busy) { event.preventDefault(); if (job) stop.click(); } });
-    dialog.addEventListener('close',() => { resetPreview(); password.value = ''; });
+    dialog.addEventListener('close',() => {
+      document.removeEventListener('keydown',archiveKey);
+      clearTimeout(filterTimer);
+      resetPreview();
+      password.value = '';
+    }, {once:true});
     draw();
     window.QingyuPreview.pausePlayback();
     dialog.showModal();

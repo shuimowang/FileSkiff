@@ -39,11 +39,11 @@
     "addressForm", "address", "crumbs", "filter", "searchPanel", "searchInput", "searchResults",
     "searchStatus", "toast", "menu", "dialog"].map(id => [id, byId(id)]));
   const state = { tabs: [], activeTab: "", favorites: [], locations: [], defaultPath: "",
-    prefs: { language: "zh-CN", showHidden: false, showProtected: false, showExtensions: true, preview: false, restoreTabs: true, reduceMotion: false, sidebarHidden: false, theme: "system", viewMode: "details" } };
+    prefs: { language: "zh-CN", showHidden: false, showProtected: false, showExtensions: true, showTips: true, autoPlay: true, preview: false, restoreTabs: true, reduceMotion: false, sidebarHidden: false, theme: "system", viewMode: "details" } };
   // Window sharing is permission for this one running window only. Neither
   // settings serialization nor the generic preference loader sees this flag.
   Object.defineProperty(state.prefs, "shareWindow", { value: false, writable: true });
-  const search = { kind: "search", items: [], selected: new Map(), total: 0, more: false, offset: 0,
+  const search = { kind: "search", scope: null, covered: true, items: [], selected: new Map(), total: 0, more: false, offset: 0,
     text: "", anchor: -1, cursor: -1, selectionSerial: 0, epoch: 0, status: "", version: null, building: true };
   const iconCache = new Map(), iconMisses = new Map(), tabNodes = new Map(), waiters = new Map();
   const thumbnailCache = new Map(), thumbnailMisses = new Map();
@@ -54,7 +54,7 @@
   let gesture = null, gestureFrame = 0, suppressClick = false, driveTipTimer, driveTipTarget;
 
   function rpc(command, args = {}) {
-    return new Promise((resolve, reject) => {
+    const task = new Promise((resolve, reject) => {
       const id = ++nextRequest;
       const waitsForUserOrDisk = ["update_install", "update_check", "transfer", "paste", "recycle", "pick_folder", "archive_create", "archive_extract", "archive_list", "archive_unlock", "batch_rename_apply", "dissolve"].includes(command)
         || (command === "monitor" && args.action === "choose");
@@ -72,6 +72,9 @@
         reject(error);
       }
     });
+    if (["transfer", "paste", "recycle", "rename"].includes(command))
+      window.FileSkiffOperations?.track(command, args, task);
+    return task;
   }
   window.qingyuReceive = reply => {
     const request = waiters.get(reply?.id);
@@ -1769,8 +1772,12 @@
       dom.searchPanel.hidden = false;
       document.querySelector(".app").inert = true;
       dom.searchInput.value = search.text;
-      renderSearch();
-      requestSearch({ preserve: true });
+      const scope = search.scope === null ? null : activePane()?.path ?? "";
+      if (scope !== search.scope) switchSearchScope(scope);
+      else {
+        renderSearch();
+        requestSearch({ preserve: true });
+      }
     }
     dom.searchInput.focus();
     dom.searchInput.select();
@@ -1806,8 +1813,41 @@
   }
 
   const searchKind = /^\s*(file:|folder:)\s*/i;
+  function switchSearchScope(scope) {
+    if (search.scope === scope) return;
+    // A narrower query must not leave a stale row available to Enter, drag
+    // or preview while the replacement query is in flight.
+    search.scope = scope;
+    search.covered = true;
+    search.offset = search.total = 0;
+    search.more = false;
+    search.items = [];
+    search.selected.clear();
+    search.cursor = search.anchor = -1;
+    dom.searchResults.replaceChildren();
+    syncSearchSelection();
+    requestSearch();
+    dom.searchInput.focus();
+  }
   function syncSearchTools() {
     byId("clearSearch").hidden = !dom.searchInput.value;
+    const local = search.scope !== null;
+    const all = byId("searchScopes").querySelector('[data-scope="all"]');
+    const folder = byId("searchScopes").querySelector('[data-scope="folder"]');
+    byId("searchScopes").setAttribute("aria-label", t("搜索范围", "Search scope"));
+    all.lastElementChild.textContent = t("全盘", "All drives");
+    folder.lastElementChild.textContent = t("当前目录及子目录", "Folder + subfolders");
+    all.setAttribute("aria-pressed", String(!local));
+    folder.setAttribute("aria-pressed", String(local));
+    folder.title = local ? search.scope : activePane()?.path ?? "";
+    folder.disabled = !folder.title;
+    byId("searchLocation").hidden = !local;
+    byId("searchScopePath").textContent = byId("searchLocation").title = search.scope ?? "";
+    dom.searchPanel.setAttribute("aria-label", t("文件搜索", "File search"));
+    dom.searchInput.setAttribute("aria-label", local
+      ? t("搜索当前目录及子目录", "Search this folder and its subfolders")
+      : t("全盘搜索文件名", "Search all drives by name"));
+    dom.searchInput.placeholder = t("搜索文件名，例如 报告 ext:pdf size:>1mb", "Search by name, e.g. report ext:pdf size:>1mb");
     const kind = dom.searchInput.value.match(searchKind)?.[1].toLowerCase() || "";
     for (const control of dom.searchPanel.querySelectorAll("[data-kind]"))
       control.setAttribute("aria-pressed", String(control.dataset.kind === kind));
@@ -1861,10 +1901,11 @@
       }
     }
     try {
-      const result = await rpc("search", { action: query ? "search" : "status", query, offset: search.offset, limit: searchLimit,
+      const result = await rpc("search", { action: query ? "search" : "status", query, scope: search.scope, offset: search.offset, limit: searchLimit,
         showHidden: state.prefs.showHidden, showProtected: state.prefs.showProtected, includeCount: false, slot: "search" });
       if (epoch !== search.epoch || !result) return;
       search.status = result.status || "";
+      search.covered = result.scopeCovered !== false;
       search.version = result.version;
       search.building = result.building;
       search.more = !!result.hasMore;
@@ -1872,7 +1913,8 @@
         extension: item.isDir || !item.name.includes(".") ? "" : item.name.split(".").pop(), modified: item.modifiedUnixMs })) : [];
       const cursor = search.items[search.cursor]?.path, anchor = search.items[search.anchor]?.path;
       const unchanged = preserve && items.length && items.length === search.items.length &&
-        items.every((item, index) => item.path === search.items[index].path && item.isDir === search.items[index].isDir);
+        items.every((item, index) => item.path === search.items[index].path && item.isDir === search.items[index].isDir
+          && item.size === search.items[index].size);
       search.items = items;
       search.total = search.offset + items.length;
       if (preserve) {
@@ -1906,7 +1948,11 @@
     const fragment = document.createDocumentFragment();
     if (message || !search.items.length) {
       const empty = el("div", "search-empty");
-      if (message || search.text) {
+      if (!message && search.text && !search.covered) {
+        empty.textContent = search.building
+          ? t("正在建立索引，暂时还未收录此目录。", "The index is updating. This folder is not indexed yet.")
+          : t("此目录未被本机索引收录。可切换到全盘，搜索已收录的位置。", "This folder is not indexed. Switch to All drives to search indexed locations.");
+      } else if (message || search.text) {
         empty.textContent = message || (search.building ? t("索引正在更新，暂时没有匹配项。", "The index is updating. No matches yet.") : t("没有匹配的文件或文件夹。", "No matching files or folders."));
       } else {
         const examples = el("div", "search-examples");
@@ -1915,11 +1961,18 @@
           control.addEventListener("click", () => setSearchQuery("ext:" + ext + " "));
           examples.append(control);
         }
-        empty.append(t("输入文件名，或按扩展名查找", "Type a file name or choose a file type"), examples);
+        const large = button(t("大于 100 MB", "Over 100 MB"), "tool-button");
+        large.addEventListener("click", () => setSearchQuery("size:>100mb "));
+        examples.append(large);
+        const hints = el("div", "search-hints");
+        hints.append(t("组合筛选示例　", "Combine filters　"), el("code", "", "ext:mp4|mkv size:>=1gb"),
+          document.createElement("br"), t("大小支持 ", "File sizes support "),
+          el("code", "", ">  >=  =  <  <="), t("，单位为 B、KB、MB、GB、TB。", " in B, KB, MB, GB or TB."));
+        empty.append(t("输入文件名，或选择常用筛选", "Enter a name or choose a filter"), examples, hints);
       }
       fragment.append(empty);
     } else {
-      const term = search.text.replace(searchKind, "").split(/\s+/).find(word => !/^(ext:|\*\.)/i.test(word))?.replaceAll('"', "");
+      const term = search.text.replace(searchKind, "").split(/\s+/).find(word => !/^(ext:|size:|\*\.)/i.test(word))?.replaceAll('"', "");
       const match = term && new RegExp(term.replace(/[.*+?^$(){}|[\]\\]/g, "\\$&"), "iu");
       search.items.forEach((item, index) => {
         const row = el("div", "search-row");
@@ -1932,7 +1985,9 @@
         const label = el("span", "search-name", name);
         const hit = match && match.exec(name);
         if (hit) label.replaceChildren(name.slice(0, hit.index), el("mark", "", hit[0]), name.slice(hit.index + hit[0].length));
-        row.append(fileIcon(item), label, el("span", "search-path", parentOf(item.path) || item.path));
+        const size = el("span", "search-size", item.isDir ? "—" : formatSize(item.size));
+        if (!item.isDir) size.title = fmtInt.format(item.size) + t(" 字节", item.size === 1 ? " byte" : " bytes");
+        row.append(fileIcon(item), label, el("span", "search-path", parentOf(item.path) || item.path), size);
         fragment.append(row);
       });
     }
@@ -2119,6 +2174,12 @@
     requestSearch();
   }
   byId("clearSearch").addEventListener("click", () => setSearchQuery(""));
+  for (const button of byId("searchScopes").querySelectorAll("[data-scope]")) {
+    button.addEventListener("click", () => {
+      switchSearchScope(button.dataset.scope === "all" ? null : activePane()?.path ?? "");
+      dom.searchInput.focus();
+    });
+  }
   for (const button of dom.searchPanel.querySelectorAll("[data-kind]")) {
     button.addEventListener("click", () => {
       const prefix = button.dataset.kind ? button.dataset.kind + " " : "";

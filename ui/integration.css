@@ -1,35 +1,4 @@
-.settings-tools {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-  margin-top: 12px;
-}
-.dialog .settings-tools button {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 35px;
-  text-align: left;
-  line-height: 1.35;
-}
-.settings-tools .icon { color: var(--accent); }
-.settings-tools button::after {
-  content: "\e76c";
-  margin-left: auto;
-  font: 11px "Segoe Fluent Icons", "Segoe MDL2 Assets";
-  color: var(--muted);
-}
-
-.dialog:has(> .integration-panel) { width: min(560px, calc(100vw - 36px)); max-height: min(728px, calc(100vh - 36px)); padding: 0; }
-.integration-panel {
-  display: flex;
-  flex-direction: column;
-  max-height: min(724px, calc(100vh - 40px));
-}
-.integration-header, .integration-line, .integration-fixes { display: flex; align-items: center; gap: 9px; }
-.integration-header { padding: 13px 14px 11px; flex: none; }
-.dialog .integration-header h2 { flex: 1; margin: 0; font-size: 17px; }
-.dialog .integration-header .icon-button { border-color: transparent; padding: 0; }
+.integration-line, .integration-fixes { display: flex; align-items: center; gap: 9px; }
 .integration-body { min-height: 0; padding: 0 18px 16px; overflow: auto; line-height: 1.5; }
 .integration-menu { padding: 11px 13px; border-radius: 8px; border: 1px solid var(--divider); background: var(--chrome); }
 .integration-state { margin-left: auto; font-size: 12px; color: var(--muted); white-space: nowrap; }
@@ -102,16 +71,12 @@
 .integration-panel summary { color: var(--accent); font-size: 12px; cursor: pointer; }
 .integration-panel summary:hover { text-decoration: underline; }
 @media (max-height: 560px) {
-  .dialog .settings-form .settings-tools { margin-top: 8px; }
-  .dialog .settings-tools button { min-height: 30px; }
-  .integration-header { padding-block: 8px; }
   .integration-menu { padding-block: 8px; }
   .integration-commands, .integration-path, .integration-access { margin-top: 10px; }
   .integration-path, .integration-access { padding-top: 8px; }
   .integration-command { margin-top: 6px; }
 }
 @media (max-width: 460px) {
-  .settings-tools { grid-template-columns: minmax(0, 1fr); }
   .integration-path .integration-command { grid-template-columns: minmax(0, 1fr) auto; }
   .integration-path .integration-command label { grid-column: 1 / -1; }
   .integration-path .integration-copy-result { grid-row: 3; }

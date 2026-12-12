@@ -224,6 +224,7 @@ struct Registration {
 #[derive(Default)]
 struct Install {
     origin: Option<Origin>,
+    target: Option<PathBuf>,
     current: bool,
     conflict: bool,
     has_launcher: bool,
@@ -350,7 +351,8 @@ impl Registration {
         }
         Ok(Install {
             origin: Some(origin),
-            current: has_launcher && Path::new(info[1]) == self.exe && hash(LAUNCHER) == info[2],
+            target: Some(PathBuf::from(info[1])),
+            current: has_launcher && Path::new(info[1]) == self.exe,
             has_launcher,
             created: info[5] == "1",
             conflict: false,
@@ -376,7 +378,8 @@ impl Registration {
         let Some(enable) = change else {
             return Ok(json!({"directory":dir,"enabled":state.current&&present,
                 "stale":state.origin.is_some()&&(!state.current||!present),"external":external,
-                "conflict":state.conflict,"shadowed":shadowed(&canonical)}));
+                "conflict":state.conflict,"shadowed":shadowed(&canonical),
+                "available":present && state.has_launcher && state.target.as_deref().is_some_and(Path::is_file)}));
         };
         if state.conflict {
             return Err(conflict());
@@ -522,7 +525,7 @@ impl Drop for ChangeLock {
         }
     }
 }
-pub(crate) fn request(exe: &Path, change: Option<bool>) -> Result<Value> {
+fn registration(exe: &Path) -> Result<Registration> {
     let home = crate::files::local_app_data().ok_or_else(bad_path)?;
     if !matches!(home.components().next(),Some(std::path::Component::Prefix(p)) if matches!(p.kind(),std::path::Prefix::Disk(_)))
         || is_link(&home)?
@@ -533,6 +536,96 @@ pub(crate) fn request(exe: &Path, change: Option<bool>) -> Result<Value> {
         exe: exe.into(),
         dir: home.join("QingyuExplorer").join("Commands"),
     };
+    Ok(registration)
+}
+
+// The Quicker action pins a version and an eight-digit executable digest.
+// Only follow a newer build in the *same* action directory. A normal
+// portable launch, downgrade, unrelated action or disabled alias is a no-op.
+fn cache_version(path: &Path) -> Option<(&Path, semver::Version)> {
+    if !crate::update::managed_path(path) {
+        return None;
+    }
+    let name = path.file_name()?.to_str()?.strip_suffix(".exe")?;
+    let (version, digest) = name.strip_prefix("青屿文件管理器-")?.rsplit_once('-')?;
+    if digest.len() != 8 || !digest.bytes().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    let folder = path.parent()?;
+    if !folder
+        .parent()?
+        .file_name()?
+        .eq_ignore_ascii_case("action-data")
+    {
+        return None;
+    }
+    Some((folder, semver::Version::parse(version).ok()?))
+}
+
+impl Registration {
+    fn follow_update(&self, key_path: &str) -> Result<bool> {
+        let Some((current_root, version)) = cache_version(&self.exe) else {
+            return Ok(false);
+        };
+        if version.to_string() != env!("CARGO_PKG_VERSION") || !self.dir.is_dir() {
+            return Ok(false);
+        }
+        let _guard = ChangeLock::acquire(&self.dir)?;
+        let installed = self.inspect()?;
+        if installed.conflict || !installed.has_launcher || installed.current {
+            return Ok(false);
+        }
+        let Some(previous) = installed.target.as_deref() else {
+            return Ok(false);
+        };
+        let Some((old_root, old_version)) = cache_version(previous) else {
+            return Ok(false);
+        };
+        if current_root != old_root || !version.cmp_precedence(&old_version).is_gt() {
+            return Ok(false);
+        }
+        if !self.exe.is_file() || is_link(&self.exe)? || is_link(current_root)? {
+            return Ok(false);
+        }
+        let key = Key::open(key_path, None)?.ok_or_else(bad_path)?;
+        let raw = PathValue::read(&key)?;
+        let dir = normalized(self.dir.to_str().ok_or_else(bad_path)?, false);
+        if !segments(&raw.text).any(|part| normalized(part, raw.kind == REG_EXPAND_SZ) == dir) {
+            return Ok(false);
+        }
+        // Only the target line changes. Preserve the installed helper, the
+        // user's PATH, and the ownership flags even if the old EXE is gone.
+        let file = self.dir.join(CONFIG);
+        let prior = fs::read_to_string(&file).map_err(error)?;
+        let mut lines: Vec<_> = prior.lines().collect();
+        if lines.len() != 6
+            || Path::new(lines[1]) != previous
+            || hash(&fs::read(self.dir.join(ALIAS)).map_err(error)?) != lines[2]
+        {
+            return Ok(false);
+        }
+        lines[1] = self.exe.to_str().ok_or_else(bad_path)?;
+        install(&file, (lines.join("\n") + "\n").as_bytes(), true)?;
+        Ok(true)
+    }
+}
+
+pub(crate) fn follow_quicker_update() {
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    if cache_version(&exe).is_none() {
+        return;
+    }
+    // Registration remains optional. A locked alias must not block opening
+    // the file manager, and its settings page offers an explicit repair.
+    if let Ok(reg) = registration(&exe) {
+        let _ = reg.follow_update("Environment");
+    }
+}
+
+pub(crate) fn request(exe: &Path, change: Option<bool>) -> Result<Value> {
+    let registration = registration(exe)?;
     let _guard = ChangeLock::acquire(&registration.dir)?;
     let state = registration.apply("Environment", change);
     if change.is_some() {

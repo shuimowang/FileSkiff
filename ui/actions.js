@@ -237,95 +237,12 @@
     if (path) editName(null,path);
   }
 
-  function settings() {
-    const form=e('form');
-    form.append(e('h2','',t('设置', 'Settings')));
-    form.className='settings-form';
-    const language=e('label','theme-choice',t('语言','Language'));
-    const picker=e('select');
-    picker.id='language';
-    picker.append(new Option('简体中文','zh-CN'),new Option('English','en'));
-    picker.value=q.state.prefs.language;
-    picker.addEventListener('change',async()=>{
-      picker.disabled=true;
-      try {
-        await q.changeLanguage(picker.value);
-        if (form.isConnected && dialog.open) {
-          settings();
-          dialog.querySelector('#language').focus({preventScroll:true});
-        }
-      } catch (error) {
-        picker.disabled=false;
-        picker.value=q.state.prefs.language;
-        liveToast(error.message,true);
-      }
-    });
-    language.append(picker);
-    form.append(language);
-    const theme=e('label','theme-choice',t('外观', 'Appearance'));
-    const choice=e('select');
-    for (const [key,label] of [['system',t('跟随系统', 'System')],['light',t('浅色', 'Light')],['dark',t('深色', 'Dark')]]) {
-      choice.append(new Option(label,key));
-    }
-    choice.value=q.state.prefs.theme;
-    choice.addEventListener('change',()=>q.setTheme(choice.value));
-    theme.append(choice);
-    form.append(theme);
-    const toggles = [
-      ['showHidden',t('显示隐藏文件', 'Show hidden files')],
-      ['showProtected',t('显示受保护的系统文件', 'Show protected system files')],
-      ['showExtensions',t('显示已知文件扩展名', 'Show file extensions')],
-      ['restoreTabs',t('下次启动恢复标签页', 'Restore tabs on startup')],
-      ['reduceMotion',t('减少界面动效', 'Reduce motion')],
-    ];
-    for (const [key,label] of toggles) {
-      const line=e('label');
-      const check=e('input');
-      check.type='checkbox';
-      check.checked=q.state.prefs[key] === undefined ? key==='showExtensions'||key==='restoreTabs' : Boolean(q.state.prefs[key]);
-      check.addEventListener('change',()=>{
-        q.state.prefs[key]=check.checked;
-        document.documentElement.classList.toggle('reduce-motion',q.state.prefs.reduceMotion===true);
-        q.save();
-        if (key==='showHidden' || key==='showProtected') q.refresh(true);
-        if (key==='showExtensions') q.repaint();
-      });
-      line.append(document.createTextNode(label),check);
-      form.append(line);
-    }
-    const actions=e('div','dialog-actions');
-    const about=e('button','about-button');
-    about.id='aboutButton';
-    about.type='button';
-    about.append(icon('info'),t('关于', 'About'));
-    about.addEventListener('click',()=>window.FileSkiffAbout.show(dialog,settings));
-    const phone=e('button','phone-settings-button');
-    phone.id='phoneSettingsButton';
-    phone.type='button';
-    phone.append(icon('lan-phone'),t('手机互传', 'Phone transfers'));
-    phone.addEventListener('click',()=>window.FileSkiffLan.settings());
-    const integration=e('button');
-    integration.id='integrationButton';
-    integration.type='button';
-    integration.append(icon('monitor'),t('系统集成', 'System integration'));
-    integration.addEventListener('click',()=>window.FileSkiffIntegration.show(dialog,settings));
-    const tools=e('div','settings-tools');
-    tools.append(phone,integration);
-    const done=e('button','primary',t('完成', 'Done'));
-    done.type='button';
-    done.addEventListener('click',()=>dialog.close());
-    actions.append(about,done);
-    form.append(tools,actions);
-    dialog.replaceChildren(form);
-    if (!dialog.open) dialog.showModal();
-  }
-
   function commands(name) {
     const items=q.selection();
     const first=items[0];
     const current=activePath();
     switch(name) {
-      case 'settings': return settings();
+      case 'settings': return window.FileSkiffSettings.show();
       case 'rebuildIndex': return perform('search',{action:'rebuild'},t('正在后台核对本机索引', 'Refreshing the local index'));
       case 'newFolder': return createFolder(current);
       case 'copy': return copy(items);

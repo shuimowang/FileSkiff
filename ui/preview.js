@@ -254,7 +254,8 @@
       }
       claimPlayback(player);
     });
-    const playOnReady = options.playMedia !== false;
+    const playOnReady = options.playMedia !== false &&
+      (q.state.prefs.autoPlay !== false || options.continuePlayback === true);
     let requesting = false;
     async function prepare(start, play, status) {
       if (requesting) return;
@@ -266,7 +267,9 @@
           release(next);
           return;
         }
-        render(container, next, entry, { ...options, playMedia: play });
+        // A manually started clip should continue across Windows decoder
+        // segments even when automatic playback of new files is off.
+        render(container, next, entry, { ...options, playMedia: play, continuePlayback: !!data.segment && play });
       } catch (error) {
         if (context.get(container)?.data === data) status.textContent = error.message;
       } finally {
@@ -349,9 +352,29 @@
 
   function drawArchive(container, data, entry, options) {
     const files = data.items || [];
+    const browse = entry?.path && window.QingyuArchive?.isArchive(entry.path);
+    if (browse) {
+      const launch = button(t("浏览压缩包", "Browse archive"), () => {
+        if (!close()) return;
+        if (options.onArchive) options.onArchive(entry);
+        else openEntry(entry);
+      });
+      launch.title = t("打开后按 Ctrl+F 搜索包内文件", "Press Ctrl+F in the archive to find files");
+      container.append(launch);
+    }
     if (files.length) {
       const list = node("ul", "preview-folder preview-archive-list");
-      for (const name of files) list.append(node("li", "", name));
+      for (const name of files) {
+        const row = node("li");
+        if (browse) {
+          const link = button(name, () => {
+            if (close()) window.QingyuArchive.show(entry.path, q.otherPane()?.path, name);
+          }, "preview-folder-link");
+          link.title = name;
+          row.append(link);
+        } else row.textContent = name;
+        list.append(row);
+      }
       container.append(list);
     }
     if (data.count !== undefined) {
@@ -359,13 +382,9 @@
       const shown = t(" · 显示前 " + files.length + " 项", " · Showing the first " + files.length);
       container.append(note(count + (data.more ? shown : "")));
     }
-    if (entry?.path) {
-      container.append(button(t("浏览压缩包", "Browse archive"), () => {
-        if (!close()) return;
-        if (options.onArchive) options.onArchive(entry);
-        else openEntry(entry);
-      }));
-    } else if (!files.length) {
+    if (entry?.path && !browse) {
+      container.append(button(t("用默认程序打开", "Open in default app"), () => openEntry(entry)));
+    } else if (!files.length && (!browse || data.count === 0)) {
       container.append(note(t("此压缩包为空。", "This archive is empty.")));
     }
   }

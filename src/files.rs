@@ -2,7 +2,9 @@ use crate::i18n::t;
 use serde::Serialize;
 
 mod dissolve;
+mod history;
 pub use dissolve::dissolve;
+pub use history::operations;
 use std::{
     cmp::Ordering,
     collections::HashSet,
@@ -284,7 +286,13 @@ pub fn locations() -> Vec<Place> {
 // FOLDERID_LocalAppData. Persistent command registrations must never use
 // an environment override or the temporary fallback used by test profiles.
 pub(crate) fn local_app_data() -> Option<PathBuf> {
-    known_folder(&guid(0xf1b32785,0x6fba,0x4fcf,[0x9d,0x55,0x7b,0x8e,0x7f,0x15,0x70,0x91])).map(PathBuf::from)
+    known_folder(&guid(
+        0xf1b32785,
+        0x6fba,
+        0x4fcf,
+        [0x9d, 0x55, 0x7b, 0x8e, 0x7f, 0x15, 0x70, 0x91],
+    ))
+    .map(PathBuf::from)
 }
 
 fn known_folder(id: &Guid) -> Option<String> {
@@ -552,6 +560,12 @@ pub(crate) fn child_path(parent: &Path, name: &str) -> Result<PathBuf, String> {
 }
 
 pub fn rename(path: &str, name: &str) -> Result<String, String> {
+    history::track("rename", path, name, 1, |entry| {
+        rename_item(path, name, entry)
+    })
+}
+
+fn rename_item(path: &str, name: &str, entry: &mut history::Entry) -> Result<String, String> {
     let source = absolute(path)?;
     let parent = source.parent().ok_or_else(|| {
         t(
@@ -563,14 +577,21 @@ pub fn rename(path: &str, name: &str) -> Result<String, String> {
     let target = child_path(parent, name)?;
     let from = wide(source.as_os_str());
     let into = wide(target.as_os_str());
+    entry.target = target.to_string_lossy().into_owned();
+    if from == into {
+        entry.noop = true;
+        return Ok(entry.target.clone());
+    }
+    entry.prepare(source, &target);
     // An existing destination must never be overwritten by an ordinary rename.
-    if from != into && unsafe { MoveFileExW(from.as_ptr(), into.as_ptr(), 0) } == 0 {
+    if unsafe { MoveFileExW(from.as_ptr(), into.as_ptr(), 0) } == 0 {
         return Err(name_error(
             t("重命名", "rename this item"),
             io::Error::last_os_error(),
         ));
     }
-    Ok(target.to_string_lossy().into_owned())
+    entry.completed = 1;
+    Ok(entry.target.clone())
 }
 
 pub(crate) fn move_handle_no_replace(file: &fs::File, destination: &Path) -> io::Result<()> {
@@ -694,6 +715,22 @@ pub fn transfer(
     destination: &str,
     move_files: bool,
 ) -> Result<Vec<String>, String> {
+    let kind = if move_files { "move" } else { "copy" };
+    history::track(
+        kind,
+        paths.first().map_or("", String::as_str),
+        destination,
+        paths.len(),
+        |entry| transfer_items(paths, destination, move_files, entry),
+    )
+}
+
+fn transfer_items(
+    paths: &[String],
+    destination: &str,
+    move_files: bool,
+    entry: &mut history::Entry,
+) -> Result<Vec<String>, String> {
     let destination = absolute(destination)?;
     let destination_real = fs::canonicalize(destination).map_err(|error| {
         crate::i18n::fmt!(
@@ -744,14 +781,27 @@ pub fn transfer(
                 .is_none_or(|parent| path_key(&parent) != dest_key)
         });
         if paths.is_empty() {
+            entry.noop = true;
             return Ok(Vec::new());
         }
     }
-    shell_operation(&paths, Some(destination), move_files)
+    if let [source] = paths.as_slice()
+        && move_files
+        && let Some(leaf) = source.file_name()
+    {
+        entry.prepare(source, &destination.join(leaf));
+    }
+    shell_operation(&paths, Some(destination), move_files, entry)
 }
 
 pub fn recycle(paths: &[String]) -> Result<(), String> {
-    shell_operation(&selection(paths)?, None, false).map(|_| ())
+    history::track(
+        "recycle",
+        paths.first().map_or("", String::as_str),
+        "",
+        paths.len(),
+        |entry| shell_operation(&selection(paths)?, None, false, entry).map(|_| ()),
+    )
 }
 
 pub fn copy_text(text: &str) -> Result<(), String> {
@@ -795,8 +845,16 @@ pub fn copy_file_paths(paths: &[String], cut: bool) -> Result<(), String> {
 }
 
 pub fn paste(destination: &str) -> Result<Vec<String>, String> {
+    history::track("paste", "", destination, 0, |entry| {
+        paste_files(destination, entry)
+    })
+}
+
+fn paste_files(destination: &str, entry: &mut history::Entry) -> Result<Vec<String>, String> {
     let (paths, cut, sequence) = Clipboard::read_files()?;
-    let targets = transfer(&paths, destination, cut)?;
+    entry.source = paths.first().cloned().unwrap_or_default();
+    entry.count = paths.len();
+    let targets = transfer_items(&paths, destination, cut, entry)?;
     if cut && !targets.is_empty() {
         // Do not clear newly copied data while a shell operation was in flight.
         if let Ok(guard) = Clipboard::open() {
@@ -1088,7 +1146,12 @@ fn shell_operation(
     paths: &[&Path],
     destination: Option<&Path>,
     move_files: bool,
+    entry: &mut history::Entry,
 ) -> Result<Vec<String>, String> {
+    entry.count = paths.len();
+    if let Some(source) = paths.first() {
+        entry.source = source.to_string_lossy().into_owned();
+    }
     // File operations use a worker STA, independent of the main UI dispatcher.
     let _com = Apartment::enter()?;
     let mut raw = ptr::null_mut();
@@ -1131,6 +1194,7 @@ fn shell_operation(
         refused: AtomicBool::new(false),
         first_error: AtomicI32::new(0),
         targets: Mutex::new(Vec::new()),
+        pending: Mutex::new(paths.iter().map(|p| path_key(p)).collect()),
     })));
     let mut cookie = 0;
     check(unsafe { (operation.advise)(raw, sink.0.cast(), &mut cookie) })?;
@@ -1159,10 +1223,13 @@ fn shell_operation(
             .to_owned());
         }
         let error = result.first_error.load(AtomicOrdering::Relaxed);
-        check(if error < 0 { error } else { status })?;
+        let code = if error < 0 { error } else { status };
+        entry.cancelled = matches!(code as u32, 0x800704c7 | 0x80270000 | 0x80004004);
+        check(code)?;
         let mut aborted = 0;
         check(unsafe { (operation.aborted)(raw, &mut aborted) })?;
         if aborted != 0 {
+            entry.cancelled = true;
             return Err(t(
                 "操作已取消或未全部完成。",
                 "The operation was cancelled or only partially completed.",
@@ -1178,6 +1245,30 @@ fn shell_operation(
         Ok(paths.clone())
     })();
     unsafe { (operation.unadvise)(raw, cookie) };
+    // Keep top-level progress even if PerformOperations returned an error.
+    let report = unsafe { &*sink.0 };
+    if let Ok(pending) = report.pending.lock() {
+        entry.completed = paths.len().saturating_sub(pending.len());
+    }
+    if let Some(destination) = destination
+        && let Ok(targets) = report.targets.lock()
+    {
+        let folder = path_key(destination);
+        let mut roots = targets.iter().filter(|p| {
+            Path::new(p)
+                .parent()
+                .is_some_and(|parent| path_key(parent) == folder)
+        });
+        if entry.count == 1
+            && let Some(path) = roots.next()
+        {
+            entry.target.clone_from(path);
+            entry.completed = 1;
+        }
+    }
+    if result.is_ok() && entry.completed < entry.count {
+        entry.cancelled = true;
+    }
     result
 }
 
@@ -1189,6 +1280,7 @@ struct Sink {
     refused: AtomicBool,
     first_error: AtomicI32,
     targets: Mutex<Vec<String>>,
+    pending: Mutex<HashSet<String>>,
 }
 
 struct SinkRef(*mut Sink);
@@ -1273,6 +1365,30 @@ unsafe extern "system" fn sink_release(this: Ptr) -> u32 {
     }
     old.saturating_sub(1)
 }
+unsafe fn shell_path(item: Ptr) -> Option<String> {
+    if item.is_null() {
+        return None;
+    }
+    let vtable = unsafe { &**item.cast::<*const ShellItem>() };
+    let mut name = ptr::null_mut();
+    if unsafe { (vtable.display_name)(item, 0x80058000, &mut name) } < 0 || name.is_null() {
+        return None;
+    }
+    let path = unsafe { read_os_string(name) }.into_string().ok();
+    unsafe { CoTaskMemFree(name.cast()) };
+    path
+}
+
+unsafe fn completed(this: Ptr, source: Ptr) {
+    let sink = unsafe { &*this.cast::<Sink>() };
+    // Shell callbacks can include descendants. Only requested roots count.
+    if let Some(path) = unsafe { shell_path(source) }
+        && let Ok(mut pending) = sink.pending.lock()
+    {
+        pending.remove(&path_key(Path::new(&path)));
+    }
+}
+
 unsafe fn observe(this: Ptr, status: i32, created: Ptr) -> i32 {
     let sink = unsafe { &*this.cast::<Sink>() };
     if status < 0 {
@@ -1282,17 +1398,11 @@ unsafe fn observe(this: Ptr, status: i32, created: Ptr) -> i32 {
             AtomicOrdering::Relaxed,
             AtomicOrdering::Relaxed,
         );
-    } else if !created.is_null() && !sink.recycle_only {
-        let vtable = unsafe { &**created.cast::<*const ShellItem>() };
-        let mut name = ptr::null_mut();
-        if unsafe { (vtable.display_name)(created, 0x80058000, &mut name) } >= 0 && !name.is_null()
-        {
-            let path = unsafe { read_os_string(name) }.into_string().ok();
-            unsafe { CoTaskMemFree(name.cast()) };
-            if let (Some(path), Ok(mut targets)) = (path, sink.targets.lock()) {
-                targets.push(path);
-            }
-        }
+    } else if !sink.recycle_only
+        && let Some(path) = unsafe { shell_path(created) }
+        && let Ok(mut targets) = sink.targets.lock()
+    {
+        targets.push(path);
     }
     0
 }
@@ -1320,7 +1430,16 @@ unsafe extern "system" fn sink_pre_transfer(_: Ptr, _: u32, _: Ptr, _: Ptr, _: *
 unsafe extern "system" fn sink_finish(this: Ptr, status: i32) -> i32 {
     unsafe { observe(this, status, ptr::null_mut()) }
 }
-unsafe extern "system" fn sink_post_delete(this: Ptr, _: u32, _: Ptr, status: i32, _: Ptr) -> i32 {
+unsafe extern "system" fn sink_post_delete(
+    this: Ptr,
+    _: u32,
+    source: Ptr,
+    status: i32,
+    _: Ptr,
+) -> i32 {
+    if status == 0 && unsafe { &*this.cast::<Sink>() }.recycle_only {
+        unsafe { completed(this, source) };
+    }
     unsafe { observe(this, status, ptr::null_mut()) }
 }
 unsafe extern "system" fn sink_post_rename(
@@ -1336,12 +1455,15 @@ unsafe extern "system" fn sink_post_rename(
 unsafe extern "system" fn sink_post_transfer(
     this: Ptr,
     _: u32,
-    _: Ptr,
+    source: Ptr,
     _: Ptr,
     _: *const u16,
     status: i32,
     created: Ptr,
 ) -> i32 {
+    if status >= 0 && !created.is_null() && !unsafe { &*this.cast::<Sink>() }.recycle_only {
+        unsafe { completed(this, source) };
+    }
     unsafe { observe(this, status, created) }
 }
 unsafe extern "system" fn sink_post_new(

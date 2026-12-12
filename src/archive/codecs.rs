@@ -1,6 +1,7 @@
 use super::job::Job;
 use super::{
-    CopyMember, Format, Index, MAX_FILES, Member, Result, SourceMember, display, password_error,
+    Compression, CopyMember, Format, Index, MAX_FILE_BYTES, MAX_FILES, MAX_TOTAL_BYTES, Member,
+    PREVIEW_LIMIT, Result, SourceMember, display, password_error, validate_name,
 };
 use crate::i18n::t;
 use sevenz_rust2::{
@@ -33,7 +34,11 @@ pub(super) enum Reader<'a> {
     Rar(File),
     Tar {
         source: File,
-        gzip: bool,
+        codec: Option<Compression>,
+    },
+    Stream {
+        source: File,
+        codec: Compression,
     },
 }
 
@@ -72,9 +77,14 @@ impl Reader<'_> {
                 supplied,
             } => visit_seven(archive, source, password, *supplied, ids, job, &mut visitor)?,
             Self::Rar(source) => system_rar::visit(source, ids, job, &mut visitor)?,
-            Self::Tar { source, gzip } => {
+            Self::Stream { source, codec } => {
+                let mut reader = decode(source, Some(*codec), job)?;
+                visitor(0, &mut |output| copy_read(&mut reader, output, false))?;
+                1
+            }
+            Self::Tar { source, codec } => {
                 let mut count = 0;
-                let mut archive = open_tar(source, *gzip, job)?;
+                let mut archive = tar::Archive::new(decode(source, *codec, job)?);
                 for (id, entry) in archive.entries().map_err(display)?.enumerate() {
                     job.check()?;
                     let mut entry = entry.map_err(display)?;
@@ -102,10 +112,12 @@ impl Reader<'_> {
 
 pub(super) fn open<'a>(
     file: &File,
+    path: &std::path::Path,
     format: Format,
     encoding: u64,
     password: Option<&'a str>,
     job: &Job,
+    preview: bool,
 ) -> Result<(Reader<'a>, Index, bool)> {
     let mut file = file.try_clone().map_err(display)?;
     file.seek(SeekFrom::Start(0)).map_err(display)?;
@@ -188,11 +200,45 @@ pub(super) fn open<'a>(
             let members = system_rar::list(&mut file, job)?;
             (Reader::Rar(file), members, false)
         }
-        Format::Tar | Format::Tgz => {
-            let gzip = format == Format::Tgz;
+        Format::Stream(codec) => {
+            // A gzip header can contain a path supplied by the sender. Only
+            // use the outer filename, and count concatenated streams together.
+            let name = path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or_default();
+            validate_name(name)?;
+            let limit = if preview {
+                PREVIEW_LIMIT
+            } else {
+                MAX_FILE_BYTES
+            };
+            let size = io::copy(
+                &mut decode(&mut file, Some(codec), job)?.take(limit + 1),
+                &mut io::sink(),
+            )
+            .map_err(display)?;
+            let member = Member {
+                ordinal: 0,
+                path: name.to_owned(),
+                is_dir: false,
+                size,
+                encrypted: false,
+            };
+            (
+                Reader::Stream {
+                    source: file,
+                    codec,
+                },
+                vec![member],
+                false,
+            )
+        }
+        Format::Tar(codec) => {
             let mut members = Vec::new();
             {
-                let mut archive = open_tar(&mut file, gzip, job)?;
+                let mut archive = tar::Archive::new(decode(&mut file, codec, job)?);
+                let mut total = 0u64;
                 for (id, entry) in archive.entries().map_err(display)?.enumerate() {
                     job.check()?;
                     if id >= MAX_FILES {
@@ -203,6 +249,14 @@ pub(super) fn open<'a>(
                         .into());
                     }
                     let entry = entry.map_err(display)?;
+                    total = total.saturating_add(entry.size());
+                    if total > MAX_TOTAL_BYTES || entry.size() > MAX_FILE_BYTES {
+                        return Err(t(
+                            "TAR 解压大小超过限制。",
+                            "TAR size exceeds the extraction limit.",
+                        )
+                        .into());
+                    }
                     let kind = entry.header().entry_type();
                     if !kind.is_file() && !kind.is_dir() && !kind.is_gnu_sparse() {
                         return Err(t("TAR 压缩包包含链接或特殊文件，无法安全解压。", "This TAR archive contains links or special files and cannot be safely extracted.").into());
@@ -223,8 +277,28 @@ pub(super) fn open<'a>(
                         encrypted: false,
                     });
                 }
+                if codec.is_some() {
+                    // tar stops at its zero marker. Read through the codec trailer
+                    // as well, so a truncated stream cannot publish partial files.
+                    let mut tail = archive.into_inner().take(MAX_TOTAL_BYTES - total + 1);
+                    io::copy(&mut tail, &mut io::sink()).map_err(display)?;
+                    if tail.limit() == 0 {
+                        return Err(t(
+                            "TAR 解压大小超过限制。",
+                            "TAR size exceeds the extraction limit.",
+                        )
+                        .into());
+                    }
+                }
             }
-            (Reader::Tar { source: file, gzip }, members, false)
+            (
+                Reader::Tar {
+                    source: file,
+                    codec,
+                },
+                members,
+                false,
+            )
         }
     };
     Ok((reader, Index::new(members)?, header_encrypted))
@@ -415,19 +489,29 @@ fn visit_seven(
     Ok(visited)
 }
 
-fn open_tar<'a>(
+fn decode<'a>(
     source: &'a mut File,
-    gzip: bool,
+    codec: Option<Compression>,
     job: &'a Job,
-) -> Result<tar::Archive<Box<dyn Read + 'a>>> {
+) -> Result<Box<dyn Read + 'a>> {
     source.seek(SeekFrom::Start(0)).map_err(display)?;
     let source = BufReader::new(job.reader(source));
-    let reader: Box<dyn Read> = if gzip {
-        Box::new(flate2::bufread::MultiGzDecoder::new(source))
-    } else {
-        Box::new(source)
+    let reader: Box<dyn Read> = match codec {
+        None => return Ok(Box::new(source)),
+        Some(Compression::Gzip) => Box::new(flate2::bufread::MultiGzDecoder::new(source)),
+        Some(Compression::Bzip2) => Box::new(bzip2::bufread::MultiBzDecoder::new(source)),
+        Some(Compression::Xz) => Box::new(lzma_rust2::XzReader::new_mem_limit(
+            source,
+            true,
+            256 * 1024,
+        )),
+        Some(Compression::Zstd) => {
+            let mut decoder = zstd::stream::read::Decoder::with_buffer(source).map_err(display)?;
+            decoder.window_log_max(27).map_err(display)?;
+            Box::new(decoder)
+        }
     };
-    Ok(tar::Archive::new(reader))
+    Ok(Box::new(job.reader(reader)))
 }
 
 fn copy_read(input: &mut dyn Read, output: &mut dyn Write, encrypted: bool) -> Result<()> {

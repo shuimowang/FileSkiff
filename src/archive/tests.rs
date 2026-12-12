@@ -165,6 +165,146 @@ fn tar_and_tgz_preserve_selection_implicit_folders_and_download_zone() {
     }
 }
 
+fn encode_sample(codec: Compression, data: &[u8]) -> Vec<u8> {
+    match codec {
+        Compression::Gzip => {
+            let mut writer = flate2::GzBuilder::new()
+                .filename("../../not-the-output.txt")
+                .write(Vec::new(), flate2::Compression::fast());
+            writer.write_all(data).unwrap();
+            writer.finish().unwrap()
+        }
+        Compression::Bzip2 => {
+            let mut writer = bzip2::write::BzEncoder::new(Vec::new(), bzip2::Compression::fast());
+            writer.write_all(data).unwrap();
+            writer.finish().unwrap()
+        }
+        Compression::Xz => {
+            let mut writer =
+                lzma_rust2::XzWriter::new(Vec::new(), lzma_rust2::XzOptions::with_preset(0))
+                    .unwrap();
+            writer.write_all(data).unwrap();
+            writer.finish().unwrap()
+        }
+        Compression::Zstd => zstd::stream::encode_all(data, 1).unwrap(),
+    }
+}
+
+#[test]
+fn compressed_streams_preview_and_publish_one_numbered_file() {
+    for (extension, codec) in [
+        ("gz", Compression::Gzip),
+        ("bz2", Compression::Bzip2),
+        ("xz", Compression::Xz),
+        ("zst", Compression::Zstd),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path();
+        let source = home.join(format!("工作 计划.txt.{extension}"));
+        let original = home.join("工作 计划.txt");
+        fs::write(&original, "original").unwrap();
+        let mut bytes = encode_sample(codec, "第一段\n".as_bytes());
+        bytes.extend(encode_sample(codec, "第二段".as_bytes()));
+        fs::write(&source, &bytes).unwrap();
+        write_zone(&source, b'3').unwrap();
+        let listed = open(&source, json!({}), home, "archive_list").unwrap();
+        assert_eq!(listed["entries"][0]["name"], "工作 计划.txt");
+        let preview = open(&source, json!({"id":0}), home, "archive_preview").unwrap();
+        assert_eq!(preview["preview"]["text"], "第一段\n第二段", "{extension}");
+        assert!(open(&source, json!({"id":1}), home, "archive_preview").is_err());
+        let output = open(&source, json!({"ids":[0]}), home, "archive_extract").unwrap();
+        let published = Path::new(output["path"].as_str().unwrap());
+        assert_eq!(published.file_name().unwrap(), "工作 计划 (2).txt");
+        assert_eq!(fs::read_to_string(published).unwrap(), "第一段\n第二段");
+        assert_eq!(fs::read_to_string(original).unwrap(), "original");
+        assert_eq!(read_zone(published).unwrap(), Some(b'3'));
+        fs::write(&source, &bytes[..bytes.len() - 2]).unwrap();
+        assert!(
+            open(&source, json!({}), home, "archive_extract").is_err(),
+            "{extension}"
+        );
+        assert!(!home.join("工作 计划 (3).txt").exists());
+    }
+}
+
+#[test]
+fn tar_codecs_include_implicit_parents_and_extract_only_selected_results() {
+    let mut archive = tar::Builder::new(Vec::new());
+    for (name, contents) in [
+        ("one/计划.txt", "保留"),
+        ("two/计划.txt", "忽略"),
+        ("one/略过.txt", "忽略"),
+    ] {
+        let mut header = tar::Header::new_gnu();
+        header.set_mode(0o644);
+        header.set_size(contents.len() as u64);
+        archive
+            .append_data(&mut header, name, contents.as_bytes())
+            .unwrap();
+    }
+    let raw = archive.into_inner().unwrap();
+    for (ext, codec) in [
+        ("TAR.BZ2", Compression::Bzip2),
+        ("tbz2", Compression::Bzip2),
+        ("tbz", Compression::Bzip2),
+        ("tar.xz", Compression::Xz),
+        ("txz", Compression::Xz),
+        ("tar.zst", Compression::Zstd),
+        ("tzst", Compression::Zstd),
+        ("tgz", Compression::Gzip),
+        ("tar.gz", Compression::Gzip),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path();
+        let source = home.join(format!("project.{ext}"));
+        let bytes = encode_sample(codec, &raw);
+        fs::write(&source, &bytes).unwrap();
+        let listed = open(&source, json!({}), home, "archive_list").unwrap();
+        let entries = listed["entries"].as_array().unwrap();
+        assert_eq!(entries.len(), 5, "{ext}");
+        let id = &entries
+            .iter()
+            .find(|entry| entry["path"] == "one/计划.txt")
+            .unwrap()["id"];
+        let preview = open(&source, json!({"id":id}), home, "archive_preview").unwrap();
+        assert_eq!(preview["preview"]["text"], "保留");
+        let output = open(
+            &source,
+            json!({"ids":[id],"archiveStamp":listed["archiveStamp"]}),
+            home,
+            "archive_extract",
+        )
+        .unwrap();
+        let published = Path::new(output["path"].as_str().unwrap());
+        assert_eq!(published.file_name().unwrap(), "project", "{ext}");
+        assert_eq!(
+            fs::read_to_string(published.join("one/计划.txt")).unwrap(),
+            "保留"
+        );
+        assert!(!published.join("one/略过.txt").exists());
+        assert!(!published.join("two").exists());
+        fs::write(&source, &bytes[..bytes.len() - 2]).unwrap();
+        assert!(
+            open(&source, json!({}), home, "archive_extract").is_err(),
+            "{ext}"
+        );
+        assert!(!home.join("project (2)").exists());
+    }
+}
+
+#[test]
+fn standalone_preview_limit_applies_to_expanded_bytes() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("large.log.gz");
+    let mut stream =
+        flate2::write::GzEncoder::new(File::create(&source).unwrap(), flate2::Compression::fast());
+    io::copy(&mut io::repeat(0).take(PREVIEW_LIMIT + 1), &mut stream).unwrap();
+    stream.finish().unwrap();
+    let error = open(&source, json!({"id":0}), root.path(), "archive_preview").unwrap_err();
+    assert!(error.contains("24 MiB"));
+    assert!(!root.path().join("large.log").exists());
+}
+
 #[test]
 fn cancellation_and_dpapi() {
     let root = tempfile::tempdir().unwrap();

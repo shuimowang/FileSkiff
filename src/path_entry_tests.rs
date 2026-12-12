@@ -260,3 +260,73 @@ fn real_command_works_with_a_versioned_path() {
     f.apply(Some(false)).unwrap();
     assert!(!run("fileskiff --version").status.success());
 }
+
+#[test]
+fn follows_only_newer_build_from_the_same_action_and_keeps_user_path() {
+    let mut f = Fixture::new();
+    let root = f
+        .root
+        .path()
+        .join(r"Quicker\action-data\7e0455da-1d04-4f7b-b513-79524fe47956");
+    fs::create_dir_all(&root).unwrap();
+    let new_name = format!("青屿文件管理器-{}-1234ABCD.exe", env!("CARGO_PKG_VERSION"));
+    let current = root.join(&new_name);
+    let previous = root.join("青屿文件管理器-2.0.0-preview.14-DB3FB814.exe");
+    let other = root.parent().unwrap().join("other").join(&new_name);
+    fs::create_dir_all(other.parent().unwrap()).unwrap();
+    for path in [&current, &previous, &other] {
+        fs::write(path, b"test").unwrap();
+    }
+    f.app.exe = current.clone();
+    assert!(!f.app.follow_update(&f.name).unwrap());
+    f.set(REG_EXPAND_SZ, r"%SystemRoot%\System32;C:\user scripts");
+    f.app.exe = previous.clone();
+    f.apply(Some(true)).unwrap();
+    let enrolled = f.read();
+    let installed = fs::read(f.app.dir.join(ALIAS)).unwrap();
+    fs::remove_file(&previous).unwrap();
+    f.app.exe = other;
+    assert!(!f.app.follow_update(&f.name).unwrap());
+    assert_eq!(f.app.inspect().unwrap().target.unwrap(), previous);
+    f.app.exe = current.clone();
+    assert!(f.app.follow_update(&f.name).unwrap());
+    assert!(!f.app.follow_update(&f.name).unwrap());
+    assert_eq!(f.app.inspect().unwrap().target.unwrap(), current);
+    assert_eq!(f.read(), enrolled);
+    assert_eq!(fs::read(f.app.dir.join(ALIAS)).unwrap(), installed);
+    f.app.exe = previous.clone();
+    fs::write(&previous, b"old").unwrap();
+    assert!(!f.app.follow_update(&f.name).unwrap());
+    f.apply(Some(false)).unwrap();
+    assert_eq!(f.read().text, r"%SystemRoot%\System32;C:\user scripts");
+}
+
+#[test]
+fn never_readd_removed_path_or_override_a_standalone_install() {
+    let mut f = Fixture::new();
+    let root = f
+        .root
+        .path()
+        .join(r"Quicker\action-data\7e0455da-1d04-4f7b-b513-79524fe47956");
+    fs::create_dir_all(&root).unwrap();
+    let current = root.join(format!(
+        "青屿文件管理器-{}-D296F783.exe",
+        env!("CARGO_PKG_VERSION")
+    ));
+    let previous = root.join("青屿文件管理器-2.0.0-preview.14-DB3FB814.exe");
+    fs::write(&current, b"test").unwrap();
+    fs::write(&previous, b"previous").unwrap();
+    f.apply(Some(true)).unwrap();
+    let initial = f.app.exe.clone();
+    f.app.exe = current.clone();
+    assert!(!f.app.follow_update(&f.name).unwrap());
+    assert_eq!(f.app.inspect().unwrap().target.unwrap(), initial);
+    f.app.exe = previous.clone();
+    f.apply(Some(true)).unwrap();
+    f.set(REG_SZ, r"C:\user edit");
+    f.app.exe = current.clone();
+    assert!(!f.app.follow_update(&f.name).unwrap());
+    assert_eq!(f.read().text, r"C:\user edit");
+    assert_eq!(f.app.inspect().unwrap().target.unwrap(), previous);
+    f.apply(Some(false)).unwrap();
+}

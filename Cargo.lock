@@ -788,9 +788,10 @@ dependencies = [
 
 [[package]]
 name = "fileskiff"
-version = "2.0.0-preview.14"
+version = "2.0.0-preview.15"
 dependencies = [
  "base64 0.22.1",
+ "bzip2",
  "chacha20poly1305",
  "encoding_rs",
  "flate2",
@@ -798,6 +799,7 @@ dependencies = [
  "hkdf",
  "ico",
  "if-addrs",
+ "lzma-rust2",
  "notify",
  "png",
  "quick-xml",
@@ -816,6 +818,7 @@ dependencies = [
  "winresource",
  "wry",
  "zip",
+ "zstd 0.13.6",
 ]
 
 [[package]]
@@ -1666,6 +1669,9 @@ name = "lzma-rust2"
 version = "0.26.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4c7861572250348d13073a9035c6a83f3e583ec9a76a65ce92f338fe1107d8f5"
+dependencies = [
+ "sha2 0.11.3",
+]
 
 [[package]]
 name = "markup5ever"

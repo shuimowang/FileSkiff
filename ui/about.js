@@ -178,17 +178,10 @@
     area.append(controls);
   }
 
-  function show(dialog, settings) {
+  function mount(host) {
     const info = q.state.about;
     if (!info) return;
     const panel = element("section", "about-panel");
-    const header = element("header", "about-header");
-    const back = iconButton("aboutBack", t("返回设置", "Back to settings"), () => {
-      settings();
-      dialog.querySelector("#aboutButton").focus();
-    }, "back");
-    const close = iconButton("aboutClose", t("关闭", "Close"), () => dialog.close(), "close");
-    header.append(back, element("h2", "", t("关于", "About")), close);
     const identity = element("div", "about-identity");
     const logo = element("img");
     logo.src = info.icon;
@@ -220,11 +213,10 @@
     project.append(linkRow, feedback);
     const updates = element("section", "about-updates");
     updates.id = "aboutUpdates";
-    panel.append(header, identity, project, updates);
-    dialog.replaceChildren(panel);
+    panel.append(identity, project, updates);
+    host.append(panel);
     renderUpdate();
-    back.focus({ preventScroll: true });
   }
 
-  window.FileSkiffAbout = { show, progress };
+  window.FileSkiffAbout = { mount, progress };
 })();

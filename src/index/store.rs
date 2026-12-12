@@ -1,4 +1,4 @@
-use super::ordinal_upper;
+use super::{Request, ordinal_upper};
 use crate::files::Entry;
 use crate::i18n::t;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, params, params_from_iter};
@@ -79,6 +79,7 @@ pub(crate) struct SearchPage {
     pub items: Vec<Entry>,
     pub has_more: bool,
     pub count: Option<u64>,
+    pub scope_covered: bool,
 }
 
 pub(crate) struct Store {
@@ -330,7 +331,8 @@ impl Store {
         finish_write(transaction, changed)
     }
 
-    pub(crate) fn search(
+    #[cfg(test)]
+    fn search(
         &self,
         query: &str,
         offset: usize,
@@ -339,17 +341,42 @@ impl Store {
         show_protected: bool,
         include_count: bool,
     ) -> Result<SearchPage> {
-        let Some(terms) = SearchTerms::parse(query) else {
-            return Ok(SearchPage {
-                items: Vec::new(),
-                has_more: false,
-                count: include_count.then_some(0),
-            });
+        self.search_request(
+            &Request {
+                query: query.into(),
+                offset,
+                show_hidden,
+                show_protected,
+                include_count,
+                ..Default::default()
+            },
+            limit,
+        )
+    }
+
+    pub(super) fn search_request(&self, request: &Request, limit: usize) -> Result<SearchPage> {
+        let empty = |scope_covered| SearchPage {
+            items: Vec::new(),
+            has_more: false,
+            count: request.include_count.then_some(0),
+            scope_covered,
         };
         let page_size = limit.min(2_000);
-        let offset = i64::try_from(offset).unwrap_or(i64::MAX);
-        let plan = SearchPlan::new(terms, show_hidden, show_protected);
+        let offset = i64::try_from(request.offset).unwrap_or(i64::MAX);
+        let terms = SearchTerms::parse(request.query.trim())?;
         let transaction = self.connection.unchecked_transaction().map_err(db_error)?;
+        let scope = if let Some(folder) = &request.scope {
+            let Some(bounds) = SearchScope::lookup(&transaction, folder)? else {
+                return Ok(empty(false));
+            };
+            Some(bounds)
+        } else {
+            None
+        };
+        let Some(terms) = terms else {
+            return Ok(empty(true));
+        };
+        let plan = SearchPlan::new(terms, request.show_hidden, request.show_protected, scope);
         let mut page = {
             let sql = format!(
                 "SELECT e.name,d.path,e.folder,e.size,e.modified,e.extension,e.attributes
@@ -385,7 +412,7 @@ impl Store {
         if has_more {
             page.pop();
         }
-        let count = if include_count {
+        let count = if request.include_count {
             let sql = format!("SELECT count(*) FROM {}{}", plan.table, plan.filter);
             Some(
                 transaction
@@ -402,6 +429,7 @@ impl Store {
             items: page,
             has_more,
             count,
+            scope_covered: true,
         })
     }
 }
@@ -499,14 +527,21 @@ fn validate_scope(root: &str, path: &str) -> Result<()> {
     }
 }
 
-fn delete_subtree(db: &Connection, root: &str, key: &str) -> Result<bool> {
-    validate_scope(root, key)?;
+// SQLite BINARY keys. ']' immediately follows '\' in UTF-8, so the half-open
+// interval includes descendants only. No LIKE wildcards or sibling prefixes.
+fn subtree_bounds(key: &str) -> (String, String) {
     let prefix = if key.ends_with('\\') {
         key.to_owned()
     } else {
         format!(r"{key}\")
     };
     let limit = format!("{}]", &prefix[..prefix.len() - 1]);
+    (prefix, limit)
+}
+
+fn delete_subtree(db: &Connection, root: &str, key: &str) -> Result<bool> {
+    validate_scope(root, key)?;
+    let (prefix, limit) = subtree_bounds(key);
     db.prepare_cached("DELETE FROM dirs WHERE root=?1 AND (key=?2 OR (key>=?3 AND key<?4))")
         .and_then(|mut s| s.execute(params![root, key, prefix, limit]))
         .map(|count| count != 0)
@@ -866,23 +901,117 @@ fn pack_tokens(text: &str) -> String {
     packed
 }
 
+struct SearchScope {
+    root: String,
+    folder: String,
+}
+
+impl SearchScope {
+    fn lookup(db: &Connection, path: &Path) -> Result<Option<Self>> {
+        if !path.is_absolute()
+            || path
+                .components()
+                .any(|p| p == std::path::Component::ParentDir)
+        {
+            return Ok(None);
+        }
+        let folder = key_for(path)?;
+        // The same read transaction serves coverage, hits and count. An
+        // excluded/offline folder must never degrade to an all-drives query.
+        let root = db
+            .prepare_cached(
+                "SELECT r.key FROM roots r CROSS JOIN dirs d
+                 ON d.root=r.key AND d.key=? LIMIT 1",
+            )
+            .and_then(|mut q| q.query_row([&folder], |row| row.get::<_, String>(0)))
+            .optional()
+            .map_err(db_error)?;
+        Ok(root.map(|root| Self { root, folder }))
+    }
+}
+
+#[derive(Default)]
+struct SizeRange {
+    min: Option<i64>,
+    max: Option<i64>,
+}
+
+impl SizeRange {
+    // Decimal input is converted with integer arithmetic. Floor and ceiling
+    // differ for fractional bytes, so a comparison never rounds across a file.
+    fn intersect(&mut self, value: &str) -> Option<()> {
+        let op = [">=", "<=", ">", "<", "="]
+            .into_iter()
+            .find(|op| value.starts_with(op))
+            .unwrap_or("");
+        let value = &value[op.len()..];
+        let (number, unit) = value.split_at(
+            value
+                .find(|c: char| c.is_ascii_alphabetic())
+                .unwrap_or(value.len()),
+        );
+        let bytes = match unit.to_ascii_lowercase().as_str() {
+            "" | "b" => 1u128,
+            "k" | "kb" | "kib" => 1 << 10,
+            "m" | "mb" | "mib" => 1 << 20,
+            "g" | "gb" | "gib" => 1 << 30,
+            "t" | "tb" | "tib" => 1 << 40,
+            _ => return None,
+        };
+        let (whole, fract) = number.split_once('.').unwrap_or((number, ""));
+        if whole.len() > 19
+            || fract.len() > 9
+            || number.ends_with('.')
+            || !whole
+                .bytes()
+                .chain(fract.bytes())
+                .all(|b| b.is_ascii_digit())
+        {
+            return None;
+        }
+        let base = whole.parse::<u128>().ok()? * bytes;
+        let divisor = 10u128.pow(fract.len() as u32);
+        let tail = if fract.is_empty() {
+            0
+        } else {
+            fract.parse::<u128>().ok()? * bytes
+        };
+        let floor = i64::try_from(base + tail / divisor).ok()?;
+        let ceil = floor.checked_add(i64::from(tail % divisor != 0))?;
+        if !op.starts_with('<') {
+            let low = if op == ">" {
+                floor.checked_add(1)?
+            } else {
+                ceil
+            };
+            self.min = Some(low.max(self.min.unwrap_or(0)));
+        }
+        if !op.starts_with('>') {
+            let high = if op == "<" { ceil - 1 } else { floor };
+            self.max = Some(high.min(self.max.unwrap_or(i64::MAX)));
+        }
+        Some(())
+    }
+}
+
 #[derive(Default)]
 struct SearchTerms {
     words: Vec<String>,
     extensions: BTreeSet<String>,
     folder: Option<bool>,
+    size: Option<SizeRange>,
     impossible: bool,
 }
 
 impl SearchTerms {
-    fn parse(text: &str) -> Option<Self> {
+    fn parse(text: &str) -> Result<Option<Self>> {
         if text.is_empty()
             || text.len() > 16_384
             || text.encode_utf16().count() > 4096
             || text.contains('\0')
             || text.contains('\u{1}')
         {
-            return None;
+            return Ok(None);
         }
         let mut result = Self::default();
         let mut part = String::new();
@@ -892,7 +1021,7 @@ impl SearchTerms {
                 quoted = !quoted;
             } else if !quoted && c.is_whitespace() {
                 if !part.is_empty() {
-                    result.add(&part);
+                    result.add(&part)?;
                     part.clear();
                 }
             } else {
@@ -900,18 +1029,27 @@ impl SearchTerms {
             }
         }
         if !part.is_empty() {
-            result.add(&part);
+            result.add(&part)?;
         }
-        let empty =
-            result.words.is_empty() && result.extensions.is_empty() && result.folder.is_none();
-        (!result.impossible
+        if result.size.is_some() && result.folder == Some(true) {
+            return Err(t(
+                "大小筛选仅适用于文件，请选择「文件」或「全部」。",
+                "Size filters apply to files. Choose Files or All.",
+            )
+            .into());
+        }
+        let empty = result.words.is_empty()
+            && result.extensions.is_empty()
+            && result.folder.is_none()
+            && result.size.is_none();
+        Ok((!result.impossible
             && !empty
             && result.words.len() <= 128
             && result.extensions.len() <= 256)
-            .then_some(result)
+            .then_some(result))
     }
 
-    fn add(&mut self, part: &str) {
+    fn add(&mut self, part: &str) -> Result<()> {
         let (folder, value) = if part
             .get(..5)
             .is_some_and(|p| p.eq_ignore_ascii_case("file:"))
@@ -930,6 +1068,22 @@ impl SearchTerms {
             self.folder = Some(folder);
         }
 
+        if value
+            .get(..5)
+            .is_some_and(|p| p.eq_ignore_ascii_case("size:"))
+        {
+            self.size
+                .get_or_insert_default()
+                .intersect(&value[5..])
+                .ok_or_else(|| {
+                    t(
+                        "大小格式有误。试试 size:>10mb 或 size:<=1.5gb。",
+                        "Invalid size. Try size:>10mb or size:<=1.5gb.",
+                    )
+                    .to_owned()
+                })?;
+            return Ok(());
+        }
         let ext = if value
             .get(..4)
             .is_some_and(|p| p.eq_ignore_ascii_case("ext:"))
@@ -948,6 +1102,7 @@ impl SearchTerms {
         } else if !value.is_empty() {
             self.words.push(value.to_owned());
         }
+        Ok(())
     }
 }
 
@@ -959,12 +1114,25 @@ struct SearchPlan {
 }
 
 impl SearchPlan {
-    fn new(terms: SearchTerms, hidden: bool, protected: bool) -> Self {
+    fn new(terms: SearchTerms, hidden: bool, protected: bool, scope: Option<SearchScope>) -> Self {
         let has_words = !terms.words.is_empty();
-        let metadata_filter =
-            !hidden || !protected || terms.folder.is_some() || !terms.extensions.is_empty();
+        let metadata_filter = !hidden
+            || !protected
+            || terms.folder.is_some()
+            || !terms.extensions.is_empty()
+            || terms.size.is_some()
+            || scope.is_some();
         let mut filters = Vec::new();
         let mut arguments = Vec::new();
+        // On a subtree metadata search the (dir, name) index limits work to
+        // that tree. Without statistics SQLite otherwise prefers scanning the
+        // global kind or extension index. Unary + disqualifies only those two
+        // predicates from index selection; both compare like-typed values.
+        let prefix = if !has_words && scope.as_ref().is_some_and(|s| s.root != s.folder) {
+            "+"
+        } else {
+            ""
+        };
         if has_words {
             filters.push("postings MATCH ?".to_owned());
             let match_query = terms
@@ -977,10 +1145,10 @@ impl SearchPlan {
         }
         if !terms.extensions.is_empty() {
             filters.push(format!(
-                "i.extension IN ({})",
+                "{prefix}i.extension IN ({})",
                 vec!["?"; terms.extensions.len()].join(",")
             ));
-            filters.push("i.folder=0".into());
+            filters.push(format!("{prefix}i.folder=0"));
             arguments.extend(
                 terms
                     .extensions
@@ -989,7 +1157,19 @@ impl SearchPlan {
             );
         }
         if let Some(folder) = terms.folder {
-            filters.push(if folder { "i.folder=1" } else { "i.folder=0" }.into());
+            filters.push(format!("{prefix}i.folder={}", u8::from(folder)));
+        }
+        if let Some(size) = terms.size {
+            // Directories always have NULL size, which excludes them from
+            // either comparison without an additional global kind scan.
+            if let Some(min) = size.min {
+                filters.push("i.size>=?".into());
+                arguments.push(min.into());
+            }
+            if let Some(max) = size.max {
+                filters.push("i.size<=?".into());
+                arguments.push(max.into());
+            }
         }
         if !hidden {
             filters.push(format!("(i.attributes & {HIDDEN})=0"));
@@ -997,13 +1177,36 @@ impl SearchPlan {
             let both = HIDDEN | SYSTEM;
             filters.push(format!("(i.attributes & {both})<>{both}"));
         }
-        let table = if has_words && metadata_filter {
+        let mut table = if has_words && metadata_filter {
             "postings CROSS JOIN items i ON i.id=postings.rowid"
         } else if has_words {
             "postings"
         } else {
             "items i"
         };
+        if let Some(SearchScope { root, folder }) = scope {
+            if root == folder {
+                // Drive roots can contain millions of items. Test the owning
+                // directory per hit, without materializing the entire drive.
+                table = if has_words {
+                    "postings CROSS JOIN items i ON i.id=postings.rowid CROSS JOIN dirs s ON s.id=i.dir"
+                } else {
+                    "items i CROSS JOIN dirs s ON s.id=i.dir"
+                };
+                filters.push("s.root=?".into());
+                arguments.push(root.into());
+            } else {
+                let (start, end) = subtree_bounds(&folder);
+                filters.push(
+                    "i.dir IN (SELECT id FROM dirs WHERE root=? AND key=? UNION ALL
+                     SELECT id FROM dirs WHERE root=? AND key>=? AND key<?)"
+                        .into(),
+                );
+                arguments.extend(
+                    [root.clone(), folder, root, start, end].map(rusqlite::types::Value::Text),
+                );
+            }
+        }
         Self {
             table,
             id: if has_words { "postings.rowid" } else { "i.id" },
@@ -1041,6 +1244,120 @@ mod tests {
         DirSnapshot {
             dir: PathBuf::from(dir),
             entries,
+        }
+    }
+
+    #[test]
+    fn scoped_search_filters_before_paging_and_uses_literal_directory_boundaries() {
+        let mut store = catalog();
+        let drive = r"D:\";
+        let base = r"D:\Äbc%_";
+        let nested = r"D:\Äbc%_\child";
+        for (root, dirs) in [
+            (r"C:\", vec![r"C:\", r"C:\Äbc%_"]),
+            (drive, vec![drive, r"D:\Äbc%_2", r"D:\ÄbcZZ", base, nested]),
+        ] {
+            let root = Path::new(root);
+            let generation = store.begin_scan(root).unwrap();
+            let snapshots: Vec<_> = dirs
+                .into_iter()
+                .map(|dir| {
+                    snapshot(
+                        dir,
+                        vec![
+                            entry(dir, "共同.txt", 0),
+                            entry(dir, "共同隐藏.txt", HIDDEN),
+                        ],
+                    )
+                })
+                .collect();
+            store.apply_snapshots(root, generation, &snapshots).unwrap();
+            store.finish_scan(root, generation).unwrap();
+        }
+        let search = |scope: &str, query: &str, offset, hidden| {
+            store
+                .search_request(
+                    &Request {
+                        query: query.into(),
+                        scope: Some(scope.into()),
+                        show_hidden: hidden,
+                        show_protected: hidden,
+                        include_count: true,
+                        offset,
+                        ..Default::default()
+                    },
+                    1,
+                )
+                .unwrap()
+        };
+        let first = search("d:/äBC%_/", "共同", 0, false);
+        assert!(first.scope_covered && first.has_more);
+        assert_eq!(first.count, Some(2));
+        assert_eq!(first.items[0].path, child_path(base, "共同.txt"));
+        let second = search(r"D:\Äbc%_", "共同", 1, false);
+        assert!(!second.has_more);
+        assert_eq!(second.items[0].path, child_path(nested, "共同.txt"));
+        assert_eq!(search(base, "共同", 0, true).count, Some(4));
+        assert_eq!(search(base, "ext:txt", 0, false).count, Some(2));
+        assert_eq!(search(base, "size:>1b", 0, true).count, Some(4));
+        assert_eq!(search(base, "file: size:14", 0, false).count, Some(2));
+        assert_eq!(search(nested, "file:", 0, true).count, Some(2));
+        assert_eq!(search(drive, "共同", 0, false).count, Some(5));
+        assert_eq!(search("d:/", "size:14", 0, false).count, Some(5));
+        assert_eq!(
+            search(base, "共同 ext:TXT size:<15", 0, false).count,
+            Some(2)
+        );
+        for path in ["", "D:", r"D:\Missing", r"D:\Äbc%_\..", r"\\server\missing"] {
+            let page = search(path, "共同", 0, true);
+            assert!(!page.scope_covered && !page.has_more && page.items.is_empty());
+            assert_eq!(page.count, Some(0));
+        }
+    }
+
+    #[test]
+    fn size_filters_are_exact_and_file_only() {
+        let mut store = catalog();
+        let base = r"D:\Sample";
+        let root = Path::new(base);
+        let generation = store.begin_scan(root).unwrap();
+        let mut entries = vec![entry(base, "reports", 16)];
+        for size in [0u64, 1, 1536, 10 << 20, (10 << 20) + 1, 1 << 32] {
+            let mut item = entry(base, &format!("report-{size}.txt"), 0);
+            item.size = Some(size);
+            entries.push(item);
+        }
+        store
+            .apply_snapshots(root, generation, &[snapshot(base, entries)])
+            .unwrap();
+        let search = |query: &str| store.search(query, 0, 100, true, true, true);
+        for (query, count) in [
+            ("size:>10mb", 2),
+            ("size:>=10MiB", 3),
+            ("file:size:1.5kb", 1),
+            ("SIZE:0B", 1),
+            ("size:<=0", 1),
+            ("size:<1.1b", 2),
+            ("size:>1.1B", 4),
+            ("size:0.1b", 0),
+            ("size:>=0", 6),
+            ("report ext:txt size:>10M size:<4gb", 1),
+            ("size:<1 size:>1", 0),
+        ] {
+            let page = search(query).unwrap();
+            assert_eq!(page.count, Some(count), "{query}");
+            assert!(page.items.iter().all(|e| !e.is_dir));
+        }
+        for query in [
+            "size:",
+            "size:>wat",
+            "size:-1",
+            "size:3.4.5gb",
+            "size:1tbxyz",
+            "size:9223372036854775807GB",
+            "folder: size:>0",
+        ] {
+            assert!(search(query).is_err(), "{query}");
         }
     }
 
