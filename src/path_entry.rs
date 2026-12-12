@@ -27,7 +27,10 @@ type Result<T> = std::result::Result<T, String>;
 const LAUNCHER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/fileskiff_command.exe"));
 const ALIAS: &str = "fileskiff.exe";
 const CONFIG: &str = "fileskiff.target";
-const OWNER: &str = "FileSkiff.Command/1";
+// Version 2 also waits for --quicker-fm and forwards its standard streams.
+// Version 1 remains usable for --open/--select until an explicit repair.
+const OWNER: &str = "FileSkiff.Command/2";
+const LEGACY_OWNER: &str = "FileSkiff.Command/1";
 const MAX_UNITS: usize = 32767;
 
 fn bad_path() -> String {
@@ -226,6 +229,7 @@ struct Install {
     origin: Option<Origin>,
     target: Option<PathBuf>,
     current: bool,
+    legacy: bool,
     conflict: bool,
     has_launcher: bool,
     created: bool,
@@ -329,7 +333,7 @@ impl Registration {
         };
         let info: Vec<_> = info.lines().collect();
         if info.len() != 6
-            || info[0] != OWNER
+            || !matches!(info[0], OWNER | LEGACY_OWNER)
             || Path::new(info[4]) != self.dir
             || !matches!(info[5], "0" | "1")
             || !Path::new(info[1]).is_absolute()
@@ -353,6 +357,7 @@ impl Registration {
             origin: Some(origin),
             target: Some(PathBuf::from(info[1])),
             current: has_launcher && Path::new(info[1]) == self.exe,
+            legacy: info[0] == LEGACY_OWNER,
             has_launcher,
             created: info[5] == "1",
             conflict: false,
@@ -377,7 +382,7 @@ impl Registration {
                 || !segments(&value.text).any(|s| s == dir));
         let Some(enable) = change else {
             return Ok(json!({"directory":dir,"enabled":state.current&&present,
-                "stale":state.origin.is_some()&&(!state.current||!present),"external":external,
+                "stale":state.origin.is_some()&&(!state.current||!present||state.legacy),"external":external,
                 "conflict":state.conflict,"shadowed":shadowed(&canonical),
                 "available":present && state.has_launcher && state.target.as_deref().is_some_and(Path::is_file)}));
         };
@@ -400,7 +405,7 @@ impl Registration {
                 state.origin.unwrap()
             };
             drop(key);
-            if !state.current || !present || state.origin != Some(origin) {
+            if !state.current || state.legacy || !present || state.origin != Some(origin) {
                 let created = state.created || !self.dir.try_exists().map_err(error)?;
                 fs::create_dir_all(&self.dir).map_err(error)?;
                 if is_link(&self.dir)? || is_link(self.dir.parent().ok_or_else(bad_path)?)? {
@@ -598,7 +603,13 @@ impl Registration {
         let file = self.dir.join(CONFIG);
         let prior = fs::read_to_string(&file).map_err(error)?;
         let mut lines: Vec<_> = prior.lines().collect();
+        let owner = if installed.legacy {
+            LEGACY_OWNER
+        } else {
+            OWNER
+        };
         if lines.len() != 6
+            || lines[0] != owner
             || Path::new(lines[1]) != previous
             || hash(&fs::read(self.dir.join(ALIAS)).map_err(error)?) != lines[2]
         {

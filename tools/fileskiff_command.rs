@@ -20,7 +20,7 @@ fn run() -> io::Result<ExitCode> {
         return Err(invalid());
     };
     let target = Path::new(path);
-    if *signature != "FileSkiff.Command/1"
+    if !matches!(*signature, "FileSkiff.Command/2" | "FileSkiff.Command/1")
         || hash.len() != 64
         || !hash.bytes().all(|b| b.is_ascii_hexdigit())
         || !matches!(
@@ -48,7 +48,7 @@ fn run() -> io::Result<ExitCode> {
     let mut args = env::args_os().skip(1).peekable();
     let wait = matches!(
         args.peek().and_then(|s| s.to_str()),
-        Some("--query" | "--version" | "--help" | "-h" | "/?")
+        Some("--quicker-fm" | "--query" | "--version" | "--help" | "-h" | "/?")
     );
     let mut command = Command::new(target);
     command.args(args);

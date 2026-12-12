@@ -79,8 +79,8 @@
     const title = t('允许本机读取窗口信息', 'Allow local access to window information');
     const state = node('span', 'integration-state');
     const hint = node('p', 'integration-note', t(
-      '仅对当前窗口生效。本机同一用户会话中的程序可按窗口句柄读取当前目录、选中项路径和标签页。关闭开关或窗口后立即停止，重启后默认关闭。Quicker 的两条启动命令无需开启此选项。',
-      'Apps in your local Windows session can use this window’s handle to read its current folder, selected paths and tabs. Access stops immediately when you turn this off or close the window. It stays off after restart. Neither Quicker command requires it.'));
+      '仅对当前窗口生效。本机同一用户会话中的程序可按窗口句柄读取当前目录、选中项路径和标签页。关闭开关或窗口后立即停止，重启后默认关闭。',
+      'Apps in your local Windows session can use this window’s handle to read its current folder, selected paths and tabs. Access stops immediately when you turn this off or close the window. It stays off after restart.'));
     hint.id = 'windowSharingHint';
     const error = node('p', 'integration-note error');
     error.id = 'windowSharingError';
@@ -130,9 +130,7 @@
     const state = node('span', 'integration-state');
     const toggle = switchButton('pathToggle', title, 'pathHint pathStatus', () => request('path', toggle.getAttribute('aria-checked') !== 'true'));
     line.append(node('strong', '', title), state, toggle);
-    const hint = node('p', 'integration-note', t(
-      '注册固定命令，首次启用后请重新打开终端。通过同一 Quicker 动作升级时，会自动跟随新版本。',
-      'Register a stable command and reopen your terminal. It follows updates launched from the same Quicker action.'));
+    const hint = node('p', 'integration-note');
     hint.id = 'pathHint';
     const message = node('p', 'integration-note');
     message.id = 'pathStatus';
@@ -152,11 +150,17 @@
       command('pathSelect', t('定位并选中', 'Select item'), 'fileskiff --select "D:\\Work\\Plan.pdf"'));
     section.hidden = true;
 
-    function update(entry) {
+    function update(entry, managed) {
       section.hidden = !entry;
       if (!entry) return;
+      hint.textContent = managed ? t(
+        '注册固定命令，首次启用后请重新打开终端。通过同一 Quicker 动作升级时，会自动跟随新版本。',
+        'Register a stable command and reopen your terminal. It follows updates launched from the same Quicker action.') : t(
+        '将专用命令目录加入当前用户的 PATH，重新打开终端后即可运行 fileskiff。',
+        'Add the command folder to your user PATH, then reopen your terminal to run fileskiff.');
       const { enabled, conflict, external, stale, shadowed, error, available } = entry;
-      const elsewhere = stale && available;
+      // An older launcher can still open folders for this very EXE.
+      const elsewhere = stale && available && !enabled;
       repair.textContent = elsewhere ? t('绑定当前版本', 'Use this version') : t('修复命令', 'Repair command');
       const issues = [];
       if (error) {
@@ -223,14 +227,20 @@
     const managed = node('p', 'integration-note', t(
       '建议启用 PATH 后复制短命令。同一 Quicker 动作首次启动新版时会自动更新命令目标。',
       'Enable PATH for short commands. The same Quicker action updates the command target on first launch of a newer build.'));
-    const commands = node('section', 'integration-commands');
+    const commands = node('details', 'integration-commands');
+    commands.id = 'quickerCommands';
+    const summary = node('summary', '', t('可选的 Quicker 命令', 'Optional Quicker commands'));
+    commands.append(summary);
+    commands.addEventListener('toggle', () => {
+      if (commands.open && commands.matches(':focus-within')) commands.scrollIntoView({ block: 'nearest' });
+    });
     const path = pathTools(request);
     const access = windowAccess();
-    body.append(path.section, commands, menu, access.section);
+    body.append(menu, path.section, access.section, commands);
     panel.append(body);
     host.append(panel);
 
-    let status;
+    let status, initialized = false;
     function render(info) {
       const { enabled, partial, stale, conflict, menuError } = info;
       const needsRepair = partial || stale;
@@ -261,8 +271,20 @@
       exe.textContent = info.exe;
       exe.title = info.exe;
       managed.hidden = !info.managed || info.shortCommands;
+      // Keep the user's disclosure choice when refreshing or changing PATH.
+      if (!initialized) {
+        if (info.managed) {
+          body.prepend(path.section, commands);
+          commands.open = true;
+        }
+        initialized = true;
+      }
+      summary.classList.toggle('short-commands', Boolean(info.shortCommands));
       commands.replaceChildren(
-        node('strong', info.shortCommands ? 'short-commands' : '', t('Quicker 自定义命令', 'Quicker commands')),
+        summary,
+        node('p', 'integration-note', t(
+          '仅在安装了 Quicker 时使用。两条命令均无需开启窗口信息读取。',
+          'Use these commands only if Quicker is installed. They do not require access to window information.')),
         node('p', 'integration-note', t(
           '在 Quicker「设置 → 动作 → 模块功能选项 → 资源管理器」中，分别粘贴以下命令，保留引号和 %path%。',
           'In Quicker, go to Settings → Actions → Module options → File Explorer. Paste each command with the quotes and %path% intact.')),
@@ -282,7 +304,7 @@
         commands.append(alternate);
       }
       access.update(info.queryCommand);
-      path.update(info.pathEntry);
+      path.update(info.pathEntry, info.managed);
     }
 
     // Opening and refreshing this panel only read status. Only the switch and repair

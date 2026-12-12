@@ -198,7 +198,8 @@
     controls.remove.disabled = !n;
     controls.copy.disabled = controls.archive.disabled = !n || problems>0;
     controls.send.disabled = !n || !!folders || problems>0;
-    controls.phone.disabled = !n || !!folders || problems>0;
+    controls.phone.hidden = !window.FileSkiffLan.canSendToPhone();
+    controls.phone.disabled = controls.phone.hidden || !n || !!folders || problems>0;
     notice.classList.toggle('invalid',problems>0);
     const hint = problems
       ? t('有 {n} 项已变化或无法读取。请核对来源，或取消勾选。','{n} changed or unavailable. Review or uncheck these items.', {n:problems})
@@ -347,6 +348,7 @@
   }
 
   function process(action) {
+    if (action==='phone' && !window.FileSkiffLan.canSendToPhone()) return;
     const ids=selected().map(item=>item.id);
     if(!ids.length)return;
     return run(async()=>{

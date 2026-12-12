@@ -185,7 +185,7 @@ fn create(
     Ok(handle)
 }
 
-fn window_pid(hwnd: isize) -> Result<u32> {
+pub(crate) fn window_pid(hwnd: isize) -> Result<u32> {
     let window = hwnd as HWND;
     let mut pid = 0;
     if window.is_null()
@@ -196,6 +196,41 @@ fn window_pid(hwnd: isize) -> Result<u32> {
         return Err(unavailable());
     }
     Ok(pid)
+}
+
+pub(crate) fn process_exists(pid: u32) -> bool {
+    use windows_sys::Win32::Foundation::ERROR_INVALID_PARAMETER;
+    let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if handle.is_null() {
+        return unsafe { GetLastError() } != ERROR_INVALID_PARAMETER;
+    }
+    drop(own(handle));
+    true
+}
+
+fn ordinary(process: HANDLE) -> bool {
+    use windows_sys::Win32::Security::{TOKEN_ELEVATION, TokenElevation};
+    let mut raw = null_mut();
+    if unsafe { OpenProcessToken(process, TOKEN_QUERY, &mut raw) } == 0 {
+        return false;
+    }
+    let Ok(token) = own(raw) else { return false };
+    let mut info = TOKEN_ELEVATION::default();
+    let mut used = 0;
+    let read = unsafe {
+        GetTokenInformation(
+            token.as_raw_handle(),
+            TokenElevation,
+            (&raw mut info).cast(),
+            size_of::<TOKEN_ELEVATION>() as u32,
+            &mut used,
+        )
+    };
+    read != 0 && info.TokenIsElevated == 0
+}
+
+pub(crate) fn ordinary_client() -> bool {
+    ordinary(unsafe { GetCurrentProcess() })
 }
 
 fn session(pid: u32) -> Result<u32> {
@@ -437,7 +472,31 @@ impl Write for Payload {
 }
 
 pub fn query(hwnd: isize) -> Result<Value> {
-    let pid = window_pid(hwnd)?;
+    let (id, lock, section) = open_snapshot(hwnd, window_pid(hwnd)?, false)?;
+    read_snapshot(id, &lock, &section)
+}
+
+pub(crate) enum ReadError {
+    Denied,
+    Failed,
+}
+
+pub(crate) fn protocol_snapshot(hwnd: isize, pid: u32) -> std::result::Result<Value, ReadError> {
+    let (id, lock, section) = open_snapshot(hwnd, pid, true).map_err(|_| ReadError::Denied)?;
+    read_snapshot(id, &lock, &section).map_err(|_| {
+        if id.active() {
+            ReadError::Failed
+        } else {
+            ReadError::Denied
+        }
+    })
+}
+
+fn open_snapshot(
+    hwnd: isize,
+    pid: u32,
+    check_elevation: bool,
+) -> Result<(Identity, OwnedHandle, OwnedHandle)> {
     let nonce = unsafe { GetPropW(hwnd as HWND, PROPERTY) as usize };
     if nonce == 0 || session(pid)? != session(unsafe { GetCurrentProcessId() })? {
         return Err(unavailable());
@@ -446,7 +505,10 @@ pub fn query(hwnd: isize) -> Result<Value> {
     let target = own(unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) })?;
     let this = unsafe { GetCurrentProcess() };
     let sid = user(this)?;
-    if image(target.as_raw_handle())? != image(this)? || user(target.as_raw_handle())? != sid {
+    if (check_elevation && !ordinary(target.as_raw_handle()))
+        || image(target.as_raw_handle())? != image(this)?
+        || user(target.as_raw_handle())? != sid
+    {
         return Err(unavailable());
     }
     let (section_name, lock_name) = id.names();
@@ -454,12 +516,16 @@ pub fn query(hwnd: isize) -> Result<Value> {
     let section = own(unsafe { OpenFileMappingW(READ_RIGHTS, 0, section_name.as_ptr()) })?;
     verify_owner(&lock, &sid)?;
     verify_owner(&section, &sid)?;
+    Ok((id, lock, section))
+}
+
+fn read_snapshot(id: Identity, lock: &OwnedHandle, section: &OwnedHandle) -> Result<Value> {
     let bytes = {
-        let _guard = acquire(&lock, false)?;
+        let _guard = acquire(lock, false)?;
         if !id.active() {
             return Err(unavailable());
         }
-        let view = View::map(&section, FILE_MAP_READ)?;
+        let view = View::map(section, FILE_MAP_READ)?;
         let base = view.0.Value.cast::<u8>();
         let mut header = [0u8; HEADER];
         unsafe { copy_nonoverlapping(base, header.as_mut_ptr(), HEADER) };

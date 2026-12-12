@@ -70,6 +70,42 @@
 .integration-panel details { margin-top: 7px; }
 .integration-panel summary { color: var(--accent); font-size: 12px; cursor: pointer; }
 .integration-panel summary:hover { text-decoration: underline; }
+.preferences .integration-body > .integration-menu:first-child { margin-top: 0; }
+.preferences .integration-body > .integration-menu + .integration-path { margin-top: 13px; }
+.preferences .integration-body > .integration-commands { padding-block: 0; }
+.preferences .integration-body > .integration-commands[open] { padding-bottom: 15px; }
+.preferences .integration-commands > summary, .monitor-action-options > summary {
+  color: var(--ink);
+  font-weight: 600;
+  font-size: 13px;
+  line-height: 1.5;
+  cursor: pointer;
+  padding-block: 11px;
+  overflow-wrap: anywhere;
+}
+.preferences .integration-commands > summary:hover, .monitor-action-options > summary:hover {
+  text-decoration: none;
+  color: var(--accent);
+}
+.preferences .integration-commands > summary::marker, .monitor-action-options > summary::marker { color: var(--muted); }
+.integration-panel summary:focus-visible, .monitor-action-options > summary:focus-visible {
+  outline: 2px solid var(--accent-focus);
+  outline-offset: 1px;
+  border-radius: 4px;
+}
+.monitor-action-options { margin-top: 3px; border-top: 1px solid var(--divider); }
+.monitor-action-options .monitor-label { display: block; margin: 0 0 4px; }
+.monitor-action-options .monitor-input { width: 100%; }
+.monitor-action-options .monitor-help { line-height: 1.5; font-size: 12px; }
+.monitor-action-options + .monitor-error:empty { display: none; }
+@media (max-height: 520px) {
+  #monitor-panel.monitor-dialog:has(.monitor-editor) { bottom: 10px; max-height: calc(100vh - 20px); }
+  #monitor-panel .monitor-editor { padding-block: 12px; gap: 5px; }
+  #monitor-panel .monitor-editor .monitor-header { margin-bottom: 1px; }
+  #monitor-panel .monitor-editor .monitor-label { margin-block: 1px; }
+  #monitor-panel .monitor-editor .dialog-actions { margin-top: 4px; }
+  .monitor-action-options > summary { padding-block: 7px; }
+}
 @media (max-height: 560px) {
   .integration-menu { padding-block: 8px; }
   .integration-commands, .integration-path, .integration-access { margin-top: 10px; }

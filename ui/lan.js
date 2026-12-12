@@ -54,7 +54,11 @@
   title.id = 'lanTitle';
   const host = node('span', 'lan-host');
   const close = iconButton('lanClose', 'close', '', () => dialog.close());
-  header.append(icon('lan'), title, host, close);
+  const setup = button('lanPhoneSetup', '', () => window.FileSkiffSettings.show('phone'), 'lan-phone', 'lan-link');
+  const setupLabel = node('span');
+  setup.append(setupLabel);
+  setup.hidden = true;
+  header.append(icon('lan'), title, host, setup, close);
   const content = node('div', 'lan-content');
   const tabs = node('div', 'lan-tabs');
   tabs.setAttribute('role', 'group');
@@ -81,6 +85,7 @@
   }
   function lock(locked) {
     busy = locked;
+    setup.disabled = locked;
     content.inert = controls.inert = locked;
     dialog.setAttribute('aria-busy', String(locked));
   }
@@ -325,11 +330,19 @@
   function phoneRoute(direction) {
     const stored = q.state.prefs.phone?.[direction];
     const formats = direction === 'send' ? ['paths', 'json'] : ['none', 'folder'];
+    // Installation channel supplies a default only. It is not a probe for
+    // Quicker, and never overwrites the user's saved choice for either route.
+    const fallback = q.state.about?.managed && !stored ? 'link' : 'off';
     return {
-      provider: ['link', 'custom', 'off'].includes(stored?.provider) ? stored.provider : 'link',
+      provider: ['link', 'custom', 'off'].includes(stored?.provider) ? stored.provider : fallback,
       id: actionId(stored?.id),
       format: formats.includes(stored?.format) ? stored.format : formats[0],
     };
+  }
+
+  function canSendToPhone() {
+    const route = phoneRoute('send');
+    return route.provider === 'link' || (route.provider === 'custom' && !!route.id);
   }
 
   function mountPhone(host, changed) {
@@ -337,8 +350,12 @@
     panel.id = 'lanSettings';
     const main = node('div', 'lan-body');
     main.append(node('p', 'lan-hint', t(
+      '手机互传为可选功能。电脑之间可直接传输。连接 Android 手机需使用 Quicker 和 Quicker Link，也可选择受信任的自定义 Quicker 动作。',
+      'Phone transfers are optional. PCs can transfer files directly. For Android, use Quicker with Quicker Link or choose a trusted custom Quicker action.')));
+    const trust = node('p', 'lan-muted', t(
       '只绑定已安装且信任的 Quicker 动作。保存设置不会执行动作，点击收发按钮后才会运行。',
-      'Choose only installed Quicker actions you trust. Actions run when you click a transfer button.')));
+      'Choose only installed Quicker actions you trust. Actions run when you click a transfer button.'));
+    main.append(trust);
     function choice(id, label, options, value) {
       const row = node('label', 'lan-choice', label);
       const select = node('select');
@@ -354,7 +371,7 @@
       const current = phoneRoute(direction);
       const section = node('section', 'lan-route');
       const provider = choice(prefix + 'Provider', sending ? t('发送到手机', 'Send to phone') : t('从手机接收', 'Receive from phone'), [
-        ['link', t('Quicker Link（默认）', 'Quicker Link (default)')],
+        ['link', q.state.about?.managed ? t('Quicker Link（默认）', 'Quicker Link (default)') : 'Quicker Link'],
         ['custom', t('自定义 Quicker 动作', 'Custom Quicker action')],
         ['off', t('关闭', 'Off')],
       ], current.provider);
@@ -375,6 +392,7 @@
       function update() {
         hint.hidden = provider.select.value !== 'link';
         custom.hidden = provider.select.value !== 'custom';
+        trust.hidden = !main.querySelector('.lan-custom:not([hidden])');
         identifier.input.removeAttribute('aria-invalid');
         message.textContent = '';
       }
@@ -422,7 +440,7 @@
         }
         baseline = signature();
         changed(false);
-        if (dialog.open && mode === 'phone') render();
+        if (dialog.open && snapshot.phase === 'idle' && !busy) render();
         return true;
       },
     };
@@ -650,6 +668,11 @@
   }
 
   function render() {
+    const phone = phoneRoute('send').provider !== 'off' || phoneRoute('receive').provider !== 'off';
+    // A disabled phone tab must not initiate discovery or start a listener.
+    if (!phone && mode === 'phone') mode = 'receive';
+    setup.hidden = phone || snapshot.phase !== 'idle';
+    setupLabel.textContent = t('设置手机互传', 'Set up phone transfers');
     title.textContent = t('局域网互传', 'LAN transfer');
     host.textContent = snapshot.name || '';
     host.title = host.textContent;
@@ -672,6 +695,7 @@
       ['receive', t('电脑接收', 'Receive on PC'), 'lan-receive'],
       ['phone', t('手机互传', 'Phone'), 'lan-phone'],
     ]) {
+      if (tab === 'phone' && !phone) continue;
       const control = button('', label, () => {
         if (mode === tab || busy) return;
         mode = tab;
@@ -690,7 +714,7 @@
 
   // Phone settings can be opened on top of this dialog.
   window.FileSkiffI18n.onChange(() => {
-    if (dialog.open && mode === 'phone' && snapshot.phase === 'idle' && !busy) render();
+    if (dialog.open && snapshot.phase === 'idle' && !busy) render();
   });
 
   function markTransfer() {
@@ -771,6 +795,7 @@
     lock(true);
     title.textContent = t('局域网互传', 'LAN transfer');
     feedback(t('正在读取传输状态…', 'Loading transfer status…'));
+    setup.hidden = true;
     tabs.hidden = true;
     controls.replaceChildren();
     body.replaceChildren();
@@ -800,5 +825,5 @@
       code = '';
     }
   });
-  window.FileSkiffLan = { show, mountPhone };
+  window.FileSkiffLan = { show, mountPhone, canSendToPhone };
 })();

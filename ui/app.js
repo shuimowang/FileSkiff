@@ -496,10 +496,55 @@
     }
     return groups;
   }
-  function scrollToLeaf() {
-    dom.crumbs.scrollLeft = dom.crumbs.scrollWidth;
+  let breadcrumb;
+  function fitBreadcrumb() {
+    const bar = dom.crumbs;
+    const width = Math.floor(bar.getBoundingClientRect().width);
+    // The address editor temporarily hides the trail. Measure once it is visible.
+    if (!width || !breadcrumb || breadcrumb.width === width) return;
+    const { entries, more, parents } = breadcrumb;
+    breadcrumb.width = width;
+    if (!breadcrumb.sizes) {
+      const measure = node => node.getBoundingClientRect().width;
+      const arrow = measure(entries[0].menu);
+      breadcrumb.sizes = {
+        arrow, overflow: measure(more) + arrow,
+        segments: entries.map(entry => measure(entry.crumb) + arrow)
+      };
+    }
+    const { arrow, overflow, segments } = breadcrumb.sizes;
+    // Keep the current folder and an editable gap. Collapse only whole ancestors,
+    // retaining the arrow before the first visible folder for sibling navigation.
+    const available = Math.max(0, width - 20);
+    const last = entries.length - 1;
+    let first = segments.reduce((sum, n) => sum + n, 0) <= available ? 0 : last;
+    let used = segments[last];
+    while (first && used + segments[first - 1] + (first > 1 ? overflow : 0) <= available)
+      used += segments[--first];
+    const keepRoot = first > 1 && used + overflow + segments[0] <= available;
+    const start = keepRoot ? 1 : 0;
+    const leaf = entries[last].crumb;
+    leaf.style.maxWidth = Math.max(0, Math.min(240, available - arrow - (first ? overflow : 0))) + "px";
+    if (first === breadcrumb.first && start === breadcrumb.start) return;
+    breadcrumb.first = first;
+    breadcrumb.start = start;
+    more.hidden = !first;
+    entries.forEach(({ crumb, menu }, index) => {
+      crumb.hidden = index >= start && index < first;
+      menu.hidden = index >= start && index < first - 1;
+    });
+    if (first) {
+      if (keepRoot) entries[0].menu.after(more);
+      else bar.prepend(more);
+      const placeholder = new Option("…", "");
+      placeholder.disabled = true;
+      parents.replaceChildren(placeholder, ...entries.slice(start, first).map(({ part }) =>
+        new Option(part.path, part.path)));
+      parents.selectedIndex = 0;
+      more.title = entries[first - 1].part.path;
+    }
   }
-  new ResizeObserver(scrollToLeaf).observe(dom.crumbs);
+  new ResizeObserver(fitBreadcrumb).observe(dom.crumbs);
   function renderChrome() {
     const pane = activePane();
     if (!pane) return;
@@ -509,11 +554,21 @@
     copy.disabled = !pane.key;
     const fragments = document.createDocumentFragment();
     const parts = pathParts(pane.path);
-    parts.forEach((part, index) => {
+    const more = el("label", "crumb-overflow");
+    const parents = el("select");
+    parents.setAttribute("aria-label", t("当前路径", "Current path") + " · " + pane.path);
+    parents.addEventListener("change", () => {
+      const path = parents.value;
+      parents.selectedIndex = 0;
+      if (path) navigate(path, pane);
+    });
+    more.append(parents);
+    if (parts.length) fragments.append(more);
+    const entries = parts.map((part, index) => {
       const crumb = button(part.name, index + 1 === parts.length ? "last-crumb" : "");
       crumb.title = part.path;
       crumb.addEventListener("click", () => navigate(part.path, pane));
-      const menu = button("›", "crumb-divider");
+      const menu = button("", "crumb-divider");
       menu.title = t("切换子文件夹", "Choose a subfolder") + " · " + part.name;
       menu.setAttribute("aria-label", menu.title);
       menu.setAttribute("aria-haspopup", "menu");
@@ -523,9 +578,11 @@
         api.openCrumbMenu(menu, part.path, parts[index + 1]?.path);
       });
       fragments.append(crumb, menu);
+      return { part, crumb, menu };
     });
+    breadcrumb = entries.length ? { entries, parents, more } : null;
     dom.crumbs.replaceChildren(fragments);
-    scrollToLeaf();
+    fitBreadcrumb();
     for (const name of ["back", "forward", "up"]) {
       const control = document.querySelector('[data-action="' + name + '"]');
       if (control) control.disabled = name === "back" ? pane.historyAt <= 0

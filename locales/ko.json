@@ -322,7 +322,6 @@
   "Reparse point": "재분석 지점",
   "Offline": "오프라인",
   "Allow local access to window information": "이 컴퓨터에서 창 정보 읽기 허용",
-  "Apps in your local Windows session can use this window’s handle to read its current folder, selected paths and tabs. Access stops immediately when you turn this off or close the window. It stays off after restart. Neither Quicker command requires it.": "같은 Windows 사용자 세션의 앱이 이 창의 핸들로 현재 폴더, 선택한 경로 및 탭을 읽을 수 있습니다. 설정을 끄거나 창을 닫으면 즉시 중단되며 다시 시작해도 꺼져 있습니다. Quicker 명령 두 가지는 이 설정 없이도 사용할 수 있습니다.",
   "On": "켬",
   "Example query command": "조회 명령 예시",
   "Query by window handle": "창 핸들로 조회",
@@ -355,7 +354,6 @@
   "Update the menu to match the current EXE path and display name.": "메뉴를 업데이트하여 현재 EXE 경로와 표시 이름을 반영하세요.",
   "Repair menu": "메뉴 복구",
   "Update menu": "메뉴 업데이트",
-  "Quicker commands": "Quicker 사용자 지정 명령",
   "In Quicker, go to Settings → Actions → Module options → File Explorer. Paste each command with the quotes and %path% intact.": "Quicker의 ‘설정 → 동작 → 모듈 옵션 → 파일 탐색기’에 각 명령을 붙여넣으세요. 따옴표와 %path%는 그대로 두세요.",
   "Replace the old commands once. Restart Quicker after enabling PATH for the first time.": "이전 명령은 한 번만 바꾸면 됩니다. PATH를 처음 활성화한 후 Quicker를 다시 시작하세요.",
   "Can’t restart Quicker yet?": "지금 Quicker를 다시 시작하기 어려우신가요?",
@@ -478,7 +476,6 @@
   "Show Windows notifications": "Windows 알림 표시",
   "Action ID or share ID": "동작 ID 또는 공유 ID",
   "Run a Quicker action on changes (optional)": "변경 시 Quicker 동작 실행(선택 사항)",
-  "The action receives events in JSON batches. Leave blank to log changes only.": "이벤트가 JSON 형식으로 묶여 동작에 전달됩니다. 비워 두면 변경 사항만 기록합니다.",
   "Save rule": "규칙 저장",
   "Choose a folder to monitor.": "감시할 폴더를 선택하세요.",
   "Select at least one event type.": "이벤트 유형을 하나 이상 선택하세요.",
@@ -1204,5 +1201,13 @@
   "Unit": "단위",
   "Use up to 32 entries of 255 characters each.": "항목당 최대 255자로 32개까지 입력하세요.",
   "Yesterday": "어제",
-  "e.g. psd, dwg, svg": "예: psd, dwg, svg"
+  "e.g. psd, dwg, svg": "예: psd, dwg, svg",
+  "Add the command folder to your user PATH, then reopen your terminal to run fileskiff.": "명령 폴더를 사용자 PATH에 추가한 후 터미널을 다시 열어 fileskiff를 실행하세요.",
+  "Apps in your local Windows session can use this window’s handle to read its current folder, selected paths and tabs. Access stops immediately when you turn this off or close the window. It stays off after restart.": "같은 Windows 세션의 앱이 이 창의 핸들을 통해 현재 폴더, 선택한 경로와 탭을 읽을 수 있습니다. 공유를 끄거나 창을 닫으면 즉시 접근이 차단됩니다. 다시 시작하면 공유가 꺼져 있습니다.",
+  "Choose an installed action you trust. Matching events run it automatically in JSON batches. Clear the ID to keep only the log and your notification settings.": "설치된 신뢰할 수 있는 동작을 지정하세요. 조건에 맞는 이벤트가 JSON 단위로 묶여 자동 실행됩니다. ID를 지우면 기록과 알림 설정만 유지됩니다.",
+  "Optional Quicker commands": "Quicker 명령(선택 사항)",
+  "Phone transfers are optional. PCs can transfer files directly. For Android, use Quicker with Quicker Link or choose a trusted custom Quicker action.": "PC끼리는 바로 전송할 수 있습니다. Android와 전송하려면 Quicker와 Quicker Link를 사용하거나 신뢰할 수 있는 사용자 지정 Quicker 동작을 선택하세요.",
+  "Run a Quicker action automatically on matching events": "조건에 맞으면 Quicker 동작 자동 실행",
+  "Set up phone transfers": "휴대폰 전송 설정",
+  "Use these commands only if Quicker is installed. They do not require access to window information.": "Quicker가 설치된 경우에만 사용하세요. 창 정보에 접근할 필요가 없습니다."
 }

@@ -322,7 +322,6 @@
   "Reparse point": "再解析ポイント",
   "Offline": "オフライン",
   "Allow local access to window information": "このウィンドウの情報をローカルで読み取り可能にする",
-  "Apps in your local Windows session can use this window’s handle to read its current folder, selected paths and tabs. Access stops immediately when you turn this off or close the window. It stays off after restart. Neither Quicker command requires it.": "同じ Windows ユーザーのセッション内で、ほかのアプリがウィンドウハンドルを使って現在のフォルダー、選択中のパス、タブを読み取れます。オフにするかウィンドウを閉じると、すぐに読み取りを停止します。再起動後はオフです。Quicker の 2 つのコマンドには不要です。",
   "On": "オン",
   "Example query command": "照会コマンドの例",
   "Query by window handle": "ウィンドウハンドルで照会",
@@ -355,7 +354,6 @@
   "Update the menu to match the current EXE path and display name.": "メニューを更新して、現在の EXE のパスと表示名を反映してください。",
   "Repair menu": "メニューを修復",
   "Update menu": "メニューを更新",
-  "Quicker commands": "Quicker のカスタムコマンド",
   "In Quicker, go to Settings → Actions → Module options → File Explorer. Paste each command with the quotes and %path% intact.": "Quicker の「設定 → アクション → モジュールのオプション → エクスプローラー」に各コマンドを貼り付けてください。引用符と %path% はそのまま残します。",
   "Replace the old commands once. Restart Quicker after enabling PATH for the first time.": "古いコマンドの置き換えは一度だけです。初めて PATH を有効にしたら Quicker を再起動してください。",
   "Can’t restart Quicker yet?": "今すぐ Quicker を再起動できない場合",
@@ -478,7 +476,6 @@
   "Show Windows notifications": "Windows の通知を表示",
   "Action ID or share ID": "アクション ID または共有 ID",
   "Run a Quicker action on changes (optional)": "変更時に Quicker アクションを実行（任意）",
-  "The action receives events in JSON batches. Leave blank to log changes only.": "イベントは JSON 形式でまとめてアクションに渡されます。空欄にすると変更の記録だけを行います。",
   "Save rule": "ルールを保存",
   "Choose a folder to monitor.": "監視するフォルダーを選択してください。",
   "Select at least one event type.": "変更の種類を少なくとも 1 つ選択してください。",
@@ -1204,5 +1201,13 @@
   "Unit": "単位",
   "Use up to 32 entries of 255 characters each.": "最大32件、各255文字まで入力できます。",
   "Yesterday": "昨日",
-  "e.g. psd, dwg, svg": "例：psd、dwg、svg"
+  "e.g. psd, dwg, svg": "例：psd、dwg、svg",
+  "Add the command folder to your user PATH, then reopen your terminal to run fileskiff.": "コマンド用フォルダーをユーザーの PATH に追加し、ターミナルを開き直して fileskiff を実行します。",
+  "Apps in your local Windows session can use this window’s handle to read its current folder, selected paths and tabs. Access stops immediately when you turn this off or close the window. It stays off after restart.": "同じ Windows セッションのアプリが、このウィンドウのハンドルを使って現在のフォルダー、選択したパス、タブを読み取れます。オフにするかウィンドウを閉じると、すぐにアクセスできなくなります。再起動後はオフになります。",
+  "Choose an installed action you trust. Matching events run it automatically in JSON batches. Clear the ID to keep only the log and your notification settings.": "インストール済みの信頼できるアクションを指定します。条件に合うイベントが JSON 形式でまとめて送られ、自動実行されます。ID を消すと記録と通知設定のみが残ります。",
+  "Optional Quicker commands": "Quicker コマンド（任意）",
+  "Phone transfers are optional. PCs can transfer files directly. For Android, use Quicker with Quicker Link or choose a trusted custom Quicker action.": "パソコン同士では直接転送できます。Android との転送には Quicker と Quicker Link、または信頼できるカスタム Quicker アクションを設定してください。",
+  "Run a Quicker action automatically on matching events": "条件に合うときに Quicker アクションを自動実行",
+  "Set up phone transfers": "スマホ転送の設定",
+  "Use these commands only if Quicker is installed. They do not require access to window information.": "Quicker がインストールされている場合に使えます。ウィンドウ情報の共有は不要です。"
 }

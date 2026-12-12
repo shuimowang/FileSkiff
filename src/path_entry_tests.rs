@@ -233,6 +233,73 @@ fn repair_relocation_and_missing_helper_without_duplicates() {
 }
 
 #[test]
+fn legacy_alias_follows_the_target_but_only_explicit_repair_replaces_the_helper() {
+    let mut f = Fixture::new();
+    let root = f
+        .root
+        .path()
+        .join(r"Quicker\action-data\7e0455da-1d04-4f7b-b513-79524fe47956");
+    fs::create_dir_all(&root).unwrap();
+    let previous = root.join("青屿文件管理器-2.0.0-preview.14-DB3FB814.exe");
+    f.app.exe = root.join(format!(
+        "青屿文件管理器-{}-1234ABCD.exe",
+        env!("CARGO_PKG_VERSION")
+    ));
+    for exe in [&previous, &f.app.exe] {
+        fs::write(exe, b"fixture").unwrap();
+    }
+    let dir = &f.app.dir;
+    let config = dir.join(CONFIG);
+    let helper = dir.join(ALIAS);
+    fs::create_dir_all(dir).unwrap();
+    let original = r"%SystemRoot%\System32;C:\user scripts";
+    f.set(REG_EXPAND_SZ, &format!("{original};{}", dir.display()));
+    let before = f.read();
+    let legacy = b"v1 fixture, never executed";
+    let binding = |owner: &str, target: &Path, bytes: &[u8]| {
+        format!(
+            "{owner}\n{}\n{}\nappended\n{}\n1\n",
+            target.display(),
+            hash(bytes),
+            dir.display()
+        )
+    };
+    fs::write(&helper, legacy).unwrap();
+    fs::write(&config, binding(LEGACY_OWNER, &previous, legacy)).unwrap();
+    let other = f.apply(None).unwrap();
+    assert_eq!(other["enabled"], false);
+    assert_eq!(other["available"], true);
+    assert_eq!(other["stale"], true);
+
+    assert!(f.app.follow_update(&f.name).unwrap());
+    assert!(!f.app.follow_update(&f.name).unwrap());
+    let pending = f.apply(None).unwrap();
+    assert_eq!(pending["enabled"], true);
+    assert_eq!(pending["available"], true);
+    assert_eq!(pending["stale"], true);
+    assert_eq!(pending["conflict"], false);
+    assert_eq!(
+        fs::read_to_string(&config).unwrap(),
+        binding(LEGACY_OWNER, &f.app.exe, legacy)
+    );
+    assert_eq!(fs::read(&helper).unwrap(), legacy);
+    assert_eq!(f.read(), before);
+
+    let repaired = f.apply(Some(true)).unwrap();
+    assert_eq!(repaired["enabled"], true);
+    assert_eq!(repaired["stale"], false);
+    assert_eq!(
+        fs::read_to_string(&config).unwrap(),
+        binding(OWNER, &f.app.exe, LAUNCHER)
+    );
+    assert_eq!(fs::read(&helper).unwrap(), LAUNCHER);
+    assert_eq!(f.read(), before);
+    f.apply(Some(false)).unwrap();
+    assert!(!dir.exists());
+    assert_eq!(f.read().text, original);
+}
+
+#[test]
 fn refuse_unknown_data_and_oversized_path() {
     let f = Fixture::new();
     f.set(REG_SZ, "C:\\Personal");
@@ -336,6 +403,17 @@ fn real_command_works_with_a_versioned_path() {
     let query = run("fileskiff --query 0");
     assert!(!query.status.success());
     assert!(serde_json::from_slice::<Value>(&query.stdout).unwrap()["error"].is_string());
+    let description = run("fileskiff --quicker-fm describe");
+    assert!(description.status.success(), "{:?}", description);
+    let info: Value = serde_json::from_slice(&description.stdout).unwrap();
+    assert_eq!(info["protocol"], "quicker.fileManager");
+    assert_eq!(info["versions"], json!([1]));
+    assert_eq!(info["id"], "io.github.shuimowang.fileskiff");
+    assert_eq!(info["windowExecutables"], json!([f.app.exe]));
+    assert_eq!(
+        info["v1"]["operations"],
+        json!(["openFolder", "reveal", "context"])
+    );
     let cfg = f.app.dir.join(CONFIG);
     let content = fs::read_to_string(&cfg).unwrap();
     fs::write(

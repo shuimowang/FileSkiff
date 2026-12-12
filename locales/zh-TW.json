@@ -322,7 +322,6 @@
   "Reparse point": "重新分析點",
   "Offline": "離線",
   "Allow local access to window information": "允許本機讀取視窗資訊",
-  "Apps in your local Windows session can use this window’s handle to read its current folder, selected paths and tabs. Access stops immediately when you turn this off or close the window. It stays off after restart. Neither Quicker command requires it.": "僅適用於目前視窗。本機同一使用者工作階段中的程式可透過視窗控制代碼讀取目前目錄、所選路徑和分頁。關閉此選項或視窗後即停止共用，重新啟動後預設關閉。Quicker 的兩個啟動命令都不需要此權限。",
   "On": "已啟用",
   "Example query command": "查詢命令範例",
   "Query by window handle": "依視窗控制代碼查詢",
@@ -355,7 +354,6 @@
   "Update the menu to match the current EXE path and display name.": "選單與目前程式不一致。更新選單可同步程式路徑和顯示名稱。",
   "Repair menu": "修復選單",
   "Update menu": "更新選單",
-  "Quicker commands": "Quicker 自訂命令",
   "In Quicker, go to Settings → Actions → Module options → File Explorer. Paste each command with the quotes and %path% intact.": "在 Quicker「設定 → 動作 → 模組功能選項 → 檔案總管」中，分別貼上以下命令，保留引號和 %path%。",
   "Replace the old commands once. Restart Quicker after enabling PATH for the first time.": "長命令只需取代一次。首次啟用 PATH 後請重新啟動 Quicker，以後升級無需修改命令。",
   "Can’t restart Quicker yet?": "暫時無法重新啟動 Quicker？",
@@ -478,7 +476,6 @@
   "Show Windows notifications": "顯示 Windows 通知",
   "Action ID or share ID": "動作 ID 或分享 ID",
   "Run a Quicker action on changes (optional)": "發生變更時執行 Quicker 動作（選用）",
-  "The action receives events in JSON batches. Leave blank to log changes only.": "動作會分批接收 JSON 格式的事件。留空即可只記錄變更。",
   "Save rule": "儲存規則",
   "Choose a folder to monitor.": "請選擇要監看的資料夾。",
   "Select at least one event type.": "請至少勾選一種檔案變更。",
@@ -1204,5 +1201,13 @@
   "Unit": "單位",
   "Use up to 32 entries of 255 characters each.": "最多 32 項，每項不超過 255 個字元。",
   "Yesterday": "昨天",
-  "e.g. psd, dwg, svg": "例如 psd、dwg、svg"
+  "e.g. psd, dwg, svg": "例如 psd、dwg、svg",
+  "Add the command folder to your user PATH, then reopen your terminal to run fileskiff.": "將命令資料夾加入使用者 PATH，重新開啟終端機後即可執行 fileskiff。",
+  "Apps in your local Windows session can use this window’s handle to read its current folder, selected paths and tabs. Access stops immediately when you turn this off or close the window. It stays off after restart.": "同一個 Windows 工作階段中的應用程式可透過此視窗的控制代碼讀取目前的資料夾、選取項目的路徑和分頁。停用共享或關閉視窗後立即停止存取。重新啟動後預設關閉。",
+  "Choose an installed action you trust. Matching events run it automatically in JSON batches. Clear the ID to keep only the log and your notification settings.": "只填入已安裝且信任的動作。符合條件的事件會以 JSON 格式分批傳入並自動執行動作。清空 ID 即可取消連動，保留紀錄和通知設定。",
+  "Optional Quicker commands": "Quicker 命令（選用）",
+  "Phone transfers are optional. PCs can transfer files directly. For Android, use Quicker with Quicker Link or choose a trusted custom Quicker action.": "電腦之間可直接傳輸。若要與 Android 手機互傳，請搭配 Quicker 和 Quicker Link，或選擇信任的自訂 Quicker 動作。",
+  "Run a Quicker action automatically on matching events": "符合條件時自動執行 Quicker 動作",
+  "Set up phone transfers": "設定手機互傳",
+  "Use these commands only if Quicker is installed. They do not require access to window information.": "僅在已安裝 Quicker 時使用這些命令，無須開放讀取視窗資訊。"
 }

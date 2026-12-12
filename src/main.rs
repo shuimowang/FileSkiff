@@ -3,6 +3,7 @@
 mod archive;
 mod batch_rename;
 mod browser;
+mod file_manager;
 mod files;
 mod i18n;
 mod index;
@@ -545,6 +546,13 @@ fn main() {
     i18n::select(i18n::system_language(unsafe { GetUserDefaultUILanguage() }));
     let mut arguments = std::env::args().skip(1);
     let command = arguments.next();
+    if matches!(command.as_deref(), Some("--quicker-fm" | "--fm-launch")) {
+        if file_manager::run(command.as_deref().unwrap(), arguments.collect()).is_err() {
+            eprintln!("FileSkiff could not process the file manager request.");
+            std::process::exit(1);
+        }
+        return;
+    }
     if command.as_deref() == Some("--query") {
         launch::print_query(arguments);
         return;

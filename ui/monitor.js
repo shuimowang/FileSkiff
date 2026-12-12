@@ -358,27 +358,44 @@
       return [flag, input];
     });
     const [notifyLabel, notify] = checkbox(t("显示 Windows 通知", "Show Windows notifications"), draft?.notify ?? rule?.notify ?? true);
+    const options = node("details", "monitor-action-options");
+    options.id = "monitor-action-options";
+    const summary = node("summary");
     const action = node("input", "monitor-input");
     action.id = "monitor-action";
     action.value = draft?.actionId ?? rule?.actionId ?? "";
     action.spellcheck = false;
-    action.placeholder = t("动作 ID 或分享 ID", "Action ID or share ID");
+    action.autocomplete = "off";
     action.setAttribute("aria-describedby", "monitor-action-help");
-    const actionLabel = node("label", "monitor-label", t("变化时运行 Quicker 动作（可选）", "Run a Quicker action on changes (optional)"));
+    const actionLabel = node("label", "monitor-label", t("动作 ID 或分享 ID", "Action ID or share ID"));
     actionLabel.htmlFor = action.id;
-    const help = node("p", "monitor-help", t("动作会分批收到 JSON 事件。留空时只记录变化。", "The action receives events in JSON batches. Leave blank to log changes only."));
+    const help = node("p", "monitor-help", t(
+      "只填写已安装且信任的动作。匹配的变化会自动触发动作，事件以 JSON 分批传入。清空 ID 可取消联动，保留记录和通知设置。",
+      "Choose an installed action you trust. Matching events run it automatically in JSON batches. Clear the ID to keep only the log and your notification settings."));
     help.id = "monitor-action-help";
+    const updateSummary = () => {
+      summary.textContent = action.value.trim()
+        ? t("匹配时自动运行 Quicker 动作", "Run a Quicker action automatically on matching events")
+        : t("变化时运行 Quicker 动作（可选）", "Run a Quicker action on changes (optional)");
+    };
+    action.addEventListener("input", updateSummary);
+    updateSummary();
+    options.append(summary, actionLabel, action, help);
+    options.open = draft?.actionOpen ?? Boolean(action.value.trim());
+    options.addEventListener("toggle", () => {
+      if (session === current && options.isConnected) place();
+    });
     const footer = node("footer", "dialog-actions");
     const cancel = command(t("取消", "Cancel"), back);
     const commit = node("button", "primary", t("保存规则", "Save rule"));
     commit.type = "submit";
     footer.append(cancel, commit);
-    form.append(header, pathLabel, picker, recLabel, types, notifyLabel, actionLabel, action, help, errors, footer);
+    form.append(header, pathLabel, picker, recLabel, types, notifyLabel, options, errors, footer);
     const readEditor = () => ({
       folder: path.value, recursive: recursive.checked, notify: notify.checked, actionId: action.value,
       events: flags.reduce((mask, [flag, input]) => input.checked ? mask | flag : mask, 0)
     });
-    current.refreshEditor = () => edit(current, rule, readEditor());
+    current.refreshEditor = () => edit(current, rule, { ...readEditor(), actionOpen: options.open });
     form.noValidate = true;
     form.addEventListener("submit", async event => {
       event.preventDefault();
@@ -393,6 +410,7 @@
       commit.disabled = cancel.disabled = true;
       await save(current, "save", { ...values, key: rule?.key, folder: values.folder.trim(),
         actionId: values.actionId.trim(), enabled: rule?.enabled ?? true }, errors);
+      if (errors.textContent && values.actionId.trim()) options.open = true;
       commit.disabled = cancel.disabled = false;
     });
     dialog.setAttribute("aria-labelledby", "monitor-title");
