@@ -788,7 +788,7 @@ dependencies = [
 
 [[package]]
 name = "fileskiff"
-version = "2.0.0-preview.32"
+version = "2.0.0-preview.33"
 dependencies = [
  "base64 0.22.1",
  "bzip2",

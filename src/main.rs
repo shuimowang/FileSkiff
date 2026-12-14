@@ -23,6 +23,7 @@ mod profile_cleanup;
 mod quicker;
 mod shelf;
 mod shell_menu;
+mod taskbar_shell;
 mod thumbnails;
 mod uninstall;
 mod update;
@@ -645,6 +646,10 @@ fn desktop() -> Result<(), String> {
     }
     fs::create_dir_all(&storage).map_err(|e| e.to_string())?;
     files::set_copy_storage(&storage);
+    let desktop_entry = packages::desktop::launcher(managed_hash.as_deref());
+    if desktop_entry.is_some() {
+        let _ = taskbar_shell::set_process_id();
+    }
     let event_loop = EventLoopBuilder::<DesktopEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
     let ico = ico::IconDir::read(std::io::Cursor::new(include_bytes!(
@@ -669,15 +674,16 @@ fn desktop() -> Result<(), String> {
         .with_title(t("青屿", "FileSkiff"))
         .with_inner_size(LogicalSize::new(1240.0, 780.0))
         .with_min_inner_size(LogicalSize::new(760.0, 500.0))
-        .with_visible(!maximized)
+        .with_visible(false)
         .with_maximized(maximized)
         .with_window_icon(ico)
         .build(&event_loop)
         .map_err(|e| i18n::fmt!("无法打开窗口：{e}", "Could not open window: {e}"; e))?;
-    if maximized {
-        // Let Windows apply the maximized state on the first visible frame.
-        window.set_visible(true);
+    // Explorer must see the relaunch contract on the very first visible frame.
+    if let Some(path) = desktop_entry.as_deref() {
+        let _ = taskbar_shell::configure_window(window.hwnd() as isize, path);
     }
+    window.set_visible(true);
     let model = Arc::new(Model::new(
         storage.clone(),
         initial,
@@ -1009,6 +1015,7 @@ fn desktop() -> Result<(), String> {
                 } else if task_active && !uninstall::confirm_close(window.hwnd()) {
                     return;
                 }
+                taskbar_shell::clear_window(window.hwnd() as isize);
                 closing.store(true, Ordering::Release);
                 files::compare::cancel_active();
                 files::cancel_copies();

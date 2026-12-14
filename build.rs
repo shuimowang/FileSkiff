@@ -20,6 +20,32 @@ fn build_launcher() -> io::Result<()> {
     Ok(())
 }
 
+// The GUI entry has its own subsystem. Keep the command-line helper separate
+// so redirected output and exit codes continue to work in cmd and PowerShell.
+fn build_desktop_entry() -> io::Result<()> {
+    println!("cargo:rerun-if-changed=tools/fileskiff_desktop.rs");
+    let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    let mut rustc = Command::new(env::var_os("RUSTC").unwrap());
+    rustc
+        .arg("tools/fileskiff_desktop.rs")
+        .args(["--edition=2024", "--target"])
+        .arg(env::var_os("TARGET").unwrap())
+        .args(["-Copt-level=z", "-Cpanic=abort", "-Cstrip=symbols"]);
+    if env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+        rustc.arg(format!("-Clink-arg={}", out.join("main_res.res").display()));
+    }
+    let status = rustc
+        .arg("-o")
+        .arg(out.join("fileskiff_desktop.exe"))
+        .status()?;
+    if !status.success() {
+        return Err(io::Error::other(
+            "Could not build the FileSkiff desktop launcher",
+        ));
+    }
+    Ok(())
+}
+
 // Keep language packs inside the portable EXE. Only the selected one is
 // inflated by the host. The web view receives that same catalog via RPC.
 fn build_languages() -> io::Result<()> {
@@ -77,14 +103,16 @@ fn main() -> io::Result<()> {
     println!("cargo:rerun-if-changed=assets/FileSkiff.ico");
     println!("cargo:rerun-if-changed=assets/app.manifest");
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
-        build_launcher()?;
         let mut resource = winresource::WindowsResource::new();
         resource
             .set_icon("assets/FileSkiff.ico")
             .set_manifest_file("assets/app.manifest")
             .set("FileDescription", "FileSkiff")
             .set("ProductName", "FileSkiff");
+        resource.append_rc_content("STRINGTABLE\nBEGIN\n    101 \"FileSkiff\"\nEND");
         resource.compile()?;
+        build_launcher()?;
+        build_desktop_entry()?;
     }
     Ok(())
 }

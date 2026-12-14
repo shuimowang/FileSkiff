@@ -166,6 +166,7 @@ fn collect_links(exe: &Path, roots: &[PathBuf]) -> (Vec<CheckedFile>, bool) {
     let Ok(_com) = Apartment::open() else {
         return (links, true);
     };
+    let desktop = crate::packages::desktop::owned_launcher(exe);
     for root in roots {
         if !identity::local(root) || identity::canonical(root).is_none() {
             skipped = true;
@@ -198,7 +199,7 @@ fn collect_links(exe: &Path, roots: &[PathBuf]) -> (Vec<CheckedFile>, bool) {
                 skipped |= named;
                 continue;
             };
-            if program != exe {
+            if program != exe && desktop.as_deref() != Some(program.as_path()) {
                 skipped |= named;
                 continue;
             }

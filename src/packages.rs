@@ -52,6 +52,8 @@ use windows_sys::Win32::{
     },
 };
 
+pub(crate) mod desktop;
+
 const MAX_EXE: u64 = 128 * 1024 * 1024;
 const PREFIX: &str = "青屿文件管理器-";
 const LEGACY: &str = "青屿文件管理器.exe";
@@ -463,6 +465,9 @@ impl References {
             ..Default::default()
         };
         refs.integration()?;
+        if let Some(target) = desktop::referenced(root) {
+            refs.paths.push(target);
+        }
         let ok = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
         if ok.is_err() {
             return Err(denied());
@@ -996,6 +1001,9 @@ pub(crate) fn after_start(verified_digest: Option<&str>) -> Result<Report, Strin
     }
     // This runs on the post-start worker, only after a verified Quicker launch.
     // If migration fails the normal reference scan still protects the old EXE.
+    // Only migrate shortcuts after the WebView reports a successful launch.
+    // A skipped link remains a reference and protects its previous package.
+    let _ = desktop::follow(&cache, expected);
     if cache.follow_menu(expected).unwrap_or(false) {
         shell_menu::notify();
     }
@@ -1039,6 +1047,7 @@ pub(crate) fn forget_current_receipt() -> Result<bool, String> {
     let Some(cache) = Cache::current().map_err(|e| e.to_string())? else {
         return Ok(false);
     };
+    desktop::uninstall(&cache).map_err(|e| e.to_string())?;
     cache.forget().map_err(|e| e.to_string())
 }
 
