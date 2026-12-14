@@ -2,15 +2,19 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[Windows x64용 FileSkiff.exe 다운로드](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.33/FileSkiff.exe) · [v2.0.0-preview.33 변경 사항 및 체크섬](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.33)
+[Windows x64용 FileSkiff.exe 다운로드](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.34/FileSkiff.exe) · [v2.0.0-preview.34 변경 사항 및 체크섬](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.34)
 
-`FileSkiff.exe` · 11,009,024바이트(10.50 MiB)
+`FileSkiff.exe` · 11,048,448바이트(10.54 MiB)
 
-**SHA-256**　`131EE9DE4CE9E76FA3BB8A65D819022545C1EDC89CE1F8DEDAE88567D65948AB`
+**SHA-256**　`478B4727F9E34287AA9549629581E274244832202BBF6F4F0D32572BA535A12B`
 
 FileSkiff는 Rust로 만든 Windows 파일 관리자입니다. **`FileSkiff.exe`를 더블 클릭하면 바로 시작할 수 있습니다.** 파일 검색, 미리 보기, 압축과 압축 풀기, 폴더 감시, Windows PC 간 파일 전송은 Quicker를 설치하지 않아도 작동합니다.
 
-**2.0.0-preview.33**에서는 [업데이트 후에도 작업 표시줄 아이콘을 그대로 쓸 수 있습니다](#업데이트-후에도-작업-표시줄-아이콘-사용하기). Quicker 동작을 업데이트한 뒤 한 번 실행하세요. 다음부터는 고정한 아이콘으로 새 버전을 열 수 있습니다. `PATH` 설정은 필요하지 않습니다.
+**2.0.0-preview.34**에서는 [실행 중인 프로그램의 위치와 버전](#실행-중인-프로그램의-위치와-버전-확인하기)을 확인할 수 있습니다. 작업 표시줄에서 FileSkiff를 열고 **설정 → 정리 및 제거**로 이동하면 어느 EXE가 실행되었는지 알 수 있습니다.
+
+![현재 버전과 EXE의 전체 경로, 경로 복사 및 파일 위치 열기 버튼을 보여 주는 설정 화면(영어 UI)](docs/screenshots/en-location.png)
+
+**[업데이트 후에도 작업 표시줄 아이콘 사용하기](#업데이트-후에도-작업-표시줄-아이콘-사용하기)** Quicker 동작을 업데이트한 뒤 한 번 실행하세요. 다음부터는 고정한 아이콘으로 새 버전을 열 수 있습니다. `PATH` 설정은 필요하지 않습니다.
 
 **[두 폴더를 비교하고 필요한 항목만 동기화하기](#폴더-비교와-선택-동기화)** **분할**을 눌러 작업 폴더와 외장 드라이브를 나란히 열고 **비교**를 선택하세요. 대상 폴더에만 있는 파일은 그대로 남습니다.
 
@@ -46,11 +50,11 @@ FileSkiff에서는 [Excel과 Word 파일을 읽기 전용으로 미리 볼 수 �
 
 파일이 사용 중이라 휴지통으로 옮길 수 없다면 [사용 중인 앱과 창을 확인하고 닫기를 요청](#파일을-사용-중인-앱이-있을-때)한 뒤 해당 파일만 다시 시도할 수 있습니다.
 
-[작업 표시줄](#업데이트-후에도-작업-표시줄-아이콘-사용하기) · [폴더 비교](#폴더-비교와-선택-동기화) · [Excel과 Word](#excel과-word-미리-보기) · [PDF 뷰어](#pdf-연속-읽기와-본문-검색) · [자르기 및 크기 조정](#자르기-및-크기-조정) · [복사 복구](#중단된-복사-복구) · [시작하기](#시작하기) · [폴더 탐색](#폴더-탐색과-화면-분할) · [검색](#검색과-필터) · [로컬 복사](#로컬-파일-복사) · [미리 보기](#미리-보기) · [압축 파일](#압축-파일) · [임시 목록](#임시-목록) · [휴지통과 작업 기록](#휴지통과-작업-기록) · [폴더 감시](#폴더-감시) · [파일 전송](#기기-간-파일-전송) · [시스템 통합](#시스템-통합) · [업데이트와 제거](#업데이트와-제거) · [빌드](#소스에서-빌드하기)
+[프로그램 위치](#실행-중인-프로그램의-위치와-버전-확인하기) · [작업 표시줄](#업데이트-후에도-작업-표시줄-아이콘-사용하기) · [폴더 비교](#폴더-비교와-선택-동기화) · [Excel과 Word](#excel과-word-미리-보기) · [PDF 뷰어](#pdf-연속-읽기와-본문-검색) · [자르기 및 크기 조정](#자르기-및-크기-조정) · [복사 복구](#중단된-복사-복구) · [시작하기](#시작하기) · [폴더 탐색](#폴더-탐색과-화면-분할) · [검색](#검색과-필터) · [로컬 복사](#로컬-파일-복사) · [미리 보기](#미리-보기) · [압축 파일](#압축-파일) · [임시 목록](#임시-목록) · [휴지통과 작업 기록](#휴지통과-작업-기록) · [폴더 감시](#폴더-감시) · [파일 전송](#기기-간-파일-전송) · [시스템 통합](#시스템-통합) · [업데이트와 제거](#업데이트와-제거) · [빌드](#소스에서-빌드하기)
 
 ## 시작하기
 
-1. [v2.0.0-preview.33 릴리스 페이지](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.33)에서 `FileSkiff.exe`를 내려받아 계속 사용할 폴더에 저장한 뒤 일반 사용자 권한으로 실행하세요. 이 미리 보기 버전에는 디지털 서명이 없습니다. PowerShell에서 `Get-FileHash .\FileSkiff.exe -Algorithm SHA256`을 실행하면 릴리스에 있는 `SHA256SUMS.txt`와 결과를 대조할 수 있습니다.
+1. [v2.0.0-preview.34 릴리스 페이지](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.34)에서 `FileSkiff.exe`를 내려받아 계속 사용할 폴더에 저장한 뒤 일반 사용자 권한으로 실행하세요. 이 미리 보기 버전에는 디지털 서명이 없습니다. PowerShell에서 `Get-FileHash .\FileSkiff.exe -Algorithm SHA256`을 실행하면 릴리스에 있는 `SHA256SUMS.txt`와 결과를 대조할 수 있습니다.
 2. 처음 실행할 때 Windows 표시 언어가 지원 언어에 포함되어 있으면 해당 언어로 시작합니다. [설정 → 일반 → 언어](docs/screenshots/en-settings.png)에서 **한국어**, 简体中文, 繁體中文, English, 日本語 중 하나를 선택하세요. 변경 사항은 바로 적용되며 다음에 실행할 때도 유지됩니다.
 3. **Ctrl+F**를 누르고 `보고서 file:` 또는 `보고서 folder:`를 입력해 보세요. 처음에는 백그라운드에서 로컬 인덱스를 만드는 동안 [검색 결과](docs/screenshots/en-search.png)가 차례로 나타납니다. 다음 실행부터는 저장해 둔 인덱스를 사용합니다.
 
@@ -487,10 +491,19 @@ FileSkiff.exe --quicker-fm call --request-file "C:\Users\Alice\AppData\Local\Tem
 
 [설정 → 정보](docs/screenshots/en-about.png)에서 현재 버전과 GitHub 저장소 주소를 확인하거나 복사할 수 있습니다. **업데이트 확인**을 누르면 미리 보기 버전은 안정 버전과 미리 보기 버전 모두에서 업데이트를 찾습니다.
 
-- **독립 실행형 EXE**에서는 **다운로드 및 업데이트**를 누르세요. GitHub 릴리스의 파일 크기와 SHA-256을 확인한 뒤 현재 EXE를 교체합니다. 앱을 닫고 다시 열면 업데이트가 완료되며, 검증된 이전 사본은 다음 실행 시 제거됩니다. 자체 업데이트 기능이 없는 구버전에서는 [새 EXE](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.33/FileSkiff.exe)를 한 번 직접 내려받으세요.
+- **독립 실행형 EXE**에서는 **다운로드 및 업데이트**를 누르세요. GitHub 릴리스의 파일 크기와 SHA-256을 확인한 뒤 현재 EXE를 교체합니다. 앱을 닫고 다시 열면 업데이트가 완료되며, 검증된 이전 사본은 다음 실행 시 제거됩니다. 자체 업데이트 기능이 없는 구버전에서는 [새 EXE](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.34/FileSkiff.exe)를 한 번 직접 내려받으세요.
 - **Quicker로 실행**하는 경우 안내에 따라 [FileSkiff 동작 페이지](https://getquicker.net/Sharedaction?code=8203df46-3205-4466-a393-944edd208461)에서 동작을 업데이트하세요. 처음 다운로드했을 때와 캐시에서 실행할 때 모두 최대화된 창이 열립니다.
 
 EXE를 직접 더블 클릭하면 일반 창으로 열립니다. 바로 가기에서 최대화하려면 실행 파일 경로 뒤에 `--maximized`를 추가하세요. 예를 들어 `FileSkiff.exe --maximized "D:\작업 자료"`로 지정할 수 있습니다.
+
+### 실행 중인 프로그램의 위치와 버전 확인하기
+
+작업 표시줄에 고정한 아이콘으로 FileSkiff를 실행하고 **설정 → 정리 및 제거**를 여세요. Quicker에서 업데이트해도 바로 가기는 같은 실행 프로그램을 가리킬 수 있습니다. 이 화면에는 현재 창을 띄운 FileSkiff 본체의 버전과 EXE 전체 경로가 표시됩니다.
+
+- **경로 복사**를 누르면 전체 경로가 클립보드에 복사됩니다.
+- **파일 위치 열기**를 누르면 해당 EXE가 선택된 상태로 폴더가 열립니다.
+
+업데이트 전의 창이 열려 있다면 업데이트한 Quicker 동작을 한 번 실행하세요. 각 창에서 버전과 경로를 비교하면 어느 쪽이 새 버전인지 알 수 있습니다.
 
 ### 업데이트 후에도 작업 표시줄 아이콘 사용하기
 

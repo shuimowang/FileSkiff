@@ -2,11 +2,15 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[下载 Windows x64 版 · 10.50 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.33/FileSkiff.exe) · [版本说明与校验值](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.33)
+[下载 Windows x64 版 · 10.54 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.34/FileSkiff.exe) · [版本说明与校验值](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.34)
 
 青屿是一款用 Rust 开发的 Windows 文件管理器。**双击 `FileSkiff.exe` 即可独立运行，无需安装 Quicker。** 本机搜索、文件预览、压缩解压、文件夹监控和两台 Windows 电脑之间的互传都能直接使用。
 
-**2.0.0-preview.33** 支持[更新后继续使用任务栏图标](#更新后继续使用任务栏图标)。更新 Quicker 动作后，先运行一次新版动作。之后点原来的图标就能打开新版，无需将青屿加入 `PATH`。
+**2.0.0-preview.34** 可直接[查看当前程序的位置和版本](#查看当前程序的位置和版本)。从任务栏点开青屿后，进入「设置 → 清理与卸载」，即可核对这个窗口实际运行的 EXE。
+
+![青屿的清理与卸载设置显示当前版本、主程序完整路径和两个路径操作按钮](docs/screenshots/zh-location.png)
+
+**[更新后继续使用任务栏图标](#更新后继续使用任务栏图标)**　更新 Quicker 动作后，先运行一次新版动作。之后点原来的图标就能打开新版，无需将青屿加入 `PATH`。
 
 **[文件夹比较和选择性同步](#比较文件夹并选择性同步)**　在「双栏」里分别打开工作区和便携盘，点「比较」，只勾选这次要带走的文件。目标目录里独有的文件会保留。
 
@@ -31,18 +35,18 @@
 - **右键菜单跟随动作更新。** 如果已启用「用青屿打开此目录」，通过 Quicker 更新后，青屿可以把核验通过的菜单项指向新版 EXE。[查看更新条件](#windows-右键菜单)
 - **文件名记不准也能搜。** 在文件列表中按 **Ctrl+F** 试试「工作总节」。想不起文件名时，也可以直接[按类型、大小和日期筛选](#文件操作记录与搜索)。
 
-[任务栏](#更新后继续使用任务栏图标) · [文件夹比较](#比较文件夹并选择性同步) · [开始使用](#开始使用) · [Excel 和 Word](#预览-excel-和-word-文档) · [PDF 阅读](#连续阅读和查找-pdf) · [裁剪与调整尺寸](#裁剪与调整尺寸) · [复制恢复](#恢复中断的复制) · [搜索](#文件操作记录与搜索) · [目录切换](#两个目录一起整理) · [暂存清单](#跨目录暂存清单) · [预览与压缩](#预览压缩与本机数据) · [局域网互传](#局域网互传) · [系统集成](#系统集成与外部调用) · [清理与卸载](#清理与卸载)
+[程序位置](#查看当前程序的位置和版本) · [任务栏](#更新后继续使用任务栏图标) · [文件夹比较](#比较文件夹并选择性同步) · [开始使用](#开始使用) · [Excel 和 Word](#预览-excel-和-word-文档) · [PDF 阅读](#连续阅读和查找-pdf) · [裁剪与调整尺寸](#裁剪与调整尺寸) · [复制恢复](#恢复中断的复制) · [搜索](#文件操作记录与搜索) · [目录切换](#两个目录一起整理) · [暂存清单](#跨目录暂存清单) · [预览与压缩](#预览压缩与本机数据) · [局域网互传](#局域网互传) · [系统集成](#系统集成与外部调用) · [清理与卸载](#清理与卸载)
 
 ## 开始使用
 
-1. 从 [2.0.0-preview.33 发布页](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.33) 下载 `FileSkiff.exe`，放到准备长期使用的目录，双击运行即可。预览版 EXE 未签名，发布页提供 `SHA256SUMS.txt` 供校验。
+1. 从 [2.0.0-preview.34 发布页](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.34) 下载 `FileSkiff.exe`，放到准备长期使用的目录，双击运行即可。预览版 EXE 未签名，发布页提供 `SHA256SUMS.txt` 供校验。
 2. 在「设置 → 常规 → 语言」选择简体中文、English、繁體中文、日本語或 한국어。首次启动时，青屿会匹配支持的 Windows 显示语言。手动切换立即生效，下次启动会记住你的选择。[查看常规设置](docs/screenshots/zh-settings.png)
 3. 在文件列表中按 **Ctrl+F** 搜索文件名。试试输入 `报告 file:` 找文件，或输入 `报告 folder:` 找文件夹。首次运行时，青屿会在后台建立本机索引，结果会逐步出现。下次启动直接使用已保存的索引。[查看搜索示例](docs/screenshots/zh-search.png)
 
 <details>
-<summary>核对 Windows x64 版下载文件（10.50 MiB，11,009,024 字节）</summary>
+<summary>核对 Windows x64 版下载文件（10.54 MiB，11,048,448 字节）</summary>
 
-在下载目录中打开 PowerShell，运行 `Get-FileHash .\FileSkiff.exe -Algorithm SHA256`。`2.0.0-preview.33` 的 SHA-256 为 `131EE9DE4CE9E76FA3BB8A65D819022545C1EDC89CE1F8DEDAE88567D65948AB`。
+在下载目录中打开 PowerShell，运行 `Get-FileHash .\FileSkiff.exe -Algorithm SHA256`。`2.0.0-preview.34` 的 SHA-256 为 `478B4727F9E34287AA9549629581E274244832202BBF6F4F0D32572BA535A12B`。
 
 </details>
 
@@ -210,6 +214,15 @@
 - **通过 Quicker 启动**　发现新版后按提示打开[青屿动作页](https://getquicker.net/Sharedaction?code=8203df46-3205-4466-a393-944edd208461)更新。首次下载完成或再次从缓存启动时，青屿都会直接最大化打开。
 
 双击 EXE 仍按普通窗口打开。想让快捷方式也默认最大化，可以在程序路径后添加 `--maximized`。也可以同时指定目录，例如 `FileSkiff.exe --maximized "D:\工作资料"`。
+
+### 查看当前程序的位置和版本
+
+从任务栏图标启动青屿后，打开「设置 → 清理与卸载」。通过 Quicker 更新时，固定图标可以一直指向同一个启动器。这里显示的是当前窗口正在运行的青屿主程序版本和 EXE 完整路径。
+
+- 点击「复制路径」，把完整路径复制到剪贴板。
+- 点击「打开所在位置」，打开主程序所在的文件夹并选中对应的 EXE。
+
+如果更新前的窗口仍然开着，先运行一次更新后的 Quicker 动作，再分别查看两个窗口的版本和路径。这样就能分清新旧版本，无需猜测文件名。
 
 ### 更新后继续使用任务栏图标
 

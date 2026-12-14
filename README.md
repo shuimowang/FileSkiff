@@ -2,11 +2,15 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[Download for Windows x64 · 10.50 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.33/FileSkiff.exe) · [Release notes and checksums](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.33)
+[Download for Windows x64 · 10.54 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.34/FileSkiff.exe) · [Release notes and checksums](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.34)
 
 FileSkiff is a Windows file manager built with Rust. **Run `FileSkiff.exe` directly. Quicker is optional.** Local search, previews, archives, folder monitoring and transfers between Windows PCs all work on their own.
 
-**2.0.0-preview.33** helps your [taskbar shortcut](#taskbar-shortcuts-after-an-update) follow Quicker updates. After updating the action, run it once to open the new version. You can keep using the pinned icon without adding FileSkiff to `PATH`.
+**2.0.0-preview.34** lets you [find the running EXE and its version](#find-the-running-exe-and-its-version). Open FileSkiff from the taskbar, then go to **Settings → Cleanup & uninstall** to see which copy opened.
+
+![FileSkiff showing the version, full executable path and buttons to copy the path or locate the file](docs/screenshots/en-location.png)
+
+**[Taskbar shortcuts after an update](#taskbar-shortcuts-after-an-update).** After updating the action, run it once to open the new version. You can keep using the pinned icon without adding FileSkiff to `PATH`.
 
 **[Compare folders and sync selected items](#compare-folders-and-sync-selected-items).** Open your workspace and a portable drive in **Split** view, then choose **Compare**. Review the differences before copying anything. Files found only at the destination stay there.
 
@@ -31,18 +35,18 @@ In this order sheet, enter `G6` in the address box and press **Enter**. The form
 - **Keep your Explorer menu after a Quicker update.** If you enabled **Open in FileSkiff**, FileSkiff can update verified menu entries to point to the new EXE. [How menu updates work](#quicker-and-windows-explorer)
 - **Search even if you mistype a name.** In the file list, press **Ctrl+F** and try `Summry`. You can also [filter by type, size and date](#file-history-and-search) without entering a name.
 
-[Taskbar](#taskbar-shortcuts-after-an-update) · [Compare folders](#compare-folders-and-sync-selected-items) · [Get started](#get-started) · [Excel and Word](#preview-excel-and-word-files) · [PDF reader](#read-and-search-pdfs) · [Crop and resize](#crop-and-resize) · [Copy recovery](#recover-interrupted-copies) · [Search](#file-history-and-search) · [Folder navigation](#organize-files-side-by-side) · [File shelf](#file-shelf) · [Previews and archives](#previews-archives-and-local-data) · [LAN transfers](#lan-transfers) · [System integration](#system-integration-and-launch-arguments) · [Cleanup and uninstall](#cleanup-and-uninstall)
+[Running EXE](#find-the-running-exe-and-its-version) · [Taskbar](#taskbar-shortcuts-after-an-update) · [Compare folders](#compare-folders-and-sync-selected-items) · [Get started](#get-started) · [Excel and Word](#preview-excel-and-word-files) · [PDF reader](#read-and-search-pdfs) · [Crop and resize](#crop-and-resize) · [Copy recovery](#recover-interrupted-copies) · [Search](#file-history-and-search) · [Folder navigation](#organize-files-side-by-side) · [File shelf](#file-shelf) · [Previews and archives](#previews-archives-and-local-data) · [LAN transfers](#lan-transfers) · [System integration](#system-integration-and-launch-arguments) · [Cleanup and uninstall](#cleanup-and-uninstall)
 
 ## Get started
 
-1. Download `FileSkiff.exe` from [2.0.0-preview.33](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.33), save it in a folder you plan to keep, and run it as your regular Windows user. The preview build is unsigned. You can check its SHA-256 against `SHA256SUMS.txt` on the release page.
+1. Download `FileSkiff.exe` from [2.0.0-preview.34](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.34), save it in a folder you plan to keep, and run it as your regular Windows user. The preview build is unsigned. You can check its SHA-256 against `SHA256SUMS.txt` on the release page.
 2. Open **Settings → General → Language** to choose 简体中文, English, 繁體中文, 日本語 or 한국어. FileSkiff uses the Windows display language on first launch when supported. A manual selection takes effect immediately and is saved for future sessions. [See General settings](docs/screenshots/en-settings.png)
 3. In the file list, press **Ctrl+F** to search by name. Try `report file:` for files or `report folder:` for folders. FileSkiff builds its own local index in the background and reuses it on subsequent launches. Results appear as indexing progresses. [See search in action](docs/screenshots/en-search.png)
 
 <details>
-<summary>Verify the Windows x64 download (10.50 MiB, 11,009,024 bytes)</summary>
+<summary>Verify the Windows x64 download (10.54 MiB, 11,048,448 bytes)</summary>
 
-From the download folder, run `Get-FileHash .\FileSkiff.exe -Algorithm SHA256` in PowerShell. The SHA-256 for `2.0.0-preview.33` is `131EE9DE4CE9E76FA3BB8A65D819022545C1EDC89CE1F8DEDAE88567D65948AB`.
+From the download folder, run `Get-FileHash .\FileSkiff.exe -Algorithm SHA256` in PowerShell. The SHA-256 for `2.0.0-preview.34` is `478B4727F9E34287AA9549629581E274244832202BBF6F4F0D32572BA535A12B`.
 
 </details>
 
@@ -210,6 +214,15 @@ Open **Settings → About** to see the running version, open or copy the GitHub 
 - **Quicker** — Update the [FileSkiff action](https://getquicker.net/Sharedaction?code=8203df46-3205-4466-a393-944edd208461) from its share page when prompted. The action opens a maximized window on both first launch and subsequent launches.
 
 Double-clicking the EXE opens a normal window. For a maximized shortcut, add `--maximized` after the executable path. You can also supply a folder, for example `FileSkiff.exe --maximized "D:\Work files"`.
+
+### Find the running EXE and its version
+
+Open FileSkiff from its pinned taskbar icon and go to **Settings → Cleanup & uninstall**. The shortcut can keep pointing to the same launcher across Quicker updates. This screen shows the version and full path of the main EXE running the current window.
+
+- Choose **Copy path** to copy the full path to the clipboard.
+- Choose **Open file location** to open the containing folder with that EXE selected.
+
+If a window from before the update is still open, run the updated Quicker action once. Compare the version and path in each window to tell the two copies apart.
 
 ### Taskbar shortcuts after an update
 
