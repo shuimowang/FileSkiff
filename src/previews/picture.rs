@@ -386,6 +386,18 @@ pub(super) fn render(
     flip: bool,
     edit: Edit,
 ) -> Result<Vec<u8>, String> {
+    let (pixels, w, h) = oriented_pixels(path, stamp, page, turns, flip)?;
+    let (pixels, w, h) = edit.apply(pixels, w, h)?;
+    encode(&pixels, w, h)
+}
+
+pub(super) fn oriented_pixels(
+    path: &str,
+    stamp: &str,
+    page: u32,
+    turns: u8,
+    flip: bool,
+) -> Result<(Vec<u8>, u32, u32), String> {
     let src = Path::new(path);
     if turns > 3 || !src.is_absolute() || super::image_mime(&super::extension(src)).is_none() {
         return Err(super::worker::failed());
@@ -406,10 +418,46 @@ pub(super) fn render(
     if actual != page {
         return Err(super::worker::failed());
     }
-    let (pixels, w, h) = transform(pixels, w, h, &bytes, turns, flip);
-    drop(bytes);
-    let (pixels, w, h) = edit.apply(pixels, w, h)?;
-    encode(&pixels, w, h)
+    Ok(transform(pixels, w, h, &bytes, turns, flip))
+}
+
+// Only trusted, host-generated formats reach the clipboard. Never re-open or
+// decode the source here. Reuse the worker's RGBA slab for a top-down BGRA DIB.
+pub(super) fn clipboard_formats(
+    mut rgba: Vec<u8>,
+    width: u32,
+    height: u32,
+) -> Result<(Vec<u8>, Vec<u8>), String> {
+    use windows_sys::Win32::Graphics::Gdi::{BI_BITFIELDS, BITMAPV5HEADER};
+    if !(Size { width, height }).valid() || rgba.len() != (width * height * 4) as usize {
+        return Err(bad_size());
+    }
+    let png = encode(&rgba, width, height)?;
+    const HEADER: usize = size_of::<BITMAPV5HEADER>();
+    let count = rgba.len();
+    rgba.reserve_exact(HEADER);
+    rgba.resize(count + HEADER, 0);
+    rgba.copy_within(..count, HEADER);
+    let (header, bgra) = rgba.split_at_mut(HEADER);
+    header.fill(0);
+    // BITMAPV5HEADER on Windows has the same 124-byte layout on x86 and x64.
+    header[0..4].copy_from_slice(&(HEADER as u32).to_le_bytes());
+    header[4..8].copy_from_slice(&width.to_le_bytes());
+    header[8..12].copy_from_slice(&(-(height as i32)).to_le_bytes());
+    header[12..14].copy_from_slice(&1u16.to_le_bytes());
+    header[14..16].copy_from_slice(&32u16.to_le_bytes());
+    header[16..20].copy_from_slice(&BI_BITFIELDS.to_le_bytes());
+    header[20..24].copy_from_slice(&(count as u32).to_le_bytes());
+    header[40..44].copy_from_slice(&0x00FF0000u32.to_le_bytes());
+    header[44..48].copy_from_slice(&0x0000FF00u32.to_le_bytes());
+    header[48..52].copy_from_slice(&0x000000FFu32.to_le_bytes());
+    header[52..56].copy_from_slice(&0xFF000000u32.to_le_bytes());
+    header[56..60].copy_from_slice(&0x73524742u32.to_le_bytes()); // LCS_sRGB
+    header[108..112].copy_from_slice(&4u32.to_le_bytes()); // LCS_GM_IMAGES
+    for pixel in bgra.chunks_exact_mut(4) {
+        pixel.swap(0, 2);
+    }
+    Ok((png, rgba))
 }
 
 pub(super) fn encode(pixels: &[u8], w: u32, h: u32) -> Result<Vec<u8>, String> {
@@ -600,6 +648,57 @@ mod tests {
             scaled(&rows, 2, 2, 1, 3),
             [15, 0, 0, 255, 25, 0, 0, 255, 35, 0, 0, 255]
         );
+    }
+
+    #[test]
+    fn clipboard_pixels_match_rotated_and_flipped_source_without_writing_clipboard() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("two rows.png");
+        let input = [
+            [255, 0, 0, 255],
+            [0, 255, 0, 255],
+            [0, 0, 255, 255],
+            [0, 0, 0, 0],
+            [240, 160, 80, 128],
+            [20, 40, 80, 255],
+        ];
+        let bytes = encode(&input.concat(), 3, 2).unwrap();
+        std::fs::write(&path, &bytes).unwrap();
+        let src = path.to_str().unwrap();
+        let stamp = fingerprint(&bytes);
+        let (rgba, w, h) = oriented_pixels(src, &stamp, 0, 1, true).unwrap();
+        assert_eq!((w, h), (2, 3));
+        let expected = [input[0], input[3], input[1], input[4], input[2], input[5]].concat();
+        assert_eq!(rgba, expected);
+        let (png, dib) = clipboard_formats(rgba, w, h).unwrap();
+        let mut decoder = png::Decoder::new(png.as_slice()).read_info().unwrap();
+        let mut restored = vec![0; expected.len()];
+        let frame = decoder.next_frame(&mut restored).unwrap();
+        assert_eq!((frame.width, frame.height), (w, h));
+        assert_eq!(restored, expected);
+        assert_eq!(dib.len(), 124 + expected.len());
+        let field = |offset: usize| u32::from_le_bytes(dib[offset..offset + 4].try_into().unwrap());
+        assert_eq!((field(0), field(4), field(8) as i32), (124, w, -3));
+        assert_eq!((field(12), field(16), field(20)), ((32 << 16) + 1, 3, 24));
+        assert_eq!(field(52), 0xff000000);
+        for (rgb, bgr) in expected.chunks_exact(4).zip(dib[124..].chunks_exact(4)) {
+            assert_eq!(bgr, [rgb[2], rgb[1], rgb[0], rgb[3]]);
+        }
+        assert!(oriented_pixels(src, &stamp, 0, 4, false).is_err());
+        assert!(oriented_pixels(src, &stamp, 1, 0, false).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        std::fs::write(&path, encode(&[0; 4], 1, 1).unwrap()).unwrap();
+        assert!(oriented_pixels(src, &stamp, 0, 0, false).is_err());
+    }
+
+    #[test]
+    fn clipboard_rejects_invalid_worker_frames_before_encoding() {
+        assert!(clipboard_formats(vec![], 0, 0).is_err());
+        assert!(clipboard_formats(vec![0; 3], 1, 1).is_err());
+        assert!(clipboard_formats(vec![0; 8], 1, 1).is_err());
+        assert!(clipboard_formats(vec![], MAX_SIDE + 1, 1).is_err());
+        assert!(clipboard_formats(vec![], u32::MAX, u32::MAX).is_err());
+        assert!(clipboard_formats(vec![], 4096, 4096).is_err());
     }
 
     #[test]

@@ -32,6 +32,11 @@ const MAX_TRANSCODE: Duration = Duration::from_secs(25);
 
 #[derive(Serialize, Deserialize)]
 enum Work {
+    ShortcutLocation {
+        path: String,
+        expected: String,
+        working: bool,
+    },
     Sheet {
         // Archive members travel in the bounded payload, never in a temporary file.
         path: Option<String>,
@@ -61,6 +66,8 @@ enum Work {
         flip: bool,
         #[serde(default)]
         edit: super::picture::Edit,
+        #[serde(default)]
+        raw_pixels: bool,
         // The decoder never receives the destination or writes any files.
         #[serde(skip)]
         destination: Option<String>,
@@ -154,6 +161,11 @@ pub(crate) fn serve() -> io::Result<()> {
     let mut bytes = Vec::new();
     let picture = matches!(work, Work::Picture { .. });
     let result = match work {
+        Work::ShortcutLocation {
+            path,
+            expected,
+            working,
+        } => super::native::shortcut_location(Path::new(&path), &expected, working),
         Work::Sheet { path, request } => match path {
             Some(path) => super::office::local(Path::new(&path), Some(&request)),
             None => super::office::read("xlsx", &member, Some(&request)),
@@ -171,6 +183,20 @@ pub(crate) fn serve() -> io::Result<()> {
         ),
         Work::PdfFind { path, stamp, query } => super::search_pdf(Path::new(&path), &stamp, &query),
         Work::PdfText { path, stamp, page } => super::pdf_page_text(Path::new(&path), &stamp, page),
+        Work::Picture {
+            path,
+            stamp,
+            page,
+            turns,
+            flip,
+            raw_pixels: true,
+            ..
+        } => super::picture::oriented_pixels(&path, &stamp, page, turns, flip).map(
+            |(pixels, width, height)| {
+                bytes = pixels;
+                json!({"width":width,"height":height})
+            },
+        ),
         Work::Picture {
             path,
             stamp,
@@ -326,6 +352,14 @@ pub(crate) fn stop_player() {
 
 fn execute(work: Work, payload: Vec<u8>, stop: &dyn Fn() -> bool) -> Result<Value, String> {
     let player = matches!(work, Work::Player { .. });
+    let copy_sequence = matches!(
+        work,
+        Work::Picture {
+            raw_pixels: true,
+            ..
+        }
+    )
+    .then(crate::files::clipboard_sequence);
     let transcode = matches!(work, Work::Transcode { .. });
     let picture = matches!(work, Work::Picture { .. });
     let timeout = if transcode { MAX_TRANSCODE } else { MAX_DECODE };
@@ -388,6 +422,26 @@ fn execute(work: Work, payload: Vec<u8>, stop: &dyn Fn() -> bool) -> Result<Valu
                     ..
                 } = &work
                 {
+                    if let Some(sequence) = copy_sequence {
+                        // The image decoder produced bounded pixels. Only this
+                        // host may package and publish a clipboard result.
+                        let dimension = |key: &str| {
+                            value[key]
+                                .as_u64()
+                                .and_then(|n| u32::try_from(n).ok())
+                                .ok_or_else(failed)
+                        };
+                        let (png, dib) = super::picture::clipboard_formats(
+                            bytes,
+                            dimension("width")?,
+                            dimension("height")?,
+                        )?;
+                        if stop() {
+                            return Err(cancelled());
+                        }
+                        crate::files::copy_picture(png, dib, sequence, stop)?;
+                        return Ok(Value::Null);
+                    }
                     edit.verify_output(&bytes)?;
                     return if let Some(folder) = destination {
                         super::picture::publish(path, folder, &bytes)
@@ -471,23 +525,30 @@ pub(crate) fn request(
     let path = text(args, "path")?;
     let page = number(args, "page", 0).min(u32::MAX as u64) as u32;
     let work = match cmd {
+        "shortcut_location" => Work::ShortcutLocation {
+            path: path.into(),
+            expected: text(args, "expected")?.into(),
+            working: flag(args, "working"),
+        },
         "pdf_page" | "pdf_find" | "pdf_text" => pdf_work(cmd, args)?,
         "sheet_page" | "sheet_find" => Work::Sheet {
             path: Some(path.into()),
             request: super::office::SheetRequest::parse(args, cmd == "sheet_find")?,
         },
-        "picture_detail" | "picture_export" => {
+        "picture_detail" | "picture_export" | "picture_copy" => {
             let export = cmd == "picture_export";
+            let copy = cmd == "picture_copy";
             Work::Picture {
                 path: path.into(),
                 stamp: text(args, "stamp")?.into(),
                 page,
-                turns: if export {
+                raw_pixels: copy,
+                turns: if export || copy {
                     u8::try_from(number(args, "turns", 0)).map_err(|_| failed())?
                 } else {
                     0
                 },
-                flip: export && flag(args, "flip"),
+                flip: (export || copy) && flag(args, "flip"),
                 edit: if export {
                     super::picture::Edit::parse(args)?
                 } else {
@@ -652,6 +713,7 @@ mod tests {
             turns: 3,
             flip: true,
             edit,
+            raw_pixels: false,
             destination: Some("private-destination".into()),
         };
         let wire = serde_json::to_string(&work).unwrap();

@@ -128,6 +128,7 @@
     state?.stopAssets?.();
     if (state?.transcoding) q.rpc("preview_cancel", {slot:"preview-transcode"}).catch(() => {});
     if (state?.compat) q.rpc("preview_cancel", {slot:"preview-compat"}).catch(() => {});
+    if (state?.locating) q.rpc("preview_cancel", {slot:state.locating}).catch(() => {});
     if (state?.player) {
       const player = state.player;
       if (activePlayer === player) activePlayer = null;
@@ -250,7 +251,7 @@
         drawFolder(container, data, options);
         break;
       case "shortcut":
-        drawShortcut(container, data);
+        drawShortcut(container, data, entry);
         break;
       case "archive":
         drawArchive(container, data, entry, options);
@@ -263,6 +264,7 @@
 
   function drawMedia(container, data, entry, options) {
     const player = node(data.kind, "preview-player");
+    const toolbar = mediaTools(player, data.segment, options.rate);
     const session = context.get(container);
     session.player = player;
     player.controls = true;
@@ -290,7 +292,7 @@
         }
         // A manually started clip should continue across Windows decoder
         // segments even when automatic playback of new files is off.
-        render(container, next, entry, { ...options, playMedia: play, continuePlayback: !!data.segment && play });
+        render(container, next, entry, { ...options, playMedia: play, rate: player.playbackRate, continuePlayback: !!data.segment && play });
       } catch (error) {
         if (context.get(container)?.data === data) status.textContent = error.message;
       } finally {
@@ -300,6 +302,7 @@
     player.addEventListener("error", async () => {
       if (context.get(container)?.player !== player || !player.isConnected) return;
       const failure = note(t("当前系统的预览播放器无法解码此文件。", "The preview player cannot decode this file."));
+      toolbar.remove();
       player.replaceWith(failure);
       if (activePlayer === player) activePlayer = null;
       session.released = true;
@@ -326,7 +329,7 @@
       }
     }, { once: true });
     player.src = data.uri;
-    container.append(player);
+    container.append(player, toolbar);
     if (playOnReady && canPlayHere(container)) {
       claimPlayback(player);
       player.play().catch(() => {
@@ -350,15 +353,91 @@
     if (data.note) container.append(note(data.note));
   }
 
+  function mediaTools(player, segment, initialRate = 1) {
+    const tools = node("div", "preview-controls media-tools");
+    const speed = node("select");
+    speed.title = t("播放速度", "Playback speed");
+    speed.setAttribute("aria-label", speed.title);
+    for (const rate of [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2]) {
+      speed.add(new Option(rate + "×", String(rate), false, rate === initialRate));
+    }
+    player.defaultPlaybackRate = initialRate;
+    speed.addEventListener("change", () => { player.playbackRate = Number(speed.value); });
+    player.addEventListener("ratechange", () => { speed.value = String(player.playbackRate); });
+    const seek = seconds => {
+      if (!Number.isFinite(player.duration)) return;
+      player.currentTime = Math.max(0, Math.min(player.duration, player.currentTime + seconds));
+    };
+    const back = iconButton("media-back", t("后退 10 秒", "Back 10 seconds"), () => seek(-10));
+    const forward = iconButton("media-forward", t("前进 10 秒", "Forward 10 seconds"), () => seek(10));
+    const repeat = iconButton("media-repeat", t("循环播放", "Loop playback"), () => {
+      player.loop = !player.loop;
+      repeat.setAttribute("aria-pressed", String(player.loop));
+    });
+    repeat.setAttribute("aria-pressed", "false");
+    const timestamp = copyControl(t("复制当前时间点", "Copy current timestamp"), () => {
+      const value = Math.floor(player.currentTime + (segment?.start || 0));
+      return [Math.floor(value/3600),Math.floor(value/60)%60,value%60].map(n=>String(n).padStart(2,"0")).join(":");
+    });
+    back.disabled = forward.disabled = timestamp.disabled = true;
+    player.addEventListener("loadedmetadata", () => {
+      timestamp.disabled = false;
+      back.disabled = forward.disabled = !Number.isFinite(player.duration);
+    });
+    tools.append(back, forward, speed);
+    if (!segment) tools.append(repeat);
+    tools.append(timestamp);
+    return tools;
+  }
+
   function time(seconds) {
     const minutes = Math.floor(seconds / 60), remain = String(seconds % 60).padStart(2, "0");
     return minutes + ":" + remain;
   }
 
   function drawFolder(container, data, options) {
-    const list = node("ul", "preview-folder");
-    for (const value of data.items || []) {
-      const entry = typeof value === "string" ? { name: value } : value;
+    const entries = (data.items || []).map(row => typeof row === "string" ? {name:row} : row);
+    if (!entries.length) {
+      container.append(note(t("该文件夹为空。", "This folder is empty.")));
+      return;
+    }
+    const tools = node("div", "folder-tools");
+    const count = node("span", "preview-counter");
+    // Keep folders cheap to preview: only request shell icons near the viewport.
+    const session = context.get(container);
+    const observer = session.observer = new IntersectionObserver(changes => {
+      if (context.get(container) !== session) return;
+      for (const change of changes) {
+        if (!change.isIntersecting) continue;
+        const row = change.target;
+        observer.unobserve(row);
+        row.firstElementChild.replaceWith(q.fileIcon(entries[Number(row.dataset.row)]));
+      }
+      q.scheduleIcons();
+    }, {rootMargin: "48px 0px"});
+    count.setAttribute("role", "status");
+    const list = node("ul", "preview-folder folder-contents");
+    const shown = () => entries.filter((_, index) => !list.children[index].hidden);
+    const copyNames = copyControl(t("复制预览中的名称列表", "Copy visible names"), () => shown().map(row => row.name).join("\r\n"));
+    tools.append(count);
+    const filter = node("input", "preview-folder-filter");
+    if (entries.length > 7) {
+      filter.type = "search";
+      filter.value = options.folderFilter || "";
+      filter.placeholder = t("筛选预览项", "Filter preview");
+      filter.setAttribute("aria-label", filter.placeholder);
+      filter.addEventListener("input", update);
+      filter.addEventListener("keydown", event => {
+        if (event.key === "Escape" && filter.value) {
+          event.preventDefault();
+          filter.value = "";
+          update();
+        }
+      });
+      tools.append(filter);
+    }
+    tools.append(copyNames);
+    for (const entry of entries) {
       const row = node("li");
       const glyph = node("span", "icon icon-" + (entry.isDir ? "folder" : "preview"));
       glyph.setAttribute("aria-hidden", "true");
@@ -367,12 +446,31 @@
         : node("span", "", entry.name);
       label.title = entry.name;
       row.append(glyph, label);
-      if (!entry.isDir && options.expanded && entry.size !== undefined) row.append(node("span", "preview-counter", q.formatSize(entry.size)));
+      if (!entry.isDir && entry.size !== undefined) row.append(node("span", "preview-counter", q.formatSize(entry.size)));
+      if (entry.path) {
+        const actions = node("div", "folder-item-actions");
+        const locate = iconButton("shortcut-locate", t("在新标签页中定位目标", "Show target in a new tab"), async () => {
+          if (dialog.open && !close()) return;
+          try { await q.locateSearchItem({path:entry.path,reveal:true}, true); }
+          catch (error) { notify(error.message, true); }
+        });
+        actions.append(copyControl(t("复制路径", "Copy path"), () => entry.path), locate);
+        row.append(actions);
+      }
+      row.dataset.row = String(list.childElementCount);
       list.append(row);
+      if (entry.path) observer.observe(row);
     }
-    if (!list.childElementCount) container.append(note(t("该文件夹为空。", "This folder is empty.")));
-    else container.append(list);
-    if (data.more) container.append(note(t("另有更多项目。", "More items are available.")));
+    function update() {
+      const term = filter.value.trim().toLowerCase();
+      entries.forEach((entry, i) => {list.children[i].hidden = !entry.name.toLowerCase().includes(term);});
+      const n = shown().length;
+      count.textContent = term ? n + " / " + entries.length : quantity(n);
+      copyNames.disabled = n === 0;
+    }
+    update();
+    container.append(tools, list);
+    if (data.more) tools.after(note(t("仅显示前 {n} 项", "Showing only the first {n} items", {n:entries.length})));
   }
 
   function drawArchive(container, data, entry, options) {
@@ -388,6 +486,10 @@
       container.append(launch);
     }
     if (files.length) {
+      const tools = node("div", "folder-tools");
+      const summary = quantity(data.count ?? files.length, "entry") + (data.more ? " · " + t("显示前 {n} 项", "Showing the first {n}", {n:files.length}) : "");
+      tools.append(node("span","preview-counter",summary), copyControl(t("复制预览中的名称列表", "Copy visible names"), () => files.join("\r\n")));
+      container.append(tools);
       const list = node("ul", "preview-folder preview-archive-list");
       for (const name of files) {
         const row = node("li");
@@ -402,11 +504,7 @@
       }
       container.append(list);
     }
-    if (data.count !== undefined) {
-      const count = quantity(data.count, "entry");
-      const shown = " · " + t("显示前 {n} 项", "Showing the first {n}", {n:files.length});
-      container.append(note(count + (data.more ? shown : "")));
-    }
+    if (!files.length && data.count) container.append(note(quantity(data.count, "entry")));
     if (entry?.path && !browse) {
       container.append(button(t("用默认程序打开", "Open in default app"), () => openEntry(entry)));
     } else if (!files.length && (!browse || data.count === 0)) {
@@ -414,29 +512,116 @@
     }
   }
 
-  function drawShortcut(container, data) {
-    if (!data.properties?.length) {
+  function copyControl(label, getText) {
+    let reset;
+    const copy = iconButton("copy", label, async () => {
+      if (copy.disabled) return;
+      clearTimeout(reset);
+      copy.disabled = true;
+      try {
+        const text = getText();
+        if (!text) return;
+        await q.rpc("copy_text", {text});
+        if (!copy.isConnected) return;
+        copy.classList.add("copied");
+        copy.title = t("已复制", "Copied");
+        reset = setTimeout(() => {
+          copy.classList.remove("copied");
+          copy.title = label;
+        }, 1600);
+      } catch (error) {
+        if (copy.isConnected) notify(error.message, true);
+      } finally { copy.disabled = false; }
+    });
+    copy.classList.add("preview-copy");
+    return copy;
+  }
+
+  function targetButton(container, entry, field) {
+    const session = context.get(container);
+    const working = field.kind === "working";
+    const label = working ? t("打开起始目录", "Open working directory") : t("定位目标", "Show target in folder");
+    const hint = working ? label : t("在新标签页中定位目标", "Show target in a new tab");
+    const locate = iconButton(working ? "folder" : "shortcut-locate", label, async () => {
+      const expanded = dialog.open;
+      const current = () => locate.isConnected && context.get(container) === session &&
+        dialog.open === expanded && !document.querySelector("dialog:modal:not(.quick-look)");
+      if (!current() || session.locating) return;
+      const slot = expanded ? "shortcut-full" : "shortcut-inline";
+      session.locating = slot;
+      locate.disabled = true;
+      locate.setAttribute("aria-busy", "true");
+      try {
+        const destination = await q.rpc("shortcut_location", {
+          path: entry.path, expected: field.text, working, slot
+        });
+        if (!destination || !current()) return;
+        session.locating = null;
+        if (expanded && !close()) return;
+        if (destination.target) {
+          await q.locateSearchItem({path: destination.target, reveal: true}, true);
+        } else if (q.addTab(destination.folder)) {
+          // Working directories and drive roots open directly.
+          q.closeSearch();
+        }
+      } catch (error) {
+        if (current()) notify(error.message, true);
+      } finally {
+        session.locating = null;
+        locate.disabled = false;
+        locate.removeAttribute("aria-busy");
+      }
+    }, hint);
+    locate.classList.add(working ? "shortcut-working" : "shortcut-locate");
+    return locate;
+  }
+
+  function drawShortcut(container, data, entry) {
+    const properties = node("dl", "preview-properties shortcut-properties");
+    const labels = {
+      target: t("复制目标路径", "Copy target path"),
+      arguments: t("复制参数", "Copy arguments"),
+      working: t("复制起始目录", "Copy working directory"),
+      description: t("复制说明", "Copy description"),
+    };
+    const fields = data.properties || [];
+    if (!fields.some(field => field.kind === "target")) {
       container.append(note(t("此快捷方式未公开文件系统目标。", "This shortcut does not expose a target path.")));
-      return;
     }
-    const properties = node("dl", "preview-properties");
-    for (const field of data.properties) {
-      properties.append(node("dt", "", field.label), node("dd", "", field.text));
+    for (const field of fields) {
+      const title = node("dt", "", field.label);
+      const value = node("dd", "shortcut-value");
+      value.dataset.field = field.kind;
+      const text = node("span", "", field.text);
+      text.dir = "ltr";
+      if (field.kind === "target") {
+        const last = field.text.lastIndexOf("\\") + 1;
+        if (last && last < field.text.length) {
+          const name = node("bdi", "shortcut-name", field.text.slice(last));
+          text.replaceChildren(field.text.slice(0, last), node("wbr"), name);
+        }
+      }
+      value.append(text, copyControl(labels[field.kind], () => field.text));
+      if (field.canLocate && entry?.path) {
+        if (field.kind === "target") value.classList.add("shortcut-target");
+        value.append(targetButton(container, entry, field));
+      }
+      properties.append(title, value);
     }
-    container.append(properties);
+    if (properties.childElementCount) container.append(properties);
   }
 
   function drawText(container, data, entry, options) {
-    const head = node("div", "preview-controls");
+    const head = node("div", "preview-controls text-tools");
     const code = node("pre", "preview-source");
     code.tabIndex = 0;
     // Display and search use the same line endings and UTF-16 offsets. Editing
     // and copying still use the complete original text, never the display page.
     const text = (data.text ?? "").replace(/\r\n?/g, "\n");
     const starts = [0];
-    let lines = 0, lastBreak = 0, pageStart = 0;
+    let lines = 0, lastBreak = 0, pageStart = 0, totalLines = text ? 1 : 0;
     for (let i = 0; i < text.length; i++) {
-      if (text.charCodeAt(i) === 10) { lastBreak = i + 1; lines++; }
+      if (text.charCodeAt(i) === 10) { lastBreak = i + 1; lines++; totalLines++; }
       if (lines < 2000 && i + 1 - pageStart < 96 * 1024) continue;
       let end = lines >= 2000 || lastBreak - pageStart >= 32 * 1024 ? lastBreak : i + 1;
       if (end < text.length && /[\uD800-\uDBFF]/.test(text[end - 1])) end--;
@@ -444,6 +629,12 @@
       pageStart = end;
       lines = 0;
     }
+    const lineCount = totalLines === 1 ? t("1 行", "1 line") : t("{n} 行", "{n} lines", {n:totalLines.toLocaleString(document.documentElement.lang)});
+    const summary = [data.encoding, lineCount].filter(Boolean).join(" · ");
+    const details = summary + (data.truncated ? t(" · 仅显示开头", " · Showing the beginning only") : "");
+    const meta = node("span", "text-info", details);
+    meta.title = details;
+    head.append(meta);
     let page = 0, previous, next, counter;
     function show(index, through = 0) {
       page = index;
@@ -480,7 +671,29 @@
         code.append(line);
       }
     }
-    if (options.expanded && options.find !== false) {
+    const tools = node("div", "text-actions");
+    const search = node("div", "preview-find-group text-search");
+    search.hidden = true;
+    const selectedText = () => {
+      const sel = window.getSelection();
+      if (!sel?.rangeCount || sel.isCollapsed || !code.contains(sel.anchorNode) || !code.contains(sel.focusNode)) return "";
+      // Use the source text nodes, excluding CSS line numbers and block separators.
+      return sel.getRangeAt(0).toString();
+    };
+    code.addEventListener("copy", event => {
+      const selected = selectedText();
+      if (!selected || !event.clipboardData) return;
+      event.clipboardData.setData("text/plain", selected);
+      event.preventDefault();
+    });
+    code.addEventListener("keydown", event => {
+      if (event.isComposing || event.altKey || !(event.ctrlKey || event.metaKey)) return;
+      if (event.key.toLowerCase() === "a") {
+        event.preventDefault();
+        window.getSelection().selectAllChildren(code);
+      }
+    });
+    if (options.find !== false) {
       const find = node("input", "preview-find");
       find.type = "search";
       find.maxLength = 2048;
@@ -488,11 +701,26 @@
       find.setAttribute("aria-label", find.placeholder);
       const hint = node("span", "preview-counter");
       hint.setAttribute("role", "status");
-      let last = -1, haystack;
+      let last = -1, haystack, timer;
+      const openFind = open => {
+        clearTimeout(timer);
+        search.hidden = !open;
+        toggle.setAttribute("aria-expanded", String(open));
+        if (open) {
+          find.focus({preventScroll:true});
+          find.select();
+        } else code.focus({preventScroll:true});
+      };
+      const toggle = iconButton("search", find.placeholder, () => openFind(search.hidden), find.placeholder + " (Ctrl+F)");
+      toggle.dataset.text = "find";
+      toggle.setAttribute("aria-expanded", "false");
+      toggle.setAttribute("aria-keyshortcuts", "Control+F");
+      tools.append(toggle);
       // U+0130 normally lowercases to two code points and shifts every
       // following match. Keep the folded text aligned with the displayed text.
       const fold = value => value.replace(/\u0130/g, "I").toLowerCase();
       const go = (backward = false) => {
+        clearTimeout(timer);
         const query = find.value;
         if (!query) { find.focus(); return; }
         haystack ??= fold(text);
@@ -512,33 +740,74 @@
         }
         selectRange(code, i - starts[index], query.length);
       };
-      find.addEventListener("input", () => { last = -1; hint.textContent = ""; });
-      find.addEventListener("keydown", event => {
-        if (event.key === "Enter" && !event.isComposing) { event.preventDefault(); go(event.shiftKey); }
+      find.addEventListener("input", event => {
+        clearTimeout(timer);
+        last = -1;
+        hint.textContent = "";
+        if (find.value && !event.isComposing) timer = setTimeout(() => {
+          if (find.isConnected && document.activeElement === find) go();
+        }, 150);
       });
-      const search = node("div", "preview-find-group");
+      const key = event => {
+        if (event.isComposing || event.altKey) return;
+        if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f") {
+          event.preventDefault();
+          openFind(true);
+        } else if (event.key === "Escape" && !search.hidden) {
+          event.preventDefault();
+          openFind(false);
+        } else if ((event.key === "Enter" && event.target === find) || event.key === "F3") {
+          event.preventDefault();
+          if (search.hidden) openFind(true);
+          go(event.shiftKey);
+        }
+      };
+      for (const element of [head, search, code]) element.addEventListener("keydown", key);
       search.append(find, hint, iconButton("up", t("上一个匹配", "Previous match"), () => go(true), t("上一个匹配（Shift+Enter）", "Previous match (Shift+Enter)")),
-        iconButton("down", t("下一个匹配", "Next match"), () => go(), t("下一个匹配（Enter）", "Next match (Enter)")));
-      head.append(search);
-      const wrap = button(t("自动换行", "Word wrap"), () => {
-        const wrapped = !code.classList.toggle("unwrapped");
-        wrap.setAttribute("aria-pressed", String(wrapped));
-      });
-      wrap.setAttribute("aria-pressed", "true");
-      head.append(wrap);
+        iconButton("down", t("下一个匹配", "Next match"), () => go(), t("下一个匹配（Enter）", "Next match (Enter)")),
+        iconButton("close", t("关闭查找", "Close find"), () => openFind(false)));
     }
-    if (options.expanded && data.canCopy && entry?.path) {
-      head.append(button(t("复制全文", "Copy all text"), () => q.rpc("preview_copy_text", { path: entry.path })
-        .then(() => notify(t("已复制全文", "All text copied"))).catch(error => notify(error.message, true))));
-    }
+    const wrap = iconButton("text-wrap", t("自动换行", "Word wrap"), () => {
+      const wrapped = !code.classList.toggle("unwrapped");
+      wrap.setAttribute("aria-pressed", String(wrapped));
+    });
+    wrap.dataset.text = "wrap";
+    wrap.setAttribute("aria-pressed", "true");
+    tools.append(wrap);
+    // Only the explicit full-reader action may fetch more data than is on hand.
+    const canReadAll = Boolean(options.expanded && data.canCopy && entry?.path &&
+      (!Number.isFinite(entry.size) || entry.size <= 32 * 1024 * 1024));
+    const previewOnly = data.truncated && !canReadAll;
+    const caption = previewOnly ? t("复制预览内容", "Copy preview text") : t("复制全文", "Copy all text");
+    const title = previewOnly ? t("复制预览或选中的内容", "Copy preview text or the selection")
+      : t("复制全文或选中的内容", "Copy all text or the selection");
+    const copy = iconButton("copy", caption, async () => {
+      const selected = selectedText();
+      copy.disabled = true;
+      try {
+        if (!selected && data.truncated && canReadAll) await q.rpc("preview_copy_text", {path:entry.path});
+        else await q.rpc("copy_text", {text:selected || data.text});
+        if (copy.isConnected) notify(selected || previewOnly ? t("已复制", "Copied") : t("已复制全文", "All text copied"));
+      } catch (error) {
+        if (copy.isConnected) notify(error.message, true);
+      } finally { copy.disabled = false; }
+    }, title);
+    copy.dataset.text = "copy";
+    copy.disabled = !text;
+    copy.addEventListener("mousedown", event => event.preventDefault());
+    const labelCopy = () => {
+      const label = selectedText() ? t("复制选中正文", "Copy selected text") : caption;
+      copy.setAttribute("aria-label", label);
+      copy.title = label === caption ? title : label;
+    };
+    copy.addEventListener("mouseenter", labelCopy);
+    copy.addEventListener("focus", labelCopy);
+    tools.append(copy);
+    head.append(tools);
     if (options.edit && data.editToken && entry?.path) {
       head.append(button(t("编辑", "Edit"), () => drawEditor(container, data, entry, options)));
     }
-    if (head.childElementCount) container.append(head);
-    container.append(code);
-    if (data.encoding) {
-      container.append(note(data.encoding + (data.truncated ? t(" · 仅显示开头", " · Showing the beginning only") : "")));
-    }
+    container.append(head, search, code);
   }
 
   function decorate(line, source, entry, budget) {
@@ -904,7 +1173,8 @@
       lastData = data;
       render(body, data, item, { expanded: true, edit: true, reload: () => load(), onPage: load,
         onItem: entry => {
-          trail.push({ item, options: modalOptions, scroll: body.scrollTop });
+          const folderFilter = body.querySelector(".preview-folder-filter")?.value;
+          trail.push({ item, options: {...modalOptions, folderFilter}, scroll: body.scrollTop });
           show(entry, { nested: true });
         }, ...modalOptions });
     } catch (error) {
@@ -968,7 +1238,7 @@
 
   async function show(entry, options = {}, rapid = false) {
     if (!entry?.path || !canNavigate()) return;
-    if (!dialog.open && !supports(entry)) {
+    if (!dialog.open && !options.nested && !supports(entry)) {
       const size = Number.isFinite(entry.size) ? q.formatSize(entry.size) + " · " : "";
       notify(size + t("无内容预览，按 Alt+Enter 查看属性。", "No content preview. Press Alt+Enter for properties."));
       return;
@@ -978,6 +1248,13 @@
     if (!options.nested) trail.length = 0;
     item = { ...entry, name: entry.name || q.basename(entry.path) };
     modalOptions = options;
+    const shortcut = !entry.isDir && /\.lnk$/i.test(entry.path);
+    dialog.classList.toggle("shortcut-look", shortcut);
+    header.querySelector(".shortcut-logo")?.remove();
+    if (shortcut) {
+      header.insertBefore(q.fileIcon(entry, "shortcut-logo", true), legend);
+      q.scheduleIcons();
+    }
     title.textContent = item.name;
     title.title = item.path;
     details.textContent = [item.isDir ? t("文件夹", "Folder") : "",
@@ -1034,9 +1311,10 @@
       return;
     }
     if (ctrl) {
-      const find = body.querySelector(".preview-find");
+      const find = body.querySelector(".preview-find, .preview-folder-filter");
       if (key.toLowerCase() === "f" && find) {
         event.preventDefault();
+        if (find.closest(".text-search")?.hidden) body.querySelector("[data-text=find]")?.click();
         find.focus();
         find.select();
       } else if (key.toLowerCase() === "s" && editor) {
@@ -1049,6 +1327,13 @@
       return;
     }
     if (writing || media) return;
+    if (key === "F3" && body.querySelector("[data-text=find]")) {
+      event.preventDefault();
+      const bar = body.querySelector(".text-search");
+      if (bar.hidden) body.querySelector("[data-text=find]").click();
+      else bar.querySelector(event.shiftKey ? ".icon-up" : ".icon-down")?.closest("button")?.click();
+      return;
+    }
     if ((key === "Backspace" || (event.altKey && key === "ArrowLeft")) && trail.length) {
       event.preventDefault();
       if (!event.repeat) goBack();

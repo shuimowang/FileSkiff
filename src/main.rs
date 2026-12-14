@@ -288,9 +288,9 @@ impl Model {
             "save_state" => self.preferences.save(req.id, a),
             "browse" => self.browser.browse(req),
             "page" | "locate_item" => self.browser.snapshot_query(a, req.command == "locate_item"),
-            "preview" | "preview_transcode" | "preview_compat" | "preview_assets"
-            | "picture_detail" | "picture_export" | "pdf_page" | "pdf_find" | "pdf_text"
-            | "sheet_page" | "sheet_find" => {
+            "preview" | "shortcut_location" | "preview_transcode" | "preview_compat"
+            | "preview_assets" | "picture_detail" | "picture_copy" | "picture_export"
+            | "pdf_page" | "pdf_find" | "pdf_text" | "sheet_page" | "sheet_find" => {
                 previews::worker::request(&req.command, a, self.hwnd, cancelled)
             }
             "preview_save_text" => previews::save_text(
@@ -953,7 +953,7 @@ fn desktop() -> Result<(), String> {
             let writing= writes_files(&req);
             if writing { queued.fetch_add(1,Ordering::AcqRel); }
             let queue=match req.command.as_str() {
-                "preview"|"preview_transcode"|"preview_compat"|"preview_assets"|"picture_detail"|"picture_export"|"pdf_page"|"pdf_find"|"pdf_text"|"sheet_page"|"sheet_find"|
+                "preview"|"shortcut_location"|"preview_transcode"|"preview_compat"|"preview_assets"|"picture_detail"|"picture_copy"|"picture_export"|"pdf_page"|"pdf_find"|"pdf_text"|"sheet_page"|"sheet_find"|
                 "archive_preview"|"archive_list"|"archive_unlock"=>&preview_jobs,
                 _=>&jobs,
             };

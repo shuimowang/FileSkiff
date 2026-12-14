@@ -2009,7 +2009,7 @@
         if (!data) { preview.info(body, item); return; }
         preview.render(body, data, item, {page, onPage:load, playMedia:playMedia && playbackEpoch === preview.playbackEpoch(),
           onArchive:() => window.QingyuArchive.show(item.path, otherPane()?.path),
-          onItem:entry => open(entry)});
+          onItem:entry => preview.show(entry, {nested:true})});
       }).catch(error => {
         if (epoch === previewEpoch) preview.failure(body, error, () => load(page));
       }).finally(() => {

@@ -361,25 +361,191 @@ fn read_shortcut(path: &Path) -> windows::core::Result<Value> {
         persist.Load(PCWSTR(wide.as_ptr()), STGM_READ)?;
         let mut buffer = vec![0; 32768];
         let mut properties = Vec::new();
-        link.GetPath(&mut buffer, std::ptr::null_mut(), SLGP_RAWPATH.0 as u32)
-            .ok();
-        add_property(&mut properties, t("目标", "Target"), &buffer);
+        if link
+            .GetPath(&mut buffer, std::ptr::null_mut(), SLGP_RAWPATH.0 as u32)
+            .is_ok()
+        {
+            add_property(&mut properties, "target", t("目标", "Target"), &buffer);
+        }
         buffer.fill(0);
-        link.GetArguments(&mut buffer).ok();
-        add_property(&mut properties, t("参数", "Arguments"), &buffer);
+        if link.GetArguments(&mut buffer).is_ok() {
+            add_property(
+                &mut properties,
+                "arguments",
+                t("参数", "Arguments"),
+                &buffer,
+            );
+        }
         buffer.fill(0);
-        link.GetWorkingDirectory(&mut buffer).ok();
-        add_property(&mut properties, t("起始位置", "Start in"), &buffer);
+        if link.GetWorkingDirectory(&mut buffer).is_ok() {
+            add_property(
+                &mut properties,
+                "working",
+                t("起始位置", "Start in"),
+                &buffer,
+            );
+        }
         buffer.fill(0);
-        link.GetDescription(&mut buffer).ok();
-        add_property(&mut properties, t("说明", "Description"), &buffer);
+        if link.GetDescription(&mut buffer).is_ok() {
+            add_property(
+                &mut properties,
+                "description",
+                t("说明", "Description"),
+                &buffer,
+            );
+        }
         Ok(json!({"kind":"shortcut","properties":properties}))
     }
 }
 
-fn add_property(fields: &mut Vec<Value>, key: &str, data: &[u16]) {
+fn add_property(fields: &mut Vec<Value>, kind: &str, key: &str, data: &[u16]) {
     let size = data.iter().position(|c| *c == 0).unwrap_or(data.len());
     if size > 0 {
-        fields.push(json!({"label":key,"text":String::from_utf16_lossy(&data[..size])}));
+        let text = String::from_utf16_lossy(&data[..size]);
+        let can_locate = matches!(kind, "target" | "working") && target_path(&text).is_some();
+        fields.push(json!({"kind":kind,"label":key,"text":text,"canLocate":can_locate}));
+    }
+}
+
+// The Shell's raw path may use an environment variable for the drive.
+// Don't expand percent signs in literal filenames or treat arguments as paths.
+fn target_path(raw: &str) -> Option<String> {
+    let path = if let Some(variable) = raw.strip_prefix('%') {
+        let (key, tail) = variable.split_once('%')?;
+        if key.is_empty() || !tail.is_empty() && !tail.starts_with(['\\', '/']) {
+            return None;
+        }
+        format!("{}{tail}", std::env::var(key).ok()?)
+    } else {
+        raw.to_owned()
+    };
+    let path = crate::clean_path(Path::new(&path));
+    (Path::new(&path).is_absolute() && !path.starts_with(r"\\.\") && !path.contains(['"', '\0']))
+        .then_some(path)
+}
+
+// Performed only on click, in the bounded preview process. A link can change
+// between drawing the preview and the user choosing to follow the displayed path.
+pub(super) fn shortcut_location(
+    link: &Path,
+    expected: &str,
+    working: bool,
+) -> Result<Value, String> {
+    let changed = || {
+        t(
+            "快捷方式的目标已变化，请刷新预览后重试。",
+            "The shortcut target changed. Refresh the preview and try again.",
+        )
+        .to_owned()
+    };
+    if !link
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("lnk"))
+    {
+        return Err(changed());
+    }
+    let kind = if working { "working" } else { "target" };
+    let info = shortcut(link)?;
+    let target = info["properties"]
+        .as_array()
+        .and_then(|fields| {
+            fields
+                .iter()
+                .find(|f| f["kind"] == kind && f["canLocate"] == true)
+        })
+        .and_then(|f| f["text"].as_str())
+        .filter(|text| *text == expected)
+        .and_then(target_path)
+        .ok_or_else(changed)?;
+    let mode = if working { "--open" } else { "--select" };
+    let resolved = crate::launch::parse([mode.to_owned(), target]).map_err(|_| {
+        t(
+            "无法定位此路径，目标可能已移动、删除或暂时无法访问。",
+            "The target may have moved, been deleted, or become inaccessible.",
+        )
+        .to_owned()
+    })?;
+    let location = resolved.tabs.first().ok_or_else(changed)?;
+    if working && !location.selection.is_empty() {
+        return Err(changed());
+    }
+    Ok(json!({"folder":location.folder,"target":location.selection.first()}))
+}
+
+#[cfg(test)]
+mod shortcut_tests {
+    use super::*;
+
+    #[test]
+    fn only_filesystem_targets_and_start_folders_offer_navigation() {
+        let mut fields = Vec::new();
+        for kind in ["target", "arguments", "working", "description"] {
+            add_property(
+                &mut fields,
+                kind,
+                "localized",
+                &r"D:\文件 100%\a.exe".encode_utf16().collect::<Vec<_>>(),
+            );
+        }
+        assert_eq!(
+            fields
+                .iter()
+                .filter(|f| f["canLocate"] == true)
+                .map(|f| f["kind"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            ["target", "working"]
+        );
+        for value in [
+            "",
+            "relative.exe",
+            "shell:AppsFolder",
+            "https://example.org",
+            r"\\.\pipe\demo",
+        ] {
+            assert!(target_path(value).is_none());
+        }
+        assert_eq!(
+            target_path(r"C:\folder\%TEMP%\test.txt").as_deref(),
+            Some(r"C:\folder\%TEMP%\test.txt")
+        );
+        assert!(target_path(r"%SystemRoot%\explorer.exe").is_some());
+    }
+
+    #[test]
+    fn shortcut_does_not_follow_a_changed_target_or_its_arguments() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dest = tmp.path().join("目标 02.exe");
+        let wd = tmp.path().join("工作目录");
+        let link_path = tmp.path().join("入口.lnk");
+        std::fs::write(&dest, b"not executable").unwrap();
+        std::fs::create_dir(&wd).unwrap();
+        {
+            let _apt = Apartment::open().unwrap();
+            unsafe {
+                let shell: IShellLinkW =
+                    CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).unwrap();
+                shell.SetPath(&HSTRING::from(dest.as_os_str())).unwrap();
+                shell.SetArguments(&HSTRING::from("not-a-path")).unwrap();
+                shell
+                    .SetWorkingDirectory(&HSTRING::from(wd.as_os_str()))
+                    .unwrap();
+                shell
+                    .cast::<IPersistFile>()
+                    .unwrap()
+                    .Save(&HSTRING::from(link_path.as_os_str()), true)
+                    .unwrap();
+            }
+        }
+        let path = dest.to_str().unwrap();
+        let location = shortcut_location(&link_path, path, false).unwrap();
+        assert_eq!(location["target"], path);
+        assert_eq!(location["folder"], tmp.path().to_str().unwrap());
+        let start = shortcut_location(&link_path, wd.to_str().unwrap(), true).unwrap();
+        assert!(start["target"].is_null());
+        assert_eq!(start["folder"], wd.to_str().unwrap());
+        assert!(shortcut_location(&link_path, "not-a-path", false).is_err());
+        assert!(shortcut_location(&link_path, wd.to_str().unwrap(), false).is_err());
+        std::fs::remove_file(dest.clone()).unwrap();
+        assert!(shortcut_location(&link_path, path, false).is_err());
     }
 }

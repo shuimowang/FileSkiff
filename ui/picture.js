@@ -12,6 +12,7 @@
     reset: "M3 4v6h6M3.5 9.5A8.5 8.5 0 1 1 5 17M12 7v5l3 2",
     expand: "M9 4H4v5m11-5h5v5M4 15v5h5m6 0h5v-5M4 4l5 5m11-5-5 5M4 20l5-5m11 5-5-5",
     crop: "M6 2v14a2 2 0 0 0 2 2h14M2 6h14a2 2 0 0 1 2 2v14M21 3l-9 9",
+    copy: "M15 5V3H3v12h2M8 8h13v13H8zM8 18l4-4 4 4 2-2 3 3M17 12h.1",
     export: "M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5",
   };
   const sessions = new Set();
@@ -116,6 +117,8 @@
     if (dialog) maximize.setAttribute("aria-pressed",String(dialog.classList.contains("picture-wide")));
     const crop=button("crop",t("裁剪与调整尺寸","Crop and resize"),editPicture,"C");
     crop.disabled=true;
+    const copy=button("copy",t("复制图片","Copy image"),copyImage);
+    copy.disabled=true;
     const save=button("export",t("另存 PNG 副本","Save PNG copy"),saveCopy);
     save.append(el("span","",t("另存副本","Save copy")));
     save.title=t("选择目录，另存当前画面为 PNG，不含照片元数据","Choose a folder to save the current frame as PNG without photo metadata");
@@ -129,7 +132,7 @@
     }
     group(smaller,gauge,larger,fit);
     group(left,right,mirror,reset);
-    group(bg,...(dialog?[maximize]:[]),...(local?[crop]:[]),...(local||originalTooLarge?[save]:[]));
+    group(bg,...(dialog?[maximize]:[]),...(local?[copy,crop]:[]),...(local||originalTooLarge?[save]:[]));
     viewport.append(img,info,status);
     root.append(viewport,tools);
     host.append(root);
@@ -252,6 +255,21 @@
         }
       });
     }
+    let copying=false;
+    async function copyImage(){
+      if (!local || copy.disabled || !live()) return;
+      copy.disabled=copying=true;
+      copy.setAttribute("aria-busy","true");
+      try {
+        await q.rpc("picture_copy",{...request,turns,flip,slot:"picture-copy"});
+        if (live()) show(t("已复制图片","Image copied"));
+      } catch(error) {
+        if (live()) show(error.message,true);
+      } finally {
+        copy.disabled=copying=false;
+        copy.removeAttribute("aria-busy");
+      }
+    }
     async function saveCopy(){
       if (!local || save.disabled) return;
       const options={...request,turns,flip};
@@ -322,7 +340,7 @@
       width=data.width||img.naturalWidth;
       height=data.height||img.naturalHeight;
       full=width===img.naturalWidth && height===img.naturalHeight;
-      crop.disabled=!local;
+      copy.disabled=crop.disabled=!local;
       img.style.width=width+"px"; img.style.height=height+"px";
       root.style.setProperty("--ratio",width+"/"+height);
       if (!full && !local)gauge.title=t("按原图尺寸放大，清晰度受预览分辨率限制","Original dimensions at reduced preview resolution");
@@ -341,6 +359,7 @@
       sessions.delete(session);
       observer.disconnect();
       if(fetching)q.rpc("preview_cancel",{slot}).catch(()=>{});
+      if(copying)q.rpc("preview_cancel",{slot:"picture-copy"}).catch(()=>{});
       img.removeAttribute("src");
     }};
   }

@@ -849,6 +849,31 @@ pub fn copy_text(text: &str) -> Result<(), String> {
     Clipboard::write(&[(13, bytes)])
 }
 
+pub(crate) fn clipboard_sequence() -> u32 {
+    unsafe { GetClipboardSequenceNumber() }
+}
+
+pub(crate) fn copy_picture(
+    png: Vec<u8>,
+    dib: Vec<u8>,
+    sequence: u32,
+    stop: &dyn Fn() -> bool,
+) -> Result<(), String> {
+    const CF_DIBV5: u32 = 17;
+    let format = unsafe { RegisterClipboardFormatW(wide("PNG").as_ptr()) };
+    if format == 0 {
+        return Err(crate::i18n::fmt!(
+            "无法写入剪贴板：{}",
+            "Could not write to the clipboard: {}",
+            io::Error::last_os_error()
+        ));
+    }
+    // Never let an earlier decode replace a newer copy from another window.
+    Clipboard::write_if(&[(format, png), (CF_DIBV5, dib)], || {
+        !stop() && sequence != 0 && clipboard_sequence() == sequence
+    })
+}
+
 pub fn copy_file_paths(paths: &[String], cut: bool) -> Result<(), String> {
     let paths = selection(paths)?;
     let mut drop_data = vec![0u8; 20];
@@ -945,11 +970,22 @@ impl Clipboard {
     }
 
     fn write(formats: &[(u32, Vec<u8>)]) -> Result<(), String> {
+        Self::write_if(formats, || true)
+    }
+
+    fn write_if(formats: &[(u32, Vec<u8>)], valid: impl Fn() -> bool) -> Result<(), String> {
         let blocks = formats
             .iter()
             .map(|(_, bytes)| GlobalBlock::new(bytes))
             .collect::<Result<Vec<_>, _>>()?;
         let _clipboard = Self::open()?;
+        if !valid() {
+            return Err(t(
+                "剪贴板内容已变化，请重新复制图片。",
+                "The clipboard changed. Copy the image again.",
+            )
+            .into());
+        }
         if unsafe { EmptyClipboard() } == 0 {
             return Err(crate::i18n::fmt!(
                 "无法更新剪贴板：{}",
