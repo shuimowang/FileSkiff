@@ -1,4 +1,4 @@
-//! Opt-in snapshot for one local FileSkiff window. Readers open the section
+//! Live snapshot for one local FileSkiff window. Readers open the section
 //! read-only; no messages, commands, clipboard, files or listening sockets.
 use crate::i18n::t;
 use serde_json::Value;
@@ -53,8 +53,8 @@ const READ_RIGHTS: u32 = FILE_MAP_READ | READ_CONTROL;
 
 fn unavailable() -> String {
     t(
-        "该窗口没有可用的青屿状态，请检查窗口和读取开关。",
-        "FileSkiff status is unavailable. Check the window and the sharing switch.",
+        "青屿窗口尚未就绪或已关闭，请检查目标窗口后重试。",
+        "The FileSkiff window is not ready or has closed. Check the target window and try again.",
     )
     .into()
 }
@@ -528,22 +528,36 @@ impl Write for Payload {
 }
 
 pub fn query(hwnd: isize) -> Result<Value> {
-    let (id, lock, section) = open_snapshot(hwnd, window_pid(hwnd)?, false)?;
+    let (id, lock, section) =
+        open_snapshot(hwnd, window_pid(hwnd)?, false).map_err(|error| match error {
+            ReadError::Denied(reason) => reason,
+            _ => unavailable(),
+        })?;
     read_snapshot(id, &lock, &section)
 }
 
+#[derive(Debug)]
 pub(crate) enum ReadError {
-    Denied,
+    NotReady,
+    OtherExecutable,
+    Privilege,
+    Denied(String),
     Failed,
 }
 
+impl From<String> for ReadError {
+    fn from(reason: String) -> Self {
+        Self::Denied(reason)
+    }
+}
+
 pub(crate) fn protocol_snapshot(hwnd: isize, pid: u32) -> std::result::Result<Value, ReadError> {
-    let (id, lock, section) = open_snapshot(hwnd, pid, true).map_err(|_| ReadError::Denied)?;
+    let (id, lock, section) = open_snapshot(hwnd, pid, true)?;
     read_snapshot(id, &lock, &section).map_err(|_| {
         if id.active() {
             ReadError::Failed
         } else {
-            ReadError::Denied
+            ReadError::Denied(unavailable())
         }
     })
 }
@@ -552,21 +566,28 @@ fn open_snapshot(
     hwnd: isize,
     pid: u32,
     check_elevation: bool,
-) -> Result<(Identity, OwnedHandle, OwnedHandle)> {
-    let nonce = unsafe { GetPropW(hwnd as HWND, PROPERTY) as usize };
-    if nonce == 0 || session(pid)? != session(unsafe { GetCurrentProcessId() })? {
-        return Err(unavailable());
+) -> std::result::Result<(Identity, OwnedHandle, OwnedHandle), ReadError> {
+    if session(pid)? != session(unsafe { GetCurrentProcessId() })? {
+        return Err(unavailable().into());
     }
-    let id = Identity { hwnd, pid, nonce };
     let target = own(unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) })?;
     let this = unsafe { GetCurrentProcess() };
     let sid = user(this)?;
-    if (check_elevation && !ordinary(target.as_raw_handle()))
-        || image(target.as_raw_handle())? != image(this)?
-        || user(target.as_raw_handle())? != sid
-    {
-        return Err(unavailable());
+    if user(target.as_raw_handle())? != sid {
+        return Err(unavailable().into());
     }
+    if check_elevation && !ordinary(target.as_raw_handle()) {
+        return Err(ReadError::Privilege);
+    }
+    if image(target.as_raw_handle())? != image(this)? {
+        return Err(ReadError::OtherExecutable);
+    }
+    // Inspect the publication only after validating the session, user and image.
+    let nonce = unsafe { GetPropW(hwnd as HWND, PROPERTY) as usize };
+    if nonce == 0 {
+        return Err(ReadError::NotReady);
+    }
+    let id = Identity { hwnd, pid, nonce };
     let (section_name, lock_name) = id.names();
     let lock = own(unsafe { OpenMutexW(LOCK_RIGHTS, 0, lock_name.as_ptr()) })?;
     let section = own(unsafe { OpenFileMappingW(READ_RIGHTS, 0, section_name.as_ptr()) })?;
@@ -654,7 +675,7 @@ mod tests {
     }
 
     #[test]
-    fn explicit_window_opt_in_and_cleanup() {
+    fn window_snapshot_lifetime_and_cleanup() {
         fn threadsafe<T: Send + Sync>() {}
         threadsafe::<Context>();
         let a = Window::new();
@@ -664,6 +685,10 @@ mod tests {
         assert!(query(0).is_err());
         assert!(query(a.hwnd()).is_err());
         assert!(first.published.lock().unwrap().is_none());
+        assert!(matches!(
+            open_snapshot(a.hwnd(), window_pid(a.hwnd()).unwrap(), false),
+            Err(ReadError::NotReady)
+        ));
         first.update(Some(&sample())).unwrap();
         assert_eq!(query(a.hwnd()).unwrap(), sample());
         assert!(query(b.hwnd()).is_err());

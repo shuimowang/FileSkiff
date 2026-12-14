@@ -131,7 +131,11 @@
   padding:15px; margin-top:13px; border:1px solid var(--border); border-radius:9px; background:var(--chrome);
 }
 .preferences .integration-menu { padding: 15px; margin-top: 13px; }
-.preferences .integration-path { margin-top: 0; }
+.preferences .integration-access { margin-top: 0; }
+.integration-access:has(> [hidden]:first-child):has(> [hidden]:last-child) { display: none; }
+.preferences .integration-access .integration-query:first-child { margin-top: 0; }
+.preferences .integration-access .integration-query + .integration-query { margin-top: 12px; }
+.integration-access .integration-query summary { cursor: pointer; color: var(--accent); }
 .preferences .integration-path .integration-command { margin-top: 9px; }
 .preferences .integration-commands > .integration-note:last-child { margin-top: 12px; }
 .preferences .integration-directory code { overflow-wrap: anywhere; }

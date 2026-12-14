@@ -211,7 +211,7 @@ fn merge(mut disk: Value, old: &Value, next: &Value, preserve_tabs: bool) -> Val
     if done {
         disk["prefs"]["setupPending"] = false.into();
     }
-    // A read-only sharing permission is confined to the active window.
+    // Discard the retired per-window flag from older settings.
     if let Some(prefs) = disk["prefs"].as_object_mut() {
         prefs.remove("shareWindow");
     }

@@ -1,6 +1,6 @@
 //! Optional, one-shot file-manager v1 transport. No provider discovery,
 //! settings reads, WebView creation, or clipboard fallback in the client.
-use crate::window_context;
+use crate::{i18n::t, window_context};
 use serde::{Deserialize, Deserializer, de};
 use serde_json::{Map, Value, json};
 use std::{
@@ -21,6 +21,10 @@ enum Error {
     Unsupported,
     Missing,
     Denied,
+    NotReady,
+    OtherExecutable,
+    Privilege,
+    NoWindowAccess,
     TooLarge,
     Gone,
     NotRunning,
@@ -39,7 +43,38 @@ impl Error {
             Self::Missing => ("pathNotFound", "The item could not be found."),
             Self::Denied => (
                 "accessDenied",
-                "Check access permissions and window sharing.",
+                t(
+                    "无法访问该路径，请检查文件或目录权限。",
+                    "Check access to the requested file or folder.",
+                ),
+            ),
+            Self::NotReady => (
+                "accessDenied",
+                t(
+                    "青屿窗口正在初始化或已关闭，请切回已加载的文件列表再试。",
+                    "The FileSkiff window is starting up or has closed. Switch to a loaded file list and try again.",
+                ),
+            ),
+            Self::OtherExecutable => (
+                "accessDenied",
+                t(
+                    "所选程序与目标窗口不匹配。请核对青屿「设置 → 清理与卸载」中的程序路径，在 Quicker 中重新检测。",
+                    "The selected program does not match this window. Check the executable in FileSkiff Settings → Cleanup & uninstall, then detect it again in Quicker.",
+                ),
+            ),
+            Self::Privilege => (
+                "accessDenied",
+                t(
+                    "无法确认普通用户权限。请使用普通权限运行协议客户端和青屿窗口。",
+                    "Run the protocol client and the FileSkiff window without administrator privileges.",
+                ),
+            ),
+            Self::NoWindowAccess => (
+                "accessDenied",
+                t(
+                    "无法读取目标窗口。请确认两个程序在同一 Windows 用户会话中运行。",
+                    "Cannot read this window. Check that both programs run in the same Windows user session.",
+                ),
             ),
             Self::TooLarge => (
                 "tooLarge",
@@ -286,7 +321,10 @@ fn context(target: &Value, args: &Value) -> Result<Value> {
         _ => {}
     }
     let snapshot = window_context::protocol_snapshot(hwnd, pid).map_err(|e| match e {
-        window_context::ReadError::Denied => Error::Denied,
+        window_context::ReadError::NotReady => Error::NotReady,
+        window_context::ReadError::OtherExecutable => Error::OtherExecutable,
+        window_context::ReadError::Privilege => Error::Privilege,
+        window_context::ReadError::Denied(_) => Error::NoWindowAccess,
         window_context::ReadError::Failed => Error::Internal,
     });
     if window_context::window_pid(hwnd) != Ok(pid) {
@@ -329,7 +367,7 @@ fn project(snapshot: &Value, result: &mut Value, location: bool, selection: bool
 
 fn execute(request: Request) -> Result<Value> {
     if !window_context::ordinary_client() {
-        return Err(Error::Denied);
+        return Err(Error::Privilege);
     }
     let args = request.args.0.ok_or(Error::Invalid)?;
     match request.op.as_str() {
@@ -460,6 +498,22 @@ mod tests {
         assert_eq!(result["requestId"], "a");
         assert!(result.get("result").is_none());
         result["error"]["code"].clone()
+    }
+
+    #[test]
+    fn access_errors_keep_the_protocol_code_with_distinct_hints() {
+        let mut messages = std::collections::HashSet::new();
+        for error in [
+            Error::NotReady,
+            Error::OtherExecutable,
+            Error::Privilege,
+            Error::NoWindowAccess,
+            Error::Denied,
+        ] {
+            let body = error.body();
+            assert_eq!(body["code"], "accessDenied");
+            assert!(messages.insert(body["message"].as_str().unwrap().to_owned()));
+        }
     }
 
     #[test]

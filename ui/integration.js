@@ -73,48 +73,31 @@
     return control;
   }
 
-  function windowAccess() {
+  function protocolTools() {
     const section = node('section', 'integration-access');
-    const line = node('div', 'integration-line');
-    const title = t('允许本机读取窗口信息', 'Allow local access to window information');
-    const state = node('span', 'integration-state');
-    const hint = node('p', 'integration-note', t(
-      '仅对当前窗口生效。本机同一用户会话中的程序可按窗口句柄读取当前目录、选中项路径和标签页。关闭开关或窗口后立即停止，重启后默认关闭。',
-      'Apps in your local Windows session can use this window’s handle to read its current folder, selected paths and tabs. Access stops immediately when you turn this off or close the window. It stays off after restart.'));
-    hint.id = 'windowSharingHint';
-    const error = node('p', 'integration-note error');
-    error.id = 'windowSharingError';
-    error.setAttribute('role', 'alert');
-    const toggle = switchButton('windowSharingToggle', title, hint.id, async () => {
-      toggle.disabled = true;
-      error.textContent = '';
-      try {
-        await q.setWindowSharing(q.state.prefs.shareWindow !== true);
-      } catch (failure) {
-        error.textContent = failure.message;
-      } finally {
-        sync();
-        toggle.disabled = false;
-      }
-    });
-    function sync() {
-      const enabled = q.state.prefs.shareWindow === true;
-      state.textContent = enabled ? t('已启用', 'On') : t('已关闭', 'Off');
-      state.classList.toggle('active', enabled);
-      toggle.setAttribute('aria-checked', String(enabled));
-    }
-    line.append(node('strong', '', title), state, toggle);
     const query = node('details', 'integration-query');
     query.hidden = true;
     query.addEventListener('toggle', () => {
       if (query.open) query.scrollIntoView({ block: 'nearest' });
     });
-    section.append(line, hint, error, query);
-    sync();
+    const provider = node('details', 'integration-query');
+    provider.hidden = true;
+    section.append(provider, query);
     return {
       section,
-      update(value) {
-        sync();
+      update(info) {
+        const value = info.queryCommand;
+        const entry = info.pathEntry;
+        const stable = entry?.enabled && !entry.stale && !entry.conflict && entry.directory;
+        const client = stable ? entry.directory + '\\fileskiff.exe' : info.exe;
+        provider.hidden = !client;
+        if (client) provider.replaceChildren(
+          node('summary', '', t('接入 Quicker 资源管理器', 'Connect to Quicker')),
+          node('p', 'integration-note', stable
+            ? t('在「接入其他资源管理器」选择下方程序。升级青屿后请在 Quicker 中重新检测。', 'Select the program below in Quicker’s file manager settings. Run detection again after updating FileSkiff.')
+            : t('在 Quicker 中选择此窗口的主程序。程序路径变化后需重新选择。', 'Select this window’s executable in Quicker. Select it again if the path changes.')),
+          command('quickerClient', t('协议程序路径', 'Protocol client path'), client),
+          node('p', 'integration-note', t('在 Quicker 点「验证窗口」，5 秒内切回这个青屿窗口。', 'Click Verify window in Quicker, then switch back to this FileSkiff window within 5 seconds.')));
         query.hidden = !value;
         if (value) query.replaceChildren(
           node('summary', '', t('查询命令示例', 'Example query command')),
@@ -235,8 +218,8 @@
       if (commands.open && commands.matches(':focus-within')) commands.scrollIntoView({ block: 'nearest' });
     });
     const path = pathTools(request);
-    const access = windowAccess();
-    body.append(menu, path.section, access.section, commands);
+    const access = protocolTools();
+    body.append(access.section, menu, path.section, commands);
     panel.append(body);
     host.append(panel);
 
@@ -274,17 +257,13 @@
       // Keep the user's disclosure choice when refreshing or changing PATH.
       if (!initialized) {
         if (info.managed) {
-          body.prepend(path.section, commands);
-          commands.open = true;
+          access.section.after(path.section, commands);
         }
         initialized = true;
       }
       summary.classList.toggle('short-commands', Boolean(info.shortCommands));
       commands.replaceChildren(
         summary,
-        node('p', 'integration-note', t(
-          '仅在安装了 Quicker 时使用。两条命令均无需开启窗口信息读取。',
-          'Use these commands only if Quicker is installed. They do not require access to window information.')),
         node('p', 'integration-note', t(
           '在 Quicker「设置 → 动作 → 模块功能选项 → 资源管理器」中，分别粘贴以下命令，保留引号和 %path%。',
           'In Quicker, go to Settings → Actions → Module options → File Explorer. Paste each command with the quotes and %path% intact.')),
@@ -303,7 +282,7 @@
           command('fallbackOpen', t('打开文件夹', 'Open folder'), launcher + ' --open "%path%"'));
         commands.append(alternate);
       }
-      access.update(info.queryCommand);
+      access.update(info);
       path.update(info.pathEntry, info.managed);
     }
 

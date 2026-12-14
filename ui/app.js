@@ -40,9 +40,6 @@
     "searchStatus", "toast", "menu", "dialog"].map(id => [id, byId(id)]));
   const state = { tabs: [], activeTab: "", favorites: [], locations: [], defaultPath: "",
     prefs: { language: "zh-CN", matchMode: "literal", setupPending: false, showHidden: false, showProtected: false, showExtensions: true, showTips: true, autoPlay: true, preview: false, restoreTabs: true, reduceMotion: false, sidebarHidden: false, theme: "system", viewMode: "details" } };
-  // Window sharing is permission for this one running window only. Neither
-  // settings serialization nor the generic preference loader sees this flag.
-  Object.defineProperty(state.prefs, "shareWindow", { value: false, writable: true });
   const search = { kind: "search", scope: null, fixedScope: false, hasCriteria: false, covered: true, items: [], selected: new Map(), total: 0, more: false, offset: 0,
     text: "", anchor: -1, cursor: -1, selectionSerial: 0, epoch: 0, status: "", version: null, building: true };
   const iconCache = new Map(), iconMisses = new Map(), tabNodes = new Map(), waiters = new Map();
@@ -425,6 +422,7 @@
       startX = null;
       if (!node.classList.contains("reordering")) return;
       node.classList.remove("reordering");
+      queueContext();
       save();
     });
   }
@@ -2520,7 +2518,9 @@
     toast(message, true);
   }
   function focusAddress() { dom.address.focus(); dom.address.select(); }
-  let contextTimer = 0, sharingRevision = 0;
+  // Each window owns its snapshot. Publish once at startup and coalesce
+  // bursts of list or selection updates without polling idle windows.
+  let contextTimer = 0, contextDirty = false, contextPending = false, contextRetries = 0;
   function windowSnapshot() {
     const pane = activePane();
     const snapshot = { schema: 1, path: pane?.path ?? null,
@@ -2539,36 +2539,36 @@
     return snapshot;
   }
   function queueContext() {
-    if (!state.prefs.shareWindow || contextTimer) return;
-    const revision = sharingRevision;
-    contextTimer = setTimeout(() => {
-      contextTimer = 0;
-      if (!state.prefs.shareWindow || revision !== sharingRevision) return;
-      rpc("window_context", { snapshot: windowSnapshot() }).catch(async error => {
-        if (revision !== sharingRevision) return;
-        try { await setWindowSharing(false); } catch (_) {}
-        report(error);
-      });
-    }, 24);
+    if (!sessionReady) return;
+    contextDirty = true;
+    if (!contextPending && !contextTimer) contextTimer = setTimeout(publishContext, 16);
   }
-  async function setWindowSharing(enabled) {
+  async function publishContext() {
     clearTimeout(contextTimer);
     contextTimer = 0;
-    const revision = ++sharingRevision;
-    const old = state.prefs.shareWindow;
-    state.prefs.shareWindow = false;
+    if (!sessionReady || !contextDirty || contextPending) return;
+    contextPending = true;
+    contextDirty = false;
     try {
-      await rpc("window_context", enabled ? { snapshot: windowSnapshot() } : {});
-      if (revision === sharingRevision) {
-        state.prefs.shareWindow = enabled;
-        if (enabled) queueContext();
+      await rpc("window_context", { snapshot: windowSnapshot() });
+      contextRetries = 0;
+    } catch (error) {
+      // Native failures invalidate the old view. Retry with the latest data,
+      // and remain available for subsequent events even after a busy startup.
+      if (contextRetries < 3) {
+        contextDirty = true;
+        contextTimer = setTimeout(publishContext, 100 * (4 ** contextRetries++));
+      } else if (contextRetries === 3) {
+        ++contextRetries;
+        report(error);
       }
-    } catch (err) {
-      if (revision === sharingRevision) state.prefs.shareWindow = old;
-      throw err;
+    } finally {
+      contextPending = false;
+      if (contextDirty && !contextTimer) queueContext();
     }
   }
-  const api = window.Qingyu = { rpc, toast, state, fileIcon, scheduleIcons, setWindowSharing, searchPane: search, locateSearchItem, setTheme, toggleSidebar, activePane, otherPane, selection, navigate, refresh, open, addTab, closeTab,
+  window.addEventListener("blur", publishContext);
+  const api = window.Qingyu = { rpc, toast, state, fileIcon, scheduleIcons, searchPane: search, locateSearchItem, setTheme, toggleSidebar, activePane, otherPane, selection, navigate, refresh, open, addTab, closeTab,
     currentTab, switchTab, cycleTab, reopenTab, sortBy, get headerColumns() { return headerColumns(); }, changeLanguage, revealPath, isPinned, same, toggleSplit, togglePreview, viewMode, setViewMode, showSearch, closeSearch, searchOpen, save, saveNow, renderSidebar, select, selectAll,
     moveSelection, history, up, focusAddress, formatSize, typeOf, parentOf, basename, repaint: () => {
       for (const pane of [currentTab()?.left, currentTab()?.right].filter(Boolean)) queueRows(pane);
@@ -2827,6 +2827,8 @@
         rpc("save_state", { ...sessionSnapshot(), initial: true }).catch(report);
       }
       sessionReady = true;
+      contextDirty = true;
+      publishContext();
       rpc("search", { action: "status", slot: "index-status" }).then(data => {
         if (!data || search.epoch) return;
         search.status = data.status; search.version = data.version; search.building = data.building;

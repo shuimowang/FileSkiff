@@ -357,8 +357,8 @@ pub(crate) fn print_usage(version_only: bool) {
     let mut message = format!("FileSkiff {}", env!("CARGO_PKG_VERSION"));
     if !version_only {
         message.push_str(t(
-            "\n\n--open <目录>    打开目录\n--select <路径>...    定位文件或文件夹\n/select,<路径>    兼容资源管理器定位\n--preview <路径>    快速预览\n--maximized    最大化打开\n--query <窗口句柄>    读取已授权窗口的 JSON 信息\n\n路径含空格时请加双引号。直接传文件路径只定位，不会执行文件。",
-            "\n\n--open <folder>    Open a folder\n--select <path>...    Reveal files or folders\n/select,<path>    Explorer-style selection\n--preview <path>    Quick Look\n--maximized    Maximize the window\n--query <HWND>    Read an opted-in window as JSON\n\nQuote paths containing spaces. Passing a file path selects it without execution."
+            "\n\n--open <目录>    打开目录\n--select <路径>...    定位文件或文件夹\n/select,<路径>    兼容资源管理器定位\n--preview <路径>    快速预览\n--maximized    最大化打开\n--query <窗口句柄>    读取本机会话中指定窗口的 JSON 信息\n\n路径含空格时请加双引号。直接传文件路径只定位，不会执行文件。",
+            "\n\n--open <folder>    Open a folder\n--select <path>...    Reveal files or folders\n/select,<path>    Explorer-style selection\n--preview <path>    Quick Look\n--maximized    Maximize the window\n--query <HWND>    Read a window in this session as JSON\n\nQuote paths containing spaces. Passing a file path selects it without execution."
         ));
         message.push_str("\n\n--quicker-fm describe\n--quicker-fm call --request-file <JSON>");
         message.push_str("\n\n--uninstall    ");
