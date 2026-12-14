@@ -2,11 +2,13 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[Download for Windows x64 · 10.54 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.34/FileSkiff.exe) · [Release notes and checksums](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.34)
+[Download for Windows x64 · 10.53 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.35/FileSkiff.exe) · [Release notes and checksums](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.35)
 
 FileSkiff is a Windows file manager built with Rust. **Run `FileSkiff.exe` directly. Quicker is optional.** Local search, previews, archives, folder monitoring and transfers between Windows PCs all work on their own.
 
-**2.0.0-preview.34** lets you [find the running EXE and its version](#find-the-running-exe-and-its-version). Open FileSkiff from the taskbar, then go to **Settings → Cleanup & uninstall** to see which copy opened.
+**2.0.0-preview.35** lets [Quicker read the current folder and selection](#connect-fileskiff-to-quicker) without a per-window setup step. **Privacy** — Local read-only queries are available on every launch. Other apps running under your Windows account in the same sign-in session can also query FileSkiff for the current folder, selected paths and tabs.
+
+**[Find the running EXE and its version](#find-the-running-exe-and-its-version).** Open FileSkiff from the taskbar, then go to **Settings → Cleanup & uninstall** to see which copy opened.
 
 ![FileSkiff showing the version, full executable path and buttons to copy the path or locate the file](docs/screenshots/en-location.png)
 
@@ -35,18 +37,18 @@ In this order sheet, enter `G6` in the address box and press **Enter**. The form
 - **Keep your Explorer menu after a Quicker update.** If you enabled **Open in FileSkiff**, FileSkiff can update verified menu entries to point to the new EXE. [How menu updates work](#quicker-and-windows-explorer)
 - **Search even if you mistype a name.** In the file list, press **Ctrl+F** and try `Summry`. You can also [filter by type, size and date](#file-history-and-search) without entering a name.
 
-[Running EXE](#find-the-running-exe-and-its-version) · [Taskbar](#taskbar-shortcuts-after-an-update) · [Compare folders](#compare-folders-and-sync-selected-items) · [Get started](#get-started) · [Excel and Word](#preview-excel-and-word-files) · [PDF reader](#read-and-search-pdfs) · [Crop and resize](#crop-and-resize) · [Copy recovery](#recover-interrupted-copies) · [Search](#file-history-and-search) · [Folder navigation](#organize-files-side-by-side) · [File shelf](#file-shelf) · [Previews and archives](#previews-archives-and-local-data) · [LAN transfers](#lan-transfers) · [System integration](#system-integration-and-launch-arguments) · [Cleanup and uninstall](#cleanup-and-uninstall)
+[Connect to Quicker](#connect-fileskiff-to-quicker) · [Running EXE](#find-the-running-exe-and-its-version) · [Taskbar](#taskbar-shortcuts-after-an-update) · [Compare folders](#compare-folders-and-sync-selected-items) · [Get started](#get-started) · [Excel and Word](#preview-excel-and-word-files) · [PDF reader](#read-and-search-pdfs) · [Crop and resize](#crop-and-resize) · [Copy recovery](#recover-interrupted-copies) · [Search](#file-history-and-search) · [Folder navigation](#organize-files-side-by-side) · [File shelf](#file-shelf) · [Previews and archives](#previews-archives-and-local-data) · [LAN transfers](#lan-transfers) · [System integration](#system-integration-and-launch-arguments) · [Cleanup and uninstall](#cleanup-and-uninstall)
 
 ## Get started
 
-1. Download `FileSkiff.exe` from [2.0.0-preview.34](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.34), save it in a folder you plan to keep, and run it as your regular Windows user. The preview build is unsigned. You can check its SHA-256 against `SHA256SUMS.txt` on the release page.
+1. Download `FileSkiff.exe` from [2.0.0-preview.35](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.35), save it in a folder you plan to keep, and run it as your regular Windows user. The preview build is unsigned. You can check its SHA-256 against `SHA256SUMS.txt` on the release page.
 2. Open **Settings → General → Language** to choose 简体中文, English, 繁體中文, 日本語 or 한국어. FileSkiff uses the Windows display language on first launch when supported. A manual selection takes effect immediately and is saved for future sessions. [See General settings](docs/screenshots/en-settings.png)
 3. In the file list, press **Ctrl+F** to search by name. Try `report file:` for files or `report folder:` for folders. FileSkiff builds its own local index in the background and reuses it on subsequent launches. Results appear as indexing progresses. [See search in action](docs/screenshots/en-search.png)
 
 <details>
-<summary>Verify the Windows x64 download (10.54 MiB, 11,048,448 bytes)</summary>
+<summary>Verify the Windows x64 download (10.53 MiB, 11,043,328 bytes)</summary>
 
-From the download folder, run `Get-FileHash .\FileSkiff.exe -Algorithm SHA256` in PowerShell. The SHA-256 for `2.0.0-preview.34` is `478B4727F9E34287AA9549629581E274244832202BBF6F4F0D32572BA535A12B`.
+From the download folder, run `Get-FileHash .\FileSkiff.exe -Algorithm SHA256` in PowerShell. The SHA-256 for `2.0.0-preview.35` is `7237F73706E2ECFF8DBE7B815647D6F7B8BF58E96A3D7736046146F47DADA4D4`.
 
 </details>
 
@@ -250,9 +252,17 @@ Transfer folders, user documents, unrelated programs and unrecognized data are p
 
 ## System integration and launch arguments
 
-Open **Settings → System integration**. The Windows menu, user PATH and local window access are independent options. You can copy both Quicker commands with all three switches off.
+In **Settings → System integration**, you can configure the Windows context menu and your user PATH independently. Both are optional for Quicker.
 
-![System integration with Explorer, the user PATH and window access controls](docs/screenshots/en-integration.png)
+### Connect FileSkiff to Quicker
+
+1. Open a familiar folder in FileSkiff and select some files. Go to **Settings → System integration → Connect to Quicker** and copy the **Protocol client path**.
+2. In Quicker settings, search for **接入其他资源管理器** (connect another file manager). Choose **添加程序…** (add program), select the executable from step 1 and click **测试连接** (test connection).
+3. Click **验证窗口** (verify window) and switch back to that FileSkiff window **within 5 seconds**. Check the folder and click **保存** (save) in Quicker. To open folders or reveal files in FileSkiff, also select it as your default file manager in Quicker.
+
+When the `fileskiff` command on your user PATH points to this version, FileSkiff offers a stable client path. Otherwise it offers the current EXE. After an update, click **重新检测** (detect again) in Quicker and reselect the program if its path changed. For `accessDenied`, check that both programs run without administrator privileges in the same sign-in session. Use **Settings → Cleanup & uninstall** to verify which EXE owns the window.
+
+![System integration showing the Quicker protocol client path and window verification instructions](docs/screenshots/en-integration.png)
 
 ### Launch arguments
 
@@ -270,7 +280,7 @@ Each invocation opens a window. Items sharing a parent are selected together. Di
 
 ### Quicker and Windows Explorer
 
-Enable the user PATH option, then quit and reopen Quicker once. Copy both commands from **Settings → System integration** to [Quicker’s file manager settings](https://docs.getquicker.net/v2/features/settings/#file-managers). Replace any old version-specific commands once.
+For custom open and reveal commands, follow these steps. Enable the user PATH option, then quit and reopen Quicker once. Copy both commands from **Settings → System integration** to [Quicker’s file manager settings](https://docs.getquicker.net/v2/features/settings/#file-managers). Replace any old version-specific commands once.
 
 | Setting | Example |
 | --- | --- |
@@ -298,7 +308,7 @@ The optional command uses a dedicated folder, `%LOCALAPPDATA%\QingyuExplorer\Com
 
 ### Read a window snapshot
 
-In the target window, open **Settings → System integration** and turn on **Allow local access to window information**. Other programs in the same Windows user session can then read the directory, selected paths and tabs. Access ends when you disable it or close that window. Every new window starts with access off.
+Read-only queries are available for every open window, including after a restart. Even without Quicker installed, local programs running under the same Windows account in the same sign-in session can use FileSkiff to read the current folder, selected paths and tabs. The window handle expires when the window closes.
 
 Expand **Example query command** to copy the command for that window. Run `FileSkiff.exe --query <HWND>` using the same executable path and capture stdout as one line of UTF-8 JSON. Supply the top-level window handle in decimal or hexadecimal with a `0x` prefix. On failure the process exits with a nonzero code and returns an `error` field.
 
@@ -326,7 +336,7 @@ Each line below represents a separate request. Create a new randomly named file 
 ```
 
 - Opening a folder or revealing one item starts a new window. An effect of `requested` confirms dispatch only. The UI may still be loading. Avoid automatic retries after a timeout or a lost reply. Use ordinary absolute local drive paths. UNC and long paths are unsupported.
-- Enable local window access in **Settings → System integration** for each window you want to read. Supply the actual decimal top-level window handle and process ID. Only requested fields are returned. Access errors never redirect the query to another window. Search reports a virtual location. Remote navigation, selection changes and history access are unavailable.
+- The v1 L2 `context` operation reads the specified window’s folder and selected paths. Supply the actual decimal top-level window handle and process ID. Only requested fields are returned. Access errors never redirect the query to another window. Search reports a virtual location. Remote navigation, selection changes and history access are unavailable.
 - Each request and response is limited to 256 KiB. An oversized selection returns `tooLarge`. You can still request `location` alone. Check `status` and `error.code` even if the exit code is zero. Discovery and queries never open the GUI.
 - If an older `fileskiff` launcher fails to forward protocol output, use **Repair command** under **Settings → System integration** or invoke the new EXE by its absolute path.
 
