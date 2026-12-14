@@ -2,11 +2,20 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[下载 Windows x64 版 · 10.53 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.35/FileSkiff.exe) · [版本说明与校验值](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.35)
+[下载 Windows x64 版 · 10.64 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.36/FileSkiff.exe) · [版本说明与校验值](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.36)
 
 青屿是一款用 Rust 开发的 Windows 文件管理器。**双击 `FileSkiff.exe` 即可独立运行，无需安装 Quicker。** 本机搜索、文件预览、压缩解压、文件夹监控和两台 Windows 电脑之间的互传都能直接使用。
 
-**2.0.0-preview.35** 可直接[让 Quicker 读取目录和选区](#接入-quicker-资源管理器)。**隐私提示**　青屿每次启动都会提供本机只读查询。同一 Windows 账号、同一登录会话中的其他本机程序也能通过青屿读取当前目录、选中项路径和标签页。
+**2.0.0-preview.36**　想找快捷方式指向的文件？选中 `.lnk`，在右侧预览中或按**空格**后，点「目标」旁的文件夹放大镜。青屿会在新标签页中选中目标，保留原标签，无需运行程序。点「起始位置」旁的文件夹可进入工作目录。目标路径、启动参数和说明都能单独复制。
+
+![快捷方式预览中的目标定位、复制与打开起始目录按钮](docs/screenshots/zh-shortcut.png)
+
+- **图片**　旋转或翻转后，可直接复制当前方向的图片。适用于支持完整解码的本地图片，最多 1,600 万像素，单边最多 16,384 像素。
+- **文本**　查找、切换自动换行、复制选区或正文。若按钮提示「复制预览内容」，只能复制已加载的部分。
+- **文件夹与压缩包**　可复制预览中列出的名称。文件夹还能筛选和定位子项，范围限于侧栏前 40 项或完整预览前 250 项。
+- **音视频**　前后跳转 10 秒、调整倍速、复制时间点或循环播放。分段转码预览不支持循环。
+
+现在可直接[让 Quicker 读取目录和选区](#接入-quicker-资源管理器)。**隐私提示**　青屿每次启动都会提供本机只读查询。同一 Windows 账号、同一登录会话中的其他本机程序也能通过青屿读取当前目录、选中项路径和标签页。
 
 **[查看当前程序的位置和版本](#查看当前程序的位置和版本)**　从任务栏点开青屿后，进入「设置 → 清理与卸载」，即可核对这个窗口实际运行的 EXE。
 
@@ -41,14 +50,14 @@
 
 ## 开始使用
 
-1. 从 [2.0.0-preview.35 发布页](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.35) 下载 `FileSkiff.exe`，放到准备长期使用的目录，双击运行即可。预览版 EXE 未签名，发布页提供 `SHA256SUMS.txt` 供校验。
+1. 从 [2.0.0-preview.36 发布页](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.36) 下载 `FileSkiff.exe`，放到准备长期使用的目录，双击运行即可。预览版 EXE 未签名，发布页提供 `SHA256SUMS.txt` 供校验。
 2. 在「设置 → 常规 → 语言」选择简体中文、English、繁體中文、日本語或 한국어。首次启动时，青屿会匹配支持的 Windows 显示语言。手动切换立即生效，下次启动会记住你的选择。[查看常规设置](docs/screenshots/zh-settings.png)
 3. 在文件列表中按 **Ctrl+F** 搜索文件名。试试输入 `报告 file:` 找文件，或输入 `报告 folder:` 找文件夹。首次运行时，青屿会在后台建立本机索引，结果会逐步出现。下次启动直接使用已保存的索引。[查看搜索示例](docs/screenshots/zh-search.png)
 
 <details>
-<summary>核对 Windows x64 版下载文件（10.53 MiB，11,043,328 字节）</summary>
+<summary>核对 Windows x64 版下载文件（10.64 MiB，11,161,600 字节）</summary>
 
-在下载目录中打开 PowerShell，运行 `Get-FileHash .\FileSkiff.exe -Algorithm SHA256`。`2.0.0-preview.35` 的 SHA-256 为 `7237F73706E2ECFF8DBE7B815647D6F7B8BF58E96A3D7736046146F47DADA4D4`。
+在下载目录中打开 PowerShell，运行 `Get-FileHash .\FileSkiff.exe -Algorithm SHA256`。`2.0.0-preview.36` 的 SHA-256 为 `DB644F0FA562BE9E6D4A612515C47FCEFDB7569CC36B5543DC34CD8A1F564395`。
 
 </details>
 

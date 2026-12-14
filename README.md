@@ -2,11 +2,20 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[Download for Windows x64 · 10.53 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.35/FileSkiff.exe) · [Release notes and checksums](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.35)
+[Download for Windows x64 · 10.64 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.36/FileSkiff.exe) · [Release notes and checksums](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.36)
 
 FileSkiff is a Windows file manager built with Rust. **Run `FileSkiff.exe` directly. Quicker is optional.** Local search, previews, archives, folder monitoring and transfers between Windows PCs all work on their own.
 
-**2.0.0-preview.35** lets [Quicker read the current folder and selection](#connect-fileskiff-to-quicker) without a per-window setup step. **Privacy** — Local read-only queries are available on every launch. Other apps running under your Windows account in the same sign-in session can also query FileSkiff for the current folder, selected paths and tabs.
+**2.0.0-preview.36** brings more actions to previews. Select a Windows shortcut (`.lnk`) and use the preview pane or press **Space**. Click the folder with a magnifying glass next to **Target** to select the item in a new tab without launching it. The folder next to **Start in** opens the working directory. Copy the target path, arguments or description separately.
+
+![Shortcut preview with buttons to locate the target, copy a field and open the working directory](docs/screenshots/en-shortcut.png)
+
+- **Images** — Copy the image with its current rotation and flip applied. Available for fully decodable local images up to 16 million pixels and 16,384 pixels per side.
+- **Text** — Find text, toggle word wrap and copy a selection or the full text. When the button says **Copy preview text**, it copies only the loaded portion.
+- **Folders and archives** — Copy the names listed in the preview. In folders, filter and locate items within the first 40 entries in the pane or 250 in Quick Look.
+- **Audio and video** — Skip 10 seconds either way, adjust speed, copy a timestamp or loop playback. Looping is unavailable for clips transcoded in segments.
+
+FileSkiff lets [Quicker read the current folder and selection](#connect-fileskiff-to-quicker) without a per-window setup step. **Privacy** — Local read-only queries are available on every launch. Other apps running under your Windows account in the same sign-in session can also query FileSkiff for the current folder, selected paths and tabs.
 
 **[Find the running EXE and its version](#find-the-running-exe-and-its-version).** Open FileSkiff from the taskbar, then go to **Settings → Cleanup & uninstall** to see which copy opened.
 
@@ -41,14 +50,14 @@ In this order sheet, enter `G6` in the address box and press **Enter**. The form
 
 ## Get started
 
-1. Download `FileSkiff.exe` from [2.0.0-preview.35](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.35), save it in a folder you plan to keep, and run it as your regular Windows user. The preview build is unsigned. You can check its SHA-256 against `SHA256SUMS.txt` on the release page.
+1. Download `FileSkiff.exe` from [2.0.0-preview.36](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.36), save it in a folder you plan to keep, and run it as your regular Windows user. The preview build is unsigned. You can check its SHA-256 against `SHA256SUMS.txt` on the release page.
 2. Open **Settings → General → Language** to choose 简体中文, English, 繁體中文, 日本語 or 한국어. FileSkiff uses the Windows display language on first launch when supported. A manual selection takes effect immediately and is saved for future sessions. [See General settings](docs/screenshots/en-settings.png)
 3. In the file list, press **Ctrl+F** to search by name. Try `report file:` for files or `report folder:` for folders. FileSkiff builds its own local index in the background and reuses it on subsequent launches. Results appear as indexing progresses. [See search in action](docs/screenshots/en-search.png)
 
 <details>
-<summary>Verify the Windows x64 download (10.53 MiB, 11,043,328 bytes)</summary>
+<summary>Verify the Windows x64 download (10.64 MiB, 11,161,600 bytes)</summary>
 
-From the download folder, run `Get-FileHash .\FileSkiff.exe -Algorithm SHA256` in PowerShell. The SHA-256 for `2.0.0-preview.35` is `7237F73706E2ECFF8DBE7B815647D6F7B8BF58E96A3D7736046146F47DADA4D4`.
+From the download folder, run `Get-FileHash .\FileSkiff.exe -Algorithm SHA256` in PowerShell. The SHA-256 for `2.0.0-preview.36` is `DB644F0FA562BE9E6D4A612515C47FCEFDB7569CC36B5543DC34CD8A1F564395`.
 
 </details>
 

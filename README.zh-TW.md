@@ -2,15 +2,24 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[下載 Windows x64 版](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.35/FileSkiff.exe) · [版本說明與 SHA-256 雜湊值](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.35)
+[下載 Windows x64 版](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.36/FileSkiff.exe) · [版本說明與 SHA-256 雜湊值](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.36)
 
-`FileSkiff.exe` · 11,043,328 位元組（10.53 MiB）
+`FileSkiff.exe` · 11,161,600 位元組（10.64 MiB）
 
-**SHA-256**　`7237F73706E2ECFF8DBE7B815647D6F7B8BF58E96A3D7736046146F47DADA4D4`
+**SHA-256**　`DB644F0FA562BE9E6D4A612515C47FCEFDB7569CC36B5543DC34CD8A1F564395`
 
 青嶼是以 Rust 開發的 Windows 檔案總管。**按兩下 `FileSkiff.exe` 就能獨立執行，無須安裝 Quicker。** 搜尋本機檔案、預覽內容、壓縮與解壓縮、監看資料夾，以及在兩台 Windows 電腦之間互傳檔案，都能直接使用。
 
-**2.0.0-preview.35** 可直接[讓 Quicker 讀取資料夾與選取項目](#連接-quicker-檔案管理器)。**隱私權提醒**　青嶼每次啟動都會提供本機唯讀查詢。同一 Windows 帳戶、同一登入工作階段中的其他本機程式，也能透過青嶼讀取目前資料夾、選取項目的路徑與分頁。
+**2.0.0-preview.36**　選取 Windows 捷徑（`.lnk`）後，在預覽窗格中或按**空白鍵**後，按一下「目標」旁帶放大鏡的資料夾圖示。青嶼會在新分頁選取目標，保留原分頁，不會執行程式。「起始位置」旁的資料夾圖示可開啟工作目錄。目標路徑、參數和說明均可分別複製。
+
+![捷徑預覽中的定位目標、複製與開啟起始目錄按鈕](docs/screenshots/zh-shortcut.png)
+
+- **圖片**　旋轉或翻轉後可依目前方向複製圖片。適用於能完整解碼的本機圖片，上限為 1,600 萬像素，單邊最多 16,384 像素。
+- **文字**　搜尋、切換自動換行、複製選取範圍或全文。顯示「複製預覽內容」時，只能複製已載入的部分。
+- **資料夾與壓縮檔**　可複製預覽中列出的名稱。資料夾還能篩選及定位子項目，範圍限於側欄前 40 項或完整預覽前 250 項。
+- **影音**　前進或倒退 10 秒、調整速度、複製播放時間或循環播放。分段轉碼預覽不支援循環。
+
+現在可直接[讓 Quicker 讀取資料夾與選取項目](#連接-quicker-檔案管理器)。**隱私權提醒**　青嶼每次啟動都會提供本機唯讀查詢。同一 Windows 帳戶、同一登入工作階段中的其他本機程式，也能透過青嶼讀取目前資料夾、選取項目的路徑與分頁。
 
 **[查看目前程式的位置與版本](#查看目前程式的位置與版本)**　從工作列開啟青嶼後，前往「設定 → 清理與解除安裝」，即可核對這個視窗實際執行的 EXE。
 
@@ -58,7 +67,7 @@
 
 ## 開始使用
 
-1. 從 [2.0.0-preview.35 發行頁面](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.35) 下載 `FileSkiff.exe`，放到打算長期使用的資料夾，再按兩下執行。預覽版 EXE 尚未經數位簽署，可用發行頁面的 `SHA256SUMS.txt` 核對檔案。
+1. 從 [2.0.0-preview.36 發行頁面](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.36) 下載 `FileSkiff.exe`，放到打算長期使用的資料夾，再按兩下執行。預覽版 EXE 尚未經數位簽署，可用發行頁面的 `SHA256SUMS.txt` 核對檔案。
 2. 在「設定 → 一般 → 語言」選擇繁體中文、简体中文、English、日本語或 한국어。首次啟動會優先採用青嶼支援的 Windows 顯示語言。手動切換後立即生效，下次啟動時會記住你的選擇。[查看一般設定](docs/screenshots/zh-settings.png)
 3. 按 **Ctrl+F** 搜尋檔名。輸入 `報告 file:` 尋找檔案，或輸入 `報告 folder:` 尋找資料夾。青嶼會在背景建立本機索引，搜尋結果會陸續出現。下次啟動時會沿用已儲存的索引。[查看搜尋範例](docs/screenshots/zh-search.png)
 
