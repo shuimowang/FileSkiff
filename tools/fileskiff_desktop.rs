@@ -26,15 +26,66 @@ unsafe extern "system" {
         flags: u32,
         output: *mut Blob,
     ) -> i32;
-    fn CryptHashCertificate2(
-        alg: *const u16,
+}
+
+#[link(name = "bcrypt")]
+unsafe extern "system" {
+    fn BCryptCreateHash(
+        algorithm: usize,
+        handle: *mut usize,
+        object: *mut u8,
+        object_len: u32,
+        secret: *const u8,
+        secret_len: u32,
         flags: u32,
-        reserved: *mut u8,
-        bytes: *const u8,
-        size: u32,
-        hash: *mut u8,
-        len: *mut u32,
     ) -> i32;
+    fn BCryptHashData(handle: usize, input: *const u8, len: u32, flags: u32) -> i32;
+    fn BCryptFinishHash(handle: usize, output: *mut u8, len: u32, flags: u32) -> i32;
+    fn BCryptDestroyHash(handle: usize) -> i32;
+}
+struct Hash(usize);
+impl Drop for Hash {
+    fn drop(&mut self) {
+        unsafe {
+            BCryptDestroyHash(self.0);
+        }
+    }
+}
+fn sha256(file: &File, size: u64) -> io::Result<[u8; 32]> {
+    // The Windows 10+ CNG pseudo-handle avoids opening a provider for each launch.
+    const BCRYPT_SHA256_ALG_HANDLE: usize = 0x41;
+    let mut raw = 0;
+    if unsafe {
+        BCryptCreateHash(
+            BCRYPT_SHA256_ALG_HANDLE,
+            &mut raw,
+            null_mut(),
+            0,
+            null(),
+            0,
+            0,
+        )
+    } < 0
+    {
+        return Err(bad());
+    }
+    let hash = Hash(raw);
+    let mut input = file.take(size + 1);
+    let mut buffer = vec![0; 128 * 1024];
+    loop {
+        let n = input.read(&mut buffer)?;
+        if n == 0 {
+            break;
+        }
+        if unsafe { BCryptHashData(hash.0, buffer.as_ptr(), n as u32, 0) } < 0 {
+            return Err(bad());
+        }
+    }
+    let mut digest = [0; 32];
+    if input.limit() != 1 || unsafe { BCryptFinishHash(hash.0, digest.as_mut_ptr(), 32, 0) } < 0 {
+        return Err(bad());
+    }
+    Ok(digest)
 }
 #[link(name = "kernel32")]
 unsafe extern "system" {
@@ -50,7 +101,7 @@ fn wide(s: &str) -> Vec<u16> {
 fn bad() -> io::Error {
     io::ErrorKind::InvalidData.into()
 }
-fn load(path: &Path, limit: u64) -> io::Result<(File, Vec<u8>)> {
+fn open(path: &Path, limit: u64) -> io::Result<(File, u64)> {
     let f = File::options()
         .read(true)
         .share_mode(1)
@@ -60,12 +111,7 @@ fn load(path: &Path, limit: u64) -> io::Result<(File, Vec<u8>)> {
     if !m.is_file() || m.file_attributes() & 0x1400 != 0 || !(1..=limit).contains(&m.len()) {
         return Err(bad());
     }
-    let mut data = Vec::with_capacity(m.len() as usize);
-    (&f).take(limit + 1).read_to_end(&mut data)?;
-    if data.len() as u64 != m.len() {
-        return Err(bad());
-    }
-    Ok((f, data))
+    Ok((f, m.len()))
 }
 fn unseal(mut data: Vec<u8>) -> io::Result<String> {
     let input = Blob {
@@ -105,7 +151,12 @@ fn run() -> io::Result<()> {
     {
         return Err(bad());
     }
-    let (_guard, config) = load(&dir.join("FileSkiff.target"), 8192)?;
+    let (guard, size) = open(&dir.join("FileSkiff.target"), 8192)?;
+    let mut config = Vec::with_capacity(size as usize);
+    (&guard).take(size + 1).read_to_end(&mut config)?;
+    if config.len() as u64 != size {
+        return Err(bad());
+    }
     let record = unseal(config)?;
     let fields = record.lines().collect::<Vec<_>>();
     let ["FileSkiff.Desktop/1", parent, name, hash, _launcher_hash] = fields.as_slice() else {
@@ -126,29 +177,16 @@ fn run() -> io::Result<()> {
         return Err(bad());
     }
     let dest = root.join(name);
-    let (_file, data) = load(&dest, 128 * 1024 * 1024)?;
-    let mut digest = [0u8; 32];
-    let mut len = 32;
-    if unsafe {
-        CryptHashCertificate2(
-            wide("SHA256").as_ptr(),
-            0,
-            null_mut(),
-            data.as_ptr(),
-            data.len() as u32,
-            digest.as_mut_ptr(),
-            &mut len,
-        )
-    } == 0
-        || len != 32
-        || digest
-            .iter()
-            .enumerate()
-            .any(|(i, byte)| u8::from_str_radix(&hash[2 * i..2 * i + 2], 16) != Ok(*byte))
+    // Both the target and the protected route stay locked until CreateProcess returns.
+    let (file, size) = open(&dest, 128 * 1024 * 1024)?;
+    let digest = sha256(&file, size)?;
+    if digest
+        .iter()
+        .enumerate()
+        .any(|(i, byte)| u8::from_str_radix(&hash[2 * i..2 * i + 2], 16) != Ok(*byte))
     {
         return Err(bad());
     }
-    drop(data);
     let mut command = Command::new(&dest);
     let mut args = env::args_os().skip(1).peekable();
     if args.peek().is_none() {

@@ -1434,5 +1434,11 @@
   "Update {n} files. Previous versions stay in the same folder with numbered names.": "同名の {n} ファイルを更新します。旧版は同じフォルダー内に番号を付けて残します。",
   "{n} destination files are newer.": "コピー先の方が新しいファイルが {n} 件あります。",
   "{n} outside filter": "絞り込み対象外 {n} 件",
-  "Sync results": "同期結果"
+  "Sync results": "同期結果",
+  "Running app": "実行中のアプリ",
+  "Quicker action": "Quicker アクション",
+  "Standalone": "単体版",
+  "The executable path is unavailable.": "実行ファイルのパスを取得できません。",
+  "Executable path": "実行ファイルのパス",
+  "Close windows using the old version, then refresh the list.": "旧バージョンのウィンドウを閉じてから、一覧を更新してください。"
 }

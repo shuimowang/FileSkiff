@@ -139,9 +139,7 @@ impl Cache {
                 if !path
                     .extension()
                     .is_some_and(|s| s.eq_ignore_ascii_case("lnk"))
-                    || !path.file_stem().is_some_and(|s| {
-                        s.eq_ignore_ascii_case("FileSkiff") || s == "青屿" || s == "青屿文件管理器"
-                    })
+                    || !standard_name(&path)
                     || !file.metadata().is_ok_and(|m| {
                         m.is_file()
                             && m.len() <= 1024 * 1024
@@ -179,6 +177,12 @@ impl Cache {
         }
         Ok(count)
     }
+}
+
+pub(super) fn standard_name(path: &Path) -> bool {
+    path.file_stem().is_some_and(|s| {
+        s.eq_ignore_ascii_case("FileSkiff") || s == "青屿" || s == "青屿文件管理器"
+    })
 }
 
 fn standard(link: &taskbar_shell::Link, folder: &Path) -> bool {
@@ -225,6 +229,83 @@ pub(crate) fn launcher(expected: Option<&str>) -> Option<PathBuf> {
         .then_some(helper)
 }
 
+// Consume this once, after the real window reports ready. A taskbar launch
+// may retry a skipped sweep, but cannot issue a receipt or rebind an entry.
+pub(crate) fn maintenance(
+    expected: Option<String>,
+    launcher: Option<PathBuf>,
+) -> Option<impl FnOnce()> {
+    let helper = launcher.filter(|path| crate::update::managed_path(path));
+    if expected.is_none() && helper.is_none() {
+        return None;
+    }
+    Some(move || {
+        if let Some(hash) = expected {
+            let _ = after_start(Some(&hash));
+        } else if let Some(path) = helper {
+            let _ = retry(&path);
+        }
+    })
+}
+
+// An empty legacy directory or its leftover install lock is not a package.
+// Avoid re-hashing the current build and scanning Shell references for those.
+fn older_package_exists(root: &Path, build: &Version) -> io::Result<bool> {
+    for entry in fs::read_dir(root)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        if let Some((version, _)) = package_name(name) {
+            if version.cmp_precedence(build).is_lt() && entry.file_type()?.is_file() {
+                return Ok(true);
+            }
+        } else if let Ok(version) = Version::parse(name)
+            && version.build.is_empty()
+            && version.cmp_precedence(build).is_lt()
+            && entry.file_type()?.is_dir()
+            && entry.metadata()?.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0
+            && fs::symlink_metadata(entry.path().join(LEGACY)).is_ok_and(|m| m.is_file())
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn retry(helper: &Path) -> io::Result<()> {
+    let root = helper.parent().and_then(Path::parent).ok_or_else(denied)?;
+    let build = Version::parse(env!("CARGO_PKG_VERSION")).map_err(|_| denied())?;
+    if !older_package_exists(root, &build)? {
+        return Ok(());
+    }
+    let cache = Cache::current()?.ok_or_else(denied)?;
+    if !cache.menu_root(&files::local_app_data().ok_or_else(denied)?) {
+        return Err(denied());
+    }
+    retry_verified(&cache, helper, || References::scan(root)).map(drop)
+}
+
+fn retry_verified(
+    cache: &Cache,
+    helper: &Path,
+    references: impl FnOnce() -> io::Result<References>,
+) -> io::Result<Report> {
+    // Recheck under the cache mutex. A newer release might have taken
+    // ownership between shell startup and WebView initialization.
+    if helper != cache.folder.join(DIRECTORY).join(NAME) {
+        return Err(denied());
+    }
+    let _receipt = verified_receipt(&cache.exe, &cache.sha, false)?;
+    let entry = Entry::read(&cache.folder)?;
+    let binary = regular(helper, false)?;
+    if !entry.matches(cache) || hash_exe(&binary)? != entry.binary {
+        return Err(denied());
+    }
+    cache
+        .scan(Mode::Automatic, RELEASES, references)
+        .map(|(_, report)| report)
+}
+
 pub(super) fn follow(cache: &Cache, expected: &str) -> io::Result<()> {
     if !cache.menu_root(&files::local_app_data().ok_or_else(denied)?) {
         return Err(denied());
@@ -237,8 +318,11 @@ pub(super) fn follow(cache: &Cache, expected: &str) -> io::Result<()> {
 
 // A failed migration must not leave a working shortcut pointing at a helper
 // whose last known good target was collected by the old-package sweep.
-pub(super) fn referenced(root: &Path) -> Option<String> {
-    Entry::read(root).ok().map(|e| files::path_key(&e.target))
+pub(super) fn referenced(root: &Path) -> io::Result<Option<String>> {
+    if !root.join(DIRECTORY).join(RECORD).try_exists()? {
+        return Ok(None);
+    }
+    Entry::read(root).map(|entry| Some(files::path_key(&entry.target)))
 }
 
 pub(crate) fn owned_launcher(exe: &Path) -> Option<PathBuf> {
@@ -357,6 +441,78 @@ mod tests {
         uninstall(&latest).unwrap();
         assert!(!first.exists() && !first.with_extension("target").exists());
         assert_eq!(fs::read(personal).unwrap(), b"keep");
+    }
+
+    #[test]
+    fn retry_waits_for_old_windows_and_references_without_rewriting_the_entry() {
+        let (tmp, root) = fixture();
+        let old = open(&root, 33).exe;
+        let app = open(&root, 34);
+        let helper = app.install_desktop().unwrap();
+        let route = helper.with_extension("target");
+        let before = (identity::inspect(&helper), fs::read(&route).unwrap());
+        let running = || {
+            Ok(References {
+                running: HashSet::from([files::path_key(&old)]),
+                ..Default::default()
+            })
+        };
+        let (rows, _) = app.scan(Mode::List, RELEASES, running).unwrap();
+        assert_eq!(rows[0].reason, "busy");
+        assert_eq!(retry_verified(&app, &helper, running).unwrap().removed, 0);
+        let linked = || {
+            Ok(References {
+                paths: vec![files::path_key(&old)],
+                ..Default::default()
+            })
+        };
+        assert_eq!(retry_verified(&app, &helper, linked).unwrap().removed, 0);
+        assert!(old.is_file());
+        let idle = || Ok(References::default());
+        assert_eq!(retry_verified(&app, &helper, idle).unwrap().removed, 1);
+        assert!(!old.exists());
+        assert_eq!(
+            retry_verified(&app, &helper, || panic!("no inventory needed"))
+                .unwrap()
+                .removed,
+            0
+        );
+        assert!(before == (identity::inspect(&helper), fs::read(&route).unwrap()));
+        assert!(maintenance(None, Some(tmp.path().join("portable.exe"))).is_none());
+        assert!(maintenance(None, None).is_none());
+    }
+
+    #[test]
+    fn empty_version_folders_do_not_start_a_full_sweep() {
+        let (_temp, root) = fixture();
+        let app = open(&root, 34);
+        let legacy = root.join("1.7.2");
+        fs::create_dir(&legacy).unwrap();
+        fs::write(legacy.join(".install.lock"), b"").unwrap();
+        assert!(!older_package_exists(&root, &app.version).unwrap());
+        fs::write(legacy.join(LEGACY), b"older").unwrap();
+        assert!(older_package_exists(&root, &app.version).unwrap());
+    }
+
+    #[test]
+    fn retry_cannot_claim_missing_receipts_foreign_or_stale_routes() {
+        let (_tmp, root) = fixture();
+        let old = open(&root, 32).exe;
+        let old_helper = open(&root, 33).install_desktop().unwrap();
+        let app = open(&root, 34);
+        let idle = || Ok(References::default());
+        assert!(retry_verified(&app, &old_helper, idle).is_err());
+        let helper = app.install_desktop().unwrap();
+        fs::write(&helper, b"unowned").unwrap();
+        assert!(retry_verified(&app, &helper, idle).is_err());
+        fs::write(&helper, BINARY).unwrap();
+        let receipt = receipt_path(&app.exe, &app.sha);
+        fs::remove_file(&receipt).unwrap();
+        assert!(retry_verified(&app, &helper, idle).is_err());
+        assert!(!receipt.exists());
+        assert!(old.exists());
+        fs::write(helper.with_extension("target"), b"damaged").unwrap();
+        assert!(referenced(&root).is_err());
     }
 
     #[test]

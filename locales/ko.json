@@ -1434,5 +1434,11 @@
   "Update {n} files. Previous versions stay in the same folder with numbered names.": "파일 {n}개를 업데이트합니다. 이전 버전은 같은 폴더에 번호를 붙여 보관합니다.",
   "{n} destination files are newer.": "대상 파일 {n}개가 더 최신입니다.",
   "{n} outside filter": "필터 외 {n}개",
-  "Sync results": "동기화 결과"
+  "Sync results": "동기화 결과",
+  "Running app": "실행 중인 앱",
+  "Quicker action": "Quicker 동작",
+  "Standalone": "독립 실행형",
+  "The executable path is unavailable.": "실행 파일 경로를 확인할 수 없습니다.",
+  "Executable path": "실행 파일 경로",
+  "Close windows using the old version, then refresh the list.": "이전 버전의 창을 닫고 목록을 새로 고치세요."
 }

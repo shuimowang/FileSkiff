@@ -1434,5 +1434,11 @@
   "Update {n} files. Previous versions stay in the same folder with numbered names.": "將更新 {n} 個同名檔案，舊版會以編號檔案保留在原資料夾中。",
   "{n} destination files are newer.": "其中 {n} 個目的地檔案較新。",
   "{n} outside filter": "篩選範圍外 {n} 項",
-  "Sync results": "同步結果"
+  "Sync results": "同步結果",
+  "Running app": "執行中的程式",
+  "Quicker action": "Quicker 動作",
+  "Standalone": "獨立版",
+  "The executable path is unavailable.": "無法讀取目前的程式路徑。",
+  "Executable path": "目前的程式路徑",
+  "Close windows using the old version, then refresh the list.": "請先關閉仍在使用舊版的視窗，再重新整理清單。"
 }

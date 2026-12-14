@@ -203,12 +203,75 @@
     };
   }
 
+  function runningApp(context) {
+    const { executable, managed, version, icon: image } = q.state.about;
+    const card = node('section', 'pref-group maintenance-card maint-running');
+    const header = node('div', 'maint-title');
+    const logo = node('img', 'maint-logo');
+    logo.src = image;
+    logo.alt = '';
+    header.append(logo, node('strong', '', t('当前程序', 'Running app')),
+      node('span', 'maint-version', version),
+      node('span', 'maint-tag', managed ? t('Quicker 动作', 'Quicker action') : t('独立版', 'Standalone')));
+    card.append(header);
+    if (!executable) {
+      card.append(node('p', 'pref-note', t('无法读取当前程序路径。', 'The executable path is unavailable.')));
+      return card;
+    }
+
+    const path = node('div', 'maint-path', executable);
+    path.id = 'currentExePath';
+    path.dir = 'ltr';
+    path.tabIndex = 0;
+    path.setAttribute('role', 'textbox');
+    path.setAttribute('aria-readonly', 'true');
+    path.setAttribute('aria-label', t('当前程序路径', 'Executable path'));
+    path.addEventListener('keydown', event => {
+      if (event.ctrlKey && !event.altKey && event.key.toLowerCase() === 'a') {
+        event.preventDefault();
+        window.getSelection().selectAllChildren(path);
+      }
+    });
+    const controls = node('div', 'maint-actions');
+    const copyLabel = t('复制路径', 'Copy path');
+    const caption = node('span', '', copyLabel);
+    caption.setAttribute('aria-live', 'polite');
+    let reset;
+    const copy = button('copyExePath', '', async () => {
+      clearTimeout(reset);
+      context.error('');
+      copy.disabled = true;
+      try {
+        await q.rpc('copy_text', {text: executable});
+        caption.textContent = t('已复制', 'Copied');
+        copy.classList.add('copied');
+        reset = setTimeout(() => {
+          caption.textContent = copyLabel;
+          copy.classList.remove('copied');
+        }, 1800);
+      } catch (error) {
+        caption.textContent = copyLabel;
+        copy.classList.remove('copied');
+        if (copy.isConnected) context.error(error.message);
+      } finally { copy.disabled = false; }
+    });
+    copy.append(icon('copy'), caption);
+    const locate = button('locateExe', t('打开所在位置', 'Open file location'), async () => {
+      context.close();
+      try { await q.locateSearchItem({path: executable, reveal: true}, true); }
+      catch (error) { q.toast(error.message, true); }
+    });
+    locate.prepend(icon('folder'));
+    controls.append(copy, locate);
+    card.append(path, controls);
+    return card;
+  }
+
   function maintenance(host, tools, context) {
     const managed = q.state.about.managed;
     const current = node('section', 'pref-group maintenance-card');
     const title = node('div', 'maint-title');
-    const version = node('span', 'maint-tag', q.state.about.version);
-    title.append(icon('archive'), node('strong', '', t('旧版安装包', 'Old versions')), version);
+    title.append(icon('archive'), node('strong', '', t('旧版安装包', 'Old versions')));
     const summary = node('p', 'pref-note', managed
       ? t('新版启动后，自动清理此动作中已验证且不再使用的旧版。', 'After startup, the app removes verified, unused older copies from this action.')
       : t('独立版更新后，下次启动时自动移除已验证的旧程序。', 'Portable updates remove the verified previous copy on the next launch.'));
@@ -227,13 +290,18 @@
     exit.append(heading, hint);
     if (managed) exit.append(node('p','pref-note',t('会保留 Quicker 动作，再次运行动作将重新下载。','The Quicker action stays installed. Running it downloads the app again.')));
     exit.append(start);
-    host.append(current, exit);
+    host.append(runningApp(context), current, exit);
     if (!managed) return;
     const rows = node('div','maint-list');
     const controls = node('div','maint-actions');
     const refresh = button('scanPackages', t('刷新','Refresh'), scan);
     const clean = button('cleanPackages', t('清理所选','Remove selected'), remove);
-    controls.append(refresh,clean);
+    refresh.title = refresh.textContent;
+    refresh.setAttribute('aria-label', refresh.textContent);
+    refresh.replaceChildren(icon('refresh'));
+    title.append(refresh);
+    controls.append(clean);
+    controls.hidden = true;
     current.append(rows, feedback, controls);
     const chosen = () => [...rows.querySelectorAll('input:checked')];
     function count() {
@@ -243,6 +311,7 @@
     }
     async function scan(note = '') {
       rows.replaceChildren();
+      controls.hidden = true;
       refresh.disabled = clean.disabled = true;
       feedback.textContent = t('正在读取…','Loading…');
       try {
@@ -264,7 +333,10 @@
           row.append(checkbox,node('span','',display),node('small','',item.eligible?q.formatSize(item.bytes):labels[item.reason]||labels.protected));
           rows.append(row);
         }
-        feedback.textContent = typeof note === 'string' && note ? note : items.length
+        controls.hidden = !items.some(item => item.eligible);
+        feedback.textContent = typeof note === 'string' && note ? note : items.some(item => item.reason === 'busy')
+          ? t('请先关闭仍在使用旧版的窗口，再刷新列表。', 'Close windows using the old version, then refresh the list.')
+          : items.length
           ? t('仅可清理已验证且无引用的旧版。','Only verified, unreferenced copies can be removed.')
           : t('没有旧版安装包。','No older copies found.');
         count();

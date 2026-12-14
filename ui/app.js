@@ -2073,7 +2073,7 @@
   async function locateSearchItem(item, newTab = false) {
     const folder = item && parentOf(item.path);
     if (!folder) return;
-    const pane = newTab ? addTab(folder, (item.attributes & 2) ? item.path : null)?.left : activePane();
+    const pane = newTab ? addTab(folder, (item.reveal || (item.attributes & 2)) ? item.path : null)?.left : activePane();
     if (!pane) return;
     closeSearch();
     if (newTab) {

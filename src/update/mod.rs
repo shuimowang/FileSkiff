@@ -159,10 +159,15 @@ impl Updater {
     }
 
     pub fn about(&self) -> Value {
+        // The taskbar launcher and the command alias may already point to a
+        // later build while this process is still open.
+        let executable = std::env::current_exe()
+            .ok()
+            .and_then(|path| path.to_str().map(str::to_owned));
         let icon = base64::engine::general_purpose::STANDARD
             .encode(include_bytes!("../../assets/FileSkiff.ico"));
         json!({"version": CURRENT, "repository": REPOSITORY, "managed": self.managed,
-               "icon": format!("data:image/x-icon;base64,{icon}"),
+               "executable": executable, "icon": format!("data:image/x-icon;base64,{icon}"),
                "preview": !env!("CARGO_PKG_VERSION_PRE").is_empty()})
     }
 
@@ -242,9 +247,9 @@ impl Updater {
             let mut staged = self.staged.lock().map_err(|_| busy())?;
             self.check_cancelled()?;
             let file = staged.as_mut().ok_or_else(busy)?;
-            file.write_all(part).map_err(|e| {
-                crate::i18n::fmt!("无法写入更新文件：{e}", "Failed to write update: {e}"; e)
-            })?;
+            file.write_all(part).map_err(
+                |e| crate::i18n::fmt!("无法写入更新文件：{e}", "Failed to write update: {e}"; e),
+            )?;
             hash.update(part);
             received += part.len() as u64;
             let next = received * 100 / package.bytes;

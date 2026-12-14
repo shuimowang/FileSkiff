@@ -465,7 +465,7 @@ impl References {
             ..Default::default()
         };
         refs.integration()?;
-        if let Some(target) = desktop::referenced(root) {
+        if let Some(target) = desktop::referenced(root)? {
             refs.paths.push(target);
         }
         let ok = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
@@ -553,10 +553,16 @@ impl References {
                 if meta.len() > 4 * 1024 * 1024 {
                     return Err(denied());
                 }
-                if let Ok(target) = link_target(&path)
-                    && target.contains("青屿文件管理器")
-                {
-                    self.paths.push(target.to_lowercase());
+                match link_target(&path) {
+                    Ok(target) if target.contains("青屿文件管理器") => {
+                        self.paths.push(target.to_lowercase());
+                    }
+                    // A locked standard pin might still name an old executable.
+                    // Unrelated or malformed shortcuts must not block cleanup.
+                    Err(_) if desktop::standard_name(&path) && File::open(&path).is_err() => {
+                        return Err(denied());
+                    }
+                    _ => {}
                 }
             }
         }
@@ -882,6 +888,7 @@ impl Cache {
         let mut report = Report::default();
         let mut packages = Vec::new();
         let refs = std::cell::OnceCell::new();
+        let busy_on_error = std::cell::OnceCell::new();
         let mut load_refs = Some(references);
         for candidate in &candidates {
             let path = &candidate.path;
@@ -946,7 +953,19 @@ impl Cache {
                     return Err("protected");
                 }
                 let refs = refs.get_or_init(|| load_refs.take().expect("single scan")());
-                let refs = refs.as_ref().map_err(|_| "protected")?;
+                let Ok(refs) = refs else {
+                    // Even if a locked shortcut prevents the full inventory,
+                    // the cleanup page can still identify a running window.
+                    if matches!(mode, Mode::List)
+                        && busy_on_error
+                            .get_or_init(running)
+                            .as_ref()
+                            .is_ok_and(|paths| paths.contains(&files::path_key(path)))
+                    {
+                        return Err("busy");
+                    }
+                    return Err("protected");
+                };
                 if let Some(reason) = refs.reason(path) {
                     return Err(reason);
                 }

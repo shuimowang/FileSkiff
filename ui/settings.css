@@ -184,11 +184,32 @@
   .preferences[open]:not(:lang(zh)) { grid-template-columns: 209px minmax(0, 1fr); }
 }
 
-.maintenance-card { margin-bottom: 14px; padding: 17px; }
+.maintenance-card { margin-bottom: 12px; padding: 14px 16px; min-width: 0; }
+.maintenance-card:last-child { margin-bottom: 0; }
 .maint-title,.maint-actions { display: flex; gap: 9px; align-items: center; }
+.maint-title { flex-wrap:wrap; row-gap:5px; }
 .maint-title .icon { color: var(--accent); }
 .maint-title strong { font-weight: 600; font-size: 14px; }
-.maint-tag { margin-left:auto; font-size:11px; color:var(--muted); font-variant-numeric:tabular-nums; }
+.maint-logo { width:20px; height:20px; }
+.maint-version { color:var(--muted); font-size:12px; font-variant-numeric:tabular-nums; }
+.maint-tag { margin-left:auto; font-size:11px; font-weight:550; color:var(--accent); border-radius:5px;
+  padding:3px 8px; background:var(--accent-soft); }
+.maint-path {
+  margin:11px 0; padding:8px 10px; border:1px solid var(--divider); border-radius:6px;
+  background:var(--white); color:var(--ink); font:12.5px/1.55 Consolas, "Microsoft YaHei UI", monospace;
+  text-align:left; white-space:pre-wrap; overflow-wrap:anywhere; user-select:text; cursor:text;
+  max-height:110px; overflow:auto; scrollbar-width:thin;
+}
+.maint-path:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
+.preferences .maint-actions[hidden] { display:none; }
+.preferences .maint-actions button { display:inline-flex; align-items:center; justify-content:center; gap:6px; }
+.preferences .maint-actions button.copied { background:var(--accent-soft); color:var(--accent); }
+.preferences .maint-title #scanPackages { display:grid; place-items:center; padding:0; width:28px; min-height:26px;
+  margin-left:auto; border-color:transparent; }
+.maint-actions .icon::before, .maint-title #scanPackages .icon::before { font-size:14px; }
+.preferences .maintenance-card p:last-child { margin-bottom:0; }
+.maintenance-card .maint-result { margin-bottom:0; }
+.maint-result + .maint-actions:not([hidden]) { margin-top:8px; }
 .maintenance-card p { line-height:1.6; margin: 9px 0; overflow-wrap:anywhere; }
 .maint-result { color:var(--muted); font-size:12px; }
 .maint-actions { flex-wrap:wrap; justify-content:flex-end; }

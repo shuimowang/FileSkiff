@@ -851,7 +851,7 @@ fn desktop() -> Result<(), String> {
     let ipc_closing = closing.clone();
     let ipc_preferences = Arc::clone(&model.preferences);
     let queued = Arc::clone(&writing);
-    let managed_hash = Mutex::new(managed_hash);
+    let maintenance = Mutex::new(packages::desktop::maintenance(managed_hash, desktop_entry));
     let thumbnails = thumbnails::ThumbnailService::new();
     let media = previews::MediaService::new(Arc::clone(&closing));
     let web=WebViewBuilder::new_with_web_context(&mut context)
@@ -891,10 +891,8 @@ fn desktop() -> Result<(), String> {
                 return;
             }
             if req.command == "ready" {
-                if let Some(hash)=managed_hash.lock().ok().and_then(|mut value|value.take()) {
-                    let _=std::thread::Builder::new().name("fileskiff-update-cleanup".into()).spawn(move || {
-                        let _ = packages::after_start(Some(&hash));
-                    });
+                if let Some(check) = maintenance.lock().ok().and_then(|mut value| value.take()) {
+                    let _ = std::thread::Builder::new().name("fileskiff-update-cleanup".into()).spawn(check);
                 }
                 let _ = proxy.send_event(DesktopEvent::Reply(response(req.id, Ok(Value::Null))));
                 return;
