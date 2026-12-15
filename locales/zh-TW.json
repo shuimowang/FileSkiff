@@ -1457,8 +1457,6 @@
   "Copy program path": "複製程式路徑",
   "Locate file": "定位檔案",
   "Reopen your terminal to run fileskiff from any folder.": "重新開啟終端機後，即可在任何資料夾執行 fileskiff。",
-  "Run in a terminal. Replace the sample paths with your own.": "在終端機執行，將範例路徑換成自己的路徑即可。",
-  "Link this version to PATH above, then reopen your terminal.": "請先在上方將目前版本加入 PATH，再重新開啟終端機。",
   "More commands": "更多命令",
   "Query active window": "查詢作用中視窗",
   "Get selection": "取得所選項目",
@@ -1574,5 +1572,12 @@
   "Tab not found": "找不到指定的分頁",
   "Request or selection too large": "要求或選取項目過大",
   "Preview could not be displayed": "無法顯示預覽",
-  "Window is busy": "視窗正在處理其他操作"
+  "Window is busy": "視窗正在處理其他操作",
+  "Back to system integration": "返回系統整合",
+  "Copy JSON": "複製 JSON",
+  "Copy example": "複製範例",
+  "Search commands, usage or error codes": "搜尋命令、用途或錯誤碼",
+  "Try fewer words or clear the search.": "試試較短的關鍵字，或清除搜尋。",
+  "Click a command for details or use its copy icon.": "按一下命令查看用法，按右側圖示複製。",
+  "Click a command for details. Link PATH above to run short commands in a terminal.": "按一下命令查看用法。在終端機執行短命令前，請先在上方設定 PATH。"
 }

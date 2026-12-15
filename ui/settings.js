@@ -393,7 +393,26 @@
     main.append(header, content, feedback);
     dialog.append(rail, main);
 
-    let active, guard;
+    let active, guard, help;
+    function openCommands(topic, trigger) {
+      if (help || !dialog.open) return;
+      const scroll = content.scrollTop;
+      function back() {
+        if (!help) return;
+        help.remove();
+        help = null;
+        dialog.classList.remove('command-help-open');
+        dialog.setAttribute('aria-labelledby', label.id);
+        rail.hidden = main.hidden = false;
+        content.scrollTop = scroll;
+        const target = trigger?.isConnected ? trigger : tools.querySelector('#commandHelpButton');
+        (target || close).focus({ preventScroll: true });
+      }
+      rail.hidden = main.hidden = true;
+      dialog.classList.add('command-help-open');
+      dialog.setAttribute('aria-labelledby', 'commandHelpTitle');
+      help = window.FileSkiffCommandHelp.mount(dialog, topic, back, () => dialog.close());
+    }
     function request(next) { if (guard) guard(next); else next(); }
     function activate(key, focus = false) {
       const [, id,, name, mount] = pages().find(item => item[0] === key);
@@ -417,6 +436,7 @@
         reset: () => activate(key, true),
         redraw: () => { build(); activate(key); content.querySelector('#language')?.focus(); },
         close: () => dialog.close(),
+        openCommands,
         fromTransfer: initial === 'phone',
       });
       content.scrollTop = 0;
@@ -460,7 +480,8 @@
     });
     dialog.addEventListener('cancel', event => {
       event.preventDefault();
-      request(() => dialog.close());
+      if (help) help.cancel();
+      else request(() => dialog.close());
     });
     dialog.addEventListener('close', () => dialog.remove(), {once:true});
     document.body.append(dialog);

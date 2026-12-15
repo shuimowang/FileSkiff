@@ -280,6 +280,7 @@ impl Model {
             "packages_list" => packages::list().map(|items| json!(items)),
             "packages_remove" => packages::remove(&strings(a, "ids")?).map(|report| json!(report)),
             "integration" => launch::integration(a, self.hwnd),
+            "command_help" => Ok(automation::help_catalog()),
             "operations" => files::operations(a),
             "compare" => files::compare::request(a),
             "copy_failures" => files::copy_failures(a),
@@ -858,6 +859,7 @@ fn desktop() -> Result<(), String> {
                     include_str!("../ui/operations.css"),
                     include_str!("../ui/copy.css"),
                     include_str!("../ui/settings.css"),
+                    include_str!("../ui/command_help.css"),
                     include_str!("../ui/welcome.css"),
                     include_str!("../ui/shelf.css"),
                 ]
@@ -883,6 +885,7 @@ fn desktop() -> Result<(), String> {
                 include_str!("../ui/monitor.js"),
                 include_str!("../ui/about.js"),
                 include_str!("../ui/lan.js"),
+                include_str!("../ui/command_help.js"),
                 include_str!("../ui/integration.js"),
                 include_str!("../ui/settings.js"),
                 include_str!("../ui/welcome.js"),
@@ -1198,6 +1201,7 @@ mod activity_tests {
             })
         };
         for key in [
+            "command_help",
             "integration",
             "operations",
             "copy_failures",

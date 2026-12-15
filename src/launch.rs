@@ -397,7 +397,7 @@ pub(crate) fn integration(
     Ok(value)
 }
 
-// Only enable one-click copying when PATH addresses this installation.
+// A short command is ready to run only when PATH addresses this installation.
 fn command_examples(value: &mut serde_json::Value, exe: &Path, hwnd: isize) {
     let entry = &value["pathEntry"];
     let current = entry["enabled"] == true
@@ -491,7 +491,7 @@ mod tests {
     }
 
     #[test]
-    fn integration_examples_disable_copy_if_the_current_alias_is_unavailable() {
+    fn integration_examples_flag_unavailable_short_commands() {
         let exe = Path::new(r"C:\Users\Demo\AppData\Local\Quicker\action-data\id\My Files.exe");
         for entry in [
             serde_json::json!({"error":"unavailable"}),

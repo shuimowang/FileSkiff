@@ -4,6 +4,7 @@ mod topics;
 
 use super::{Failure, Result, VERSION};
 use crate::i18n::{self, t};
+use serde::Serialize;
 use serde_json::{Value, json};
 use std::fmt::Write;
 
@@ -12,15 +13,39 @@ struct Group {
     topics: Vec<Topic>,
 }
 
+#[derive(Serialize)]
+struct Variant {
+    syntax: &'static str,
+    summary: &'static str,
+}
+
+#[derive(Serialize)]
+struct ExitCode {
+    code: i32,
+    key: &'static str,
+    description: &'static str,
+}
+
+#[derive(Serialize)]
 struct Topic {
     name: &'static str,
     args: &'static str,
     summary: &'static str,
-    aliases: &'static str,
-    pairs: &'static str,
-    conflicts: &'static str,
+    aliases: &'static [&'static str],
+    pairs: &'static [&'static str],
+    conflicts: &'static [&'static str],
     examples: &'static [&'static str],
     result: &'static str,
+}
+
+#[derive(Serialize)]
+struct CatalogTopic {
+    #[serde(flatten)]
+    topic: Topic,
+    notes: Vec<&'static str>,
+    sample: &'static str,
+    variants: Vec<Variant>,
+    errors: Vec<ExitCode>,
 }
 
 impl Topic {
@@ -31,6 +56,115 @@ impl Topic {
             format!("--{} {}", self.name, self.args)
         }
     }
+
+    fn variant(&self) -> Option<Variant> {
+        (self.name == "query").then(|| Variant {
+            syntax: "--query active",
+            summary: t(
+                "优先取前台青屿窗口，否则取最近使用的可见青屿窗口",
+                "Prefer foreground FileSkiff, else last visible one",
+            ),
+        })
+    }
+
+    fn sample(&self) -> &'static str {
+        match self.name {
+            "select" => r#"{"ok":true,"status":"ready","selection":["C:\\Windows\\notepad.exe"]}"#,
+            "query" => r#"{"ok":true,"hwnd":"123456","path":"C:\\Windows","selection":[]}"#,
+            "active-window" => r#"{"ok":false,"error":"window_not_found","safeToRetry":true}"#,
+            "reuse" => r#"{"ok":true,"reused":true,"tabId":"tab2","createdTabs":[]}"#,
+            "preview" => r#"{"ok":true,"status":"ready","previewed":true}"#,
+            _ => "",
+        }
+    }
+
+    fn notes(&self) -> Vec<&'static str> {
+        let note = match self.name {
+            "open" | "preview" => t(
+                "路径含空格时请加双引号。使用 -- 后，剩余参数均按路径处理。",
+                "Quote paths containing spaces. After -- all remaining arguments are paths.",
+            ),
+            "select" => t(
+                "窗口模式只能选一种。--skip-missing 和 --if-missing parent 不能同时使用。",
+                "Choose one window mode. Do not combine --skip-missing with --if-missing parent.",
+            ),
+            "window" | "tab" | "pane" | "activate" => t(
+                "使用示例中的窗口或标签标识前，请换成 --list-windows 或 --query 返回的实际值。",
+                "Replace example window and tab IDs with values from --list-windows or --query.",
+            ),
+            "list-windows" | "active-window" | "query" | "current-dir" | "selection" => t(
+                "查询命令每次只用一个，不能与导航或窗口控制操作混用。",
+                "Use one query per call, without navigation or window changes.",
+            ),
+            "wait-ready" | "request-id" | "no-dialog" => t(
+                "仅在 safeToRetry=true 时考虑重新派发，超时后操作仍可能完成。",
+                "Only retry if safeToRetry=true. A timed-out operation may still finish.",
+            ),
+            _ => return vec![],
+        };
+        let mut notes = vec![note];
+        if matches!(self.name, "select" | "open" | "preview") {
+            notes.push(t(
+                "未指定窗口时默认新建窗口。使用 --reuse 优先复用。",
+                "By default a new window opens. Use --reuse to prefer an existing one.",
+            ));
+        }
+        notes
+    }
+
+    fn into_catalog(self) -> CatalogTopic {
+        let errors = self.name == "errors";
+        let notes = if errors {
+            exit_notes().to_vec()
+        } else if self.pairs.is_empty() {
+            vec![t("单独使用", "Use on its own")]
+        } else {
+            self.notes()
+        };
+        CatalogTopic {
+            notes,
+            sample: self.sample(),
+            variants: self.variant().into_iter().collect(),
+            errors: if errors { exit_codes() } else { Vec::new() },
+            topic: self,
+        }
+    }
+}
+
+const ERRORS_EXAMPLE: &str = "fileskiff --help errors";
+
+fn errors_topic() -> Topic {
+    Topic {
+        name: "errors",
+        args: "",
+        summary: t("退出码", "Exit codes"),
+        aliases: &["exit-codes"],
+        pairs: &[],
+        conflicts: &[],
+        examples: &[ERRORS_EXAMPLE],
+        result: "",
+    }
+}
+
+/// Build the settings reference on demand from the same localized fields
+/// used by --help. No command is launched and no terminal text is parsed.
+pub(crate) fn help_catalog() -> Value {
+    let groups = topics::groups()
+        .into_iter()
+        .map(|group| {
+            let mut topics = Vec::with_capacity(group.topics.len());
+            for item in group.topics {
+                let is_help = item.name == "help";
+                topics.push(item.into_catalog());
+                // "errors" is a help topic alongside --help, never an --errors switch.
+                if is_help {
+                    topics.push(errors_topic().into_catalog());
+                }
+            }
+            json!({"title":group.title,"topics":topics})
+        })
+        .collect::<Vec<_>>();
+    json!({"version":VERSION,"language":i18n::tag(),"groups":groups})
 }
 
 pub(super) fn is_help(arg: &str) -> bool {
@@ -145,13 +279,6 @@ fn block(out: &mut String, label: &str, value: &str) {
         line(out, value);
     }
 }
-fn active_query() -> &'static str {
-    t(
-        "优先取前台青屿窗口，否则取最近使用的可见青屿窗口",
-        "Prefer foreground FileSkiff, else last visible one",
-    )
-}
-
 fn overview(groups: &[Group]) -> String {
     let mut text = format!("FileSkiff {VERSION}\n");
     block(
@@ -178,8 +305,8 @@ fn overview(groups: &[Group]) -> String {
                 paragraph(&mut text, description, column);
             };
             row(&topic.syntax(), topic.summary);
-            if topic.name == "query" {
-                row("--query active", active_query());
+            if let Some(variant) = topic.variant() {
+                row(variant.syntax, variant.summary);
             }
         }
     }
@@ -190,24 +317,25 @@ fn overview(groups: &[Group]) -> String {
     );
     line(&mut text, "fileskiff --help reuse");
     line(&mut text, "fileskiff --help query");
-    line(&mut text, "fileskiff --help errors");
+    line(&mut text, ERRORS_EXAMPLE);
     text
 }
-fn errors() -> String {
-    let mut text = format!("FileSkiff {VERSION}\n");
-    let _ = writeln!(text, "\n{}", t("退出码", "Exit codes"));
-    let mut row = |code: i32, key: &str, description: &str| {
-        let _ = writeln!(text, "  {code:>2}  {key:<18}{description}");
-    };
-    row(0, "-", t("成功", "Success"));
-    row(
-        1,
-        "-",
-        t(
-            "旧式查询失败或未分类错误",
-            "Legacy query failure or other error",
-        ),
-    );
+fn exit_codes() -> Vec<ExitCode> {
+    let mut rows = vec![
+        ExitCode {
+            code: 0,
+            key: "-",
+            description: t("成功", "Success"),
+        },
+        ExitCode {
+            code: 1,
+            key: "-",
+            description: t(
+                "旧式查询失败或未分类错误",
+                "Legacy query failure or other error",
+            ),
+        },
+    ];
     for (key, description) in [
         (
             "invalid_argument",
@@ -246,70 +374,73 @@ fn errors() -> String {
         ),
         ("busy", t("窗口正在处理其他操作", "Window is busy")),
     ] {
-        row(super::exit_code(key), key, description);
+        rows.push(ExitCode {
+            code: super::exit_code(key),
+            key,
+            description,
+        });
     }
-    text.push('\n');
-    line(
-        &mut text,
+    rows
+}
+
+fn exit_notes() -> [&'static str; 2] {
+    [
         t(
             "未加 --json 的旧式 --query 查询失败时返回 1。",
             "Legacy --query without --json returns 1 on failure.",
         ),
-    );
-    line(
-        &mut text,
         t(
             "仅在 safeToRetry=true 时考虑重新派发，超时后操作仍可能完成。",
             "Only retry if safeToRetry=true. A timed-out operation may still finish.",
         ),
-    );
+    ]
+}
+
+fn errors() -> String {
+    let mut text = format!("FileSkiff {VERSION}\n");
+    let _ = writeln!(text, "\n{}", errors_topic().summary);
+    for ExitCode {
+        code,
+        key,
+        description,
+    } in exit_codes()
+    {
+        let _ = writeln!(text, "  {code:>2}  {key:<18}{description}");
+    }
+    text.push('\n');
+    for note in exit_notes() {
+        line(&mut text, note);
+    }
     text
 }
+
 fn detail(topic: &Topic) -> String {
     let mut text = format!("FileSkiff {VERSION}   {}\n", topic.syntax());
     line(&mut text, topic.summary);
-    if topic.name == "query" {
-        block(&mut text, "--query active", active_query());
+    if let Some(variant) = topic.variant() {
+        block(&mut text, variant.syntax, variant.summary);
     }
-    block(&mut text, t("别名", "Aliases"), topic.aliases);
+    block(&mut text, t("别名", "Aliases"), &topic.aliases.join("  "));
     if topic.pairs.is_empty() {
         line(&mut text, t("单独使用", "Use on its own"));
     } else {
-        block(&mut text, t("可搭配", "Combine with"), topic.pairs);
-    }
-    block(&mut text, t("互斥选项", "Conflicts with"), topic.conflicts);
-    let note = match topic.name {
-        "open" | "preview" => t(
-            "路径含空格时请加双引号。使用 -- 后，剩余参数均按路径处理。",
-            "Quote paths containing spaces. After -- all remaining arguments are paths.",
-        ),
-        "select" => t(
-            "窗口模式只能选一种。--skip-missing 和 --if-missing parent 不能同时使用。",
-            "Choose one window mode. Do not combine --skip-missing with --if-missing parent.",
-        ),
-        "window" | "tab" | "pane" | "activate" => t(
-            "使用示例中的窗口或标签标识前，请换成 --list-windows 或 --query 返回的实际值。",
-            "Replace example window and tab IDs with values from --list-windows or --query.",
-        ),
-        "list-windows" | "active-window" | "query" | "current-dir" | "selection" => t(
-            "查询命令每次只用一个，不能与导航或窗口控制操作混用。",
-            "Use one query per call, without navigation or window changes.",
-        ),
-        "wait-ready" | "request-id" | "no-dialog" => t(
-            "仅在 safeToRetry=true 时考虑重新派发，超时后操作仍可能完成。",
-            "Only retry if safeToRetry=true. A timed-out operation may still finish.",
-        ),
-        _ => "",
-    };
-    block(&mut text, t("注意", "Notes"), note);
-    if matches!(topic.name, "select" | "open" | "preview") {
-        line(
+        block(
             &mut text,
-            t(
-                "未指定窗口时默认新建窗口。使用 --reuse 优先复用。",
-                "By default a new window opens. Use --reuse to prefer an existing one.",
-            ),
+            t("可搭配", "Combine with"),
+            &topic.pairs.join(" "),
         );
+    }
+    block(
+        &mut text,
+        t("互斥选项", "Conflicts with"),
+        &topic.conflicts.join(" "),
+    );
+    let notes = topic.notes();
+    if !notes.is_empty() {
+        let _ = writeln!(text, "\n{}", t("注意", "Notes"));
+        for note in notes {
+            line(&mut text, note);
+        }
     }
     let _ = writeln!(text, "\n{}", t("示例", "Examples"));
     for example in topic.examples {
@@ -319,14 +450,7 @@ fn detail(topic: &Topic) -> String {
     for sentence in topic.result.split_inclusive(['。', '！']) {
         line(&mut text, sentence);
     }
-    let sample = match topic.name {
-        "select" => r#"{"ok":true,"status":"ready","selection":["C:\\Windows\\notepad.exe"]}"#,
-        "query" => r#"{"ok":true,"hwnd":"123456","path":"C:\\Windows","selection":[]}"#,
-        "active-window" => r#"{"ok":false,"error":"window_not_found","safeToRetry":true}"#,
-        "reuse" => r#"{"ok":true,"reused":true,"tabId":"tab2","createdTabs":[]}"#,
-        "preview" => r#"{"ok":true,"status":"ready","previewed":true}"#,
-        _ => "",
-    };
+    let sample = topic.sample();
     if !sample.is_empty() {
         let _ = writeln!(
             text,
@@ -432,6 +556,69 @@ mod tests {
                 1
             );
         }
+    }
+
+    #[test]
+    fn catalog_uses_the_complete_localized_console_reference() {
+        let catalog = help_catalog();
+        assert_eq!(catalog["version"], VERSION);
+        assert_eq!(catalog["language"], i18n::tag());
+        let groups = catalog["groups"].as_array().unwrap();
+        assert_eq!(groups.len(), 5);
+        let mut names = HashSet::new();
+        for group in groups {
+            assert!(!group["title"].as_str().unwrap().is_empty());
+            for topic in group["topics"].as_array().unwrap() {
+                let name = topic["name"].as_str().unwrap();
+                assert!(names.insert(name), "duplicate {name}");
+                let cli = help_for(&format!("--help {name}")).unwrap();
+                let text = cli["help"].as_str().unwrap();
+                for field in ["args", "summary", "result", "sample"] {
+                    let expected = topic[field]
+                        .as_str()
+                        .unwrap()
+                        .split_whitespace()
+                        .collect::<String>();
+                    let visible = text.split_whitespace().collect::<String>();
+                    assert!(visible.contains(&expected), "{name} missing {field}");
+                }
+                for field in ["aliases", "pairs", "conflicts", "examples", "notes"] {
+                    let values = topic[field].as_array().unwrap();
+                    assert!(values.iter().all(|item| item.is_string()));
+                }
+                for example in topic["examples"].as_array().unwrap() {
+                    let command = example.as_str().unwrap();
+                    assert!(command.starts_with("fileskiff "));
+                    if name != "errors" {
+                        assert!(text.contains(command), "{name} example");
+                    }
+                }
+                if name == "query" {
+                    assert_eq!(topic["variants"][0]["syntax"], "--query active");
+                    assert!(text.contains("--query active"));
+                    assert!(topic["variants"][0]["summary"].is_string());
+                } else {
+                    assert_eq!(topic["variants"], json!([]));
+                }
+                if name == "errors" {
+                    let rows = topic["errors"].as_array().unwrap();
+                    assert_eq!(rows.len(), 14);
+                    for (expected, row) in rows.iter().enumerate() {
+                        assert_eq!(row["code"].as_u64(), Some(expected as u64));
+                        assert!(text.contains(row["key"].as_str().unwrap()));
+                        assert!(text.contains(row["description"].as_str().unwrap()));
+                    }
+                } else {
+                    assert_eq!(topic["errors"], json!([]));
+                }
+                if name == "select" {
+                    assert_eq!(topic["aliases"], json!(["--locate", "/select,"]));
+                    assert_eq!(topic["notes"].as_array().unwrap().len(), 2);
+                }
+            }
+        }
+        assert_eq!(names.len(), 33);
+        assert!(names.contains("errors"));
     }
 
     #[test]

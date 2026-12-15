@@ -2,19 +2,19 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[Windows x64용 FileSkiff.exe 다운로드](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.40/FileSkiff.exe) · [v2.0.0-preview.40 변경 사항 및 체크섬](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.40)
+[Windows x64용 FileSkiff.exe 다운로드](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.41/FileSkiff.exe) · [v2.0.0-preview.41 변경 사항 및 체크섬](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.41)
 
-`FileSkiff.exe` · 11,479,552바이트(10.95 MiB)
+`FileSkiff.exe` · 11,527,680바이트(10.99 MiB)
 
-**SHA-256**　`4EF8765342BCCCA7F0454D5245F8F27E1B3060AB0ECAAAA6F7C3BEEEE236724A`
+**SHA-256**　`32D2E203F9BAA32CED555B923B1AAAEBC5FB7E69C5E6048235D434293925959F`
 
 FileSkiff는 Rust로 만든 Windows 파일 관리자입니다. **`FileSkiff.exe`를 더블 클릭하면 바로 시작할 수 있습니다.** 파일 검색, 미리 보기, 압축과 압축 풀기, 폴더 감시, Windows PC 간 파일 전송을 한 앱에서 처리할 수 있습니다.
 
-**2.0.0-preview.40**　`fileskiff --help`를 실행하면 앱에서 선택한 언어로 명령을 기능별로 볼 수 있습니다. 파일 선택 방법과 예시는 `fileskiff --help select`로 확인하세요. `--query active`는 포그라운드에 있는 FileSkiff 창을 우선하며, 다른 앱이 앞에 있으면 화면에 표시된 FileSkiff 창 중 가장 최근에 사용한 창을 찾습니다. `--active-window`는 FileSkiff가 포그라운드에 있을 때만 성공합니다.
+**2.0.0-preview.41**　**설정 → 시스템 통합 → 명령 도움말**에서 명령 이름, 키워드 또는 오류 코드로 검색하세요. 예를 들어 `select`를 검색한 다음 `--select`를 선택하면 사용법, 함께 쓸 수 있는 옵션과 실행 결과를 확인할 수 있습니다. 각 예시는 한 번의 클릭으로 복사할 수 있습니다. 예시를 보거나 복사할 때는 `PATH` 설정이 필요 없으며 명령도 실행되지 않습니다.
 
-**설정 → 시스템 통합**에서 사용자 `PATH`를 활성화하면 폴더 열기, 파일 찾기, 미리 보기에 사용하는 짧은 명령을 복사할 수 있습니다. **더 많은 명령**에서 창과 선택 항목을 조회할 수 있습니다. 다른 앱은 `--reuse`로 탭을 재사용하고 `--wait-ready`로 선택 완료를 확인할 수 있습니다. [연동 안내 및 코드 예제](docs/cli.zh-CN.md)
+![명령을 검색하고 자세한 사용법을 보며 예시를 복사할 수 있는 내장 도움말(영어 화면)](docs/screenshots/en-command-help.png)
 
-![시스템 통합에서 펼친 명령 예시와 창 및 선택 항목 조회, 명령 도움말(영어 화면)](docs/screenshots/en-integration.png)
+다른 앱은 `--reuse`로 탭을 재사용하고 `--wait-ready`로 선택 완료를 확인할 수 있습니다. [연동 안내 및 코드 예제](docs/cli.zh-CN.md)
 
 **바로 가기 미리 보기**　Windows 바로 가기(`.lnk`)를 선택하고 미리 보기 창을 열거나 **Space** 키를 누르세요. 대상 옆의 돋보기 모양 폴더 아이콘을 누르면 프로그램을 실행하지 않고 새 탭에서 대상 파일을 선택합니다. 시작 위치 옆의 폴더 아이콘으로 작업 폴더를 열 수 있습니다. 대상 경로, 인수, 설명은 따로 복사할 수 있습니다.
 
@@ -71,7 +71,7 @@ FileSkiff에서는 [Excel과 Word 파일을 읽기 전용으로 미리 볼 수 �
 
 ## 시작하기
 
-1. [v2.0.0-preview.40 릴리스 페이지](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.40)에서 `FileSkiff.exe`를 내려받아 계속 사용할 폴더에 저장한 뒤 일반 사용자 권한으로 실행하세요. 이 미리 보기 버전에는 디지털 서명이 없습니다. PowerShell에서 `Get-FileHash .\FileSkiff.exe -Algorithm SHA256`을 실행하면 릴리스에 있는 `SHA256SUMS.txt`와 결과를 대조할 수 있습니다.
+1. [v2.0.0-preview.41 릴리스 페이지](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.41)에서 `FileSkiff.exe`를 내려받아 계속 사용할 폴더에 저장한 뒤 일반 사용자 권한으로 실행하세요. 이 미리 보기 버전에는 디지털 서명이 없습니다. PowerShell에서 `Get-FileHash .\FileSkiff.exe -Algorithm SHA256`을 실행하면 릴리스에 있는 `SHA256SUMS.txt`와 결과를 대조할 수 있습니다.
 2. 처음 실행할 때 Windows 표시 언어가 지원 언어에 포함되어 있으면 해당 언어로 시작합니다. [설정 → 일반 → 언어](docs/screenshots/en-settings.png)에서 **한국어**, 简体中文, 繁體中文, English, 日本語 중 하나를 선택하세요. 변경 사항은 바로 적용되며 다음에 실행할 때도 유지됩니다.
 3. **Ctrl+F**를 누르고 `보고서 file:` 또는 `보고서 folder:`를 입력해 보세요. 처음에는 백그라운드에서 로컬 인덱스를 만드는 동안 [검색 결과](docs/screenshots/en-search.png)가 차례로 나타납니다. 다음 실행부터는 저장해 둔 인덱스를 사용합니다.
 
@@ -444,6 +444,12 @@ FileSkiff는 동시에 실행하는 미리 보기 작업 수를 제한합니다.
 
 `/n`과 `/e` 접두사, `shell:Desktop` 및 `shell:Downloads` 같은 일반적인 파일 시스템 별칭을 인식합니다. 내 PC와 휴지통 같은 가상 폴더, `/root`로 지정하는 탐색 범위 제한, 특수 셸 개체는 Windows 파일 탐색기를 사용하세요.
 
+**시스템 통합**에서 명령 예시를 클릭하면 자세한 사용법이 열립니다. 오른쪽 아이콘을 누르면 명령을 복사할 수 있습니다. 터미널에서 `fileskiff`라는 짧은 명령을 사용하려면 사용자 `PATH`에 추가한 후 터미널을 다시 여세요.
+
+![시스템 통합에서 펼친 명령 예시와 창 및 선택 항목 조회, 명령 도움말(영어 화면)](docs/screenshots/en-integration.png)
+
+`fileskiff --help`를 실행하면 앱의 표시 언어로 명령을 기능별로 볼 수 있습니다. 파일을 찾는 방법은 `fileskiff --help select`로 확인하세요.
+
 `fileskiff --help reuse`로 탭 재사용 조건과 함께 쓸 수 없는 옵션을 확인하세요. `fileskiff --help errors`를 실행하면 종료 코드와 해당 JSON 오류 이름, 뜻을 확인할 수 있습니다.
 
 ### Windows 바로 가기 메뉴와 터미널
@@ -480,7 +486,7 @@ Quicker를 지금 다시 실행할 수 없거나 PATH를 사용하지 않는 경
 
 모든 창은 열릴 때부터 조회할 수 있으며 다시 시작해도 별도 설정이 필요하지 않습니다. Quicker를 설치하지 않아도 같은 Windows 계정과 로그인 세션에서 실행 중인 로컬 프로그램은 FileSkiff를 통해 현재 폴더, 선택한 항목의 경로와 탭을 조회할 수 있습니다. 창을 닫으면 해당 창 핸들은 더 이상 유효하지 않습니다.
 
-터미널로 돌아오면 `--query active`는 화면에 표시된 FileSkiff 창 중 가장 최근에 사용한 창을 찾습니다. `--active-window`는 FileSkiff가 포그라운드에 있을 때만 성공하며, 그 외에는 `window_not_found`를 반환합니다.
+`--query active`는 전면에 있는 FileSkiff 창을 우선합니다. 터미널로 돌아오면 숨겨지지 않은 FileSkiff 창 중 가장 최근에 사용한 창을 조회하며, 최소화한 창도 포함됩니다. `--active-window`는 FileSkiff가 전면에 있을 때만 성공합니다. 최소화한 창은 제외되며 조건에 맞는 창이 없으면 `window_not_found`를 반환합니다.
 
 더 많은 명령에서 `fileskiff --query active --json` 을 복사할 수 있습니다. `fileskiff --list-windows --json` 으로 창을 나열하고 `fileskiff --query 123456 --json` 으로 탭별 선택 항목을 확인하세요. 다음은 응답의 일부입니다.
 
@@ -518,7 +524,7 @@ FileSkiff.exe --quicker-fm call --request-file "C:\Users\Alice\AppData\Local\Tem
 
 [설정 → 정보](docs/screenshots/en-about.png)에서 현재 버전과 GitHub 저장소 주소를 확인하거나 복사할 수 있습니다. **업데이트 확인**을 누르면 미리 보기 버전은 안정 버전과 미리 보기 버전 모두에서 업데이트를 찾습니다.
 
-- **독립 실행형 EXE**에서는 **다운로드 및 업데이트**를 누르세요. GitHub 릴리스의 파일 크기와 SHA-256을 확인한 뒤 현재 EXE를 교체합니다. 앱을 닫고 다시 열면 업데이트가 완료되며, 검증된 이전 사본은 다음 실행 시 제거됩니다. 자체 업데이트 기능이 없는 구버전에서는 [새 EXE](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.40/FileSkiff.exe)를 한 번 직접 내려받으세요.
+- **독립 실행형 EXE**에서는 **다운로드 및 업데이트**를 누르세요. GitHub 릴리스의 파일 크기와 SHA-256을 확인한 뒤 현재 EXE를 교체합니다. 앱을 닫고 다시 열면 업데이트가 완료되며, 검증된 이전 사본은 다음 실행 시 제거됩니다. 자체 업데이트 기능이 없는 구버전에서는 [새 EXE](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.41/FileSkiff.exe)를 한 번 직접 내려받으세요.
 - **Quicker로 실행**하는 경우 안내에 따라 [FileSkiff 동작 페이지](https://getquicker.net/Sharedaction?code=8203df46-3205-4466-a393-944edd208461)에서 동작을 업데이트하세요. 처음 다운로드했을 때와 캐시에서 실행할 때 모두 최대화된 창이 열립니다.
 
 EXE를 직접 더블 클릭하면 일반 창으로 열립니다. 바로 가기에서 최대화하려면 실행 파일 경로 뒤에 `--maximized`를 추가하세요. 예를 들어 `FileSkiff.exe --maximized "D:\작업 자료"`로 지정할 수 있습니다.

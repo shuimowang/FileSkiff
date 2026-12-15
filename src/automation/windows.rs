@@ -48,6 +48,27 @@ pub(super) fn register(hwnd: isize, nonce: usize, roots: &[String]) -> Result<()
 fn prop(hwnd: isize, name: *const u16) -> usize {
     unsafe { GetPropW(hwnd as HWND, name) as usize }
 }
+// Windows can briefly keep the foreground HWND during minimization.
+// Use the same definition in routing, strict queries and snapshot flags.
+struct Visibility {
+    visible: bool,
+    minimized: bool,
+    foreground: bool,
+}
+
+fn visibility(hwnd: isize) -> Visibility {
+    let h = hwnd as HWND;
+    unsafe {
+        let visible = IsWindowVisible(h) != 0;
+        let minimized = IsIconic(h) != 0;
+        Visibility {
+            visible,
+            minimized,
+            foreground: visible && !minimized && GetForegroundWindow() == h,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Window {
     pub hwnd: isize,
@@ -81,7 +102,7 @@ impl Window {
         unsafe { IsWindowVisible(self.hwnd as HWND) != 0 }
     }
     fn foreground(self) -> bool {
-        unsafe { GetForegroundWindow() == self.hwnd as HWND }
+        visibility(self.hwnd).foreground
     }
     pub fn snapshot(self) -> Result<Value> {
         if !self.alive() {
@@ -121,9 +142,10 @@ pub(super) fn decorate(state: &mut Value, hwnd: isize, pid: u32) {
     }
     state["hwnd"] = json!(hwnd.to_string());
     state["pid"] = json!(pid);
-    state["foreground"] = json!(unsafe { GetForegroundWindow() == hwnd as HWND });
-    state["minimized"] = json!(unsafe { IsIconic(hwnd as HWND) != 0 });
-    state["visible"] = json!(unsafe { IsWindowVisible(hwnd as HWND) != 0 });
+    let flags = visibility(hwnd);
+    state["foreground"] = json!(flags.foreground);
+    state["minimized"] = json!(flags.minimized);
+    state["visible"] = json!(flags.visible);
 }
 unsafe extern "system" fn collect(hwnd: HWND, data: LPARAM) -> i32 {
     if prop(hwnd as isize, SERVER) != 0 {
@@ -223,7 +245,7 @@ pub(super) fn query(
         return Err(Failure::gone());
     }
     let mut info = w.snapshot()?;
-    if op == "--active-window" && !w.foreground() {
+    if op == "--active-window" && info["foreground"] != true {
         return Err(Failure::gone());
     }
     if op == "--selection" && info["truncated"] == true {

@@ -114,13 +114,14 @@ def exercise(work: Path, application: Path, launcher: Path):
             handles = set(pool.map(show, range(6)))
         assert len(handles) == len(windows()) == 1
         hwnd = handles.pop()
-        # Minimizing our only test window puts another app in front but keeps
-        # this FileSkiff window visible to --query active.
+        # Windows may still report the last foreground HWND momentarily.
+        # Minimized FileSkiff remains eligible only for --query active.
         user = ctypes.WinDLL("user32")
         handle = ctypes.c_void_p(int(hwnd))
         user.ShowWindow(handle, 6)  # SW_MINIMIZE
         assert user.IsIconic(handle)
-        assert call("--query", "active")["hwnd"] == hwnd
+        minimized = call("--query", "active")
+        assert minimized["hwnd"] == hwnd and minimized["minimized"] and not minimized["foreground"]
         call("--active-window", error="window_not_found")
         nav("--activate", "--window", hwnd)
         assert not user.IsIconic(handle)

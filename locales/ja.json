@@ -1457,8 +1457,6 @@
   "Copy program path": "プログラムのパスをコピー",
   "Locate file": "ファイルの場所を表示",
   "Reopen your terminal to run fileskiff from any folder.": "ターミナルを開き直すと、どのフォルダーからでも fileskiff を実行できます。",
-  "Run in a terminal. Replace the sample paths with your own.": "ターミナルで実行します。パスはご自身のものに変更できます。",
-  "Link this version to PATH above, then reopen your terminal.": "上の設定でこのバージョンを PATH に登録し、ターミナルを開き直してください。",
   "More commands": "その他のコマンド",
   "Query active window": "アクティブなウィンドウ",
   "Get selection": "選択項目を取得",
@@ -1574,5 +1572,12 @@
   "Tab not found": "指定されたタブが見つかりません",
   "Request or selection too large": "要求または選択項目が大きすぎます",
   "Preview could not be displayed": "プレビューを表示できません",
-  "Window is busy": "ウィンドウは処理中です"
+  "Window is busy": "ウィンドウは処理中です",
+  "Back to system integration": "システム連携に戻る",
+  "Copy JSON": "JSON をコピー",
+  "Copy example": "例をコピー",
+  "Search commands, usage or error codes": "コマンド、用途、エラーコードを検索",
+  "Try fewer words or clear the search.": "キーワードを短くするか、検索をクリアしてください。",
+  "Click a command for details or use its copy icon.": "コマンドをクリックすると使い方を表示します。右のアイコンでコピーできます。",
+  "Click a command for details. Link PATH above to run short commands in a terminal.": "コマンドをクリックして使い方を確認できます。ターミナルで短いコマンドを使うには、上の PATH を設定してください。"
 }

@@ -7,6 +7,7 @@ use crate::{
     launch::{self, Missing, Target},
     window_context,
 };
+pub(crate) use help::help_catalog;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{

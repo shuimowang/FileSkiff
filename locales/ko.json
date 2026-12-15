@@ -1457,8 +1457,6 @@
   "Copy program path": "프로그램 경로 복사",
   "Locate file": "파일 위치 표시",
   "Reopen your terminal to run fileskiff from any folder.": "터미널을 다시 열면 어느 폴더에서든 fileskiff를 실행할 수 있습니다.",
-  "Run in a terminal. Replace the sample paths with your own.": "터미널에서 실행하세요. 예시 경로는 원하는 경로로 바꿀 수 있습니다.",
-  "Link this version to PATH above, then reopen your terminal.": "위에서 현재 버전을 PATH에 연결한 후 터미널을 다시 여세요.",
   "More commands": "더 많은 명령",
   "Query active window": "활성 창 조회",
   "Get selection": "선택 항목 가져오기",
@@ -1574,5 +1572,12 @@
   "Tab not found": "지정한 탭을 찾을 수 없음",
   "Request or selection too large": "요청 또는 선택 항목이 너무 큼",
   "Preview could not be displayed": "미리 보기를 표시할 수 없음",
-  "Window is busy": "창이 다른 작업을 처리하는 중"
+  "Window is busy": "창이 다른 작업을 처리하는 중",
+  "Back to system integration": "시스템 통합으로 돌아가기",
+  "Copy JSON": "JSON 복사",
+  "Copy example": "예시 복사",
+  "Search commands, usage or error codes": "명령, 용도 또는 오류 코드 검색",
+  "Try fewer words or clear the search.": "더 짧은 검색어를 입력하거나 검색을 지워 보세요.",
+  "Click a command for details or use its copy icon.": "명령을 클릭해 사용법을 보거나 오른쪽 아이콘을 눌러 복사하세요.",
+  "Click a command for details. Link PATH above to run short commands in a terminal.": "명령을 클릭해 사용법을 확인하세요. 터미널에서 짧은 명령을 사용하려면 위의 PATH를 설정하세요."
 }

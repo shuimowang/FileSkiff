@@ -2,15 +2,15 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[Download for Windows x64 · 10.95 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.40/FileSkiff.exe) · [Release notes and checksums](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.40)
+[Download for Windows x64 · 10.99 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.41/FileSkiff.exe) · [Release notes and checksums](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.41)
 
 FileSkiff is a Windows file manager built with Rust. **Double-click `FileSkiff.exe` to get started.** Search local drives, preview files, work with archives, monitor folders and send files between Windows PCs from one app.
 
-**2.0.0-preview.40**　`fileskiff --help` groups commands by task in the language you selected in FileSkiff. Try `fileskiff --help select` for usage and examples. For window queries, `--query active` prefers the foreground FileSkiff window, then the most recently used visible one. `--active-window` succeeds only when FileSkiff is in the foreground.
+**2.0.0-preview.41**　Open **Settings → System integration → Command help** and search by command name, keyword or error code. Try `select` and click `--select` to see its usage, related options and results. Each example has its own copy button. Viewing and copying examples requires no `PATH` setup and never runs a command.
 
-In **Settings → System integration**, enable the user `PATH` option to copy short commands for opening folders, locating files and starting Quick Look. Expand **More commands** to query windows and selections. Use `--reuse` to find an existing tab and `--wait-ready` to confirm the selection. [CLI reference and working examples](docs/cli.zh-CN.md)
+![Built-in command help with searchable commands, usage details and a copy button for each example](docs/screenshots/en-command-help.png)
 
-![Expanded command examples in System integration, including window queries and fileskiff --help](docs/screenshots/en-integration.png)
+Use `--reuse` to find an existing tab and `--wait-ready` to confirm the selection. [CLI reference and working examples](docs/cli.zh-CN.md)
 
 **Shortcut previews**　Select a Windows shortcut (`.lnk`) and use the preview pane or press **Space**. Click the folder with a magnifying glass next to **Target** to select the item in a new tab without launching it. The folder next to **Start in** opens the working directory. Copy the target path, arguments or description separately.
 
@@ -56,14 +56,14 @@ In this order sheet, enter `G6` in the address box and press **Enter**. The form
 
 ## Get started
 
-1. Download `FileSkiff.exe` from [2.0.0-preview.40](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.40), save it in a folder you plan to keep, and run it as your regular Windows user. The preview build is unsigned. You can check its SHA-256 against `SHA256SUMS.txt` on the release page.
+1. Download `FileSkiff.exe` from [2.0.0-preview.41](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.41), save it in a folder you plan to keep, and run it as your regular Windows user. The preview build is unsigned. You can check its SHA-256 against `SHA256SUMS.txt` on the release page.
 2. Open **Settings → General → Language** to choose 简体中文, English, 繁體中文, 日本語 or 한국어. FileSkiff uses the Windows display language on first launch when supported. A manual selection takes effect immediately and is saved for future sessions. [See General settings](docs/screenshots/en-settings.png)
 3. In the file list, press **Ctrl+F** to search by name. Try `report file:` for files or `report folder:` for folders. FileSkiff builds its own local index in the background and reuses it on subsequent launches. Results appear as indexing progresses. [See search in action](docs/screenshots/en-search.png)
 
 <details>
-<summary>Verify the Windows x64 download (10.95 MiB, 11,479,552 bytes)</summary>
+<summary>Verify the Windows x64 download (10.99 MiB, 11,527,680 bytes)</summary>
 
-From the download folder, run `Get-FileHash .\FileSkiff.exe -Algorithm SHA256` in PowerShell. The SHA-256 for `2.0.0-preview.40` is `4EF8765342BCCCA7F0454D5245F8F27E1B3060AB0ECAAAA6F7C3BEEEE236724A`.
+From the download folder, run `Get-FileHash .\FileSkiff.exe -Algorithm SHA256` in PowerShell. The SHA-256 for `2.0.0-preview.41` is `32D2E203F9BAA32CED555B923B1AAAEBC5FB7E69C5E6048235D434293925959F`.
 
 </details>
 
@@ -293,6 +293,12 @@ When the `fileskiff` command on your user PATH points to this version, FileSkiff
 
 The default is a new window. Use `--reuse` to prefer an existing tab or `--new-tab` to add one. Items sharing a parent are selected together. Different directories open in separate tabs, up to 24. A bare file path selects the item without executing it. Hidden targets are revealed in the current pane only. FileSkiff understands `/n` and `/e` prefixes and common filesystem aliases such as `shell:Desktop` and `shell:Downloads`. Keep using Explorer for virtual folders such as This PC and Recycle Bin, `/root` restrictions and special Shell objects.
 
+In **System integration**, click a command example to see its details or use the icon on the right to copy it. To run the short `fileskiff` command, add it to your user `PATH` and reopen your terminal.
+
+![Expanded command examples in System integration, including window queries and fileskiff --help](docs/screenshots/en-integration.png)
+
+`fileskiff --help` groups commands by task in your chosen app language. Try `fileskiff --help select` to see how to locate a file.
+
 Run `fileskiff --help reuse` to check how FileSkiff picks a tab and which options conflict. Use `fileskiff --help errors` to look up an exit code, its JSON error name and what it means.
 
 ### Quicker and Windows Explorer
@@ -327,7 +333,7 @@ The optional command uses a dedicated folder, `%LOCALAPPDATA%\QingyuExplorer\Com
 
 Read-only queries are available for every open window, including after a restart. Even without Quicker installed, local programs running under the same Windows account in the same sign-in session can use FileSkiff to read the current folder, selected paths and tabs. The window handle expires when the window closes.
 
-When you switch back to your terminal, `--query active` looks for the most recently used visible FileSkiff window. `--active-window` succeeds only when FileSkiff is in the foreground and otherwise returns `window_not_found`.
+`--query active` prefers the foreground FileSkiff window. When you switch back to your terminal, it can return the most recently used visible FileSkiff window, even if minimized. `--active-window` requires FileSkiff in the foreground. Minimized windows never qualify. If no window qualifies, it returns `window_not_found`.
 
 Expand **More commands** to copy `fileskiff --query active --json`. List windows with `fileskiff --list-windows --json` or use an explicit handle with `fileskiff --query 123456 --json`. Each tab reports its path, readiness and selection. Selected response fields are shown below.
 

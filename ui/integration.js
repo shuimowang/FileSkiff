@@ -60,7 +60,7 @@
     return copy;
   }
 
-  function commandExamples(info) {
+  function commandExamples(info, openCommands) {
     const heading = node('div', 'integration-line');
     const title = node('strong', '', t('命令示例', 'Command examples'));
     const feedback = node('span', 'integration-copy-result');
@@ -69,33 +69,33 @@
       info.programPath, feedback, true);
     heading.append(title, feedback, copyPath);
     const hint = info.shortCommands
-      ? t('在终端运行。把示例路径换成自己的路径即可。', 'Run in a terminal. Replace the sample paths with your own.')
-      : t('先将上方 PATH 绑定到当前版本，再重新打开终端。', 'Link this version to PATH above, then reopen your terminal.');
-    function command(id, label, value) {
+      ? t('点击命令查看用法，点击右侧图标复制。', 'Click a command for details or use its copy icon.')
+      : t('点击命令可查看用法。在终端运行短命令前，请先绑定上方 PATH。', 'Click a command for details. Link PATH above to run short commands in a terminal.');
+    function command(id, label, value, topic) {
       const row = node('div', 'integration-command');
       const caption = node('span', 'command-name', label);
       const field = node('code', '', value);
       field.id = id;
+      const view = button(id + 'Details', '', e => openCommands(topic, e.currentTarget));
+      view.className = 'integration-read';
+      view.title = t('命令帮助', 'Command help') + ' · ' + label;
+      view.append(caption, field);
       const result = node('span', 'integration-copy-result');
       result.setAttribute('role', 'status');
       const copy = copyButton('copy' + id[0].toUpperCase() + id.slice(1), label, value, result);
-      if (!info.shortCommands) {
-        copy.disabled = true;
-        copy.title = hint;
-      }
-      row.append(caption, field, copy, result);
+      row.append(view, copy, result);
       return row;
     }
     const more = node('details', 'integration-more');
     more.append(node('summary', '', t('更多命令', 'More commands')),
-      command('queryCommand', t('查询活动窗口', 'Query active window'), info.queryCommand),
-      command('selectionCommand', t('获取选中项', 'Get selection'), 'fileskiff --selection --json'),
-      command('windowsCommand', t('列出窗口', 'List windows'), 'fileskiff --list-windows --json'),
-      command('helpCommand', t('命令帮助', 'Command help'), 'fileskiff --help'));
+      command('queryCommand', t('查询活动窗口', 'Query active window'), info.queryCommand, 'query'),
+      command('selectionCommand', t('获取选中项', 'Get selection'), 'fileskiff --selection --json', 'selection'),
+      command('windowsCommand', t('列出窗口', 'List windows'), 'fileskiff --list-windows --json', 'list-windows'),
+      command('helpCommand', t('命令帮助', 'Command help'), 'fileskiff --help', 'open'));
     return [heading, node('p', 'integration-note', hint),
-      command('openCommand', t('打开当前目录', 'Open current folder'), info.openCommand),
-      command('selectCommand', t('定位文件', 'Locate file'), info.selectCommand),
-      command('previewCommand', t('快速预览', 'Quick Look'), info.previewCommand), more];
+      command('openCommand', t('打开当前目录', 'Open current folder'), info.openCommand, 'open'),
+      command('selectCommand', t('定位文件', 'Locate file'), info.selectCommand, 'select'),
+      command('previewCommand', t('快速预览', 'Quick Look'), info.previewCommand, 'preview'), more];
   }
 
   function switchButton(id, title, description, click) {
@@ -171,11 +171,14 @@
     return { section, message, update, lock };
   }
 
-  function mount(host, tools) {
+  function mount(host, tools, context) {
     const panel = node('section', 'integration-panel');
     panel.id = 'integrationPanel';
     const refresh = button('integrationRefresh', t('刷新状态', 'Refresh status'), () => request(), 'refresh');
-    tools.append(refresh);
+    const help = button('commandHelpButton', t('命令帮助', 'Command help'),
+      e => context.openCommands('open', e.currentTarget), 'command-guide');
+    help.append(node('span', '', t('命令帮助', 'Command help')));
+    tools.append(help, refresh);
     const body = node('div', 'integration-body');
     const menu = node('section', 'integration-menu');
     const line = node('div', 'integration-line');
@@ -232,7 +235,7 @@
       fixes.hidden = !toggle.hidden;
       repair.textContent = partial ? t('修复菜单', 'Repair menu') : t('更新菜单', 'Update menu');
       path.update(info.pathEntry);
-      commands.replaceChildren(...commandExamples(info));
+      commands.replaceChildren(...commandExamples(info, context.openCommands));
       commands.hidden = false;
     }
 
