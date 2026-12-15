@@ -1177,8 +1177,10 @@
           trail.push({ item, options: {...modalOptions, folderFilter}, scroll: body.scrollTop });
           show(entry, { nested: true });
         }, ...modalOptions });
+      return current === epoch && dialog.open;
     } catch (error) {
       if (current === epoch) failure(body, error, () => load(page));
+      return false;
     } finally {
       if (current === epoch) body.removeAttribute("aria-busy");
     }

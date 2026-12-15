@@ -1125,7 +1125,7 @@
         delete pane.layout.savedOffset;
       }
       updatePaneHeaders(pane);
-      if (pane.key === null && !pane.io && !pane.error) browse(pane, pane.path);
+      if (pane.key === null && !pane.io && !pane.error) pane.loadTask = browse(pane, pane.path);
       queueRows(pane);
     }
   }
@@ -1351,7 +1351,7 @@
     const ticket = ++pane.epoch;
     pane.loading = true;
     pane.error = "";
-    const startup = pane.startup && same(pane.startup.folder, target) ? pane.startup : null;
+    const startup = options.command || (pane.startup && same(pane.startup.folder, target) ? pane.startup : null);
     const scrollTop = pane.viewport?.scrollTop || 0;
     const scrollLeft = pane.viewport?.scrollLeft || 0;
     const originalMode = pane.viewMode;
@@ -1367,16 +1367,17 @@
       // An address-bar jump can bypass a parent's filter.
       if (visit?.filter && !basename(previousPath).toLowerCase().includes(visit.filter.trim().toLowerCase())) visit = null;
     }
-    const searchFilter = replacing ? visit?.filter ?? "" : pane.filter;
+    const searchFilter = options.command ? "" : replacing ? visit?.filter ?? "" : pane.filter;
     const source = returning ? previousPath.replaceAll("/", "\\").replace(/\\+$/, "") : null;
     const restore = source ? [source] : visit?.selected;
     const wanted = startup?.selection ?? (options.retain ? [...pane.selected.keys()] : restore ? [...restore] : []);
-    const cursorPath = visit?.cursor ?? at(pane, pane.cursor)?.path;
+    const cursorPath = options.command ? startup.selection[0] : visit?.cursor ?? at(pane, pane.cursor)?.path;
     const topOnly = visit?.top && !wanted.includes(visit.top) ? visit.top : null;
     if (topOnly) wanted.push(topOnly);
     if (replacing) rememberVisit(pane);
-    const frame = initialFrame(pane, visit, source || startup?.selection[0]);
-    const pending = rpc("browse", { path: target, reveal: replacing ? [] : pane.revealed, showHidden: !!state.prefs.showHidden,
+    const frame = initialFrame(pane, visit, source || startup?.selection[0])
+      || (startup?.selection[0] ? {path:startup.selection[0]} : undefined);
+    const pending = rpc("browse", { path: target, reveal: options.command ? startup.hidden : replacing ? [] : pane.revealed, showHidden: !!state.prefs.showHidden,
       showProtected: !!state.prefs.showProtected, sort: pane.sort,
       descending: pane.descending, filter: searchFilter, retain: wanted, frame, refresh: reopening || !!options.refresh, slot: "browse/" + pane.id });
     pane.io = pending;
@@ -1386,7 +1387,8 @@
       const page = await pending;
       if (pane.epoch !== ticket || !page) return false;
       pane.startup = null;
-      if (replacing) pane.revealed = null;
+      if (options.command) pane.revealed = startup.hidden;
+      else if (replacing) pane.revealed = null;
       pane.path = page.path;
       pane.parent = page.parent;
       pane.total = page.total;
@@ -1451,9 +1453,9 @@
           renderRows(pane, Math.max(0, pane.cursor - Math.floor(span / (3 * lineSize)) * perLine));
         }
         pane.viewport.focus({ preventScroll: true });
-        if (pane.selected.size < wanted.length) {
+        if (!options.command && pane.selected.size < wanted.length) {
           toast(t("部分目标已移动或无法读取。", "Some items moved or could not be read."), true);
-        } else if (startup.preview && pane.selected.size === 1) {
+        } else if (!options.command && startup.preview && pane.selected.size === 1) {
           const item = pane.selected.values().next().value;
           requestAnimationFrame(() => {
             if (pane.epoch === ticket && pane === activePane() && pane.selected.has(item.path))
@@ -1476,7 +1478,7 @@
       if (pane.epoch === ticket && error.code !== "superseded") {
         if (pane.key === null) pane.error = error.message;
         else { if (pane === activePane()) dom.address.value = pane.path; }
-        report(error);
+        if (!options.command) report(error);
       }
       return false;
     } finally {
@@ -2522,19 +2524,33 @@
   // bursts of list or selection updates without polling idle windows.
   let contextTimer = 0, contextDirty = false, contextPending = false, contextRetries = 0;
   function windowSnapshot() {
-    const pane = activePane();
-    const snapshot = { schema: 1, path: pane?.path ?? null,
-      view: searchOpen() ? "search" : "directory",
-      activeTab: state.tabs.indexOf(currentTab()),
-      tabs: state.tabs.map(tab => ({ left: tab.left.path, right: tab.split ? tab.right.path : null, active: tab.active })),
-      selection: selection().map(item => item.path) };
-    // Do not leave an old selection visible if the new one exceeds the
-    // bounded snapshot. Indicate that callers cannot use it as a full list.
-    snapshot.selectionCount = snapshot.selection.length;
-    snapshot.truncated = false;
-    if (new TextEncoder().encode(JSON.stringify(snapshot)).length > 1000000) {
-      snapshot.selection = [];
-      snapshot.truncated = true;
+    const active = activePane(), current = currentTab();
+    const describe = pane => ({
+      path:pane.path,ready:pane.key!==null && !pane.loading && !pane.error,
+      selection:[...pane.selected.keys()],selectionCount:pane.selected.size,truncated:false
+    });
+    const tabs=state.tabs.map(tab=>{
+      const pane=tab[tab.active];
+      return {id:tab.id,title:basename(pane.path),path:pane.path,active:tab===current,activePane:tab.active,
+        left:tab.left.path,right:tab.split?tab.right.path:null,split:tab.split,
+        panes:{left:describe(tab.left),right:tab.split?describe(tab.right):null}};
+    });
+    const picked=selection().map(item=>item.path);
+    const snapshot={schema:2,path:active?.path??null,view:searchOpen()?"search":"directory",
+      activeTab:state.tabs.indexOf(current),activeTabId:current?.id??null,activePane:current?.active??null,
+      ready:!!active && active.key!==null && !active.loading && !active.error,
+      tabs,selection:picked,selectionCount:picked.length,truncated:false};
+    // The active pane's selection is already stored at the top level.
+    if(current && !searchOpen()) delete tabs[snapshot.activeTab].panes[current.active].selection;
+    if(new TextEncoder().encode(JSON.stringify(snapshot)).length>1000000) {
+      const groups=[snapshot,...tabs.flatMap(t=>[t.panes.left,t.panes.right])].filter(p=>p?.selection?.length)
+        .map(p=>({p,n:new TextEncoder().encode(JSON.stringify(p.selection)).length})).sort((a,b)=>b.n-a.n);
+      let excess=new TextEncoder().encode(JSON.stringify(snapshot)).length-990000;
+      for(const {p,n} of groups){
+        if(excess<=0) break;
+        p.selection=[];p.truncated=true;excess-=n-2;
+      }
+      if(current && !searchOpen()) tabs[snapshot.activeTab].panes[current.active].truncated=snapshot.truncated;
     }
     return snapshot;
   }
@@ -2777,6 +2793,121 @@
   });
   window.addEventListener("pagehide", () => { if (saveQueued && !settingsError) saveNow(); });
 
+  // The native controller routes a command to one HWND. Recompute the tab
+  // choice here so a preceding command can never invalidate the routing plan.
+  function commandError(code, message, safe = false) {
+    return Object.assign(new Error(message), {code, safe});
+  }
+  function navigationPlan(req) {
+    const named = req.tab ? state.tabs.find(t => t.id === req.tab) : null;
+    if (req.tab && !named) throw commandError('tab_not_found', 'Tab no longer exists.', true);
+    const preferred = named || currentTab();
+    if (req.pane === 'right' && !preferred?.split)
+      throw commandError('invalid_argument', 'The target tab has no right pane.', true);
+    const tabs = preferred ? [preferred, ...state.tabs.filter(t => t !== preferred)] : [];
+    if (!req.targets.length) {
+      if (!preferred) throw commandError('not_ready','No active tab.',true);
+      return [{tab:preferred,side:req.pane || preferred.active}];
+    }
+    if (req.split) {
+      const tab = tabObject(req.targets[0].folder);
+      tab.split = true;
+      tab.right = makePane(tab.id+'r',req.targets[1].folder);
+      return [{tab,side:'left',target:req.targets[0]},{tab,side:'right',target:req.targets[1]}];
+    }
+    const used = new Set();
+    return req.targets.map(target => {
+      let tab = (named || req.pane) ? preferred : null;
+      let side = req.pane || tab?.active;
+      if (!tab && !req.newTab) {
+        for (const existing of tabs) {
+          if (used.has(existing)) continue;
+          const match = (existing.split ? [existing.active, existing.active==='left'?'right':'left'] : ['left'])
+            .find(s => same(existing[s].path,target.folder));
+          if (match) { tab=existing; side=match; break; }
+        }
+      }
+      if (!tab) {tab=tabObject(target.folder);side='left';}
+      used.add(tab);
+      return {tab,side,target};
+    });
+  }
+  async function executeNavigation(req) {
+    const plan = navigationPlan(req);
+    const extra = [...new Set(plan.map(op=>op.tab))].filter(t=>!state.tabs.includes(t));
+    if(state.tabs.length+extra.length>MAX_TABS)
+      throw commandError('tab_limit','The window has reached its tab limit.',true);
+    const first=plan[0], foreground=!req.background || !state.tabs.length;
+    if (document.querySelector('dialog:modal:not(.quick-look)') ||
+        (window.QingyuPreview.isOpen() && (!foreground || !window.QingyuPreview.close())))
+      throw commandError('busy','Close the current dialog or save the preview edit first.',true);
+    if(foreground) closeSearch();
+    clearTimeout(filterTimer);
+    state.tabs.push(...extra);
+    const jobs=plan.map(op=>{
+      const pane=op.tab[op.side];
+      op.pane=pane;
+      if (!op.target) {
+        if (pane.key!=null && !pane.loading) return true;
+        if (pane.loadTask && pane.loading) return pane.loadTask;
+      }
+      const target=op.target || {folder:pane.path,selection:[],hidden:[]};
+      pane.startup=null;
+      const task=browse(pane,target.folder,{command:target,skipReveal:true,reset:true,refresh:true});
+      op.epoch=pane.epoch;
+      return task;
+    });
+    if (foreground) {
+      first.tab.active=first.side;
+      switchTab(first.tab.id);
+    } else { renderTabs(); save(); }
+    const loaded=await Promise.all(jobs);
+    const results=plan.map(({tab,pane,target,side,epoch},i)=>{
+      if (!loaded[i] || pane.loading || pane.key===null || pane.error ||
+          !state.tabs.includes(tab) || tab[side]!==pane || (epoch!==undefined && epoch!==pane.epoch) ||
+          (target && !same(pane.path,target.folder)))
+        throw commandError('not_ready',pane.error || 'The view changed while loading.');
+      if(target && (target.selection.length!==pane.selected.size ||
+         !target.selection.every(path=>pane.selected.has(path))))
+        throw commandError('not_ready','The requested selection could not be confirmed.');
+      if (!pane.viewport?.isConnected && pane.cursor>=0)
+        pane.resume={first:pane.cursor,fraction:0,reveal:true};
+      return {tabId:tab.id,pane:side,path:pane.path,selectionCount:pane.selected.size,ready:true};
+    });
+    if(foreground && activePane()!==first.pane)
+      throw commandError('not_ready','The active tab changed.');
+    if(foreground) focusDirectory(first.pane);
+    const preview=!!first.target?.preview;
+    if(preview){
+      const file=first.pane.selected.values().next().value;
+      if(!file || !window.QingyuPreview.supports(file) ||
+          !await window.QingyuPreview.show(file,{playMedia:!req.background}) ||
+          !window.QingyuPreview.isOpen() || activePane()!==first.pane || !first.pane.selected.has(file.path))
+        throw commandError('preview_failed','The requested preview could not be displayed.');
+    }
+    renderTabs();save();
+    return {ok:true,status:'ready',safeToRetry:false,results,previewed:preview,
+      tabId:first.tab.id,createdTabs:extra.map(tab=>tab.id)};
+  }
+  let commandChain=Promise.resolve();
+  async function handleCommand(req) {
+    let result;
+    try {
+      result=await executeNavigation(req);
+    } catch(error) {
+      result={ok:false,error:error.code || 'not_ready',message:error.message || String(error),safeToRetry:!!error.safe};
+    }
+    const reply={...result,token:req.token};
+    const snapshot=windowSnapshot();
+    if(result.ok && result.results.some(r=>snapshot.tabs.find(tab=>tab.id===r.tabId)?.panes[r.pane]?.truncated)){
+      Object.assign(reply,{ok:false,error:'too_large',message:'Selection exceeds snapshot limit.',safeToRetry:false});
+    }
+    await rpc("cli_result",{reply,snapshot});
+  }
+  window.fileSkiffCommand=req=>{
+    commandChain=commandChain.then(()=>handleCommand(req)).catch(report);
+  };
+
   async function boot() {
     try {
       const result = await rpc("load_state");
@@ -2805,8 +2936,11 @@
       installResizeHandles(old.prefs);
       setupViewShortcuts();
       const launch = result.launch || [];
-      if (launch.length) {
-        // Lazy tabs consume their own requested selection on their first browse.
+      if (result.automation) {
+        // Start all requested panes before taking the session baseline.
+        commandChain=handleCommand({...result.automation,targets:launch,newTab:true}).catch(report);
+      } else if (launch.length) {
+        // Legacy graphical launches retain lazy loading.
         state.tabs = launch.map(target => {
           const tab = tabObject(target.folder);
           tab.left.startup = target;
@@ -2844,8 +2978,8 @@
         } catch (_) { /* An explicit search surfaces any connection error. */ }
       }, 400);
       // The Quicker copy has loaded the UI and restored the session.
+      rpc("ready").catch(() => {});
       requestAnimationFrame(() => {
-        rpc("ready").catch(() => {});
         if (!launch.length && state.prefs.setupPending) window.FileSkiffWelcome.show();
       });
     } catch (error) {

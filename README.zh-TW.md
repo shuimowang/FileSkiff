@@ -2,15 +2,15 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[下載 Windows x64 版](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.37/FileSkiff.exe) · [版本說明與 SHA-256 雜湊值](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.37)
+[下載 Windows x64 版](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.39/FileSkiff.exe) · [版本說明與 SHA-256 雜湊值](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.39)
 
-`FileSkiff.exe` · 11,154,944 位元組（10.64 MiB）
+`FileSkiff.exe` · 11,448,320 位元組（10.92 MiB）
 
-**SHA-256**　`B0E01F26A6B711FCE6FC2AB71006991A7272CC10F87AB3DF0BB8BABA14E560C8`
+**SHA-256**　`C282395FAB2211536C5A5C40E883B0A0675031B059A824AD2855C5151B986387`
 
 青嶼是以 Rust 開發的 Windows 檔案總管。**按兩下 `FileSkiff.exe` 就能獨立執行。** 搜尋本機檔案、預覽內容、壓縮與解壓縮、監看資料夾，以及在兩台 Windows 電腦之間互傳檔案，都能直接使用。
 
-**2.0.0-preview.37**　開啟設定，左下角「關於」旁會顯示目前的版本號。「系統整合」集中提供 Windows 右鍵選單、使用者 `PATH` 和命令範例。開啟資料夾、定位檔案、查詢目前視窗的命令都能分別複製。若要從指令碼或其他程式啟動青嶼，可按「複製程式路徑」。
+**2.0.0-preview.39**　「設定 → 系統整合」提供開啟資料夾、定位檔案與快速預覽的短命令。啟用使用者 `PATH` 後即可複製。「更多命令」可查詢視窗和選取項目。外部程式可用 `--reuse` 重用分頁，用 `--wait-ready` 確認選取結果。 [第三方整合與範例](docs/cli.zh-CN.md)
 
 ![青嶼系統整合設定中的 Windows 右鍵選單、使用者 PATH 和命令範例，畫面為簡體中文](docs/screenshots/zh-integration.png)
 
@@ -71,7 +71,7 @@
 
 ## 開始使用
 
-1. 從 [2.0.0-preview.37 發行頁面](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.37) 下載 `FileSkiff.exe`，放到打算長期使用的資料夾，再按兩下執行。預覽版 EXE 尚未經數位簽署，可用發行頁面的 `SHA256SUMS.txt` 核對檔案。
+1. 從 [2.0.0-preview.39 發行頁面](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.39) 下載 `FileSkiff.exe`，放到打算長期使用的資料夾，再按兩下執行。預覽版 EXE 尚未經數位簽署，可用發行頁面的 `SHA256SUMS.txt` 核對檔案。
 2. 在「設定 → 一般 → 語言」選擇繁體中文、简体中文、English、日本語或 한국어。首次啟動會優先採用青嶼支援的 Windows 顯示語言。手動切換後立即生效，下次啟動時會記住你的選擇。[查看一般設定](docs/screenshots/zh-settings.png)
 3. 按 **Ctrl+F** 搜尋檔名。輸入 `報告 file:` 尋找檔案，或輸入 `報告 folder:` 尋找資料夾。青嶼會在背景建立本機索引，搜尋結果會陸續出現。下次啟動時會沿用已儲存的索引。[查看搜尋範例](docs/screenshots/zh-search.png)
 
@@ -297,7 +297,7 @@
 | 快速預覽 | `FileSkiff.exe --preview "D:\工作資料\專案計畫.pdf"` |
 | 以最大化視窗開啟「下載」 | `FileSkiff.exe --maximized shell:Downloads` |
 
-每次呼叫都會開啟新視窗。同一資料夾中的項目會一起選取，分屬不同目錄的項目則分組開啟，最多 24 個分頁。直接傳入檔案路徑時，青嶼會定位並選取檔案，不會執行它。定位隱藏檔案時，只有目前窗格會暫時顯示指定項目。執行 `--help` 可查看參數說明。
+預設會開啟新視窗。同一資料夾中的項目會一起選取，分屬不同目錄的項目則分組開啟，最多 24 個分頁。直接傳入檔案路徑時，青嶼會定位並選取檔案，不會執行它。定位隱藏檔案時，只有目前窗格會暫時顯示指定項目。執行 `--help` 可查看參數說明。
 
 支援一般檔案系統路徑，以及桌面、下載、文件、圖片和使用者資料夾等常用的 `shell:` 別名。也能辨識 `/n`、`/e` 前置參數。若需瀏覽「資源回收筒」、「本機」等虛擬資料夾，透過 `/root` 限制瀏覽範圍，或處理特殊的 Shell 物件，請沿用原先的 Windows 檔案總管命令。
 
@@ -329,7 +329,7 @@ fileskiff --select "D:\工作資料\專案計畫.pdf"
 fileskiff --preview "D:\工作資料\專案計畫.pdf"
 ```
 
-這個選項預設關閉。啟用後，青嶼會在目前使用者 PATH 的尾端加上專用目錄 `%LOCALAPPDATA%\QingyuExplorer\Commands`。同一個 Quicker 動作首次啟動新版 EXE 時，只會更新啟動器指向的程式，保留原有 PATH。舊版不會接管新版的命令。獨立版在原位置更新後，命令也能繼續使用。
+這個選項預設關閉。啟用後，青嶼會在目前使用者 PATH 的尾端加上專用目錄 `%LOCALAPPDATA%\QingyuExplorer\Commands`。同一個 Quicker 動作首次啟動新版 EXE 時，會更新受管理的啟動器與目標程式，保留原有 PATH。舊版不會接管新版的命令。獨立版在原位置更新後，命令也能繼續使用。
 
 手動移動 EXE、改用另一份程式或切換動作後，可選擇「修復命令」或「綁定目前版本」。在 PowerShell 執行 `Get-Command fileskiff -All` 可查出是否有同名命令。關閉此選項會移除青嶼註冊的命令，保留使用者原有的 PATH 項目。
 
@@ -337,10 +337,10 @@ fileskiff --preview "D:\工作資料\專案計畫.pdf"
 
 每個視窗開啟後即可查詢，重新啟動後仍會生效，無須另行開啟選項。即使沒有安裝 Quicker，同一個 Windows 帳戶、同一登入工作階段中的本機程式也能透過青嶼讀取目前資料夾、選取項目的路徑與分頁。視窗關閉後，原控制代碼即失效。
 
-在「設定 → 系統整合」的「命令範例」中，可直接複製查詢目前視窗的命令。以同一路徑的 EXE 執行 `FileSkiff.exe --query <HWND>`，透過管線讀取標準輸出中的一行 UTF-8 JSON。請傳入青嶼最上層視窗的控制代碼，可使用十進位或以 `0x` 開頭的十六進位。若結束代碼非零且包含 `error` 欄位，表示讀取失敗。
+在「更多命令」複製 `fileskiff --query active --json`。使用 `fileskiff --list-windows --json` 列出視窗，再以 `fileskiff --query 123456 --json` 查詢指定視窗和各分頁的選取項目。以下節錄部分欄位。
 
 ```json
-{"schema":1,"hwnd":123456,"view":"directory","path":"D:\\Work","selection":["D:\\Work\\A.txt"],"selectionCount":1,"truncated":false,"activeTab":0,"tabs":[{"left":"D:\\Work","right":null,"active":"left"}]}
+{"schema":2,"hwnd":"123456","view":"directory","path":"D:\\Work","selection":["D:\\Work\\A.txt"],"selectionCount":1,"truncated":false,"activeTab":0,"tabs":[{"id":"tab1","path":"D:\\Work","active":true,"ready":true,"selection":["D:\\Work\\A.txt"]}],"pid":5804,"ok":true,"ready":true,"activeTabId":"tab1"}
 ```
 
 `activeTab` 從 0 開始計算，`right` 為 `null` 表示單欄。`view` 為 `search` 時，`selection` 來自搜尋結果，`path` 仍指向使用中的窗格目錄。若選取範圍過大，`truncated` 會是 `true`，只提供選取數量。呼叫端應停止檔案操作，提醒使用者縮小選取範圍。查詢不會切換目錄、變更選取項目或使用剪貼簿。

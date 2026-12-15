@@ -1,14 +1,14 @@
 //! Translate supported Explorer-style arguments into filesystem navigation.
 //! Nothing passed on the command line is executed as a program or shell verb.
 use crate::{clean_path, files, i18n::t};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::fs;
 use std::os::windows::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf, Prefix};
 
 const MAX_TABS: usize = 24;
 
-#[derive(Default, Debug, Serialize)]
+#[derive(Default, Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct Target {
     pub folder: String,
     pub selection: Vec<String>,
@@ -23,7 +23,7 @@ pub(crate) struct Launch {
     pub maximized: bool,
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Mode {
     Browse,
     Select,
@@ -124,54 +124,145 @@ fn entry_path(path: &Path) -> PathBuf {
     path.to_owned()
 }
 
-impl Launch {
-    fn add(&mut self, raw: &str, mode: Mode) -> Result<(), String> {
-        let path = resolve(raw)?;
-        let meta = fs::symlink_metadata(&path).map_err(|err| {
-            crate::i18n::fmt!("无法访问“{raw}”：{err}", "Cannot access “{raw}”: {err}"; raw, err)
-        })?;
+#[derive(Default, Debug, Clone, Copy, PartialEq)]
+pub(crate) enum Missing {
+    #[default]
+    Fail,
+    Skip,
+    Parent,
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct Plan {
+    pub launch: Launch,
+    pub skipped: Vec<String>,
+    pub fallback: Vec<serde_json::Value>,
+    seen: std::collections::HashSet<(PathBuf, Mode)>,
+    directories: std::collections::HashMap<PathBuf, String>,
+    items: std::collections::HashSet<String>,
+}
+
+impl Plan {
+    fn add(
+        &mut self,
+        raw: &str,
+        mode: Mode,
+        policy: Missing,
+    ) -> Result<(), crate::automation::Failure> {
+        use crate::automation::Failure;
+        let mut path = resolve(raw)?;
+        if !self.seen.insert((path.clone(), mode)) {
+            return Ok(());
+        }
+        let original = path.clone();
+        // Probe only existing directory entries. A missing path never turns
+        // into a ShellExecute call, even when its extension is executable.
+        let meta = loop {
+            match fs::symlink_metadata(&path) {
+                Ok(meta) if path == original || meta.is_dir() => break meta,
+                Ok(_) => {}
+                Err(e)
+                    if e.kind() == std::io::ErrorKind::NotFound
+                        || e.kind() == std::io::ErrorKind::NotADirectory =>
+                {
+                    match policy {
+                        Missing::Skip => {
+                            self.skipped.push(clean_path(&original));
+                            return Ok(());
+                        }
+                        Missing::Parent => {}
+                        Missing::Fail => return Err(Failure::io(e, &path)),
+                    }
+                }
+                Err(e) => return Err(Failure::io(e, &path)),
+            }
+            if !path.pop() {
+                return Err(Failure::new("not_found", "No existing parent directory."));
+            }
+        };
+        let fallback = original != path;
+        if fallback {
+            self.fallback.push(
+                serde_json::json!({"requested":clean_path(&original),"path":clean_path(&path)}),
+            );
+        }
         let folder = meta.file_attributes() & 0x10 != 0;
-        let select = mode != Mode::Browse || !folder;
+        let select = !fallback && (mode != Mode::Browse || !folder);
         let parent = if select {
             path.parent().unwrap_or(&path)
         } else {
             &path
         };
-        let directory = clean_path(parent);
-        let slot = match self.tabs.iter_mut().find(|tab| tab.folder == directory) {
+        // Preserve junctions. Normalize path casing only when canonicalization
+        // identifies the same spelling, not a redirected destination.
+        let directory = self
+            .directories
+            .entry(parent.to_owned())
+            .or_insert_with(|| {
+                let original = clean_path(parent);
+                fs::canonicalize(parent)
+                    .ok()
+                    .map(|p| clean_path(&p))
+                    .filter(|actual| actual.eq_ignore_ascii_case(&original))
+                    .unwrap_or(original)
+            });
+        let slot = match self
+            .launch
+            .tabs
+            .iter_mut()
+            .find(|tab| tab.folder == *directory)
+        {
             Some(tab) => tab,
             None => {
-                if self.tabs.len() >= MAX_TABS {
-                    return Err(t(
-                        "一次最多打开 24 个目录。",
-                        "Open at most 24 folders at a time.",
-                    )
-                    .into());
+                if self.launch.tabs.len() >= MAX_TABS {
+                    return Err(Failure::new(
+                        "tab_limit",
+                        t(
+                            "一次最多打开 24 个目录。",
+                            "Open at most 24 folders at a time.",
+                        ),
+                    ));
                 }
-                self.tabs.push(Target {
-                    folder: directory,
+                self.launch.tabs.push(Target {
+                    folder: directory.clone(),
                     ..Default::default()
                 });
-                self.tabs.last_mut().unwrap()
+                self.launch.tabs.last_mut().unwrap()
             }
         };
         if select && path.parent().is_some() {
-            let full = clean_path(&entry_path(&path));
-            if !slot.selection.contains(&full) {
+            let actual = entry_path(&path);
+            let full = clean_path(&Path::new(directory).join(actual.file_name().unwrap()));
+            if self.items.insert(full.clone()) {
+                if self.items.len() > 20_000 {
+                    return Err(crate::automation::Failure::new(
+                        "too_large",
+                        "At most 20000 selected paths.",
+                    ));
+                }
                 if meta.file_attributes() & 0x02 != 0 {
                     slot.hidden.push(full.clone());
                 }
                 slot.selection.push(full);
             }
         }
-        slot.preview |= mode == Mode::Preview;
+        slot.preview |= !fallback && mode == Mode::Preview;
         Ok(())
     }
 }
 
 pub(crate) fn parse(input: impl IntoIterator<Item = String>) -> Result<Launch, String> {
+    plan(input, Missing::Fail)
+        .map(|p| p.launch)
+        .map_err(|e| e.message)
+}
+
+pub(crate) fn plan(
+    input: impl IntoIterator<Item = String>,
+    policy: Missing,
+) -> Result<Plan, crate::automation::Failure> {
     let mut args = input.into_iter();
-    let mut result = Launch::default();
+    let mut result = Plan::default();
     let mut mode = Mode::Browse;
     let mut expecting = false;
     let mut literal = false;
@@ -183,7 +274,7 @@ pub(crate) fn parse(input: impl IntoIterator<Item = String>) -> Result<Launch, S
                 continue;
             }
             if token.eq_ignore_ascii_case("--maximized") {
-                result.maximized = true;
+                result.launch.maximized = true;
                 continue;
             }
             if token == "--index-root" {
@@ -194,7 +285,7 @@ pub(crate) fn parse(input: impl IntoIterator<Item = String>) -> Result<Launch, S
                 if !path.is_dir() {
                     return Err(t("索引范围需要文件夹。", "Select a folder to index.").into());
                 }
-                result.roots.push(clean_path(&path));
+                result.launch.roots.push(clean_path(&path));
                 continue;
             }
             // Only split the Explorer switch prefix. Commas in a filename are data.
@@ -204,7 +295,7 @@ pub(crate) fn parse(input: impl IntoIterator<Item = String>) -> Result<Launch, S
                     "/n" | "/e" => {}
                     "/select" | "/open" => {
                         if expecting {
-                            return Err(missing());
+                            return Err(missing().into());
                         }
                         mode = if head.trim().eq_ignore_ascii_case("/select") {
                             Mode::Select
@@ -213,7 +304,7 @@ pub(crate) fn parse(input: impl IntoIterator<Item = String>) -> Result<Launch, S
                         };
                         expecting = true;
                     }
-                    _ => return Err(unsupported(token)),
+                    _ => return Err(unsupported(token).into()),
                 }
                 token = tail.trim_start();
             }
@@ -225,36 +316,42 @@ pub(crate) fn parse(input: impl IntoIterator<Item = String>) -> Result<Launch, S
                     .split_once('=')
                     .map_or((token, None), |(a, b)| (a, Some(b)));
                 if expecting {
-                    return Err(missing());
+                    return Err(missing().into());
                 }
                 mode = match option {
                     "--open" => Mode::Browse,
                     "--select" | "--locate" => Mode::Select,
                     "--preview" => Mode::Preview,
                     "--new-window" if inline.is_none() => continue,
-                    _ => return Err(unsupported(token)),
+                    _ => return Err(unsupported(token).into()),
                 };
                 expecting = true;
                 let Some(path) = inline else { continue };
                 token = path;
             }
         }
-        result.add(token, mode)?;
+        result.add(token, mode, policy)?;
         expecting = false;
     }
     if expecting {
-        return Err(missing());
+        return Err(missing().into());
     }
-    if result.tabs.is_empty()
-        && let Some(folder) = result.roots.first()
+    if result.launch.tabs.is_empty() && !result.skipped.is_empty() {
+        return Err(
+            crate::automation::Failure::new("not_found", "No requested paths exist.")
+                .with_skipped(result.skipped),
+        );
+    }
+    if result.launch.tabs.is_empty()
+        && let Some(folder) = result.launch.roots.first()
     {
-        result.tabs.push(Target {
+        result.launch.tabs.push(Target {
             folder: folder.clone(),
             ..Default::default()
         });
     }
-    if result.tabs.iter().any(|tab| tab.preview)
-        && (result.tabs.len() != 1 || result.tabs[0].selection.len() != 1)
+    if result.launch.tabs.iter().any(|tab| tab.preview)
+        && (result.launch.tabs.len() != 1 || result.launch.tabs[0].selection.len() != 1)
     {
         return Err(t(
             "快速预览需要一个文件或文件夹。",
@@ -300,8 +397,7 @@ pub(crate) fn integration(
     Ok(value)
 }
 
-// Only advertise a short command when it will address this copy, including
-// for --query. The GUI launcher for a pinned window is not a CLI client.
+// Only enable one-click copying when PATH addresses this installation.
 fn command_examples(value: &mut serde_json::Value, exe: &Path, hwnd: isize) {
     let entry = &value["pathEntry"];
     let current = entry["enabled"] == true
@@ -313,64 +409,23 @@ fn command_examples(value: &mut serde_json::Value, exe: &Path, hwnd: isize) {
         .filter(|s| current && !s.is_empty())
         .map(|dir| Path::new(dir).join("fileskiff.exe"));
     let short = stable.is_some() && entry["shadowed"] != true;
-    let program = if short {
-        "fileskiff".to_owned()
-    } else {
-        let name = exe.file_name().unwrap_or_default().to_string_lossy();
-        if name
-            .chars()
-            .all(|c| c.is_alphanumeric() || matches!(c, '.' | '-' | '_'))
-        {
-            format!(r".\{name}")
-        } else {
-            format!(r#"".\{name}""#)
-        }
-    };
+    // Examples describe the stable command only. If it is not usable the
+    // panel shows setup instructions instead of a versioned cache filename.
     let windows = std::env::var_os("SystemRoot")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
-    let folder = clean_path(&windows);
-    let file = clean_path(&windows.join("notepad.exe"));
+    let example = |op: &str, name: &str| {
+        let path = clean_path(&windows.join(name));
+        format!(r#"fileskiff {op} "{path}""#)
+    };
     value["shortCommands"] = short.into();
     value["programPath"] = clean_path(stable.as_deref().unwrap_or(exe)).into();
-    value["openCommand"] = format!(r#"{program} --open "{folder}""#).into();
-    value["selectCommand"] = format!(r#"{program} --select "{file}""#).into();
-    value["queryCommand"] = format!("{program} --query {hwnd}").into();
+    value["openCommand"] = "fileskiff --open .".into();
+    value["selectCommand"] = example("--select", "notepad.exe").into();
+    value["previewCommand"] = example("--preview", "win.ini").into();
+    value["queryCommand"] = "fileskiff --query active --json".into();
     value["hwnd"] = hwnd.into();
     value["exe"] = clean_path(exe).into();
-}
-
-/// A query is a read-only command. It never opens a window or attaches to
-/// the clipboard and always returns a single UTF-8 JSON object on stdout.
-pub(crate) fn print_query(mut input: impl Iterator<Item = String>) {
-    use std::io::Write;
-    let hwnd = input
-        .next()
-        .and_then(
-            |s| match s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
-                Some(num) => isize::from_str_radix(num, 16).ok(),
-                None => s.parse::<isize>().ok(),
-            },
-        )
-        .filter(|h| *h > 0 && input.next().is_none());
-    let reply = hwnd
-        .ok_or_else(|| {
-            t(
-                "用法：FileSkiff.exe --query <窗口句柄>",
-                "Usage: FileSkiff.exe --query <HWND>",
-            )
-            .to_owned()
-        })
-        .and_then(crate::window_context::query);
-    let (output, code) = match reply {
-        Ok(mut snapshot) => {
-            snapshot["hwnd"] = serde_json::json!(hwnd);
-            (snapshot, 0)
-        }
-        Err(error) => (serde_json::json!({"error":error}), 1),
-    };
-    let _ = writeln!(std::io::stdout().lock(), "{output}");
-    std::process::exit(code);
 }
 
 pub(crate) fn print_usage(version_only: bool) {
@@ -381,6 +436,8 @@ pub(crate) fn print_usage(version_only: bool) {
             "\n\n--open <目录>    打开目录\n--select <路径>...    定位文件或文件夹\n/select,<路径>    兼容资源管理器定位\n--preview <路径>    快速预览\n--maximized    最大化打开\n--query <窗口句柄>    读取本机会话中指定窗口的 JSON 信息\n\n路径含空格时请加双引号。直接传文件路径只定位，不会执行文件。",
             "\n\n--open <folder>    Open a folder\n--select <path>...    Reveal files or folders\n/select,<path>    Explorer-style selection\n--preview <path>    Quick Look\n--maximized    Maximize the window\n--query <HWND>    Read a window in this session as JSON\n\nQuote paths containing spaces. Passing a file path selects it without execution."
         ));
+        message.push_str("\n\n");
+        message.push_str(crate::automation::HELP);
         message.push_str("\n\n--quicker-fm describe\n--quicker-fm call --request-file <JSON>");
         message.push_str("\n\n--uninstall    ");
         message.push_str(t("打开卸载向导", "Open uninstall wizard"));
@@ -416,35 +473,37 @@ mod tests {
     }
 
     #[test]
-    fn integration_examples_follow_the_current_window_and_copy_the_stable_client() {
+    fn integration_examples_use_stable_paths_and_copy_the_stable_client() {
         let mut state = serde_json::json!({"pathEntry":{
             "enabled":true, "available":true, "directory":r"C:\Tools\Commands"
         }});
         let exe = Path::new(r"D:\Apps\My Files\FileSkiff.exe");
         command_examples(&mut state, exe, 1234);
         assert_eq!(state["programPath"], r"C:\Tools\Commands\fileskiff.exe");
-        assert_eq!(state["queryCommand"], "fileskiff --query 1234");
-        assert!(
-            state["openCommand"]
-                .as_str()
-                .unwrap()
-                .starts_with("fileskiff --open \"")
-        );
+        assert_eq!(state["queryCommand"], "fileskiff --query active --json");
+        assert_eq!(state["openCommand"], "fileskiff --open .");
         assert!(
             state["selectCommand"]
                 .as_str()
                 .unwrap()
-                .starts_with("fileskiff --select \"")
+                .ends_with(r#"notepad.exe""#)
         );
+        assert!(
+            state["previewCommand"]
+                .as_str()
+                .unwrap()
+                .ends_with(r#"win.ini""#)
+        );
+        assert_eq!(state["shortCommands"], true);
         assert!(!state.to_string().contains("%path%"));
         state["pathEntry"]["shadowed"] = true.into();
         command_examples(&mut state, exe, 1234);
-        assert_eq!(state["queryCommand"], r".\FileSkiff.exe --query 1234");
+        assert_eq!(state["shortCommands"], false);
         assert_eq!(state["programPath"], r"C:\Tools\Commands\fileskiff.exe");
     }
 
     #[test]
-    fn integration_examples_never_use_an_unrelated_path_alias() {
+    fn integration_examples_disable_copy_if_the_current_alias_is_unavailable() {
         let exe = Path::new(r"C:\Users\Demo\AppData\Local\Quicker\action-data\id\My Files.exe");
         for entry in [
             serde_json::json!({"error":"unavailable"}),
@@ -456,8 +515,13 @@ mod tests {
             command_examples(&mut state, exe, 42);
             assert_eq!(state["shortCommands"], false);
             assert_eq!(state["programPath"], clean_path(exe));
-            assert_eq!(state["queryCommand"], r#"".\My Files.exe" --query 42"#);
-            for key in ["openCommand", "selectCommand", "queryCommand"] {
+            for key in [
+                "openCommand",
+                "selectCommand",
+                "previewCommand",
+                "queryCommand",
+            ] {
+                assert!(state[key].as_str().unwrap().starts_with("fileskiff --"));
                 assert!(!state[key].as_str().unwrap().contains("Quicker"));
             }
         }

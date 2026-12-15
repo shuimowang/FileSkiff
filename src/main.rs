@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod archive;
+mod automation;
 mod batch_rename;
 mod browser;
 mod copy_log;
@@ -56,6 +57,7 @@ use wry::{DragDropEvent, NewWindowResponse, WebContext, WebViewBuilder};
 const BROWSER_SCHEME: &str = "qingyu";
 
 enum DesktopEvent {
+    Automation(automation::Incoming),
     Reply(Value),
     UpdateProgress(u64, u64),
     FilesChanged,
@@ -104,6 +106,7 @@ fn parse_request(raw: &str) -> Result<Request, (u64, &'static str)> {
                     | "archive_create"
                     | "batch_rename_preview"
                     | "batch_rename_apply"
+                    | "cli_result"
             )
         {
             return Err((
@@ -159,6 +162,7 @@ impl ActiveWatches {
 struct Model {
     preferences: Arc<preferences::Preferences>,
     initial: Vec<launch::Target>,
+    automation: Arc<automation::Host>,
     scopes: Vec<String>,
     browser: Arc<Browser>,
     active_watches: Mutex<Option<ActiveWatches>>,
@@ -176,6 +180,7 @@ impl Model {
     fn new(
         storage: PathBuf,
         initial: Vec<launch::Target>,
+        automation: Arc<automation::Host>,
         scopes: Vec<String>,
         hwnd: isize,
         proxy: EventLoopProxy<DesktopEvent>,
@@ -213,6 +218,7 @@ impl Model {
                 scopes.is_empty() && !initial.is_empty(),
             )),
             initial,
+            automation,
             monitor,
             archive_home,
             updater,
@@ -250,7 +256,7 @@ impl Model {
             .or_else(|| defaults.first().map(|p| p.path.clone()))
             .unwrap_or_else(|| "C:\\".into());
         let imported = import_favorites(&defaults, &self.scopes);
-        json!({"path": path, "launch": self.initial, "state": state, "stateError": state_error, "favorites": imported,
+        json!({"path": path, "launch": self.initial,"automation":self.automation.boot(), "state": state, "stateError": state_error, "favorites": imported,
             "language": i18n::tag(), "locale": i18n::ui(),
             "locations": defaults, "previewFormats": previews::formats(), "about": self.updater.about()})
     }
@@ -280,6 +286,23 @@ impl Model {
             "copy_retry" => files::copy_retry(a),
             "shelf" => shelf::request(a),
             "window_context" => self.publish_context(req.id, a.get("snapshot")).map(unit),
+            "cli_result" => {
+                let mut reply = a["reply"].clone();
+                if let Some(snapshot) = a.get("snapshot") {
+                    if self.publish_context(req.id, Some(snapshot)).is_err() {
+                        reply["ok"] = false.into();
+                        reply["error"] = "not_ready".into();
+                        reply["message"] = "The window could not publish its state.".into();
+                        reply["safeToRetry"] = false.into();
+                    } else if reply["ok"] == true {
+                        if let Some(fields) = snapshot.as_object() {
+                            reply.as_object_mut().unwrap().extend(fields.clone());
+                        }
+                    }
+                }
+                self.automation.finish(reply);
+                Ok(Value::Null)
+            }
             "lan" => self.lan.request(a),
             "update_check" => self.updater.check(),
             "update_install" => self.updater.install(text(a, "version")?),
@@ -524,9 +547,14 @@ fn main() {
         }
         return;
     }
-    if command.as_deref() == Some("--query") {
-        launch::print_query(arguments);
-        return;
+    if !matches!(
+        command.as_deref(),
+        Some("--preview-worker" | "--index-worker" | "--quicker-sha256" | "--cli-host")
+    ) {
+        let cli_args = std::env::args().skip(1).collect::<Vec<_>>();
+        if automation::handles(&cli_args) {
+            std::process::exit(automation::run(cli_args));
+        }
     }
     if matches!(
         command.as_deref(),
@@ -554,6 +582,9 @@ fn main() {
         desktop()
     };
     if let Err(error) = result {
+        if command.as_deref() == Some("--cli-host") {
+            std::process::exit(8)
+        }
         #[link(name = "user32")]
         unsafe extern "system" {
             fn MessageBoxW(h: isize, text: *const u16, title: *const u16, flags: u32) -> i32;
@@ -632,11 +663,25 @@ fn desktop() -> Result<(), String> {
     } else {
         None
     };
+    let incoming = if arguments.peek().is_some_and(|a| a == "--cli-host") {
+        Some(automation::startup().map_err(|e| e.message)?)
+    } else {
+        None
+    };
+    let background = incoming.as_ref().is_some_and(|r| r.background);
     let launch::Launch {
         tabs: initial,
         roots,
         maximized,
-    } = launch::parse(arguments)?;
+    } = if let Some(request) = incoming.as_ref() {
+        launch::Launch {
+            tabs: request.targets.clone(),
+            roots: request.roots.clone(),
+            maximized: request.maximized,
+        }
+    } else {
+        launch::parse(arguments)?
+    };
     // Only an already enrolled, newer build within the very same Quicker
     // action may advance the command. Index scopes do not affect that binding.
     path_entry::follow_quicker_update();
@@ -683,10 +728,20 @@ fn desktop() -> Result<(), String> {
     if let Some(path) = desktop_entry.as_deref() {
         let _ = taskbar_shell::configure_window(window.hwnd() as isize, path);
     }
-    window.set_visible(true);
+    if background {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{SW_SHOWNOACTIVATE, ShowWindow};
+        unsafe {
+            ShowWindow(window.hwnd() as _, SW_SHOWNOACTIVATE);
+        }
+    } else {
+        window.set_visible(true);
+    }
+    let automation =
+        automation::Host::attach(window.hwnd() as isize, &roots, incoming, proxy.clone());
     let model = Arc::new(Model::new(
         storage.clone(),
         initial,
+        Arc::clone(&automation),
         roots,
         window.hwnd(),
         proxy.clone(),
@@ -855,6 +910,7 @@ fn desktop() -> Result<(), String> {
     let thumbnails = thumbnails::ThumbnailService::new();
     let media = previews::MediaService::new(Arc::clone(&closing));
     let web=WebViewBuilder::new_with_web_context(&mut context)
+        .with_focused(!background)
         .with_autoplay(true)
         .with_asynchronous_custom_protocol(BROWSER_SCHEME.into(),move |_, request, responder| {
             if request.uri().path().starts_with("/preview-media/") {
@@ -891,6 +947,7 @@ fn desktop() -> Result<(), String> {
                 return;
             }
             if req.command == "ready" {
+                automation.ready();
                 if let Some(check) = maintenance.lock().ok().and_then(|mut value| value.take()) {
                     let _ = std::thread::Builder::new().name("fileskiff-update-cleanup".into()).spawn(check);
                 }
@@ -1014,6 +1071,7 @@ fn desktop() -> Result<(), String> {
                     return;
                 }
                 taskbar_shell::clear_window(window.hwnd() as isize);
+                automation::unregister(window.hwnd() as isize);
                 closing.store(true, Ordering::Release);
                 files::compare::cancel_active();
                 files::cancel_copies();
@@ -1068,6 +1126,35 @@ fn desktop() -> Result<(), String> {
             }
             Event::UserEvent(DesktopEvent::Reply(data)) => {
                 let _ = web.evaluate_script(&format!("window.qingyuReceive?.({data})"));
+            }
+            Event::WindowEvent {
+                event: WindowEvent::Focused(true),
+                ..
+            } => automation::focused(window.hwnd() as isize),
+            Event::UserEvent(DesktopEvent::Automation(request)) => {
+                if !request.background {
+                    // A third-party window manager may have hidden/minimized the
+                    // native HWND independently of Tao's cached window flags.
+                    use windows_sys::Win32::UI::WindowsAndMessaging::{
+                        IsIconic, IsWindowVisible, SW_MAXIMIZE, SW_RESTORE, SW_SHOW,
+                        SetForegroundWindow, ShowWindow,
+                    };
+                    let hwnd = window.hwnd() as _;
+                    unsafe {
+                        if request.maximized {
+                            ShowWindow(hwnd, SW_MAXIMIZE);
+                        } else if IsIconic(hwnd) != 0 {
+                            ShowWindow(hwnd, SW_RESTORE);
+                        } else if IsWindowVisible(hwnd) == 0 {
+                            ShowWindow(hwnd, SW_SHOW);
+                        }
+                        SetForegroundWindow(hwnd);
+                    }
+                    window.set_focus();
+                }
+                if let Ok(payload) = serde_json::to_string(&request) {
+                    let _ = web.evaluate_script(&format!("window.fileSkiffCommand?.({payload});"));
+                }
             }
             Event::UserEvent(DesktopEvent::FilesChanged) => {
                 let _ = web.evaluate_script("window.qingyuChanged?.()");

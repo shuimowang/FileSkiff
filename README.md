@@ -2,11 +2,11 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[Download for Windows x64 · 10.64 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.37/FileSkiff.exe) · [Release notes and checksums](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.37)
+[Download for Windows x64 · 10.92 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.39/FileSkiff.exe) · [Release notes and checksums](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.39)
 
 FileSkiff is a Windows file manager built with Rust. **Double-click `FileSkiff.exe` to get started.** Search local drives, preview files, work with archives, monitor folders and send files between Windows PCs from one app.
 
-**2.0.0-preview.37** shows the running version next to **About** in Settings. **System integration** brings together the Windows context menu, user `PATH` and command examples. Copy a command to open a folder, locate a file or query the current window. Use **Copy program path** to call FileSkiff from another app or script.
+**2.0.0-preview.39**　Settings → System integration now shows short commands for opening a folder, locating a file and starting Quick Look. Link this version to your user `PATH` to copy the examples. Expand **More commands** to query windows and selections. Use `--reuse` to find an existing tab and `--wait-ready` to confirm the selection. [CLI reference and working examples](docs/cli.zh-CN.md)
 
 ![System integration showing the Windows context menu, user PATH and command examples](docs/screenshots/en-integration.png)
 
@@ -54,14 +54,14 @@ In this order sheet, enter `G6` in the address box and press **Enter**. The form
 
 ## Get started
 
-1. Download `FileSkiff.exe` from [2.0.0-preview.37](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.37), save it in a folder you plan to keep, and run it as your regular Windows user. The preview build is unsigned. You can check its SHA-256 against `SHA256SUMS.txt` on the release page.
+1. Download `FileSkiff.exe` from [2.0.0-preview.39](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.39), save it in a folder you plan to keep, and run it as your regular Windows user. The preview build is unsigned. You can check its SHA-256 against `SHA256SUMS.txt` on the release page.
 2. Open **Settings → General → Language** to choose 简体中文, English, 繁體中文, 日本語 or 한국어. FileSkiff uses the Windows display language on first launch when supported. A manual selection takes effect immediately and is saved for future sessions. [See General settings](docs/screenshots/en-settings.png)
 3. In the file list, press **Ctrl+F** to search by name. Try `report file:` for files or `report folder:` for folders. FileSkiff builds its own local index in the background and reuses it on subsequent launches. Results appear as indexing progresses. [See search in action](docs/screenshots/en-search.png)
 
 <details>
-<summary>Verify the Windows x64 download (10.64 MiB, 11,154,944 bytes)</summary>
+<summary>Verify the Windows x64 download (10.92 MiB, 11,448,320 bytes)</summary>
 
-From the download folder, run `Get-FileHash .\FileSkiff.exe -Algorithm SHA256` in PowerShell. The SHA-256 for `2.0.0-preview.37` is `B0E01F26A6B711FCE6FC2AB71006991A7272CC10F87AB3DF0BB8BABA14E560C8`.
+From the download folder, run `Get-FileHash .\FileSkiff.exe -Algorithm SHA256` in PowerShell. The SHA-256 for `2.0.0-preview.39` is `C282395FAB2211536C5A5C40E883B0A0675031B059A824AD2855C5151B986387`.
 
 </details>
 
@@ -277,6 +277,8 @@ When the `fileskiff` command on your user PATH points to this version, FileSkiff
 
 ### Launch arguments
 
+`fileskiff --select "C:\Windows\notepad.exe" --reuse --wait-ready --timeout-ms 5000 --json --no-dialog`
+
 | Task | Example |
 | --- | --- |
 | Browse a folder | `FileSkiff.exe --open "D:\Work files"` or `FileSkiff.exe "D:\Work files"` |
@@ -287,7 +289,7 @@ When the `fileskiff` command on your user PATH points to this version, FileSkiff
 | Open Quick Look | `FileSkiff.exe --preview "D:\Work files\Plan.pdf"` |
 | Maximize the window at Downloads | `FileSkiff.exe --maximized shell:Downloads` |
 
-Each invocation opens a window. Items sharing a parent are selected together. Different directories open in separate tabs, up to 24. A bare file path selects the item without executing it. Hidden targets are revealed in the current pane only. Use `--help` for a summary. FileSkiff understands `/n` and `/e` prefixes and common filesystem aliases such as `shell:Desktop` and `shell:Downloads`. Keep using Explorer for virtual folders such as This PC and Recycle Bin, `/root` restrictions and special Shell objects.
+The default is a new window. Use `--reuse` to prefer an existing tab or `--new-tab` to add one. Items sharing a parent are selected together. Different directories open in separate tabs, up to 24. A bare file path selects the item without executing it. Hidden targets are revealed in the current pane only. Use `--help` for a summary. FileSkiff understands `/n` and `/e` prefixes and common filesystem aliases such as `shell:Desktop` and `shell:Downloads`. Keep using Explorer for virtual folders such as This PC and Recycle Bin, `/root` restrictions and special Shell objects.
 
 ### Quicker and Windows Explorer
 
@@ -315,16 +317,16 @@ fileskiff --select "D:\Work files\Plan.pdf"
 fileskiff --preview "D:\Work files\Plan.pdf"
 ```
 
-The optional command uses a dedicated folder, `%LOCALAPPDATA%\QingyuExplorer\Commands`, appended to the current user’s PATH. On the first launch of a new version from the same Quicker action, FileSkiff updates only the launcher target. Older builds cannot revert it. In-place updates of standalone builds also preserve the command. After moving the EXE or switching installations, choose **Repair command** or **Use this version**. To check for name conflicts, run `Get-Command fileskiff -All` in PowerShell.
+The optional command uses a dedicated folder, `%LOCALAPPDATA%\QingyuExplorer\Commands`, appended to the current user’s PATH. On the first launch of a new version from the same Quicker action, FileSkiff updates the managed launcher and its target. Older builds cannot revert it. In-place updates of standalone builds also preserve the command. After moving the EXE or switching installations, choose **Repair command** or **Use this version**. To check for name conflicts, run `Get-Command fileskiff -All` in PowerShell.
 
 ### Read a window snapshot
 
 Read-only queries are available for every open window, including after a restart. Even without Quicker installed, local programs running under the same Windows account in the same sign-in session can use FileSkiff to read the current folder, selected paths and tabs. The window handle expires when the window closes.
 
-Under **Settings → System integration → Command examples**, copy the query command for the current window. Run `FileSkiff.exe --query <HWND>` using the same executable path and capture stdout as one line of UTF-8 JSON. Supply the top-level window handle in decimal or hexadecimal with a `0x` prefix. On failure the process exits with a nonzero code and returns an `error` field.
+Expand **More commands** to copy `fileskiff --query active --json`. List windows with `fileskiff --list-windows --json` or use an explicit handle with `fileskiff --query 123456 --json`. Each tab reports its path, readiness and selection. Selected response fields are shown below.
 
 ```json
-{"schema":1,"hwnd":123456,"view":"directory","path":"D:\\Work","selection":["D:\\Work\\A.txt"],"selectionCount":1,"truncated":false,"activeTab":0,"tabs":[{"left":"D:\\Work","right":null,"active":"left"}]}
+{"schema":2,"hwnd":"123456","view":"directory","path":"D:\\Work","selection":["D:\\Work\\A.txt"],"selectionCount":1,"truncated":false,"activeTab":0,"tabs":[{"id":"tab1","path":"D:\\Work","active":true,"ready":true,"selection":["D:\\Work\\A.txt"]}],"pid":5804,"ok":true,"ready":true,"activeTabId":"tab1"}
 ```
 
 `activeTab` is zero-based. A null `right` means a single pane. In the `search` view, `selection` contains search results while `path` stays at the active directory. If `truncated` is true, only the count is available. Ask the user for a smaller selection before acting. This interface neither changes the active window nor uses the clipboard.

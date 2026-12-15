@@ -2,15 +2,15 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[Windows x64 版をダウンロード](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.37/FileSkiff.exe) · [v2.0.0-preview.37 のリリースノートとチェックサム](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.37)
+[Windows x64 版をダウンロード](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.39/FileSkiff.exe) · [v2.0.0-preview.39 のリリースノートとチェックサム](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.39)
 
-`FileSkiff.exe` · 11,154,944 バイト（10.64 MiB）
+`FileSkiff.exe` · 11,448,320 バイト（10.92 MiB）
 
-**SHA-256**　`B0E01F26A6B711FCE6FC2AB71006991A7272CC10F87AB3DF0BB8BABA14E560C8`
+**SHA-256**　`C282395FAB2211536C5A5C40E883B0A0675031B059A824AD2855C5151B986387`
 
 FileSkiff は Rust で開発した Windows 用ファイルマネージャーです。**`FileSkiff.exe` をダブルクリックするだけで使えます。** ファイルの検索、プレビュー、圧縮・展開、フォルダーの監視、Windows PC 同士のファイル転送をこのアプリだけで行えます。
 
-**2.0.0-preview.37** では、設定画面の左下にある「バージョン情報」の横に、実行中のバージョンが表示されます。「システム連携」には Windows の右クリックメニュー、ユーザーの `PATH`、コマンド例をまとめました。フォルダーを開く、ファイルの場所を表示する、現在のウィンドウを照会するコマンドを個別にコピーできます。スクリプトやほかのアプリから FileSkiff を起動する場合は「プログラムのパスをコピー」を使えます。
+**2.0.0-preview.39**　「設定 → システム連携」でフォルダーを開く、ファイルを選択する、プレビューを表示するための短いコマンドをコピーできます。先にユーザーの `PATH` に登録してください。外部アプリからは `--reuse` でタブを再利用し、`--wait-ready` で選択の完了を確認できます。 [連携ガイドとコード例](docs/cli.zh-CN.md)
 
 ![Windows の右クリックメニュー、ユーザーの PATH、コマンド例を表示したシステム連携画面（英語表示）](docs/screenshots/en-integration.png)
 
@@ -69,7 +69,7 @@ FileSkiff では、[Excel と Word のファイルを読み取り専用でプレ
 
 ## 使い始める
 
-1. [v2.0.0-preview.37](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.37) から `FileSkiff.exe` をダウンロードし、今後も使うフォルダーに保存します。通常のユーザー権限で起動してください。このプレビュー版にはデジタル署名がありません。ダウンロードしたファイルの SHA-256 は、リリースページの `SHA256SUMS.txt` と照合できます。
+1. [v2.0.0-preview.39](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.39) から `FileSkiff.exe` をダウンロードし、今後も使うフォルダーに保存します。通常のユーザー権限で起動してください。このプレビュー版にはデジタル署名がありません。ダウンロードしたファイルの SHA-256 は、リリースページの `SHA256SUMS.txt` と照合できます。
 2. 初回起動時に言語と外観を選びます。対応する言語では、最初に Windows の表示言語が選ばれます。後から「設定 → 全般 → 言語」で簡体字中国語、英語、繁体字中国語、日本語、韓国語に切り替えられます。変更はすぐに反映され、次回以降も有効です。[全般設定の画面](docs/screenshots/en-settings.png)
 3. **Ctrl+F** を押して名前の一部を入力します。初回はバックグラウンドでローカルインデックスを作成し、登録できたものから検索結果に表示します。次回からは保存済みのインデックスを使います。[検索画面](docs/screenshots/en-search.png)
 
@@ -431,7 +431,7 @@ ZIP 内のファイルを選ぶと、アーカイブ全体を展開せずに文�
 | クイックプレビューを開く | `FileSkiff.exe --preview "D:\Work files\Plan.pdf"` |
 | 「ダウンロード」を最大化して開く | `FileSkiff.exe --maximized shell:Downloads` |
 
-コマンドでフォルダーやファイルを指定するたびに、新しいウィンドウが開きます。同じフォルダーの項目はまとめて選択し、別のフォルダーの項目は最大 24 タブに分けて開きます。ファイルのパスだけを渡すと、ファイルを実行せずに選択します。隠し項目を指定した場合は、現在のペインだけで表示します。
+既定では新しいウィンドウが開きます。同じフォルダーの項目はまとめて選択し、別のフォルダーの項目は最大 24 タブに分けて開きます。ファイルのパスだけを渡すと、ファイルを実行せずに選択します。隠し項目を指定した場合は、現在のペインだけで表示します。
 
 `--help` で使い方を確認できます。`/n`、`/e` の接頭辞や `shell:Desktop`、`shell:Downloads` など、実際のフォルダーに対応する別名も使えます。「PC」「ごみ箱」などの仮想フォルダー、`/root` による制限、特殊なシェルオブジェクトには Windows エクスプローラーをお使いください。
 
@@ -452,7 +452,7 @@ fileskiff --select "D:\Work files\Plan.pdf"
 fileskiff --preview "D:\Work files\Plan.pdf"
 ```
 
-専用フォルダー `%LOCALAPPDATA%\QingyuExplorer\Commands` がユーザーの PATH の末尾に追加されます。同じ Quicker アクションから新しいバージョンを初めて起動すると、起動先だけが更新されます。古いバージョンを起動しても参照先は戻りません。単体版を同じ場所で更新した場合も、登録したコマンドを使い続けられます。
+専用フォルダー `%LOCALAPPDATA%\QingyuExplorer\Commands` がユーザーの PATH の末尾に追加されます。同じ Quicker アクションから新しいバージョンを初めて起動すると、管理対象の起動コマンドと起動先が更新されます。古いバージョンを起動しても参照先は戻りません。単体版を同じ場所で更新した場合も、登録したコマンドを使い続けられます。
 
 EXE を別の場所に移した場合や、複数あるコピーのうち使用するものを変える場合は、「コマンドを修復」または「このバージョンを使用」を選んでください。同じ名前のコマンドとの競合は PowerShell の `Get-Command fileskiff -All` で確認できます。
 
@@ -471,10 +471,10 @@ Quicker をすぐに再起動できない場合や PATH への登録がオフの
 
 ウィンドウは開くたびに照会でき、再起動後も設定は不要です。Quicker をインストールしていなくても、同じ Windows アカウントとログオンセッションで動作するローカルアプリは、FileSkiff を通じて現在のフォルダー、選択した項目のパス、タブを取得できます。ウィンドウを閉じると、そのハンドルは無効になります。
 
-「設定 → システム連携」の「コマンド例」から、現在のウィンドウを照会するコマンドをコピーできます。同じ EXE のパスを使って `FileSkiff.exe --query <HWND>` を実行し、標準出力から UTF-8 の JSON を 1 行読み取ります。最上位ウィンドウのハンドルは 10 進数または `0x` 付きの 16 進数で指定します。失敗時は終了コードが 0 以外になり、応答に `error` フィールドが含まれます。
+「その他のコマンド」で `fileskiff --query active --json` をコピーできます。`fileskiff --list-windows --json` で一覧を取得し、`fileskiff --query 123456 --json` で各タブの選択状態を確認できます。以下は応答の抜粋です。
 
 ```json
-{"schema":1,"hwnd":123456,"view":"directory","path":"D:\\撮影","selection":["D:\\撮影\\春.jpg"],"selectionCount":1,"truncated":false,"activeTab":0,"tabs":[{"left":"D:\\撮影","right":null,"active":"left"}]}
+{"schema":2,"hwnd":"123456","view":"directory","path":"D:\\撮影","selection":["D:\\撮影\\春.jpg"],"selectionCount":1,"truncated":false,"activeTab":0,"tabs":[{"id":"tab1","path":"D:\\撮影","active":true,"ready":true,"selection":["D:\\撮影\\春.jpg"]}],"pid":5804,"ok":true,"ready":true,"activeTabId":"tab1"}
 ```
 
 `activeTab` は 0 から数えます。`right` が `null` なら 1 ペイン表示です。`view` が `search` のとき、`selection` には選択した検索結果が入り、`path` は現在のフォルダーのままです。`truncated` が `true` なら選択数だけが返るため、選択範囲を狭めてから再度問い合わせてください。照会処理でアクティブウィンドウやクリップボードが変わることはありません。
@@ -506,7 +506,7 @@ FileSkiff.exe --quicker-fm call --request-file "C:\Users\Alice\AppData\Local\Tem
 
 「設定 → バージョン情報」で実行中のバージョンを確認し、GitHub のページを開いたり、アドレスをコピーしたりできます。「更新を確認」を選ぶと、プレビュー版では正式版とプレビュー版の両方を確認します。[バージョン情報の画面](docs/screenshots/en-about.png)
 
-- **単体版**　「ダウンロードして更新」を選ぶと、GitHub リリースのファイルサイズと SHA-256 を照合してから現在の EXE を置き換えます。いったん閉じて開き直すと更新が完了します。古いバージョンで更新機能がない場合は、[リリースページ](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.37)から新しい EXE をダウンロードしてください。
+- **単体版**　「ダウンロードして更新」を選ぶと、GitHub リリースのファイルサイズと SHA-256 を照合してから現在の EXE を置き換えます。いったん閉じて開き直すと更新が完了します。古いバージョンで更新機能がない場合は、[リリースページ](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.39)から新しい EXE をダウンロードしてください。
 - **Quicker 版**　案内が表示されたら [FileSkiff アクションの共有ページ](https://getquicker.net/Sharedaction?code=8203df46-3205-4466-a393-944edd208461)で更新します。アクションから起動すると、初回も次回以降も最大化して開きます。
 
 EXE をダブルクリックすると通常サイズで開きます。ショートカットから最大化して開くには、EXE のパスの後ろに `--maximized` を追加します。開くフォルダーも指定できます。例として `FileSkiff.exe --maximized "D:\Work files"` を使うと、指定した作業フォルダーが最大化して開きます。

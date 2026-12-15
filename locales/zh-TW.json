@@ -880,7 +880,6 @@
   "Too many name conflicts. Choose another folder.": "同名檔案過多，請更換接收目錄。",
   "Unsupported argument or virtual folder: {arg}\nUse --open or --select with a filesystem path.": "不支援的啟動參數或虛擬資料夾：{arg}\n請搭配檔案系統路徑使用 --open 或 --select。",
   "A path is required after the launch option.": "請在啟動參數後指定路徑。",
-  "Cannot access “{raw}”: {err}": "無法存取「{raw}」：{err}",
   "Open at most 24 folders at a time.": "一次最多開啟 24 個目錄。",
   "Index folder unavailable: {e}": "索引範圍不可用：{e}",
   "Select a folder to index.": "索引範圍需要資料夾。",
@@ -888,7 +887,6 @@
   "Missing menu state.": "未指定右鍵選單狀態。",
   "Unknown integration action.": "未知的系統整合操作。",
   "Missing PATH state.": "未指定 PATH 狀態。",
-  "Usage: FileSkiff.exe --query <HWND>": "用法：FileSkiff.exe --query <HWND>",
   "\n\n--open <folder>    Open a folder\n--select <path>...    Reveal files or folders\n/select,<path>    Explorer-style selection\n--preview <path>    Quick Look\n--maximized    Maximize the window\n--query <HWND>    Read a window in this session as JSON\n\nQuote paths containing spaces. Passing a file path selects it without execution.": "\n\n--open <folder>    開啟資料夾\n--select <path>...    定位檔案或資料夾\n/select,<path>    以檔案總管的方式選取項目\n--preview <path>    快速預覽\n--maximized    以最大化視窗開啟\n--query <HWND>    以 JSON 格式讀取目前工作階段的視窗資訊\n\n路徑包含空格時請加上雙引號。直接傳入檔案路徑只會選取檔案，不會執行檔案。",
   "Invalid request.": "要求格式無效。",
   "Too much data. Select fewer items and try again.": "所選項目資料過大，請分批操作。",
@@ -1459,8 +1457,13 @@
   "Command examples": "命令範例",
   "Copy program path": "複製程式路徑",
   "Locate file": "定位檔案",
-  "Query this window": "查詢目前視窗",
   "Reopen your terminal to run fileskiff from any folder.": "重新開啟終端機後，即可在任何資料夾執行 fileskiff。",
-  "Replace the example paths with your own.": "可將範例路徑換成自己的檔案或資料夾。",
-  "Run these examples in Command Prompt from the program folder.": "請在程式所在的資料夾開啟命令提示字元，再執行範例。"
+  "Run in a terminal. Replace the sample paths with your own.": "在終端機執行，將範例路徑換成自己的路徑即可。",
+  "Link this version to PATH above, then reopen your terminal.": "請先在上方將目前版本加入 PATH，再重新開啟終端機。",
+  "More commands": "更多命令",
+  "Query active window": "查詢作用中視窗",
+  "Get selection": "取得所選項目",
+  "List windows": "列出視窗",
+  "Command help": "命令說明",
+  "Open current folder": "開啟目前資料夾"
 }

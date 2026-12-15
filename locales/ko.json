@@ -880,7 +880,6 @@
   "Too many name conflicts. Choose another folder.": "이름이 같은 항목이 너무 많습니다. 다른 폴더를 선택하세요.",
   "Unsupported argument or virtual folder: {arg}\nUse --open or --select with a filesystem path.": "지원하지 않는 인수 또는 가상 폴더입니다: {arg}\n--open 또는 --select 뒤에 파일 시스템 경로를 지정하세요.",
   "A path is required after the launch option.": "실행 옵션 뒤에 경로를 지정하세요.",
-  "Cannot access “{raw}”: {err}": "‘{raw}’에 액세스할 수 없습니다: {err}",
   "Open at most 24 folders at a time.": "한 번에 최대 24개 폴더를 열 수 있습니다.",
   "Index folder unavailable: {e}": "인덱싱할 폴더를 사용할 수 없습니다: {e}",
   "Select a folder to index.": "인덱싱할 폴더를 선택하세요.",
@@ -888,7 +887,6 @@
   "Missing menu state.": "메뉴 상태가 지정되지 않았습니다.",
   "Unknown integration action.": "알 수 없는 시스템 통합 작업입니다.",
   "Missing PATH state.": "PATH 상태가 지정되지 않았습니다.",
-  "Usage: FileSkiff.exe --query <HWND>": "사용법: FileSkiff.exe --query <HWND>",
   "\n\n--open <folder>    Open a folder\n--select <path>...    Reveal files or folders\n/select,<path>    Explorer-style selection\n--preview <path>    Quick Look\n--maximized    Maximize the window\n--query <HWND>    Read a window in this session as JSON\n\nQuote paths containing spaces. Passing a file path selects it without execution.": "\n\n--open <folder>    폴더 열기\n--select <path>...    파일 또는 폴더를 표시하고 선택\n/select,<path>    파일 탐색기 방식으로 선택\n--preview <path>    빠른 미리 보기\n--maximized    창 최대화\n--query <HWND>    현재 세션의 창 정보를 JSON으로 조회\n\n공백이 있는 경로는 따옴표로 묶으세요. 파일 경로를 전달하면 파일을 실행하지 않고 선택만 합니다.",
   "Invalid request.": "잘못된 요청입니다.",
   "Too much data. Select fewer items and try again.": "데이터가 너무 많습니다. 선택 항목을 줄인 후 다시 시도하세요.",
@@ -1459,8 +1457,13 @@
   "Command examples": "명령 예시",
   "Copy program path": "프로그램 경로 복사",
   "Locate file": "파일 위치 표시",
-  "Query this window": "현재 창 조회",
   "Reopen your terminal to run fileskiff from any folder.": "터미널을 다시 열면 어느 폴더에서든 fileskiff를 실행할 수 있습니다.",
-  "Replace the example paths with your own.": "예시 경로를 원하는 파일이나 폴더 경로로 바꿔 사용하세요.",
-  "Run these examples in Command Prompt from the program folder.": "프로그램 폴더에서 명령 프롬프트를 열고 예시를 실행하세요."
+  "Run in a terminal. Replace the sample paths with your own.": "터미널에서 실행하세요. 예시 경로는 원하는 경로로 바꿀 수 있습니다.",
+  "Link this version to PATH above, then reopen your terminal.": "위에서 현재 버전을 PATH에 연결한 후 터미널을 다시 여세요.",
+  "More commands": "더 많은 명령",
+  "Query active window": "활성 창 조회",
+  "Get selection": "선택 항목 가져오기",
+  "List windows": "창 목록",
+  "Command help": "명령 도움말",
+  "Open current folder": "현재 폴더 열기"
 }

@@ -880,7 +880,6 @@
   "Too many name conflicts. Choose another folder.": "同名の項目が多すぎます。別のフォルダーを選択してください。",
   "Unsupported argument or virtual folder: {arg}\nUse --open or --select with a filesystem path.": "未対応の引数または仮想フォルダーです：{arg}\n--open または --select でファイルシステムのパスを指定してください。",
   "A path is required after the launch option.": "起動オプションの後にパスを指定してください。",
-  "Cannot access “{raw}”: {err}": "「{raw}」にアクセスできません：{err}",
   "Open at most 24 folders at a time.": "一度に開けるフォルダーは 24 個までです。",
   "Index folder unavailable: {e}": "インデックス対象のフォルダーを利用できません：{e}",
   "Select a folder to index.": "インデックスを作成するフォルダーを選択してください。",
@@ -888,7 +887,6 @@
   "Missing menu state.": "メニューの状態が指定されていません。",
   "Unknown integration action.": "不明なシステム連携操作です。",
   "Missing PATH state.": "PATH の状態が指定されていません。",
-  "Usage: FileSkiff.exe --query <HWND>": "使い方：FileSkiff.exe --query <HWND>",
   "\n\n--open <folder>    Open a folder\n--select <path>...    Reveal files or folders\n/select,<path>    Explorer-style selection\n--preview <path>    Quick Look\n--maximized    Maximize the window\n--query <HWND>    Read a window in this session as JSON\n\nQuote paths containing spaces. Passing a file path selects it without execution.": "\n\n--open <folder>    フォルダーを開く\n--select <path>...    ファイルまたはフォルダーを表示して選択\n/select,<path>    エクスプローラー形式で選択\n--preview <path>    クイックプレビュー\n--maximized    ウィンドウを最大化\n--query <HWND>    同じセッションのウィンドウ情報を JSON で取得\n\nスペースを含むパスは引用符で囲んでください。ファイルのパスを渡すと、実行せずに選択だけを行います。",
   "Invalid request.": "要求が無効です。",
   "Too much data. Select fewer items and try again.": "データが多すぎます。選択する項目を減らしてもう一度お試しください。",
@@ -1459,8 +1457,13 @@
   "Command examples": "コマンド例",
   "Copy program path": "プログラムのパスをコピー",
   "Locate file": "ファイルの場所を表示",
-  "Query this window": "現在のウィンドウを照会",
   "Reopen your terminal to run fileskiff from any folder.": "ターミナルを開き直すと、どのフォルダーからでも fileskiff を実行できます。",
-  "Replace the example paths with your own.": "パスは使用するファイルやフォルダーに合わせて変更できます。",
-  "Run these examples in Command Prompt from the program folder.": "プログラムのあるフォルダーでコマンドプロンプトを開いて実行してください。"
+  "Run in a terminal. Replace the sample paths with your own.": "ターミナルで実行します。パスはご自身のものに変更できます。",
+  "Link this version to PATH above, then reopen your terminal.": "上の設定でこのバージョンを PATH に登録し、ターミナルを開き直してください。",
+  "More commands": "その他のコマンド",
+  "Query active window": "アクティブなウィンドウ",
+  "Get selection": "選択項目を取得",
+  "List windows": "ウィンドウ一覧",
+  "Command help": "コマンドのヘルプ",
+  "Open current folder": "現在のフォルダーを開く"
 }

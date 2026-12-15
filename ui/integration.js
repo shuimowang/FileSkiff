@@ -60,24 +60,6 @@
     return copy;
   }
 
-  function command(id, label, value) {
-    const row = node('div', 'integration-command');
-    const caption = node('label', '', label);
-    const field = node('textarea');
-    field.id = id;
-    field.readOnly = true;
-    field.rows = 1;
-    field.spellcheck = false;
-    field.value = value;
-    field.title = value;
-    caption.htmlFor = field.id;
-    const feedback = node('span', 'integration-copy-result');
-    feedback.setAttribute('role', 'status');
-    const copy = copyButton('copy' + id[0].toUpperCase() + id.slice(1), label, value, feedback);
-    row.append(caption, field, copy, feedback);
-    return row;
-  }
-
   function commandExamples(info) {
     const heading = node('div', 'integration-line');
     const title = node('strong', '', t('命令示例', 'Command examples'));
@@ -86,13 +68,34 @@
     const copyPath = copyButton('copyProgramPath', t('复制程序路径', 'Copy program path'),
       info.programPath, feedback, true);
     heading.append(title, feedback, copyPath);
-    const note = node('p', 'integration-note', info.shortCommands
-      ? t('可将示例路径替换为自己的文件或文件夹。', 'Replace the example paths with your own.')
-      : t('请在程序所在目录打开命令提示符，再运行示例。', 'Run these examples in Command Prompt from the program folder.'));
-    return [heading, note,
-      command('openCommand', t('打开文件夹', 'Open folder'), info.openCommand),
+    const hint = info.shortCommands
+      ? t('在终端运行。把示例路径换成自己的路径即可。', 'Run in a terminal. Replace the sample paths with your own.')
+      : t('先将上方 PATH 绑定到当前版本，再重新打开终端。', 'Link this version to PATH above, then reopen your terminal.');
+    function command(id, label, value) {
+      const row = node('div', 'integration-command');
+      const caption = node('span', 'command-name', label);
+      const field = node('code', '', value);
+      field.id = id;
+      const result = node('span', 'integration-copy-result');
+      result.setAttribute('role', 'status');
+      const copy = copyButton('copy' + id[0].toUpperCase() + id.slice(1), label, value, result);
+      if (!info.shortCommands) {
+        copy.disabled = true;
+        copy.title = hint;
+      }
+      row.append(caption, field, copy, result);
+      return row;
+    }
+    const more = node('details', 'integration-more');
+    more.append(node('summary', '', t('更多命令', 'More commands')),
+      command('queryCommand', t('查询活动窗口', 'Query active window'), info.queryCommand),
+      command('selectionCommand', t('获取选中项', 'Get selection'), 'fileskiff --selection --json'),
+      command('windowsCommand', t('列出窗口', 'List windows'), 'fileskiff --list-windows --json'),
+      command('helpCommand', t('命令帮助', 'Command help'), 'fileskiff --help'));
+    return [heading, node('p', 'integration-note', hint),
+      command('openCommand', t('打开当前目录', 'Open current folder'), info.openCommand),
       command('selectCommand', t('定位文件', 'Locate file'), info.selectCommand),
-      command('queryCommand', t('查询当前窗口', 'Query this window'), info.queryCommand)];
+      command('previewCommand', t('快速预览', 'Quick Look'), info.previewCommand), more];
   }
 
   function switchButton(id, title, description, click) {
@@ -123,10 +126,8 @@
     const remove = button('pathRemove', t('移除', 'Remove'), () => request('path', false));
     const fixes = node('div', 'integration-fixes');
     fixes.append(repair, remove);
-    const directory = node('code', 'integration-exe');
-    directory.id = 'pathDirectory';
     hint.textContent = t('重新打开终端后，即可在任意目录运行 fileskiff。', 'Reopen your terminal to run fileskiff from any folder.');
-    section.append(line, hint, message, fixes, directory);
+    section.append(line, hint, message, fixes);
     section.hidden = true;
 
     function update(entry) {
@@ -160,8 +161,6 @@
       fixes.hidden = !toggle.hidden;
       message.textContent = issues.join(' ');
       message.classList.toggle('error', Boolean(error || conflict || shadowed));
-      directory.hidden = !enabled || !entry.directory;
-      directory.textContent = entry.directory || '';
     }
 
     function lock(entry) {

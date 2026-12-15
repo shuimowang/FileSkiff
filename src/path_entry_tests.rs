@@ -455,6 +455,13 @@ fn follows_only_newer_build_from_the_same_action_and_keeps_user_path() {
     f.apply(Some(true)).unwrap();
     let enrolled = f.read();
     let installed = fs::read(f.app.dir.join(ALIAS)).unwrap();
+    let old_helper = b"previous managed V2 forwarder";
+    let config = f.app.dir.join(CONFIG);
+    let old_config = fs::read_to_string(&config)
+        .unwrap()
+        .replace(&hash(&installed), &hash(old_helper));
+    fs::write(&config, old_config).unwrap();
+    fs::write(f.app.dir.join(ALIAS), old_helper).unwrap();
     fs::remove_file(&previous).unwrap();
     f.app.exe = other;
     assert!(!f.app.follow_update(&f.name).unwrap());

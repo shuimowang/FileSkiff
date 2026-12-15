@@ -598,11 +598,14 @@ impl Registration {
         if !segments(&raw.text).any(|part| normalized(part, raw.kind == REG_EXPAND_SZ) == dir) {
             return Ok(false);
         }
-        // Only the target line changes. Preserve the installed helper, the
-        // user's PATH, and the ownership flags even if the old EXE is gone.
+        // Keep the user's PATH and ownership flags. V2 is our managed
+        // forwarder and must support the destination's exit/stdio protocol.
+        // Never replace a legacy, unrecognized or externally changed alias.
         let file = self.dir.join(CONFIG);
         let prior = fs::read_to_string(&file).map_err(error)?;
         let mut lines: Vec<_> = prior.lines().collect();
+        let launcher = self.dir.join(ALIAS);
+        let previous_bin = fs::read(&launcher).map_err(error)?;
         let owner = if installed.legacy {
             LEGACY_OWNER
         } else {
@@ -611,12 +614,22 @@ impl Registration {
         if lines.len() != 6
             || lines[0] != owner
             || Path::new(lines[1]) != previous
-            || hash(&fs::read(self.dir.join(ALIAS)).map_err(error)?) != lines[2]
+            || hash(&previous_bin) != lines[2]
         {
             return Ok(false);
         }
         lines[1] = self.exe.to_str().ok_or_else(bad_path)?;
-        install(&file, (lines.join("\n") + "\n").as_bytes(), true)?;
+        let digest = hash(LAUNCHER);
+        let replace = !installed.legacy && lines[2] != digest;
+        if replace {
+            lines[2] = &digest;
+        }
+        let next = lines.join("\n") + "\n";
+        install(&file, next.as_bytes(), true)?;
+        if replace && let Err(e) = install(&launcher, LAUNCHER, true) {
+            restore(&file, next.as_bytes(), Some(prior.as_bytes()))?;
+            return Err(e);
+        }
         Ok(true)
     }
 }

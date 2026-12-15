@@ -2,11 +2,11 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[下载 Windows x64 版 · 10.64 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.37/FileSkiff.exe) · [版本说明与校验值](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.37)
+[下载 Windows x64 版 · 10.92 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.39/FileSkiff.exe) · [版本说明与校验值](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.39)
 
 青屿是一款用 Rust 开发的 Windows 文件管理器。**双击 `FileSkiff.exe` 即可独立运行。** 本机搜索、文件预览、压缩解压、文件夹监控和两台 Windows 电脑之间的互传都能直接使用。
 
-**2.0.0-preview.37**　打开设置，在左下角「关于」旁就能看到当前版本号。「系统集成」集中提供 Windows 右键菜单、用户 `PATH` 和命令示例。打开文件夹、定位文件、查询当前窗口的命令都能单独复制。从脚本或其他软件调用青屿时，可点「复制程序路径」获取调用入口。
+**2.0.0-preview.39**　「设置 → 系统集成」现在只展示日常常用的打开目录、定位文件和快速预览。启用用户 `PATH` 后，可以直接复制短命令。「更多命令」里可以查询窗口和选区。其他应用可用 `--reuse` 复用标签，用 `--wait-ready` 确认目标已选中。 [第三方接入与代码示例](docs/cli.zh-CN.md)
 
 ![青屿系统集成设置中的 Windows 右键菜单、用户 PATH 和命令示例](docs/screenshots/zh-integration.png)
 
@@ -54,14 +54,14 @@
 
 ## 开始使用
 
-1. 从 [2.0.0-preview.37 发布页](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.37) 下载 `FileSkiff.exe`，放到准备长期使用的目录，双击运行即可。预览版 EXE 未签名，发布页提供 `SHA256SUMS.txt` 供校验。
+1. 从 [2.0.0-preview.39 发布页](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.39) 下载 `FileSkiff.exe`，放到准备长期使用的目录，双击运行即可。预览版 EXE 未签名，发布页提供 `SHA256SUMS.txt` 供校验。
 2. 在「设置 → 常规 → 语言」选择简体中文、English、繁體中文、日本語或 한국어。首次启动时，青屿会匹配支持的 Windows 显示语言。手动切换立即生效，下次启动会记住你的选择。[查看常规设置](docs/screenshots/zh-settings.png)
 3. 在文件列表中按 **Ctrl+F** 搜索文件名。试试输入 `报告 file:` 找文件，或输入 `报告 folder:` 找文件夹。首次运行时，青屿会在后台建立本机索引，结果会逐步出现。下次启动直接使用已保存的索引。[查看搜索示例](docs/screenshots/zh-search.png)
 
 <details>
-<summary>核对 Windows x64 版下载文件（10.64 MiB，11,154,944 字节）</summary>
+<summary>核对 Windows x64 版下载文件（10.92 MiB，11,448,320 字节）</summary>
 
-在下载目录中打开 PowerShell，运行 `Get-FileHash .\FileSkiff.exe -Algorithm SHA256`。`2.0.0-preview.37` 的 SHA-256 为 `B0E01F26A6B711FCE6FC2AB71006991A7272CC10F87AB3DF0BB8BABA14E560C8`。
+在下载目录中打开 PowerShell，运行 `Get-FileHash .\FileSkiff.exe -Algorithm SHA256`。`2.0.0-preview.39` 的 SHA-256 为 `C282395FAB2211536C5A5C40E883B0A0675031B059A824AD2855C5151B986387`。
 
 </details>
 
@@ -277,6 +277,8 @@
 
 ### 替换常用的 Explorer 命令
 
+`fileskiff --select "C:\Windows\notepad.exe" --reuse --wait-ready --timeout-ms 5000 --json --no-dialog`
+
 | 操作 | 命令示例 |
 | --- | --- |
 | 进入文件夹 | `FileSkiff.exe "D:\工作资料"` 或 `FileSkiff.exe --open "D:\工作资料"` |
@@ -287,7 +289,7 @@
 | 快速预览 | `FileSkiff.exe --preview "D:\工作资料\项目计划.pdf"` |
 | 最大化打开下载目录 | `FileSkiff.exe --maximized shell:Downloads` |
 
-每次调用新开窗口。同目录的目标会一起选中，跨目录的目标分组到至多 24 个标签页。直接传文件路径会定位文件，不会运行它。定位隐藏文件时，只在当前窗格临时显示指定项目。可用 `--help` 查看参数。
+默认新开窗口。可加 `--reuse` 复用标签或 `--new-tab` 新增标签。同目录的目标会一起选中，跨目录的目标分组到至多 24 个标签页。直接传文件路径会定位文件，不会运行它。定位隐藏文件时，只在当前窗格临时显示指定项目。可用 `--help` 查看参数。
 
 支持普通文件系统路径，以及桌面、下载、文档、图片和用户目录等常用 `shell:` 别名。可识别 `/n`、`/e` 前缀。需要回收站、此电脑等虚拟目录、`/root` 限定浏览范围或特殊 Shell 对象时，请保留原来的 Explorer 调用。
 
@@ -319,16 +321,16 @@ fileskiff --select "D:\工作资料\项目计划.pdf"
 fileskiff --preview "D:\工作资料\项目计划.pdf"
 ```
 
-开关默认关闭。启用后，在当前用户 PATH 末尾添加专用目录 `%LOCALAPPDATA%\QingyuExplorer\Commands`。同一 Quicker 动作的新版 EXE 首次启动时只更新转发目标，不会改写 PATH。旧版本不会接管新版本的命令。独立 EXE 在原位置更新也可继续使用。手动移动 EXE、换到另一份安装或切换动作后，可选择「修复命令」或「绑定当前版本」。用 `Get-Command fileskiff -All` 可排查同名命令。关闭开关会移除青屿注册的命令并保留原有 PATH 条目。
+开关默认关闭。启用后，在当前用户 PATH 末尾添加专用目录 `%LOCALAPPDATA%\QingyuExplorer\Commands`。同一 Quicker 动作的新版 EXE 首次启动时会更新受管的转发器和目标，不会改写 PATH。旧版本不会接管新版本的命令。独立 EXE 在原位置更新也可继续使用。手动移动 EXE、换到另一份安装或切换动作后，可选择「修复命令」或「绑定当前版本」。用 `Get-Command fileskiff -All` 可排查同名命令。关闭开关会移除青屿注册的命令并保留原有 PATH 条目。
 
 ### 只读窗口查询
 
 每个窗口启动后都可查询，重启青屿后仍然有效，无需在设置中另行开启。即使没有安装 Quicker，使用同一 Windows 账号且处于同一登录会话的本机程序也能通过青屿查询当前目录、选中项路径和标签页。窗口关闭后，旧句柄失效。
 
-在「设置 → 系统集成」的「命令示例」中，可直接复制查询当前窗口的命令。使用同一路径的 EXE 调用 `FileSkiff.exe --query <HWND>`，通过管道读取标准输出中的一行 UTF-8 JSON。传入青屿顶层窗口句柄，接受十进制或 `0x` 前缀的十六进制。返回非零退出码及 `error` 表示读取失败。
+在「命令示例 → 更多命令」中复制 `fileskiff --query active --json`。也可以使用 `fileskiff --list-windows --json` 列出窗口，指定句柄运行 `fileskiff --query 123456 --json`。`tabs` 包含每个标签的目录、加载状态和选区。下方为部分字段。
 
 ```json
-{"schema":1,"hwnd":123456,"view":"directory","path":"D:\\Work","selection":["D:\\Work\\A.txt"],"selectionCount":1,"truncated":false,"activeTab":0,"tabs":[{"left":"D:\\Work","right":null,"active":"left"}]}
+{"schema":2,"hwnd":"123456","view":"directory","path":"D:\\Work","selection":["D:\\Work\\A.txt"],"selectionCount":1,"truncated":false,"activeTab":0,"tabs":[{"id":"tab1","path":"D:\\Work","active":true,"ready":true,"selection":["D:\\Work\\A.txt"]}],"pid":5804,"ok":true,"ready":true,"activeTabId":"tab1"}
 ```
 
 `activeTab` 从 0 开始，`right` 为 `null` 表示单栏。`view` 为 `search` 时，选区来自搜索结果，`path` 仍是活动窗格的目录。选区过大时，`truncated` 为 `true`，只返回选中数量，调用方应停止文件操作并提示缩小选区。该接口不切换目录、不修改选区，也不使用剪贴板。

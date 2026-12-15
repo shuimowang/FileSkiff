@@ -44,7 +44,7 @@ use windows_sys::core::w;
 
 type Result<T> = std::result::Result<T, String>;
 const PROPERTY: *const u16 = w!("FileSkiff.Context.v1");
-const LIMIT: usize = 1024 * 1024;
+pub(crate) const LIMIT: usize = 1024 * 1024;
 const HEADER: usize = 64;
 const CAPACITY: usize = HEADER + LIMIT;
 const WAIT_MS: u32 = 150;
@@ -227,6 +227,28 @@ fn ordinary(process: HANDLE) -> bool {
         )
     };
     read != 0 && info.TokenIsElevated == 0
+}
+
+pub(crate) fn peer(pid: u32) -> bool {
+    fn check_peer(pid: u32) -> Result<bool> {
+        let process = own(unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) })?;
+        let remote = process.as_raw_handle();
+        let this = unsafe { GetCurrentProcess() };
+        Ok(ordinary(this)
+            && ordinary(remote)
+            && session(pid)? == session(unsafe { GetCurrentProcessId() })?
+            && user(remote)? == user(this)?
+            && image(remote)? == image(this)?)
+    }
+    check_peer(pid).unwrap_or(false)
+}
+
+pub(crate) fn private_object(
+    access: u32,
+    make: impl FnOnce(&SECURITY_ATTRIBUTES) -> HANDLE,
+) -> Result<OwnedHandle> {
+    let sid = user(unsafe { GetCurrentProcess() })?;
+    create(&sid, access, make)
 }
 
 pub(crate) fn ordinary_client() -> bool {
@@ -527,7 +549,8 @@ impl Write for Payload {
     }
 }
 
-pub fn query(hwnd: isize) -> Result<Value> {
+#[cfg(test)]
+fn query(hwnd: isize) -> Result<Value> {
     let (id, lock, section) =
         open_snapshot(hwnd, window_pid(hwnd)?, false).map_err(|error| match error {
             ReadError::Denied(reason) => reason,
