@@ -1,6 +1,6 @@
 # FileSkiff 命令行与第三方接入
 
-**适用版本**　2.0.0-preview.39 起，命令能力版本 `apiVersion=1`。桌面程序内置这套接口，调用端不需要安装 Quicker、插件、常驻服务或 SDK。本文中的 HWND 和标签 ID 是示例值。
+**适用版本**　2.0.0-preview.40，命令能力版本 `apiVersion=1`。桌面程序内置这套接口，调用端不需要安装 Quicker、插件、常驻服务或 SDK。本文中的 HWND 和标签 ID 是示例值。
 
 ## 最短接入路径
 
@@ -20,6 +20,32 @@ fileskiff --query active --json
 4. 同时读取 stdout 和 stderr，等待**命令进程**结束。`--json` 在重定向的 stdout 上写一行 UTF-8 JSON，无 BOM，诊断走 stderr。`--wait-ready` 等待真实目录数据、选区和指定的预览视图。程序无需关闭。直接运行主程序且只传普通图形参数时，进程就是窗口本身。自动化调用请显式使用 `--json --no-dialog`。
 5. 以退出码、`requestId`、`ok` 和 `status` 联合判断。解析时允许出现新字段。完整回执里每个标签都可能包含大量路径，请勿把 stdout 直接记录到公共日志。
 
+## 在终端查看帮助
+
+`fileskiff --help` 按功能分组显示命令。帮助文字跟随青屿设置中的语言，支持简体中文、繁体中文、英语、日语和韩语。命令名、选项名和 JSON 字段名保持不变。
+
+| 想了解什么 | 在终端运行 |
+| --- | --- |
+| 全部命令和选项 | `fileskiff --help` |
+| 对照退出码和 JSON 错误名 | `fileskiff --help errors` |
+| 怎样定位一个或多个文件 | `fileskiff --help select` |
+| 如何选择复用的窗口和标签 | `fileskiff --help reuse` |
+| 如何读取标签和选区 | `fileskiff --help query` |
+| 如何只查询真正处于前台的青屿窗口 | `fileskiff --help active-window` |
+
+单项帮助说明用途、可组合和互斥的选项、示例及返回结果。主题名可带或省略 `--`，例如 `fileskiff --help --select`、`fileskiff --help select` 和 `fileskiff --help=select` 等效。查询选项本身时，建议省略开头的两个短横线。例如 `fileskiff --help json` 解释 JSON 选项，`fileskiff --help --json` 则以 JSON 输出帮助总览。查看帮助不会执行示例中的操作。也可用 `-h` 或 `/?` 打开帮助。
+
+**终端在前台时，用哪个查询命令？** 如果你刚从青屿切换到 PowerShell，`fileskiff --query active --json` 会查找最近使用的可见青屿窗口。此时 `fileskiff --active-window --json` 会返回 `window_not_found`（退出码 6），因为系统前台窗口是终端。青屿在前台时，两条命令都查询该窗口。
+
+程序可用 `fileskiff --help <主题> --json` 获取本地化帮助。下面的 PowerShell 示例直接显示帮助正文。
+
+```powershell
+$reply = fileskiff --help select --json | ConvertFrom-Json
+$reply.help
+```
+
+返回的单行 JSON 包含 `ok`、`requestId`、`version`、`language`、`topic` 和 `help`。`language` 表示帮助语言，如 `zh-CN`。`topic` 是不带 `--` 的标准名称，如 `select`，查看总览时为 `null`。未知主题返回退出码 2，加 `--json` 时可读取 `error=invalid_argument`。判断程序是否支持某项功能时使用 `--capabilities --json`，避免依赖本地化帮助的具体措辞。
+
 ## 命令与组合
 
 | 命令 | 行为 |
@@ -32,7 +58,7 @@ fileskiff --query active --json
 | `--list-windows` | `windows` 数组包含同一主程序、用户配置及会话内可访问的窗口。无窗口时返回空数组。 |
 | `--active-window` | 仅在系统前台窗口确实是青屿时返回其快照。其他程序在前台时返回 `window_not_found`。 |
 | `--current-dir [--window HWND]`、`--selection [--window HWND]` | 返回活动栏的 `path`、`view`、窗口及标签标识。后者还返回 `selection`。省略句柄时采用 `--query active` 的窗口选择规则。 |
-| `--capabilities`、`--version`、`--help` | 查询能力、版本、帮助。可加 `--json`。`-h`、`/?` 也显示帮助。 |
+| `--capabilities`、`--version`、`--help [主题]` | 查询能力、版本或[命令帮助](#在终端查看帮助)。可加 `--json`。 |
 | `--uninstall` | 单独使用，交互式打开清理与卸载向导。 |
 | `/select,PATH`、`/open,PATH`、`/e`、`/n` | 常用 Explorer 调用形式。逗号只分隔开关前缀。支持 `shell:Desktop`、`shell:Downloads`、`shell:Documents`、`shell:Pictures`、`shell:Profile` 等文件系统别名。虚拟 Shell 对象、回收站、此电脑及 `/root` 仍需 Explorer。 |
 

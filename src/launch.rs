@@ -428,20 +428,8 @@ fn command_examples(value: &mut serde_json::Value, exe: &Path, hwnd: isize) {
     value["exe"] = clean_path(exe).into();
 }
 
-pub(crate) fn print_usage(version_only: bool) {
+pub(crate) fn print_message(message: &str, allow_dialog: bool) {
     use std::io::Write;
-    let mut message = format!("FileSkiff {}", env!("CARGO_PKG_VERSION"));
-    if !version_only {
-        message.push_str(t(
-            "\n\n--open <目录>    打开目录\n--select <路径>...    定位文件或文件夹\n/select,<路径>    兼容资源管理器定位\n--preview <路径>    快速预览\n--maximized    最大化打开\n--query <窗口句柄>    读取本机会话中指定窗口的 JSON 信息\n\n路径含空格时请加双引号。直接传文件路径只定位，不会执行文件。",
-            "\n\n--open <folder>    Open a folder\n--select <path>...    Reveal files or folders\n/select,<path>    Explorer-style selection\n--preview <path>    Quick Look\n--maximized    Maximize the window\n--query <HWND>    Read a window in this session as JSON\n\nQuote paths containing spaces. Passing a file path selects it without execution."
-        ));
-        message.push_str("\n\n");
-        message.push_str(crate::automation::HELP);
-        message.push_str("\n\n--quicker-fm describe\n--quicker-fm call --request-file <JSON>");
-        message.push_str("\n\n--uninstall    ");
-        message.push_str(t("打开卸载向导", "Open uninstall wizard"));
-    }
     // The release EXE is a Windows GUI application. Scripts may redirect the
     // standard output stream, while Win+R needs visible help.
     use windows_sys::Win32::{
@@ -452,7 +440,7 @@ pub(crate) fn print_usage(version_only: bool) {
     let handle = unsafe { GetStdHandle(STD_OUTPUT_HANDLE) };
     if !handle.is_null() && handle != INVALID_HANDLE_VALUE {
         let _ = writeln!(std::io::stdout().lock(), "{message}");
-    } else {
+    } else if allow_dialog {
         let text: Vec<u16> = message.encode_utf16().chain([0]).collect();
         unsafe {
             MessageBoxW(

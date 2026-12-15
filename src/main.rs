@@ -556,11 +556,8 @@ fn main() {
             std::process::exit(automation::run(cli_args));
         }
     }
-    if matches!(
-        command.as_deref(),
-        Some("--help" | "-h" | "/?" | "--version")
-    ) {
-        launch::print_usage(command.as_deref() == Some("--version"));
+    if command.as_deref() == Some("--version") {
+        launch::print_message(concat!("FileSkiff ", env!("CARGO_PKG_VERSION")), true);
         return;
     }
     if command.as_deref() == Some("--preview-worker") {

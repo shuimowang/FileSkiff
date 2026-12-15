@@ -217,6 +217,11 @@ pub(super) fn query(
             .find(|w| w.visible())
             .ok_or_else(Failure::gone)?
     };
+    // A background window can still be loading. Strict foreground queries
+    // must not report its readiness or fall back to its snapshot.
+    if op == "--active-window" && !w.foreground() {
+        return Err(Failure::gone());
+    }
     let mut info = w.snapshot()?;
     if op == "--active-window" && !w.foreground() {
         return Err(Failure::gone());

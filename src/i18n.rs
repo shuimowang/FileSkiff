@@ -66,8 +66,16 @@ pub(crate) fn tag() -> &'static str {
     current().tag
 }
 
+fn language_index(tag: &str) -> Option<usize> {
+    LANGUAGES.iter().position(|lang| lang.tag == tag)
+}
+
+pub(crate) fn supported_tag(tag: &str) -> Option<&'static str> {
+    language_index(tag).map(|index| LANGUAGES[index].tag)
+}
+
 pub(crate) fn select(tag: &str) -> bool {
-    let Some(index) = LANGUAGES.iter().position(|lang| lang.tag == tag) else {
+    let Some(index) = language_index(tag) else {
         return false;
     };
     ACTIVE.store(index, Ordering::Relaxed);

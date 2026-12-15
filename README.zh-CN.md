@@ -2,13 +2,15 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[下载 Windows x64 版 · 10.92 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.39/FileSkiff.exe) · [版本说明与校验值](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.39)
+[下载 Windows x64 版 · 10.95 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.40/FileSkiff.exe) · [版本说明与校验值](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.40)
 
 青屿是一款用 Rust 开发的 Windows 文件管理器。**双击 `FileSkiff.exe` 即可独立运行。** 本机搜索、文件预览、压缩解压、文件夹监控和两台 Windows 电脑之间的互传都能直接使用。
 
-**2.0.0-preview.39**　「设置 → 系统集成」现在只展示日常常用的打开目录、定位文件和快速预览。启用用户 `PATH` 后，可以直接复制短命令。「更多命令」里可以查询窗口和选区。其他应用可用 `--reuse` 复用标签，用 `--wait-ready` 确认目标已选中。 [第三方接入与代码示例](docs/cli.zh-CN.md)
+**2.0.0-preview.40**　`fileskiff --help` 用青屿当前的语言按功能列出命令。用 `fileskiff --help select` 查看定位文件的用法和示例。要查询窗口，`--query active` 优先选择前台青屿窗口，否则查找最近使用的可见青屿窗口。`--active-window` 只在青屿位于前台时成功。
 
-![青屿系统集成设置中的 Windows 右键菜单、用户 PATH 和命令示例](docs/screenshots/zh-integration.png)
+在「设置 → 系统集成」启用用户 `PATH`，即可复制打开目录、定位文件和快速预览的短命令。展开「更多命令」可查询窗口和选区。其他应用可用 `--reuse` 复用标签，用 `--wait-ready` 确认目标已选中。[第三方接入与代码示例](docs/cli.zh-CN.md)
+
+![在系统集成中展开「更多命令」，可复制窗口查询、选区查询和命令帮助](docs/screenshots/zh-integration.png)
 
 **快捷方式预览**　想找快捷方式指向的文件？选中 `.lnk`，在右侧预览中或按**空格**后，点「目标」旁的文件夹放大镜。青屿会在新标签页中选中目标，保留原标签，无需运行程序。点「起始位置」旁的文件夹可进入工作目录。目标路径、启动参数和说明都能单独复制。
 
@@ -54,14 +56,14 @@
 
 ## 开始使用
 
-1. 从 [2.0.0-preview.39 发布页](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.39) 下载 `FileSkiff.exe`，放到准备长期使用的目录，双击运行即可。预览版 EXE 未签名，发布页提供 `SHA256SUMS.txt` 供校验。
+1. 从 [2.0.0-preview.40 发布页](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.40) 下载 `FileSkiff.exe`，放到准备长期使用的目录，双击运行即可。预览版 EXE 未签名，发布页提供 `SHA256SUMS.txt` 供校验。
 2. 在「设置 → 常规 → 语言」选择简体中文、English、繁體中文、日本語或 한국어。首次启动时，青屿会匹配支持的 Windows 显示语言。手动切换立即生效，下次启动会记住你的选择。[查看常规设置](docs/screenshots/zh-settings.png)
 3. 在文件列表中按 **Ctrl+F** 搜索文件名。试试输入 `报告 file:` 找文件，或输入 `报告 folder:` 找文件夹。首次运行时，青屿会在后台建立本机索引，结果会逐步出现。下次启动直接使用已保存的索引。[查看搜索示例](docs/screenshots/zh-search.png)
 
 <details>
-<summary>核对 Windows x64 版下载文件（10.92 MiB，11,448,320 字节）</summary>
+<summary>核对 Windows x64 版下载文件（10.95 MiB，11,479,552 字节）</summary>
 
-在下载目录中打开 PowerShell，运行 `Get-FileHash .\FileSkiff.exe -Algorithm SHA256`。`2.0.0-preview.39` 的 SHA-256 为 `C282395FAB2211536C5A5C40E883B0A0675031B059A824AD2855C5151B986387`。
+在下载目录中打开 PowerShell，运行 `Get-FileHash .\FileSkiff.exe -Algorithm SHA256`。`2.0.0-preview.40` 的 SHA-256 为 `4EF8765342BCCCA7F0454D5245F8F27E1B3060AB0ECAAAA6F7C3BEEEE236724A`。
 
 </details>
 
@@ -289,7 +291,9 @@
 | 快速预览 | `FileSkiff.exe --preview "D:\工作资料\项目计划.pdf"` |
 | 最大化打开下载目录 | `FileSkiff.exe --maximized shell:Downloads` |
 
-默认新开窗口。可加 `--reuse` 复用标签或 `--new-tab` 新增标签。同目录的目标会一起选中，跨目录的目标分组到至多 24 个标签页。直接传文件路径会定位文件，不会运行它。定位隐藏文件时，只在当前窗格临时显示指定项目。可用 `--help` 查看参数。
+默认新开窗口。可加 `--reuse` 复用标签或 `--new-tab` 新增标签。同目录的目标会一起选中，跨目录的目标分组到至多 24 个标签页。直接传文件路径会定位文件，不会运行它。定位隐藏文件时，只在当前窗格临时显示指定项目。
+
+想知道某个选项能和哪些命令一起用？运行 `fileskiff --help reuse` 查看复用规则和互斥选项。`fileskiff --help errors` 可对照退出码、JSON 错误名和原因。
 
 支持普通文件系统路径，以及桌面、下载、文档、图片和用户目录等常用 `shell:` 别名。可识别 `/n`、`/e` 前缀。需要回收站、此电脑等虚拟目录、`/root` 限定浏览范围或特殊 Shell 对象时，请保留原来的 Explorer 调用。
 
@@ -326,6 +330,8 @@ fileskiff --preview "D:\工作资料\项目计划.pdf"
 ### 只读窗口查询
 
 每个窗口启动后都可查询，重启青屿后仍然有效，无需在设置中另行开启。即使没有安装 Quicker，使用同一 Windows 账号且处于同一登录会话的本机程序也能通过青屿查询当前目录、选中项路径和标签页。窗口关闭后，旧句柄失效。
+
+如果你已切回终端，`--query active` 会查找最近使用的可见青屿窗口。`--active-window` 只在青屿位于系统前台时成功，否则返回 `window_not_found`。
 
 在「命令示例 → 更多命令」中复制 `fileskiff --query active --json`。也可以使用 `fileskiff --list-windows --json` 列出窗口，指定句柄运行 `fileskiff --query 123456 --json`。`tabs` 包含每个标签的目录、加载状态和选区。下方为部分字段。
 

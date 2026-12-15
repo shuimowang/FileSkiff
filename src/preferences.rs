@@ -19,6 +19,7 @@ use windows_sys::Win32::{
 };
 
 const MAX_BYTES: usize = 262_144;
+const SETTINGS_FILE: &str = "settings.json";
 
 fn invalid() -> String {
     t("无法读取设置。已保留原文件，本窗口的改动不会保存。",
@@ -108,6 +109,13 @@ fn read(file: &Path) -> Result<Option<Value>, String> {
         .filter(valid)
         .map(Some)
         .ok_or_else(invalid)
+}
+
+// CLI help only needs the last published setting. The desktop replaces
+// settings atomically, so a reader needs neither a session nor a write lock.
+pub(crate) fn saved_language(storage: &Path) -> Option<&'static str> {
+    let state = read(&storage.join(SETTINGS_FILE)).ok()??;
+    crate::i18n::supported_tag(state["prefs"]["language"].as_str()?)
 }
 
 fn publish(path: &Path, data: &Value) -> Result<(), String> {
@@ -258,7 +266,7 @@ pub(crate) struct Preferences {
 impl Preferences {
     pub(crate) fn new(storage: PathBuf, preserve_tabs: bool) -> Self {
         Self {
-            path: storage.join("settings.json"),
+            path: storage.join(SETTINGS_FILE),
             preserve_tabs,
             session: Mutex::default(),
             pending: Mutex::default(),
@@ -395,6 +403,37 @@ mod tests {
         p.note(1, &v);
         p.save(1, &v).unwrap();
         p
+    }
+
+    #[test]
+    fn cli_reads_the_published_language_without_altering_settings() {
+        let dir = tempdir().unwrap();
+        let storage = dir.path();
+        assert_eq!(saved_language(&storage.join("absent")), None);
+        assert_eq!(std::fs::read_dir(storage).unwrap().count(), 0);
+
+        let path = storage.join(SETTINGS_FILE);
+        let mut state = snapshot();
+        for tag in ["zh-CN", "en", "zh-TW", "ja", "ko"] {
+            state["prefs"]["language"] = tag.into();
+            publish(&path, &state).unwrap();
+            assert_eq!(saved_language(storage), Some(tag));
+            assert_eq!(read(&path).unwrap(), Some(state.clone()));
+        }
+
+        for invalid in [json!("de"), json!(null), json!(42)] {
+            state["prefs"]["language"] = invalid;
+            publish(&path, &state).unwrap();
+            assert_eq!(saved_language(storage), None);
+        }
+        let mut oversized = serde_json::to_vec(&snapshot()).unwrap();
+        oversized.resize(MAX_BYTES + 1, b' ');
+        for bytes in [b"{".to_vec(), oversized] {
+            std::fs::write(&path, &bytes).unwrap();
+            assert_eq!(saved_language(storage), None);
+            assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        }
+        assert_eq!(std::fs::read_dir(storage).unwrap().count(), 1);
     }
 
     #[test]

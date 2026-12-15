@@ -1,5 +1,6 @@
 //! One-shot CLI clients, independent of the WebView and the optional
 //! third-party protocol. Acknowledgements always belong to one request.
+mod help;
 mod transport;
 mod windows;
 use crate::{
@@ -123,6 +124,7 @@ struct Options {
     tab: Option<String>,
     pane: Option<String>,
     mode_query: Option<String>,
+    help_topic: Option<String>,
     activate: bool,
     background: bool,
     split: bool,
@@ -155,6 +157,22 @@ fn id_valid(s: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || b"_.:-".contains(&c))
 }
 fn options(input: &[String]) -> Result<Options> {
+    if let Some(index) = help_index(input) {
+        let (flags, topic) = help::extract(input, index)?;
+        let mut opt = parse_options(&flags)?;
+        opt.help_topic = topic;
+        return Ok(opt);
+    }
+    parse_options(input)
+}
+fn help_index(input: &[String]) -> Option<usize> {
+    input
+        .iter()
+        .take_while(|s| s.as_str() != "--")
+        .position(|s| help::is_help(s))
+}
+
+fn parse_options(input: &[String]) -> Result<Options> {
     let mut out = Options::default();
     let mut it = input.iter();
     let mut query_active = false;
@@ -222,7 +240,7 @@ fn options(input: &[String]) -> Result<Options> {
                 once(&mut out.mode_query, "--query".into())?;
             }
             "--list-windows" | "--active-window" | "--current-dir" | "--selection"
-            | "--capabilities" | "--version" | "--help" | "-h" | "/?"
+            | "--capabilities" | "--version" | "--help"
                 if inline.is_none() =>
             {
                 once(&mut out.mode_query, name.into())?
@@ -420,7 +438,12 @@ fn perform(mut opt: Options, id: String, budget: &Budget) -> Result<Value> {
                 "limits":{"tabs":24,"paths":20000,"timeoutMs":120000,
                     "manifestBytes":LIMIT,"snapshotBytes":window_context::LIMIT}
             })),
-            "--help" | "-h" | "/?" => Ok(json!({"ok":true,"help":HELP})),
+            "--help" => {
+                if !roots.is_empty() {
+                    select_help_language(&roots);
+                }
+                help::response(opt.help_topic.as_deref())
+            }
             _ => windows::query(op, opt.window, &roots, opt.json),
         };
     }
@@ -497,11 +520,24 @@ fn perform(mut opt: Options, id: String, budget: &Budget) -> Result<Value> {
     result["fallback"] = json!(plan.fallback);
     Ok(result)
 }
+fn select_help_language(roots: &[String]) {
+    let mut storage = crate::get_profile().join("Rust");
+    if !roots.is_empty() {
+        storage = storage.join("Scopes").join(crate::scope_key(roots));
+    }
+    if let Some(tag) = crate::preferences::saved_language(&storage) {
+        crate::i18n::select(tag);
+    }
+}
+
 pub(crate) fn handles(args: &[String]) -> bool {
     args.iter().take_while(|a| a.as_str() != "--").any(|s| {
         matches!(
             s.split('=').next().unwrap(),
             "--cli"
+                | "--help"
+                | "-h"
+                | "/?"
                 | "--query"
                 | "--json"
                 | "--no-dialog"
@@ -536,18 +572,24 @@ pub(crate) fn run(mut args: Vec<String>) -> i32 {
         .iter()
         .take_while(|a| a.as_str() != "--")
         .any(|s| s == "--json");
-    let read = args.iter().any(|s| {
-        matches!(
-            s.split_once('=').map_or(s.as_str(), |(k, _)| k),
-            "--query"
-                | "--list-windows"
-                | "--current-dir"
-                | "--selection"
-                | "--active-window"
-                | "--capabilities"
-        )
-    });
+    let wants_help = help_index(&args).is_some();
+    if wants_help {
+        select_help_language(&[]);
+    }
+    let read = !wants_help
+        && args.iter().any(|s| {
+            matches!(
+                s.split_once('=').map_or(s.as_str(), |(k, _)| k),
+                "--query"
+                    | "--list-windows"
+                    | "--current-dir"
+                    | "--selection"
+                    | "--active-window"
+                    | "--capabilities"
+            )
+        });
     let parsed = options(&args);
+    let quiet = parsed.as_ref().is_ok_and(|opts| opts.quiet);
     let id = parsed
         .as_ref()
         .ok()
@@ -601,8 +643,8 @@ pub(crate) fn run(mut args: Vec<String>) -> i32 {
     };
     if machine || read {
         let _ = writeln!(io::stdout().lock(), "{body}");
-    } else if code == 0 && body.get("help").is_some() {
-        println!("{HELP}");
+    } else if let Some(message) = body["help"].as_str() {
+        launch::print_message(message, !quiet);
     } else if code == 0 && body.get("version").is_some() {
         println!("FileSkiff {VERSION}");
     } else if code != 0 {
@@ -617,29 +659,6 @@ pub(crate) fn run(mut args: Vec<String>) -> i32 {
         code
     }
 }
-pub const HELP: &str = r#"FileSkiff command interface v1
-  --open DIR | --select FILE... | --preview FILE | /select,FILE
-  --reuse | --new-tab | --new-window   [--window HWND [--tab ID] [--pane left|right]]
-  --activate --window HWND [--tab ID]    --background    --maximized
-  --split (two directory groups)   --skip-missing | --if-missing parent
-  --paths-file FILE|-   UTF-8 JSON array in the current operation
-  --wait-ready [--timeout-ms 5000]  --json  --no-dialog  --request-id ID
-  --query HWND|active   --list-windows   --active-window
-  --current-dir | --selection [--window HWND]   --capabilities   --version
-  --index-root DIR   --help
-  Default: new window. --window implies reuse, or combine with --new-tab.
-  --tab and --pane require --window. A tab ID is local to its window.
-  --reuse prefers the same folder, then a new tab in the most recent visible window.
-  --background cannot activate, preview or maximize. --timeout-ms: 1..120000.
-  --json emits one UTF-8 object. Without --wait-ready, success only confirms dispatch.
-  Never retry an uncertain result. Retry only when safeToRetry=true.
-  Exit: 0 success, 2 bad args, 3 missing, 4 denied, 5 not ready, 6 no window,
-        7 timeout, 8 launch failed, 9 no tab, 10 too large, 11 tab limit,
-        12 preview failed, 13 busy. Legacy --query without --json returns 1 on error.
-
-  fileskiff --select "C:\Windows\notepad.exe" --reuse --wait-ready --json --no-dialog
-  fileskiff --query active --json"#;
-
 #[cfg(test)]
 mod tests {
     use super::*;

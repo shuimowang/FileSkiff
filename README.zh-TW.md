@@ -2,17 +2,19 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[下載 Windows x64 版](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.39/FileSkiff.exe) · [版本說明與 SHA-256 雜湊值](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.39)
+[下載 Windows x64 版](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.40/FileSkiff.exe) · [版本說明與 SHA-256 雜湊值](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.40)
 
-`FileSkiff.exe` · 11,448,320 位元組（10.92 MiB）
+`FileSkiff.exe` · 11,479,552 位元組（10.95 MiB）
 
-**SHA-256**　`C282395FAB2211536C5A5C40E883B0A0675031B059A824AD2855C5151B986387`
+**SHA-256**　`4EF8765342BCCCA7F0454D5245F8F27E1B3060AB0ECAAAA6F7C3BEEEE236724A`
 
 青嶼是以 Rust 開發的 Windows 檔案總管。**按兩下 `FileSkiff.exe` 就能獨立執行。** 搜尋本機檔案、預覽內容、壓縮與解壓縮、監看資料夾，以及在兩台 Windows 電腦之間互傳檔案，都能直接使用。
 
-**2.0.0-preview.39**　「設定 → 系統整合」提供開啟資料夾、定位檔案與快速預覽的短命令。啟用使用者 `PATH` 後即可複製。「更多命令」可查詢視窗和選取項目。外部程式可用 `--reuse` 重用分頁，用 `--wait-ready` 確認選取結果。 [第三方整合與範例](docs/cli.zh-CN.md)
+**2.0.0-preview.40**　`fileskiff --help` 使用青嶼目前的語言，依功能列出命令。執行 `fileskiff --help select` 即可查看定位檔案的用法與範例。`--query active` 優先選擇前景中的青嶼視窗，否則會尋找最近使用且仍可見的青嶼視窗。`--active-window` 只在青嶼位於前景時成功。
 
-![青嶼系統整合設定中的 Windows 右鍵選單、使用者 PATH 和命令範例，畫面為簡體中文](docs/screenshots/zh-integration.png)
+在「設定 → 系統整合」啟用使用者 `PATH`，即可複製開啟資料夾、定位檔案與快速預覽的短命令。展開「更多命令」可查詢視窗和選取項目。外部程式可用 `--reuse` 重用分頁，用 `--wait-ready` 確認選取結果。[第三方整合與範例](docs/cli.zh-CN.md)
+
+![在系統整合中展開「更多命令」，可複製視窗查詢、選取項目查詢及命令說明，畫面為簡體中文](docs/screenshots/zh-integration.png)
 
 **捷徑預覽**　選取 Windows 捷徑（`.lnk`）後，在預覽窗格中或按**空白鍵**後，按一下「目標」旁帶放大鏡的資料夾圖示。青嶼會在新分頁選取目標，保留原分頁，不會執行程式。「起始位置」旁的資料夾圖示可開啟工作目錄。目標路徑、參數和說明均可分別複製。
 
@@ -71,7 +73,7 @@
 
 ## 開始使用
 
-1. 從 [2.0.0-preview.39 發行頁面](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.39) 下載 `FileSkiff.exe`，放到打算長期使用的資料夾，再按兩下執行。預覽版 EXE 尚未經數位簽署，可用發行頁面的 `SHA256SUMS.txt` 核對檔案。
+1. 從 [2.0.0-preview.40 發行頁面](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.40) 下載 `FileSkiff.exe`，放到打算長期使用的資料夾，再按兩下執行。預覽版 EXE 尚未經數位簽署，可用發行頁面的 `SHA256SUMS.txt` 核對檔案。
 2. 在「設定 → 一般 → 語言」選擇繁體中文、简体中文、English、日本語或 한국어。首次啟動會優先採用青嶼支援的 Windows 顯示語言。手動切換後立即生效，下次啟動時會記住你的選擇。[查看一般設定](docs/screenshots/zh-settings.png)
 3. 按 **Ctrl+F** 搜尋檔名。輸入 `報告 file:` 尋找檔案，或輸入 `報告 folder:` 尋找資料夾。青嶼會在背景建立本機索引，搜尋結果會陸續出現。下次啟動時會沿用已儲存的索引。[查看搜尋範例](docs/screenshots/zh-search.png)
 
@@ -297,7 +299,9 @@
 | 快速預覽 | `FileSkiff.exe --preview "D:\工作資料\專案計畫.pdf"` |
 | 以最大化視窗開啟「下載」 | `FileSkiff.exe --maximized shell:Downloads` |
 
-預設會開啟新視窗。同一資料夾中的項目會一起選取，分屬不同目錄的項目則分組開啟，最多 24 個分頁。直接傳入檔案路徑時，青嶼會定位並選取檔案，不會執行它。定位隱藏檔案時，只有目前窗格會暫時顯示指定項目。執行 `--help` 可查看參數說明。
+預設會開啟新視窗。同一資料夾中的項目會一起選取，分屬不同目錄的項目則分組開啟，最多 24 個分頁。直接傳入檔案路徑時，青嶼會定位並選取檔案，不會執行它。定位隱藏檔案時，只有目前窗格會暫時顯示指定項目。
+
+執行 `fileskiff --help reuse` 可查看重用分頁的規則，以及哪些選項無法同時使用。`fileskiff --help errors` 會列出結束代碼、JSON 錯誤名稱與原因。
 
 支援一般檔案系統路徑，以及桌面、下載、文件、圖片和使用者資料夾等常用的 `shell:` 別名。也能辨識 `/n`、`/e` 前置參數。若需瀏覽「資源回收筒」、「本機」等虛擬資料夾，透過 `/root` 限制瀏覽範圍，或處理特殊的 Shell 物件，請沿用原先的 Windows 檔案總管命令。
 
@@ -336,6 +340,8 @@ fileskiff --preview "D:\工作資料\專案計畫.pdf"
 ### 唯讀視窗查詢
 
 每個視窗開啟後即可查詢，重新啟動後仍會生效，無須另行開啟選項。即使沒有安裝 Quicker，同一個 Windows 帳戶、同一登入工作階段中的本機程式也能透過青嶼讀取目前資料夾、選取項目的路徑與分頁。視窗關閉後，原控制代碼即失效。
+
+切回終端機後，`--query active` 會尋找最近使用且仍可見的青嶼視窗。`--active-window` 只在青嶼位於前景時成功，否則會傳回 `window_not_found`。
 
 在「更多命令」複製 `fileskiff --query active --json`。使用 `fileskiff --list-windows --json` 列出視窗，再以 `fileskiff --query 123456 --json` 查詢指定視窗和各分頁的選取項目。以下節錄部分欄位。
 

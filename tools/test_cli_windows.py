@@ -18,6 +18,46 @@ import time
 import uuid
 
 
+def check_help(cli: Path, app: Path, profile: Path, env):
+    """Use a real console alias and GUI EXE, without changing desktop settings."""
+    settings = profile / "QingyuExplorer" / "Rust" / "settings.json"
+    settings.parent.mkdir(parents=True)
+
+    def run(program, *arguments, status=0):
+        proc = subprocess.run(
+            [program, *arguments], cwd=profile, env=env, capture_output=True,
+            timeout=8, creationflags=subprocess.CREATE_NO_WINDOW,
+        )
+        assert proc.returncode == status, (proc.returncode, arguments, proc.stderr)
+        assert not proc.stderr, proc.stderr
+        return proc.stdout.decode("utf-8").rstrip("\r\n")
+
+    for language, heading in [
+        ("en", "Usage"), ("zh-TW", "用法"), ("ja", "使い方"),
+        ("ko", "사용법"), ("zh-CN", "用法"),
+    ]:
+        state = {"active": 0, "tabs": [], "favorites": [], "prefs": {"language": language}}
+        saved = json.dumps(state).encode()
+        settings.write_bytes(saved)
+        overview = run(cli, "--help")
+        assert heading in overview and overview.count("FileSkiff 2.") == 1, overview
+        assert "--query active" in overview and "--active-window" in overview
+        assert run(app, "-h") == overview
+        for topic in (None, "select", "reuse", "query", "active-window"):
+            args = ["--help"] if topic is None else ["--help", topic]
+            raw = run(cli, *args, "--json", "--request-id", "help-test")
+            assert "\n" not in raw
+            page = json.loads(raw)
+            assert page["ok"] and page["requestId"] == "help-test"
+            assert page["language"] == language and page["topic"] == topic
+            assert page["help"] == (overview if not topic else run(cli, "--help", "--" + topic))
+        assert settings.read_bytes() == saved
+    assert run(cli, "/?", "select") == run(cli, "--help=select")
+    failure = json.loads(run(cli, "--help", "not-a-command", "--json", status=2))
+    assert failure["error"] == "invalid_argument"
+    print("Localized help and JSON passed")
+
+
 def exercise(work: Path, application: Path, launcher: Path):
     app = work / "App" / "FileSkiff.exe"
     cli = work / "Commands" / "fileskiff.exe"
@@ -66,6 +106,7 @@ def exercise(work: Path, application: Path, launcher: Path):
         return call("--list-windows")["windows"]
 
     try:
+        check_help(cli, app, profile, env)
         assert Path(call("--capabilities")["executable"]) == app
         assert nav("--select", missing, error="not_found")["safeToRetry"]
         assert not windows()
@@ -73,6 +114,16 @@ def exercise(work: Path, application: Path, launcher: Path):
             handles = set(pool.map(show, range(6)))
         assert len(handles) == len(windows()) == 1
         hwnd = handles.pop()
+        # Minimizing our only test window puts another app in front but keeps
+        # this FileSkiff window visible to --query active.
+        user = ctypes.WinDLL("user32")
+        handle = ctypes.c_void_p(int(hwnd))
+        user.ShowWindow(handle, 6)  # SW_MINIMIZE
+        assert user.IsIconic(handle)
+        assert call("--query", "active")["hwnd"] == hwnd
+        call("--active-window", error="window_not_found")
+        nav("--activate", "--window", hwnd)
+        assert not user.IsIconic(handle)
         batch = [str(x) for x in [a, b, c, missing, a]]
         r = nav("--select", "--paths-file", "-", "--window", hwnd, "--skip-missing",
                 data=json.dumps(batch).encode())
