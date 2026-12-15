@@ -2,11 +2,15 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[下载 Windows x64 版 · 10.64 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.36/FileSkiff.exe) · [版本说明与校验值](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.36)
+[下载 Windows x64 版 · 10.64 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.37/FileSkiff.exe) · [版本说明与校验值](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.37)
 
-青屿是一款用 Rust 开发的 Windows 文件管理器。**双击 `FileSkiff.exe` 即可独立运行，无需安装 Quicker。** 本机搜索、文件预览、压缩解压、文件夹监控和两台 Windows 电脑之间的互传都能直接使用。
+青屿是一款用 Rust 开发的 Windows 文件管理器。**双击 `FileSkiff.exe` 即可独立运行。** 本机搜索、文件预览、压缩解压、文件夹监控和两台 Windows 电脑之间的互传都能直接使用。
 
-**2.0.0-preview.36**　想找快捷方式指向的文件？选中 `.lnk`，在右侧预览中或按**空格**后，点「目标」旁的文件夹放大镜。青屿会在新标签页中选中目标，保留原标签，无需运行程序。点「起始位置」旁的文件夹可进入工作目录。目标路径、启动参数和说明都能单独复制。
+**2.0.0-preview.37**　打开设置，在左下角「关于」旁就能看到当前版本号。「系统集成」集中提供 Windows 右键菜单、用户 `PATH` 和命令示例。打开文件夹、定位文件、查询当前窗口的命令都能单独复制。从脚本或其他软件调用青屿时，可点「复制程序路径」获取调用入口。
+
+![青屿系统集成设置中的 Windows 右键菜单、用户 PATH 和命令示例](docs/screenshots/zh-integration.png)
+
+**快捷方式预览**　想找快捷方式指向的文件？选中 `.lnk`，在右侧预览中或按**空格**后，点「目标」旁的文件夹放大镜。青屿会在新标签页中选中目标，保留原标签，无需运行程序。点「起始位置」旁的文件夹可进入工作目录。目标路径、启动参数和说明都能单独复制。
 
 ![快捷方式预览中的目标定位、复制与打开起始目录按钮](docs/screenshots/zh-shortcut.png)
 
@@ -50,14 +54,14 @@
 
 ## 开始使用
 
-1. 从 [2.0.0-preview.36 发布页](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.36) 下载 `FileSkiff.exe`，放到准备长期使用的目录，双击运行即可。预览版 EXE 未签名，发布页提供 `SHA256SUMS.txt` 供校验。
+1. 从 [2.0.0-preview.37 发布页](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.37) 下载 `FileSkiff.exe`，放到准备长期使用的目录，双击运行即可。预览版 EXE 未签名，发布页提供 `SHA256SUMS.txt` 供校验。
 2. 在「设置 → 常规 → 语言」选择简体中文、English、繁體中文、日本語或 한국어。首次启动时，青屿会匹配支持的 Windows 显示语言。手动切换立即生效，下次启动会记住你的选择。[查看常规设置](docs/screenshots/zh-settings.png)
 3. 在文件列表中按 **Ctrl+F** 搜索文件名。试试输入 `报告 file:` 找文件，或输入 `报告 folder:` 找文件夹。首次运行时，青屿会在后台建立本机索引，结果会逐步出现。下次启动直接使用已保存的索引。[查看搜索示例](docs/screenshots/zh-search.png)
 
 <details>
-<summary>核对 Windows x64 版下载文件（10.64 MiB，11,161,600 字节）</summary>
+<summary>核对 Windows x64 版下载文件（10.64 MiB，11,154,944 字节）</summary>
 
-在下载目录中打开 PowerShell，运行 `Get-FileHash .\FileSkiff.exe -Algorithm SHA256`。`2.0.0-preview.36` 的 SHA-256 为 `DB644F0FA562BE9E6D4A612515C47FCEFDB7569CC36B5543DC34CD8A1F564395`。
+在下载目录中打开 PowerShell，运行 `Get-FileHash .\FileSkiff.exe -Algorithm SHA256`。`2.0.0-preview.37` 的 SHA-256 为 `B0E01F26A6B711FCE6FC2AB71006991A7272CC10F87AB3DF0BB8BABA14E560C8`。
 
 </details>
 
@@ -265,13 +269,11 @@
 
 ### 接入 Quicker 资源管理器
 
-1. 在青屿打开一个熟悉的文件夹，选中几份文件。展开「设置 → 系统集成 → 接入 Quicker 资源管理器」，复制「协议程序路径」。
+1. 在青屿打开一个熟悉的文件夹，选中几份文件。进入「设置 → 系统集成」，点击「命令示例」右上角的「复制程序路径」。
 2. 在 Quicker 设置中搜索「接入其他资源管理器」，点「添加程序…」，选择上一步的程序，再点「测试连接」。
 3. 点「验证窗口」，在 **5 秒内**切回刚才的青屿窗口。核对目录后，在 Quicker 点「保存」。需要用青屿打开文件夹或定位文件时，再将其选为默认资源管理器。
 
 用户 PATH 中的 `fileskiff` 命令可用且指向当前版本时，青屿优先提供固定入口。否则使用当前主程序的完整路径。升级后在 Quicker 中点「重新检测」，路径变化时重新选择程序。若提示 `accessDenied`，请核对两端是否以普通权限在同一登录会话运行，并在「设置 → 清理与卸载」确认窗口使用的主程序与接入程序对应。
-
-![青屿系统集成设置中的 Quicker 协议程序路径和窗口验证提示](docs/screenshots/zh-integration.png)
 
 ### 替换常用的 Explorer 命令
 
@@ -291,14 +293,14 @@
 
 ### 配置 Quicker
 
-若只想自定义打开和定位命令，可使用以下方式。先在「设置 → 系统集成」启用用户 PATH，完全退出并重开一次 Quicker。在「Quicker 自定义命令」下复制以下命令，粘贴到 Quicker「设置 → 动作 → 模块功能选项 → 资源管理器」对应位置。之前填写过含版本号路径的用户，只需手动替换一次。
+若只想自定义打开和定位命令，先在青屿「设置 → 系统集成」启用用户 PATH，完全退出并重新打开 Quicker。将下表的命令分别粘贴到 Quicker「设置 → 动作 → 模块功能选项 → 资源管理器」对应位置，保留引号和 `%path%`。之前填写过含版本号路径的用户，只需手动替换一次。
 
 | 设置项 | 命令 |
 | --- | --- |
 | 自定义“打开所在位置”命令 | `fileskiff --select "%path%"` |
 | 自定义“打开文件夹”命令 | `fileskiff --open "%path%"` |
 
-[Quicker 文件管理器说明](https://docs.getquicker.net/v2/features/settings/#file-managers)列出了各内置选项的适配范围。暂时无法重启 Quicker 时，可展开「暂时无法重启 Quicker？」复制使用固定启动器路径的命令。未启用 PATH 时，命令使用当前 EXE 的完整路径，动作升级后路径可能变化。
+[Quicker 文件管理器说明](https://docs.getquicker.net/v2/features/settings/#file-managers)列出了各内置选项的适配范围。若暂时无法重启 Quicker 或未启用 PATH，点击青屿「命令示例」右上角的「复制程序路径」，将路径用双引号括起来，替换上表命令开头的 `fileskiff`。若使用的是带版本号的 EXE 路径，升级后可能需要更新。
 
 ### Windows 右键菜单
 
@@ -323,7 +325,7 @@ fileskiff --preview "D:\工作资料\项目计划.pdf"
 
 每个窗口启动后都可查询，重启青屿后仍然有效，无需在设置中另行开启。即使没有安装 Quicker，使用同一 Windows 账号且处于同一登录会话的本机程序也能通过青屿查询当前目录、选中项路径和标签页。窗口关闭后，旧句柄失效。
 
-展开「查询命令示例」，即可复制当前窗口的实际命令。使用同一路径的 EXE 调用 `FileSkiff.exe --query <HWND>`，通过管道读取标准输出中的一行 UTF-8 JSON。传入青屿顶层窗口句柄，接受十进制或 `0x` 前缀的十六进制。返回非零退出码及 `error` 表示读取失败。
+在「设置 → 系统集成」的「命令示例」中，可直接复制查询当前窗口的命令。使用同一路径的 EXE 调用 `FileSkiff.exe --query <HWND>`，通过管道读取标准输出中的一行 UTF-8 JSON。传入青屿顶层窗口句柄，接受十进制或 `0x` 前缀的十六进制。返回非零退出码及 `error` 表示读取失败。
 
 ```json
 {"schema":1,"hwnd":123456,"view":"directory","path":"D:\\Work","selection":["D:\\Work\\A.txt"],"selectionCount":1,"truncated":false,"activeTab":0,"tabs":[{"left":"D:\\Work","right":null,"active":"left"}]}

@@ -2,11 +2,15 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[Download for Windows x64 · 10.64 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.36/FileSkiff.exe) · [Release notes and checksums](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.36)
+[Download for Windows x64 · 10.64 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.37/FileSkiff.exe) · [Release notes and checksums](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.37)
 
-FileSkiff is a Windows file manager built with Rust. **Run `FileSkiff.exe` directly. Quicker is optional.** Local search, previews, archives, folder monitoring and transfers between Windows PCs all work on their own.
+FileSkiff is a Windows file manager built with Rust. **Double-click `FileSkiff.exe` to get started.** Search local drives, preview files, work with archives, monitor folders and send files between Windows PCs from one app.
 
-**2.0.0-preview.36** brings more actions to previews. Select a Windows shortcut (`.lnk`) and use the preview pane or press **Space**. Click the folder with a magnifying glass next to **Target** to select the item in a new tab without launching it. The folder next to **Start in** opens the working directory. Copy the target path, arguments or description separately.
+**2.0.0-preview.37** shows the running version next to **About** in Settings. **System integration** brings together the Windows context menu, user `PATH` and command examples. Copy a command to open a folder, locate a file or query the current window. Use **Copy program path** to call FileSkiff from another app or script.
+
+![System integration showing the Windows context menu, user PATH and command examples](docs/screenshots/en-integration.png)
+
+**Shortcut previews**　Select a Windows shortcut (`.lnk`) and use the preview pane or press **Space**. Click the folder with a magnifying glass next to **Target** to select the item in a new tab without launching it. The folder next to **Start in** opens the working directory. Copy the target path, arguments or description separately.
 
 ![Shortcut preview with buttons to locate the target, copy a field and open the working directory](docs/screenshots/en-shortcut.png)
 
@@ -50,14 +54,14 @@ In this order sheet, enter `G6` in the address box and press **Enter**. The form
 
 ## Get started
 
-1. Download `FileSkiff.exe` from [2.0.0-preview.36](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.36), save it in a folder you plan to keep, and run it as your regular Windows user. The preview build is unsigned. You can check its SHA-256 against `SHA256SUMS.txt` on the release page.
+1. Download `FileSkiff.exe` from [2.0.0-preview.37](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.37), save it in a folder you plan to keep, and run it as your regular Windows user. The preview build is unsigned. You can check its SHA-256 against `SHA256SUMS.txt` on the release page.
 2. Open **Settings → General → Language** to choose 简体中文, English, 繁體中文, 日本語 or 한국어. FileSkiff uses the Windows display language on first launch when supported. A manual selection takes effect immediately and is saved for future sessions. [See General settings](docs/screenshots/en-settings.png)
 3. In the file list, press **Ctrl+F** to search by name. Try `report file:` for files or `report folder:` for folders. FileSkiff builds its own local index in the background and reuses it on subsequent launches. Results appear as indexing progresses. [See search in action](docs/screenshots/en-search.png)
 
 <details>
-<summary>Verify the Windows x64 download (10.64 MiB, 11,161,600 bytes)</summary>
+<summary>Verify the Windows x64 download (10.64 MiB, 11,154,944 bytes)</summary>
 
-From the download folder, run `Get-FileHash .\FileSkiff.exe -Algorithm SHA256` in PowerShell. The SHA-256 for `2.0.0-preview.36` is `DB644F0FA562BE9E6D4A612515C47FCEFDB7569CC36B5543DC34CD8A1F564395`.
+From the download folder, run `Get-FileHash .\FileSkiff.exe -Algorithm SHA256` in PowerShell. The SHA-256 for `2.0.0-preview.37` is `B0E01F26A6B711FCE6FC2AB71006991A7272CC10F87AB3DF0BB8BABA14E560C8`.
 
 </details>
 
@@ -265,13 +269,11 @@ In **Settings → System integration**, you can configure the Windows context me
 
 ### Connect FileSkiff to Quicker
 
-1. Open a familiar folder in FileSkiff and select some files. Go to **Settings → System integration → Connect to Quicker** and copy the **Protocol client path**.
+1. Open a familiar folder in FileSkiff and select some files. Go to **Settings → System integration** and click **Copy program path** at the top right of **Command examples**.
 2. In Quicker settings, search for **接入其他资源管理器** (connect another file manager). Choose **添加程序…** (add program), select the executable from step 1 and click **测试连接** (test connection).
 3. Click **验证窗口** (verify window) and switch back to that FileSkiff window **within 5 seconds**. Check the folder and click **保存** (save) in Quicker. To open folders or reveal files in FileSkiff, also select it as your default file manager in Quicker.
 
 When the `fileskiff` command on your user PATH points to this version, FileSkiff offers a stable client path. Otherwise it offers the current EXE. After an update, click **重新检测** (detect again) in Quicker and reselect the program if its path changed. For `accessDenied`, check that both programs run without administrator privileges in the same sign-in session. Use **Settings → Cleanup & uninstall** to verify which EXE owns the window.
-
-![System integration showing the Quicker protocol client path and window verification instructions](docs/screenshots/en-integration.png)
 
 ### Launch arguments
 
@@ -289,14 +291,14 @@ Each invocation opens a window. Items sharing a parent are selected together. Di
 
 ### Quicker and Windows Explorer
 
-For custom open and reveal commands, follow these steps. Enable the user PATH option, then quit and reopen Quicker once. Copy both commands from **Settings → System integration** to [Quicker’s file manager settings](https://docs.getquicker.net/v2/features/settings/#file-managers). Replace any old version-specific commands once.
+To customize how Quicker opens folders and reveals files, enable FileSkiff’s user PATH option, then quit and reopen Quicker. Paste the commands from the table below into [Quicker’s file manager settings](https://docs.getquicker.net/v2/features/settings/#file-managers), keeping the quotes and `%path%` intact. Replace any old version-specific commands once.
 
 | Setting | Example |
 | --- | --- |
 | Open file location | `fileskiff --select "%path%"` |
 | Open folder | `fileskiff --open "%path%"` |
 
-If you cannot restart Quicker yet, expand **Can’t restart Quicker yet?** to copy the stable launcher path. When PATH is disabled, copy the commands that use the full path of the running EXE. Those paths may change after an action update.
+If you cannot restart Quicker yet or PATH is off, click **Copy program path** in **Command examples**. Enclose the copied path in double quotes and use it in place of `fileskiff` at the start of each command above. If that path includes a version number, you may need to update it after an upgrade.
 
 The optional Explorer menu applies to the current Windows user and covers folders, folder backgrounds and drives. On Windows 11, check **Show more options**. The default application stays unchanged. Turn off the menu here before deleting the program.
 
@@ -319,7 +321,7 @@ The optional command uses a dedicated folder, `%LOCALAPPDATA%\QingyuExplorer\Com
 
 Read-only queries are available for every open window, including after a restart. Even without Quicker installed, local programs running under the same Windows account in the same sign-in session can use FileSkiff to read the current folder, selected paths and tabs. The window handle expires when the window closes.
 
-Expand **Example query command** to copy the command for that window. Run `FileSkiff.exe --query <HWND>` using the same executable path and capture stdout as one line of UTF-8 JSON. Supply the top-level window handle in decimal or hexadecimal with a `0x` prefix. On failure the process exits with a nonzero code and returns an `error` field.
+Under **Settings → System integration → Command examples**, copy the query command for the current window. Run `FileSkiff.exe --query <HWND>` using the same executable path and capture stdout as one line of UTF-8 JSON. Supply the top-level window handle in decimal or hexadecimal with a `0x` prefix. On failure the process exits with a nonzero code and returns an `error` field.
 
 ```json
 {"schema":1,"hwnd":123456,"view":"directory","path":"D:\\Work","selection":["D:\\Work\\A.txt"],"selectionCount":1,"truncated":false,"activeTab":0,"tabs":[{"left":"D:\\Work","right":null,"active":"left"}]}

@@ -2,15 +2,19 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[下載 Windows x64 版](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.36/FileSkiff.exe) · [版本說明與 SHA-256 雜湊值](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.36)
+[下載 Windows x64 版](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.37/FileSkiff.exe) · [版本說明與 SHA-256 雜湊值](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.37)
 
-`FileSkiff.exe` · 11,161,600 位元組（10.64 MiB）
+`FileSkiff.exe` · 11,154,944 位元組（10.64 MiB）
 
-**SHA-256**　`DB644F0FA562BE9E6D4A612515C47FCEFDB7569CC36B5543DC34CD8A1F564395`
+**SHA-256**　`B0E01F26A6B711FCE6FC2AB71006991A7272CC10F87AB3DF0BB8BABA14E560C8`
 
-青嶼是以 Rust 開發的 Windows 檔案總管。**按兩下 `FileSkiff.exe` 就能獨立執行，無須安裝 Quicker。** 搜尋本機檔案、預覽內容、壓縮與解壓縮、監看資料夾，以及在兩台 Windows 電腦之間互傳檔案，都能直接使用。
+青嶼是以 Rust 開發的 Windows 檔案總管。**按兩下 `FileSkiff.exe` 就能獨立執行。** 搜尋本機檔案、預覽內容、壓縮與解壓縮、監看資料夾，以及在兩台 Windows 電腦之間互傳檔案，都能直接使用。
 
-**2.0.0-preview.36**　選取 Windows 捷徑（`.lnk`）後，在預覽窗格中或按**空白鍵**後，按一下「目標」旁帶放大鏡的資料夾圖示。青嶼會在新分頁選取目標，保留原分頁，不會執行程式。「起始位置」旁的資料夾圖示可開啟工作目錄。目標路徑、參數和說明均可分別複製。
+**2.0.0-preview.37**　開啟設定，左下角「關於」旁會顯示目前的版本號。「系統整合」集中提供 Windows 右鍵選單、使用者 `PATH` 和命令範例。開啟資料夾、定位檔案、查詢目前視窗的命令都能分別複製。若要從指令碼或其他程式啟動青嶼，可按「複製程式路徑」。
+
+![青嶼系統整合設定中的 Windows 右鍵選單、使用者 PATH 和命令範例，畫面為簡體中文](docs/screenshots/zh-integration.png)
+
+**捷徑預覽**　選取 Windows 捷徑（`.lnk`）後，在預覽窗格中或按**空白鍵**後，按一下「目標」旁帶放大鏡的資料夾圖示。青嶼會在新分頁選取目標，保留原分頁，不會執行程式。「起始位置」旁的資料夾圖示可開啟工作目錄。目標路徑、參數和說明均可分別複製。
 
 ![捷徑預覽中的定位目標、複製與開啟起始目錄按鈕](docs/screenshots/zh-shortcut.png)
 
@@ -67,7 +71,7 @@
 
 ## 開始使用
 
-1. 從 [2.0.0-preview.36 發行頁面](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.36) 下載 `FileSkiff.exe`，放到打算長期使用的資料夾，再按兩下執行。預覽版 EXE 尚未經數位簽署，可用發行頁面的 `SHA256SUMS.txt` 核對檔案。
+1. 從 [2.0.0-preview.37 發行頁面](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.37) 下載 `FileSkiff.exe`，放到打算長期使用的資料夾，再按兩下執行。預覽版 EXE 尚未經數位簽署，可用發行頁面的 `SHA256SUMS.txt` 核對檔案。
 2. 在「設定 → 一般 → 語言」選擇繁體中文、简体中文、English、日本語或 한국어。首次啟動會優先採用青嶼支援的 Windows 顯示語言。手動切換後立即生效，下次啟動時會記住你的選擇。[查看一般設定](docs/screenshots/zh-settings.png)
 3. 按 **Ctrl+F** 搜尋檔名。輸入 `報告 file:` 尋找檔案，或輸入 `報告 folder:` 尋找資料夾。青嶼會在背景建立本機索引，搜尋結果會陸續出現。下次啟動時會沿用已儲存的索引。[查看搜尋範例](docs/screenshots/zh-search.png)
 
@@ -275,13 +279,11 @@
 
 ### 連接 Quicker 檔案管理器
 
-1. 在青嶼開啟熟悉的資料夾，選取幾個檔案。展開「設定 → 系統整合 → 連接 Quicker 檔案管理器」，複製「通訊協定用戶端路徑」。
+1. 在青嶼開啟熟悉的資料夾，選取幾個檔案。前往「設定 → 系統整合」，按一下「命令範例」右上角的「複製程式路徑」。
 2. 在 Quicker 設定搜尋「接入其他资源管理器」，按「添加程序…」，選擇上一步的程式，再按「测试连接」。
 3. 按「验证窗口」，在 **5 秒內**切回剛才的青嶼視窗。確認資料夾後，在 Quicker 按「保存」。若要用青嶼開啟資料夾或定位檔案，再將它設為預設檔案總管。
 
 使用者 PATH 中的 `fileskiff` 命令可用且指向目前版本時，青嶼會優先提供固定路徑。否則請使用主程式的完整路徑。更新後在 Quicker 按「重新检测」，路徑變更時請重新選擇程式。出現 `accessDenied` 時，確認兩端皆以一般權限在同一登入工作階段執行，並在「設定 → 清理與解除安裝」核對主程式是否與所選程式相符。
-
-![青嶼系統整合設定中的 Quicker 通訊協定用戶端路徑和視窗驗證提示，畫面為簡體中文](docs/screenshots/zh-integration.png)
 
 ### 取代常用的檔案總管命令
 
@@ -301,14 +303,14 @@
 
 ### 設定 Quicker
 
-如果只想自訂開啟和定位命令，可使用以下方式。先在「設定 → 系統整合」啟用使用者 PATH，完全結束 Quicker 後重新啟動。展開「Quicker 命令（選用）」，將下列兩條命令分別貼到 Quicker「設定 → 動作 → 模組功能選項 → 檔案總管」的對應欄位，並保留引號和 `%path%`。先前若使用含版本號的路徑，只要手動換成新命令一次即可。
+如果只想自訂開啟和定位命令，請先在青嶼「設定 → 系統整合」啟用使用者 PATH，完全結束 Quicker 後重新啟動。將下表的命令分別貼到 Quicker「設定 → 動作 → 模組功能選項 → 檔案總管」的對應欄位，保留引號和 `%path%`。先前若使用含版本號的路徑，只要手動換成新命令一次即可。
 
 | 設定項目 | 命令 |
 | --- | --- |
 | 自訂「開啟所在位置」命令 | `fileskiff --select "%path%"` |
 | 自訂「開啟資料夾」命令 | `fileskiff --open "%path%"` |
 
-[Quicker 檔案管理器說明](https://docs.getquicker.net/v2/features/settings/#file-managers)列出了各內建選項支援的功能。若暫時無法重新啟動 Quicker，可展開「暫時無法重新啟動 Quicker？」複製使用固定啟動器路徑的命令。未啟用 PATH 時，命令會使用目前 EXE 的完整路徑，動作更新後路徑可能改變。
+[Quicker 檔案管理器說明](https://docs.getquicker.net/v2/features/settings/#file-managers)列出了各內建選項支援的功能。若暫時無法重新啟動 Quicker 或未啟用 PATH，請按青嶼「命令範例」右上角的「複製程式路徑」，將路徑用雙引號括起來，取代上表命令開頭的 `fileskiff`。若使用含版本號的 EXE 路徑，升級後可能需要更新。
 
 ### Windows 右鍵選單
 
@@ -335,7 +337,7 @@ fileskiff --preview "D:\工作資料\專案計畫.pdf"
 
 每個視窗開啟後即可查詢，重新啟動後仍會生效，無須另行開啟選項。即使沒有安裝 Quicker，同一個 Windows 帳戶、同一登入工作階段中的本機程式也能透過青嶼讀取目前資料夾、選取項目的路徑與分頁。視窗關閉後，原控制代碼即失效。
 
-展開「查詢命令範例」可複製目前視窗的實際命令。以同一路徑的 EXE 執行 `FileSkiff.exe --query <HWND>`，透過管線讀取標準輸出中的一行 UTF-8 JSON。請傳入青嶼最上層視窗的控制代碼，可使用十進位或以 `0x` 開頭的十六進位。若結束代碼非零且包含 `error` 欄位，表示讀取失敗。
+在「設定 → 系統整合」的「命令範例」中，可直接複製查詢目前視窗的命令。以同一路徑的 EXE 執行 `FileSkiff.exe --query <HWND>`，透過管線讀取標準輸出中的一行 UTF-8 JSON。請傳入青嶼最上層視窗的控制代碼，可使用十進位或以 `0x` 開頭的十六進位。若結束代碼非零且包含 `error` 欄位，表示讀取失敗。
 
 ```json
 {"schema":1,"hwnd":123456,"view":"directory","path":"D:\\Work","selection":["D:\\Work\\A.txt"],"selectionCount":1,"truncated":false,"activeTab":0,"tabs":[{"left":"D:\\Work","right":null,"active":"left"}]}

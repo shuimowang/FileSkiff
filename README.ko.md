@@ -2,15 +2,19 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[Windows x64용 FileSkiff.exe 다운로드](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.36/FileSkiff.exe) · [v2.0.0-preview.36 변경 사항 및 체크섬](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.36)
+[Windows x64용 FileSkiff.exe 다운로드](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.37/FileSkiff.exe) · [v2.0.0-preview.37 변경 사항 및 체크섬](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.37)
 
-`FileSkiff.exe` · 11,161,600바이트(10.64 MiB)
+`FileSkiff.exe` · 11,154,944바이트(10.64 MiB)
 
-**SHA-256**　`DB644F0FA562BE9E6D4A612515C47FCEFDB7569CC36B5543DC34CD8A1F564395`
+**SHA-256**　`B0E01F26A6B711FCE6FC2AB71006991A7272CC10F87AB3DF0BB8BABA14E560C8`
 
-FileSkiff는 Rust로 만든 Windows 파일 관리자입니다. **`FileSkiff.exe`를 더블 클릭하면 바로 시작할 수 있습니다.** 파일 검색, 미리 보기, 압축과 압축 풀기, 폴더 감시, Windows PC 간 파일 전송은 Quicker를 설치하지 않아도 작동합니다.
+FileSkiff는 Rust로 만든 Windows 파일 관리자입니다. **`FileSkiff.exe`를 더블 클릭하면 바로 시작할 수 있습니다.** 파일 검색, 미리 보기, 압축과 압축 풀기, 폴더 감시, Windows PC 간 파일 전송을 한 앱에서 처리할 수 있습니다.
 
-**2.0.0-preview.36**에서 Windows 바로 가기(`.lnk`)를 선택하고 미리 보기 창을 열거나 **Space** 키를 누르세요. 대상 옆의 돋보기 모양 폴더 아이콘을 누르면 프로그램을 실행하지 않고 새 탭에서 대상 파일을 선택합니다. 시작 위치 옆의 폴더 아이콘으로 작업 폴더를 열 수 있습니다. 대상 경로, 인수, 설명은 따로 복사할 수 있습니다.
+**2.0.0-preview.37**에서는 설정 화면 왼쪽 아래의 **정보** 옆에 실행 중인 버전이 표시됩니다. **시스템 통합**에서 Windows 바로 가기 메뉴와 사용자 `PATH`를 설정하고 명령 예시를 확인하세요. 폴더 열기, 파일 위치 표시, 현재 창 조회 명령을 각각 복사할 수 있습니다. 스크립트나 다른 앱에서 FileSkiff를 실행하려면 **프로그램 경로 복사**를 누르세요.
+
+![Windows 바로 가기 메뉴, 사용자 PATH, 명령 예시가 표시된 시스템 통합 화면(영어 UI)](docs/screenshots/en-integration.png)
+
+**바로 가기 미리 보기**　Windows 바로 가기(`.lnk`)를 선택하고 미리 보기 창을 열거나 **Space** 키를 누르세요. 대상 옆의 돋보기 모양 폴더 아이콘을 누르면 프로그램을 실행하지 않고 새 탭에서 대상 파일을 선택합니다. 시작 위치 옆의 폴더 아이콘으로 작업 폴더를 열 수 있습니다. 대상 경로, 인수, 설명은 따로 복사할 수 있습니다.
 
 ![대상 위치 열기, 경로 복사, 작업 폴더 열기 버튼이 있는 바로 가기 미리 보기](docs/screenshots/en-shortcut.png)
 
@@ -65,7 +69,7 @@ FileSkiff에서는 [Excel과 Word 파일을 읽기 전용으로 미리 볼 수 �
 
 ## 시작하기
 
-1. [v2.0.0-preview.36 릴리스 페이지](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.36)에서 `FileSkiff.exe`를 내려받아 계속 사용할 폴더에 저장한 뒤 일반 사용자 권한으로 실행하세요. 이 미리 보기 버전에는 디지털 서명이 없습니다. PowerShell에서 `Get-FileHash .\FileSkiff.exe -Algorithm SHA256`을 실행하면 릴리스에 있는 `SHA256SUMS.txt`와 결과를 대조할 수 있습니다.
+1. [v2.0.0-preview.37 릴리스 페이지](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.37)에서 `FileSkiff.exe`를 내려받아 계속 사용할 폴더에 저장한 뒤 일반 사용자 권한으로 실행하세요. 이 미리 보기 버전에는 디지털 서명이 없습니다. PowerShell에서 `Get-FileHash .\FileSkiff.exe -Algorithm SHA256`을 실행하면 릴리스에 있는 `SHA256SUMS.txt`와 결과를 대조할 수 있습니다.
 2. 처음 실행할 때 Windows 표시 언어가 지원 언어에 포함되어 있으면 해당 언어로 시작합니다. [설정 → 일반 → 언어](docs/screenshots/en-settings.png)에서 **한국어**, 简体中文, 繁體中文, English, 日本語 중 하나를 선택하세요. 변경 사항은 바로 적용되며 다음에 실행할 때도 유지됩니다.
 3. **Ctrl+F**를 누르고 `보고서 file:` 또는 `보고서 folder:`를 입력해 보세요. 처음에는 백그라운드에서 로컬 인덱스를 만드는 동안 [검색 결과](docs/screenshots/en-search.png)가 차례로 나타납니다. 다음 실행부터는 저장해 둔 인덱스를 사용합니다.
 
@@ -416,13 +420,11 @@ FileSkiff는 동시에 실행하는 미리 보기 작업 수를 제한합니다.
 
 ### Quicker 연결
 
-1. FileSkiff에서 익숙한 폴더를 열고 파일 몇 개를 선택하세요. **설정 → 시스템 통합 → Quicker 연결**을 펼치고 **클라이언트 경로**를 복사하세요.
+1. FileSkiff에서 익숙한 폴더를 열고 파일 몇 개를 선택하세요. **설정 → 시스템 통합**으로 이동한 뒤 **명령 예시** 오른쪽 위의 **프로그램 경로 복사**를 누르세요.
 2. Quicker 설정에서 **接入其他资源管理器**를 검색하세요. **添加程序…**를 눌러 1단계의 프로그램을 선택한 다음 **测试连接**으로 연결을 테스트하세요.
 3. **验证窗口**를 누르고 **5초 이내에** 앞에서 열었던 FileSkiff 창으로 전환하세요. 폴더를 확인한 뒤 Quicker에서 **保存**을 누르세요. 폴더를 열거나 파일 위치를 표시할 때도 사용하려면 Quicker의 기본 파일 관리자로 지정하세요.
 
-사용자 PATH의 `fileskiff` 명령이 현재 버전을 가리키면 고정된 클라이언트 경로가 표시됩니다. 그렇지 않으면 현재 EXE를 선택하세요. 업데이트 후 Quicker의 **重新检测**을 눌러 다시 확인하고 경로가 바뀌었다면 프로그램을 다시 선택하세요. `accessDenied`가 표시되면 두 프로그램이 같은 로그인 세션에서 일반 권한으로 실행 중인지 확인하고, **설정 → 정리 및 제거**에서 실행 중인 EXE를 확인하세요.
-
-![Quicker 클라이언트 경로와 창 확인 방법을 보여 주는 시스템 통합 화면(영어 UI)](docs/screenshots/en-integration.png)
+사용자 PATH의 `fileskiff` 명령이 현재 버전을 가리키면 고정된 클라이언트 경로가 복사됩니다. 그 외에는 현재 EXE의 전체 경로가 복사됩니다. 업데이트 후 Quicker의 **重新检测**을 눌러 다시 확인하고 경로가 바뀌었다면 프로그램을 다시 선택하세요. `accessDenied`가 표시되면 두 프로그램이 같은 로그인 세션에서 일반 권한으로 실행 중인지 확인하고, **설정 → 정리 및 제거**에서 실행 중인 EXE를 확인하세요.
 
 ### 실행 옵션
 
@@ -461,20 +463,20 @@ EXE를 직접 옮기거나 여러 사본 중 다른 사본을 쓰려면 **명령
 
 ### Quicker에서 폴더 열기와 파일 위치 표시
 
-열기와 파일 위치 표시에 사용자 지정 명령을 사용하려면 다음과 같이 설정하세요. 사용자 PATH를 설정했다면 Quicker를 완전히 종료하고 한 번 다시 실행하세요. **설정 → 시스템 통합 → Quicker 명령(선택 사항)**을 펼쳐 아래 명령을 [Quicker의 파일 관리자 설정](https://docs.getquicker.net/v2/features/settings/#file-managers)에 각각 붙여 넣으세요. 따옴표와 `%path%`는 그대로 두세요.
+폴더 열기와 파일 위치 표시에 사용자 지정 명령을 사용하려면 사용자 PATH를 설정한 뒤 Quicker를 완전히 종료하고 다시 실행하세요. 아래 표의 명령을 [Quicker의 파일 관리자 설정](https://docs.getquicker.net/v2/features/settings/#file-managers)에 각각 붙여 넣으세요. 따옴표와 `%path%`는 그대로 두세요.
 
 | 항목 | 명령 |
 | --- | --- |
 | 파일 위치 열기 | `fileskiff --select "%path%"` |
 | 폴더 열기 | `fileskiff --open "%path%"` |
 
-지금 Quicker를 다시 실행하기 어렵다면 **지금 Quicker를 다시 시작하기 어려우신가요?**를 펼쳐 고정 실행 경로를 복사하세요. PATH를 사용하지 않는 경우 화면에 표시된 현재 EXE의 전체 경로가 포함된 명령을 복사할 수 있습니다. 이 경로는 Quicker 동작 업데이트 후에 달라질 수 있습니다.
+Quicker를 지금 다시 실행할 수 없거나 PATH를 사용하지 않는 경우 **명령 예시**에서 **프로그램 경로 복사**를 누르세요. 복사한 경로를 큰따옴표로 감싼 뒤 위 표에 있는 각 명령의 첫 부분인 `fileskiff`를 이 경로로 바꾸세요. 경로에 버전 번호가 포함된 경우 업데이트 후 경로를 바꿔야 할 수 있습니다.
 
 ### 창 정보 읽기
 
 모든 창은 열릴 때부터 조회할 수 있으며 다시 시작해도 별도 설정이 필요하지 않습니다. Quicker를 설치하지 않아도 같은 Windows 계정과 로그인 세션에서 실행 중인 로컬 프로그램은 FileSkiff를 통해 현재 폴더, 선택한 항목의 경로와 탭을 조회할 수 있습니다. 창을 닫으면 해당 창 핸들은 더 이상 유효하지 않습니다.
 
-**조회 명령 예시**를 펼치면 해당 창에 맞는 명령을 복사할 수 있습니다. 동일한 경로의 EXE를 사용해 `FileSkiff.exe --query <HWND>`를 실행하세요. 최상위 창 핸들은 10진수 또는 `0x`로 시작하는 16진수로 지정합니다. 표준 출력으로 UTF-8 JSON 한 줄을 반환합니다. 실패 시 종료 코드는 0이 아니며 응답에 `error`가 포함됩니다.
+**설정 → 시스템 통합 → 명령 예시**에서 현재 창을 조회하는 명령을 복사할 수 있습니다. 동일한 경로의 EXE를 사용해 `FileSkiff.exe --query <HWND>`를 실행하세요. 최상위 창 핸들은 10진수 또는 `0x`로 시작하는 16진수로 지정합니다. 표준 출력으로 UTF-8 JSON 한 줄을 반환합니다. 실패 시 종료 코드는 0이 아니며 응답에 `error`가 포함됩니다.
 
 ```json
 {"schema":1,"hwnd":123456,"view":"directory","path":"D:\\작업","selection":["D:\\작업\\가.txt"],"selectionCount":1,"truncated":false,"activeTab":0,"tabs":[{"left":"D:\\작업","right":null,"active":"left"}]}
@@ -510,7 +512,7 @@ FileSkiff.exe --quicker-fm call --request-file "C:\Users\Alice\AppData\Local\Tem
 
 [설정 → 정보](docs/screenshots/en-about.png)에서 현재 버전과 GitHub 저장소 주소를 확인하거나 복사할 수 있습니다. **업데이트 확인**을 누르면 미리 보기 버전은 안정 버전과 미리 보기 버전 모두에서 업데이트를 찾습니다.
 
-- **독립 실행형 EXE**에서는 **다운로드 및 업데이트**를 누르세요. GitHub 릴리스의 파일 크기와 SHA-256을 확인한 뒤 현재 EXE를 교체합니다. 앱을 닫고 다시 열면 업데이트가 완료되며, 검증된 이전 사본은 다음 실행 시 제거됩니다. 자체 업데이트 기능이 없는 구버전에서는 [새 EXE](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.36/FileSkiff.exe)를 한 번 직접 내려받으세요.
+- **독립 실행형 EXE**에서는 **다운로드 및 업데이트**를 누르세요. GitHub 릴리스의 파일 크기와 SHA-256을 확인한 뒤 현재 EXE를 교체합니다. 앱을 닫고 다시 열면 업데이트가 완료되며, 검증된 이전 사본은 다음 실행 시 제거됩니다. 자체 업데이트 기능이 없는 구버전에서는 [새 EXE](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.37/FileSkiff.exe)를 한 번 직접 내려받으세요.
 - **Quicker로 실행**하는 경우 안내에 따라 [FileSkiff 동작 페이지](https://getquicker.net/Sharedaction?code=8203df46-3205-4466-a393-944edd208461)에서 동작을 업데이트하세요. 처음 다운로드했을 때와 캐시에서 실행할 때 모두 최대화된 창이 열립니다.
 
 EXE를 직접 더블 클릭하면 일반 창으로 열립니다. 바로 가기에서 최대화하려면 실행 파일 경로 뒤에 `--maximized`를 추가하세요. 예를 들어 `FileSkiff.exe --maximized "D:\작업 자료"`로 지정할 수 있습니다.
