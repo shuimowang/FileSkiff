@@ -271,8 +271,6 @@ pub(crate) fn integration(
 ) -> Result<serde_json::Value, String> {
     use crate::shell_menu;
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let managed = crate::update::managed_path(&exe);
-    let path = clean_path(&exe);
     let action = crate::text(args, "action")?;
     let mut value = match action {
         "status" | "path" => {
@@ -298,25 +296,48 @@ pub(crate) fn integration(
         Err(e) if path_change.is_none() => serde_json::json!({"error":e}),
         other => other?,
     };
-    let alias = value["pathEntry"]["available"] == true && value["pathEntry"]["shadowed"] != true;
-    let program = if alias {
+    command_examples(&mut value, &exe, hwnd);
+    Ok(value)
+}
+
+// Only advertise a short command when it will address this copy, including
+// for --query. The GUI launcher for a pinned window is not a CLI client.
+fn command_examples(value: &mut serde_json::Value, exe: &Path, hwnd: isize) {
+    let entry = &value["pathEntry"];
+    let current = entry["enabled"] == true
+        && entry["available"] == true
+        && entry["stale"] != true
+        && entry["conflict"] != true;
+    let stable = entry["directory"]
+        .as_str()
+        .filter(|s| current && !s.is_empty())
+        .map(|dir| Path::new(dir).join("fileskiff.exe"));
+    let short = stable.is_some() && entry["shadowed"] != true;
+    let program = if short {
         "fileskiff".to_owned()
     } else {
-        format!(r#""{path}""#)
+        let name = exe.file_name().unwrap_or_default().to_string_lossy();
+        if name
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '.' | '-' | '_'))
+        {
+            format!(r".\{name}")
+        } else {
+            format!(r#"".\{name}""#)
+        }
     };
-    value["shortCommands"] = alias.into();
-    value["quickerOpen"] = format!(r#"{program} --open "%path%""#).into();
-    value["quickerSelect"] = format!(r#"{program} --select "%path%""#).into();
-    value["queryCommand"] = if alias && value["pathEntry"]["enabled"] == true {
-        format!("fileskiff --query {hwnd}")
-    } else {
-        format!(r#""{path}" --query {hwnd}"#)
-    }
-    .into();
+    let windows = std::env::var_os("SystemRoot")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+    let folder = clean_path(&windows);
+    let file = clean_path(&windows.join("notepad.exe"));
+    value["shortCommands"] = short.into();
+    value["programPath"] = clean_path(stable.as_deref().unwrap_or(exe)).into();
+    value["openCommand"] = format!(r#"{program} --open "{folder}""#).into();
+    value["selectCommand"] = format!(r#"{program} --select "{file}""#).into();
+    value["queryCommand"] = format!("{program} --query {hwnd}").into();
     value["hwnd"] = hwnd.into();
-    value["exe"] = path.into();
-    value["managed"] = managed.into();
-    Ok(value)
+    value["exe"] = clean_path(exe).into();
 }
 
 /// A query is a read-only command. It never opens a window or attaches to
@@ -392,6 +413,54 @@ mod tests {
     use super::*;
     fn parse_args(args: &[&str]) -> Result<Launch, String> {
         parse(args.iter().map(|s| s.to_string()))
+    }
+
+    #[test]
+    fn integration_examples_follow_the_current_window_and_copy_the_stable_client() {
+        let mut state = serde_json::json!({"pathEntry":{
+            "enabled":true, "available":true, "directory":r"C:\Tools\Commands"
+        }});
+        let exe = Path::new(r"D:\Apps\My Files\FileSkiff.exe");
+        command_examples(&mut state, exe, 1234);
+        assert_eq!(state["programPath"], r"C:\Tools\Commands\fileskiff.exe");
+        assert_eq!(state["queryCommand"], "fileskiff --query 1234");
+        assert!(
+            state["openCommand"]
+                .as_str()
+                .unwrap()
+                .starts_with("fileskiff --open \"")
+        );
+        assert!(
+            state["selectCommand"]
+                .as_str()
+                .unwrap()
+                .starts_with("fileskiff --select \"")
+        );
+        assert!(!state.to_string().contains("%path%"));
+        state["pathEntry"]["shadowed"] = true.into();
+        command_examples(&mut state, exe, 1234);
+        assert_eq!(state["queryCommand"], r".\FileSkiff.exe --query 1234");
+        assert_eq!(state["programPath"], r"C:\Tools\Commands\fileskiff.exe");
+    }
+
+    #[test]
+    fn integration_examples_never_use_an_unrelated_path_alias() {
+        let exe = Path::new(r"C:\Users\Demo\AppData\Local\Quicker\action-data\id\My Files.exe");
+        for entry in [
+            serde_json::json!({"error":"unavailable"}),
+            serde_json::json!({"enabled":false, "available":true,"directory":"D:\\Tools"}),
+            serde_json::json!({"enabled":true, "available":true,"stale":true,"directory":"D:\\Tools"}),
+            serde_json::json!({"enabled":true, "available":true,"conflict":true,"directory":"D:\\Tools"}),
+        ] {
+            let mut state = serde_json::json!({"pathEntry":entry});
+            command_examples(&mut state, exe, 42);
+            assert_eq!(state["shortCommands"], false);
+            assert_eq!(state["programPath"], clean_path(exe));
+            assert_eq!(state["queryCommand"], r#"".\My Files.exe" --query 42"#);
+            for key in ["openCommand", "selectCommand", "queryCommand"] {
+                assert!(!state[key].as_str().unwrap().contains("Quicker"));
+            }
+        }
     }
 
     #[test]

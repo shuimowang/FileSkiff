@@ -435,7 +435,13 @@
       nav.replaceChildren();
       for (const [key, id, glyph, name] of pages()) {
         const item = button(id, '', () => select(key), 'pref-nav-item');
-        item.append(icon(glyph), node('span', '', name));
+        const caption = node('span', 'pref-nav-caption', name);
+        if (key === 'about' && q.state.about?.version) {
+          const version = node('small', 'pref-nav-version', q.state.about.version);
+          version.dir = 'ltr';
+          caption.append(version);
+        }
+        item.append(icon(glyph), caption);
         item.setAttribute('role', 'tab');
         item.setAttribute('aria-controls', 'prefPage');
         item.dataset.section = key;
