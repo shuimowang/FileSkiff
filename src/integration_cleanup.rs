@@ -1,6 +1,8 @@
 //! An uninstall plan refers to one executable. Never take a shortcut path,
 //! registry key or command target from the webview.
-use crate::{files::identity, i18n::t, path_entry, shell_menu, user_registry::Transaction};
+use crate::{
+    background::login, files::identity, i18n::t, path_entry, shell_menu, user_registry::Transaction,
+};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
@@ -219,6 +221,7 @@ fn collect_links(exe: &Path, roots: &[PathBuf]) -> (Vec<CheckedFile>, bool) {
 pub(crate) struct Plan {
     path: Option<path_entry::Cleanup>,
     menu: Option<shell_menu::Cleanup>,
+    login: Option<login::Cleanup>,
     shortcuts: Vec<CheckedFile>,
     warnings: Vec<String>,
 }
@@ -228,6 +231,10 @@ pub(crate) fn inspect(exe: &Path) -> Result<Plan> {
         return Err(changed());
     }
     let mut warnings = Vec::new();
+    let login = login::Cleanup::inspect(exe).unwrap_or_else(|reason| {
+        warnings.push(reason);
+        None
+    });
     let path = path_entry::cleanup(exe).unwrap_or_else(|_| {
         warnings.push(t("命令注册属于其他安装或无法验证，已保留。","The command registration belongs to another installation or could not be verified. It will be kept.").into());
         None
@@ -253,6 +260,7 @@ pub(crate) fn inspect(exe: &Path) -> Result<Plan> {
     Ok(Plan {
         path,
         menu,
+        login,
         shortcuts,
         warnings,
     })
@@ -260,7 +268,7 @@ pub(crate) fn inspect(exe: &Path) -> Result<Plan> {
 
 impl Plan {
     pub(crate) fn view(&self) -> Value {
-        json!({"path":self.path.is_some(),"menu":self.menu.is_some(),
+        json!({"path":self.path.is_some(),"menu":self.menu.is_some(),"login":self.login.is_some(),
             "shortcuts":self.shortcuts.iter().map(|f|f.path.to_string_lossy()).collect::<Vec<_>>(),
             "warnings":self.warnings})
     }
@@ -274,8 +282,11 @@ impl Plan {
         } else {
             Vec::new()
         };
-        if self.path.is_some() || self.menu.is_some() {
+        if self.path.is_some() || self.menu.is_some() || self.login.is_some() {
             let tx = Transaction::begin()?;
+            if let Some(login) = &self.login {
+                login.stage(&tx)?;
+            }
             let command = self.path.as_ref().map(|p| p.stage(&tx)).transpose()?;
             if let Some(menu) = &self.menu {
                 menu.stage(&tx)?;
@@ -325,6 +336,7 @@ mod tests {
         Plan {
             path: None,
             menu: None,
+            login: None,
             shortcuts,
             warnings: if other {
                 vec!["unverified".into()]

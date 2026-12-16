@@ -4,11 +4,15 @@ use std::{
     ptr::{null, null_mut},
 };
 use windows_sys::Win32::{
-    Foundation::{CloseHandle, ERROR_FILE_NOT_FOUND, ERROR_SUCCESS, HANDLE, INVALID_HANDLE_VALUE},
+    Foundation::{
+        CloseHandle, ERROR_FILE_NOT_FOUND, ERROR_MORE_DATA, ERROR_SUCCESS, HANDLE,
+        INVALID_HANDLE_VALUE,
+    },
     Storage::FileSystem::{CommitTransaction, CreateTransaction, RollbackTransaction},
     System::Registry::{
-        HKEY, HKEY_CURRENT_USER, KEY_READ, KEY_WRITE, REG_OPTION_OPEN_LINK, RegCloseKey,
-        RegOpenKeyExW, RegOpenKeyTransactedW,
+        HKEY, HKEY_CURRENT_USER, KEY_READ, KEY_WRITE, REG_CREATED_NEW_KEY, REG_OPTION_NON_VOLATILE,
+        REG_OPTION_OPEN_LINK, REG_SZ, RegCloseKey, RegCreateKeyTransactedW, RegOpenKeyExW,
+        RegOpenKeyTransactedW, RegQueryValueExW, RegSetValueExW,
     },
 };
 type Result<T> = std::result::Result<T, String>;
@@ -71,6 +75,70 @@ impl Drop for Key {
 }
 
 impl Key {
+    // If another owner created the key since inspection, leave it as-is.
+    pub(crate) fn create_new(path: &str, tx: &Transaction) -> Result<Option<Self>> {
+        let mut key = null_mut();
+        let mut disposition = 0;
+        check(unsafe {
+            RegCreateKeyTransactedW(
+                HKEY_CURRENT_USER,
+                wide(path).as_ptr(),
+                0,
+                null(),
+                REG_OPTION_NON_VOLATILE,
+                KEY_READ | KEY_WRITE,
+                null(),
+                &mut key,
+                &mut disposition,
+                tx.0,
+                null(),
+            )
+        })?;
+        let key = Self(key);
+        Ok((disposition == REG_CREATED_NEW_KEY).then_some(key))
+    }
+
+    pub(crate) fn set(&self, name: &str, value: &str) -> Result<()> {
+        let data = wide(value);
+        check(unsafe {
+            RegSetValueExW(
+                self.0,
+                wide(name).as_ptr(),
+                0,
+                REG_SZ,
+                data.as_ptr().cast(),
+                (data.len() * 2) as u32,
+            )
+        })
+    }
+
+    // Compare typed, NUL-terminated bytes without allocating a buffer sized
+    // by an unknown registry value. None means the value does not exist.
+    pub(crate) fn matches(&self, name: &str, value: &str) -> Result<Option<bool>> {
+        let expected = wide(value);
+        let mut data = vec![0u16; expected.len()];
+        let mut size = (data.len() * 2) as u32;
+        let mut kind = 0;
+        let result = unsafe {
+            RegQueryValueExW(
+                self.0,
+                wide(name).as_ptr(),
+                null(),
+                &mut kind,
+                data.as_mut_ptr().cast(),
+                &mut size,
+            )
+        };
+        match result {
+            ERROR_FILE_NOT_FOUND => Ok(None),
+            ERROR_MORE_DATA => Ok(Some(false)),
+            ERROR_SUCCESS => Ok(Some(
+                kind == REG_SZ && size as usize == expected.len() * 2 && data == expected,
+            )),
+            _ => Err(failure(io::Error::from_raw_os_error(result as i32))),
+        }
+    }
+
     // No transaction is needed for read-only status calls. Never create keys
     // during inspection. Open links themselves, not the referenced verb.
     pub(crate) fn open(path: &str, transaction: Option<&Transaction>) -> Result<Option<Self>> {

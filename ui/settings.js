@@ -79,13 +79,7 @@
     const language = node('select');
     language.id = 'language';
     language.setAttribute('aria-label', t('语言', 'Language'));
-    for (const [tag, name] of window.FileSkiffI18n.choices()) {
-      const option = new Option(name, tag);
-      option.lang = tag;
-      language.append(option);
-    }
-    language.lang = q.state.prefs.language;
-    language.value = q.state.prefs.language;
+    window.FileSkiffI18n.fillLanguageMenu(language, q.state.prefs.language);
     language.addEventListener('change', async () => {
       language.disabled = true;
       try {
@@ -111,6 +105,7 @@
       window.FileSkiffWelcome.show();
     }));
     host.append(themePicker(), rows);
+    window.FileSkiffBackground.mountGeneral(host);
   }
 
   function fileOptions(host) {
@@ -362,6 +357,7 @@
     ['files', 'filesButton', 'preview', t('文件与预览', 'Files & preview'), fileOptions],
     ['phone', 'phoneSettingsButton', 'lan-phone', t('手机互传', 'Phone transfers'), phone],
     ['integration', 'integrationButton', 'monitor', t('系统集成', 'System integration'), window.FileSkiffIntegration.mount],
+    ['shortcuts', 'shortcutsButton', 'keyboard', t('键盘快捷键','Keyboard shortcuts'), window.FileSkiffShortcuts.mount],
     ['maintenance', 'maintenanceButton', 'history', t('清理与卸载', 'Cleanup & uninstall'), maintenance],
     ['about', 'aboutButton', 'info', t('关于', 'About'), window.FileSkiffAbout.mount],
   ];

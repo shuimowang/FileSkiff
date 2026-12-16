@@ -303,10 +303,11 @@
 
   function renderTools() {
     const blocked = changing || running.size > 0 || !snapshot || snapshot.busy;
-    for (const [control, action, caption, shortcut] of [
-      [undo, 'undo', t('撤销', 'Undo'), 'Ctrl+Z'],
-      [redo, 'redo', t('重做', 'Redo'), 'Ctrl+Y'],
+    for (const [control, action, caption] of [
+      [undo, 'undo', t('撤销', 'Undo')],
+      [redo, 'redo', t('重做', 'Redo')],
     ]) {
+      const shortcut = window.FileSkiffShortcuts.first(action);
       const item = candidate(action);
       const file = item && q.basename(action === 'undo' ? item.target : item.source);
       const name = item ? caption + ' · ' + label(item.kind) : caption;
@@ -625,13 +626,13 @@
   });
   dialog.addEventListener('close', () => { clearTimeout(retry); confirmClear = false; });
   document.addEventListener('keydown', event => {
-    if (event.defaultPrevented || event.isComposing || !event.ctrlKey || event.altKey || event.shiftKey || event.metaKey) return;
-    const key = event.key.toLowerCase();
-    if (!['z', 'y'].includes(key) || event.target.isContentEditable ||
+    if (event.defaultPrevented || event.isComposing) return;
+    const action = window.FileSkiffShortcuts.action(event);
+    if (!['undo', 'redo'].includes(action) || event.target.isContentEditable ||
         event.target.closest?.('input,textarea,select,[role="textbox"],.monitor-dialog,.pdf-reader,.office-reader') ||
         document.querySelector('dialog:modal:not(#operationsDialog), #menu:not([hidden])')) return;
     event.preventDefault();
-    if (!event.repeat && !confirmClear) run(key === 'z' ? 'undo' : 'redo');
+    if (!event.repeat && !confirmClear) run(action);
   });
   onChange(() => { drawEntry(); render(); });
   drawEntry();

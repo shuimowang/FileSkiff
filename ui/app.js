@@ -39,7 +39,7 @@
     "addressForm", "address", "crumbs", "filter", "searchPanel", "searchInput", "searchResults",
     "searchStatus", "toast", "menu", "dialog"].map(id => [id, byId(id)]));
   const state = { tabs: [], activeTab: "", favorites: [], locations: [], defaultPath: "",
-    prefs: { language: "zh-CN", matchMode: "literal", setupPending: false, showHidden: false, showProtected: false, showExtensions: true, showTips: true, autoPlay: true, preview: false, restoreTabs: true, reduceMotion: false, sidebarHidden: false, theme: "system", viewMode: "details" } };
+    prefs: { language: "system", matchMode: "literal", setupPending: false, showHidden: false, showProtected: false, showExtensions: true, showTips: true, autoPlay: true, preview: false, restoreTabs: true, reduceMotion: false, sidebarHidden: false, theme: "system", viewMode: "details" } };
   const search = { kind: "search", scope: null, fixedScope: false, hasCriteria: false, covered: true, items: [], selected: new Map(), total: 0, more: false, offset: 0,
     text: "", anchor: -1, cursor: -1, selectionSerial: 0, epoch: 0, status: "", version: null, building: true };
   const iconCache = new Map(), iconMisses = new Map(), tabNodes = new Map(), waiters = new Map();
@@ -194,7 +194,7 @@
     byId("rail").hidden = hidden;
     const toggle = document.querySelector('[data-action="sidebar"]');
     toggle.setAttribute("aria-expanded", String(!hidden));
-    toggle.title = hidden ? t("展开侧栏（Ctrl+B）", "Show sidebar (Ctrl+B)") : t("收起侧栏（Ctrl+B）", "Hide sidebar (Ctrl+B)");
+    toggle.title = window.FileSkiffShortcuts.title("sidebar", hidden ? t("展开侧栏", "Show sidebar") : t("收起侧栏", "Hide sidebar"));
     toggle.setAttribute("aria-label", toggle.title);
     if (!hidden) scheduleIcons();
   }
@@ -654,7 +654,7 @@
     star.disabled = !pane?.key;
     star.setAttribute("aria-pressed", String(pinned));
     star.setAttribute("aria-label", label);
-    star.title = label + t("（Ctrl+D）", " (Ctrl+D)");
+    star.title = window.FileSkiffShortcuts.title("pin", label);
     for (const [title, places, isFavorites] of [[t("常用位置", "Favorites"), state.favorites, true], [t("驱动器", "Drives"), drives, false]]) {
       const heading = el("h2", "sidebar-heading", title);
       if (!isFavorites && places.some(place => place.fixed)) {
@@ -674,7 +674,7 @@
           name.replaceChildren(el("span", "drive-kind", t("磁盘", "Disk")),
             el("span", "drive-letter", place.path.slice(0, 2)));
         }
-        row.append(placeIcon(place), name);
+        row.append(placeIcon(place));
         row.addEventListener("click", () => navigate(place.path));
         row.addEventListener("auxclick", e => { if (e.button === 1) addTab(place.path); });
         row.addEventListener("contextmenu", e => {
@@ -683,17 +683,15 @@
         });
         if (isFavorites) {
           row.dataset.favorite = "true";
+          row.append(name);
         } else {
-          if (place.fixed) {
-            const label = el("span", "place-space");
-            row.append(label);
-            readDriveSpace(place).then(space => {
-              if (!label.isConnected || !space?.total) return;
-              label.textContent = formatSize(space.available);
-              label.setAttribute("aria-label", t("可用 ", "Free: ") + label.textContent);
-              label.classList.toggle("low-space", space.available / space.total < .1);
-            });
-          }
+          const info = el("span", "drive-info");
+          info.append(name, el("span", "place-space"));
+          row.append(info);
+          // Don't wake removable or network drives on startup. A successful
+          // hover measurement can be reused until its cached value expires.
+          if (place.fixed || spaceCache.get(place.path)?.until > Date.now())
+            readDriveSpace(place).then(space => paintDriveSpace(row, space));
           row.addEventListener("mouseenter", () => scheduleSpace(row, place));
           row.addEventListener("focus", () => scheduleSpace(row, place));
           row.addEventListener("mouseleave", () => closeSpace(row));
@@ -709,6 +707,24 @@
   }
   const spaceCache = new Map();
   const pendingSpace = new Map();
+  function paintDriveSpace(row, space) {
+    if (!row.isConnected) return;
+    const label = row.querySelector(".place-space");
+    if (!(space?.total > 0)) {
+      label.textContent = "";
+      label.removeAttribute("aria-label");
+      row.style.removeProperty("--drive-used");
+      row.classList.remove("low-space");
+      return;
+    }
+    const free = space.available / space.total;
+    const used = Math.max(0, Math.min(100, Math.round((1 - free) * 100)));
+    label.textContent = formatSize(space.available);
+    label.setAttribute("aria-label", t("可用 ", "Free: ") + label.textContent + " · " + t("已用空间", "Used space") + " " + used + "%");
+    row.classList.toggle("low-space", free < .1);
+    row.style.setProperty("--drive-used", used + "%");
+    return used;
+  }
   async function readDriveSpace(place) {
     const cached = spaceCache.get(place.path);
     if (cached && cached.until > Date.now()) return cached.data;
@@ -743,11 +759,12 @@
     const value = await readDriveSpace(place);
     if (driveTipTarget !== row || !row.isConnected || gesture?.started || floating()) return;
     driveTip.replaceChildren(el("strong", "", placeName(place)));
-    if (value?.total > 0) {
+    const percent = paintDriveSpace(row, value);
+    if (percent !== undefined) {
       const meter = el("div", "qingyu-drive-track");
       const fill = el("div");
-      const percent = Math.max(0, Math.min(100, Math.round((1 - value.available / value.total) * 100)));
       fill.style.width = percent + "%";
+      if (row.classList.contains("low-space")) fill.style.background = "var(--danger)";
       meter.setAttribute("role", "meter");
       meter.setAttribute("aria-label", t("已用空间", "Used space"));
       meter.setAttribute("aria-valuenow", String(percent));
@@ -1228,7 +1245,7 @@
     const firstLine = Math.max(0, Math.floor(viewport[scrolling] / lineSize) - overscan);
     const first = firstLine * perLine;
     const end = Math.min(pane.total, (Math.ceil((viewport[scrolling] + available) / lineSize) + overscan) * perLine);
-    const signature = [pane.key, pane.viewMode, perLine, width, first, end, pane.revision, state.prefs.showExtensions, state.prefs.language].join("/");
+    const signature = [pane.key, pane.viewMode, perLine, width, first, end, pane.revision, state.prefs.showExtensions, locale()].join("/");
     const gutter = viewport.offsetWidth - viewport.clientWidth;
     if (pane.gutter !== gutter) {
       pane.gutter = gutter;
@@ -1255,7 +1272,7 @@
       const item = at(pane, index);
       const existing = mounted.get(index);
       if (item && existing?.entry === item && previous?.mode === pane.viewMode &&
-          existing.showExtensions === state.prefs.showExtensions && existing.language === state.prefs.language) {
+          existing.showExtensions === state.prefs.showExtensions && existing.language === locale()) {
         visible.push(existing);
         continue;
       }
@@ -1268,7 +1285,7 @@
         row.setAttribute("aria-selected", String(pane.selected.has(item.path)));
         row.entry = item;
         row.showExtensions = state.prefs.showExtensions;
-        row.language = state.prefs.language;
+        row.language = locale();
         const details = [item.name, typeOf(item)];
         if (!item.isDir) details.push(formatSize(item.size));
         if (item.modified) details.push(t("修改时间  ", "Modified: ") + date(item));
@@ -1710,7 +1727,7 @@
       if (!tool) continue;
       tool.disabled = pane.loading || !picked;
       if (name === "rename") {
-        tool.title = picked > 1 ? t("批量重命名（F2）", "Batch rename (F2)") : t("重命名（F2）", "Rename (F2)");
+        tool.title = window.FileSkiffShortcuts.title("rename", picked > 1 ? t("批量重命名", "Batch rename") : t("重命名", "Rename"));
         tool.setAttribute("aria-label", picked > 1 ? t("批量重命名", "Batch rename") : t("重命名", "Rename"));
       }
     }
@@ -1980,7 +1997,7 @@
     copy.disabled = !items.length;
     const close = button("", "icon-button close-inline");
     close.append(glyph("close"));
-    close.title = t("关闭预览（Alt+P）", "Close preview (Alt+P)");
+    close.title = window.FileSkiffShortcuts.title("preview", t("关闭预览", "Close preview"));
     close.setAttribute("aria-label", t("关闭预览", "Close preview"));
     close.addEventListener("click", togglePreview);
     heading.append(copy, close);
@@ -2602,6 +2619,15 @@
     if (native[name]) native[name]();
     else api.action?.(name, control, e);
   });
+  dom.address.addEventListener("focus", () => dom.address.select());
+  dom.addressForm.addEventListener("mousedown", event => {
+    if (event.button !== 0 || document.activeElement === dom.address) return;
+    if (event.target !== dom.address && event.target !== dom.addressForm && !event.target.closest(".address-icon")) return;
+    // Prevent the first mouse press from collapsing the focus selection.
+    // Subsequent clicks and drags keep the input's native editing behavior.
+    event.preventDefault();
+    dom.address.focus();
+  });
   dom.addressForm.querySelector(".address-go").addEventListener("mousedown", event => event.preventDefault());
   dom.addressForm.addEventListener("submit", e => { e.preventDefault(); navigate(dom.address.value); dom.address.blur(); });
   dom.address.addEventListener("keydown", e => {
@@ -2742,8 +2768,14 @@
   });
   dom.searchPanel.addEventListener("click", e => { if (e.target === dom.searchPanel) closeSearch(); });
   dom.searchInput.addEventListener("keydown", async e => {
-    if (searchComposing || e.isComposing || e.altKey || e.metaKey || e.repeat) return;
-    if (!["ArrowUp", "ArrowDown", "Enter"].includes(e.key)) return;
+    if (e.defaultPrevented || searchComposing || e.isComposing || e.keyCode === 229 || e.repeat) return;
+    const cmd = window.FileSkiffShortcuts.action(e);
+    const locate = cmd === "locate" || cmd === "locateNew";
+    if (e.metaKey || e.getModifierState?.("AltGraph") || (e.ctrlKey && !e.altKey && !e.shiftKey && /^[acvxyz]$/i.test(e.key))) return;
+    // Keep native editing intact. Only modified keys or function keys may
+    // reveal a result while the user is still typing the query.
+    if (locate && !e.ctrlKey && !e.altKey && !/^F\d+$/.test(e.key) && e.key !== "Enter") return;
+    if (!locate && (e.altKey || e.ctrlKey || !["ArrowUp", "ArrowDown", "Enter"].includes(e.key))) return;
     e.preventDefault();
     const hadCursor = search.cursor >= 0;
     // Flush a pending debounce once. An in-flight query already owns the
@@ -2756,13 +2788,13 @@
       if (!await job.done || job.epoch !== search.epoch || document.activeElement !== dom.searchInput) return;
     }
     if (!searchOpen() || !search.items.length) return;
-    if (e.key === "Enter") {
+    if (locate || e.key === "Enter") {
       if (search.cursor < 0 && ["similar","subsequence"].includes(search.items[0].matchKind)) {
         select(search, search.items[0], {}, 0);
         return;
       }
       const item = search.items[search.cursor] || search.items[0];
-      if (e.ctrlKey) locateSearchItem(item, e.shiftKey).catch(report);
+      if (locate) locateSearchItem(item, cmd === "locateNew").catch(report);
       else open(item);
       return;
     }
@@ -2911,7 +2943,7 @@
   async function boot() {
     try {
       const result = await rpc("load_state");
-      state.prefs.language = result.locale.tag;
+      state.prefs.language = result.language;
       setLanguage(result.locale);
       state.about = result.about;
       window.QingyuPreview.configure(result.previewFormats);
@@ -2926,6 +2958,7 @@
       for (const key of Object.keys(state.prefs)) {
         if (typeof state.prefs[key] === "boolean" && typeof old.prefs?.[key] === "boolean") state.prefs[key] = old.prefs[key];
       }
+      window.FileSkiffShortcuts.load(old.prefs?.shortcuts);
       state.prefs.matchMode = old.prefs?.matchMode === "pinyin" ? "pinyin" : "literal";
       matchMode.value = state.prefs.matchMode;
       state.prefs.viewMode = validViewMode(old.prefs?.viewMode) ? old.prefs.viewMode : "details";

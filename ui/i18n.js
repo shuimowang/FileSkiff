@@ -91,8 +91,18 @@
   let integer = new Intl.NumberFormat(language);
   let plurals = new Intl.PluralRules(language);
   const isChinese = () => language.startsWith("zh");
-  const choices = () => options;
+  const choices = () => [["system", t("跟随系统", "Follow system")], ...options];
   const locale = () => language;
+  function fillLanguageMenu(menu, preference) {
+    // The stored choice can be "system". HTML and Intl need the real tag.
+    menu.lang = language;
+    menu.replaceChildren(...choices().map(([value, name]) => {
+      const option = new Option(name, value);
+      option.lang = value === "system" ? language : value;
+      return option;
+    }));
+    menu.value = preference;
+  }
   // Only look up source templates. Values (including paths and braces) are
   // inserted once, after translation, and never interpreted as markup.
   function t(zh, en, values) {
@@ -147,5 +157,5 @@
     document.documentElement.lang = language;
     for (const update of listeners) update();
   }
-  window.FileSkiffI18n = { isChinese, locale, choices, t, quantity, onChange, setLanguage };
+  window.FileSkiffI18n = { isChinese, locale, choices, fillLanguageMenu, t, quantity, onChange, setLanguage };
 })();

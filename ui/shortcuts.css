@@ -1,0 +1,77 @@
+/* Keyboard settings use the same colors and card spacing as General. */
+.shortcut-editor { container: shortcuts / inline-size; }
+.shortcut-header {
+  position:sticky; top:-4px; z-index:1; background:var(--white);
+  display:flex; align-items:center; gap:8px; padding:4px 0 10px;
+}
+.shortcut-header > .icon { position:absolute; left:10px; color:var(--muted); pointer-events:none; }
+#shortcutSearch {
+  flex:1; min-width:0; height:34px;
+  background:var(--chrome); border:1px solid var(--border); border-radius:7px; padding-inline:34px 8px;
+}
+#shortcutSearch:focus { border-color:var(--accent-focus); outline:none; box-shadow:0 0 0 2px var(--accent-soft); }
+.dialog .shortcut-reset {
+  display:flex; align-items:center; gap:5px; color:var(--muted);
+  border:0; white-space:nowrap; font-size:12px; padding:0 7px;
+}
+.shortcut-reset .icon::before { font-size:13px; }
+.dialog .shortcut-reset.confirm { background:var(--accent-soft);color:var(--accent); }
+.shortcut-message {
+  min-height:22px; position:sticky; top:44px; z-index:1;
+  background:var(--white); color:var(--accent); font-size:12px; line-height:1.4;
+  overflow-wrap:anywhere; padding:0 2px 6px;
+}
+.shortcut-message:empty, .shortcut-global:empty { display:none; }
+.shortcut-message.error { color:var(--danger); }
+.shortcut-group { border:1px solid var(--border); border-radius:9px; background:var(--chrome); }
+.dialog .shortcut-heading { margin:13px 1px 7px; font-weight:600; color:var(--muted); font-size:12px; }
+.shortcut-row {
+  display:grid; grid-template-columns:minmax(90px,1fr) minmax(0,max-content) auto;
+  gap:6px; align-items:center; padding:5px 9px 5px 15px;
+  min-height:39px; scroll-margin:85px 0 16px;
+}
+.shortcut-row + .shortcut-row { border-top:1px solid var(--divider); }
+.shortcut-row:hover, .shortcut-row:focus-within { background:var(--row-over); }
+.shortcut-row:first-child { border-start-start-radius:9px; border-start-end-radius:9px; }
+.shortcut-row:last-child { border-end-start-radius:9px; border-end-end-radius:9px; }
+.shortcut-label { min-width:76px; line-height:1.4; overflow-wrap:anywhere; }
+.shortcut-bindings, .shortcut-controls, .shortcut-binding { display:flex; align-items:center; justify-content:flex-end; }
+.shortcut-bindings { flex-wrap:wrap; gap:5px; max-width:330px; }
+.shortcut-binding {
+  background:var(--white); border:1px solid var(--border); border-radius:5px;
+  box-shadow:0 1px 0 var(--divider); min-width:0; position:relative;
+}
+.shortcut-binding:not(.empty) { margin-inline-start:21px; }
+.shortcut-binding.empty { background:transparent; border-color:transparent; box-shadow:none; }
+.shortcut-binding:focus-within { border-color:var(--accent-focus); }
+.shortcut-controls { min-width:24px; flex-wrap:wrap; }
+.shortcut-row button {
+  padding:2px 7px; min-height:24px; font:12px/1.4 "Segoe UI","Microsoft YaHei UI",sans-serif;
+  background:none; border:0; cursor:pointer; min-width:0; color:var(--ink); overflow-wrap:anywhere;
+}
+.shortcut-row button.shortcut-icon {
+  display:inline-flex; justify-content:center; align-items:center; color:var(--muted); padding:0;
+  width:23px; flex-shrink:0;
+}
+.shortcut-icon .icon::before { font-size:12px; }
+.shortcut-row button.remove { width:20px; position:absolute; right:calc(100% + 1px); }
+@media (hover:hover) {
+  .shortcut-row:not(:hover,:focus-within) button.remove { opacity:0; }
+  .shortcut-row:not(:hover,:focus-within) .shortcut-controls:has(> :only-child .icon-add) { opacity:.33; }
+}
+.shortcut-row button.remove .icon::before { font-size:9px !important; }
+.shortcut-row button.remove:hover { color:var(--danger); background:color-mix(in srgb,var(--danger) 10%,transparent); }
+.shortcut-binding.empty .shortcut-capture { color:var(--subtle); }
+.shortcut-row button.listening {
+  width:auto; color:var(--accent); background:var(--accent-soft);
+  padding-inline:7px; outline:1px solid var(--accent-focus);
+}
+.shortcut-empty { text-align:center; padding:35px 15px; color:var(--muted); }
+.shortcut-editor[aria-busy=true] .shortcut-list { pointer-events:none; }
+@container shortcuts (max-width:465px) {
+  .shortcut-row { padding-inline:10px; grid-template-columns:minmax(0,1fr) auto; gap:4px; }
+  .shortcut-bindings { grid-area:2/1; justify-content:flex-start; }
+  .shortcut-controls { grid-area:1/2/3; }
+  .shortcut-label { grid-area:1/1; }
+  .dialog .shortcut-reset > span:not(.icon) { display:none; }
+}

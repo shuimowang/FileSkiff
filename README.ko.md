@@ -2,15 +2,23 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[Windows x64용 FileSkiff.exe 다운로드](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.41/FileSkiff.exe) · [v2.0.0-preview.41 변경 사항 및 체크섬](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.41)
+[Windows x64용 FileSkiff.exe 다운로드](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.42/FileSkiff.exe) · [v2.0.0-preview.42 변경 사항 및 체크섬](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.42)
 
-`FileSkiff.exe` · 11,527,680바이트(10.99 MiB)
+`FileSkiff.exe` · 11,667,456바이트(11.13 MiB)
 
-**SHA-256**　`32D2E203F9BAA32CED555B923B1AAAEBC5FB7E69C5E6048235D434293925959F`
+**SHA-256**　`425D450A7F9552609365FC5D2AF60ACF7C73287500F6DF8FCC393C2FF4274BEE`
 
 FileSkiff는 Rust로 만든 Windows 파일 관리자입니다. **`FileSkiff.exe`를 더블 클릭하면 바로 시작할 수 있습니다.** 파일 검색, 미리 보기, 압축과 압축 풀기, 폴더 감시, Windows PC 간 파일 전송을 한 앱에서 처리할 수 있습니다.
 
-**2.0.0-preview.41**　**설정 → 시스템 통합 → 명령 도움말**에서 명령 이름, 키워드 또는 오류 코드로 검색하세요. 예를 들어 `select`를 검색한 다음 `--select`를 선택하면 사용법, 함께 쓸 수 있는 옵션과 실행 결과를 확인할 수 있습니다. 각 예시는 한 번의 클릭으로 복사할 수 있습니다. 예시를 보거나 복사할 때는 `PATH` 설정이 필요 없으며 명령도 실행되지 않습니다.
+**2.0.0-preview.42**　FileSkiff에서 `Ctrl+Shift+P`를 누르면 **설정 → 키보드 단축키**가 열립니다. 명령 이름이나 키로 검색하고 앱 내 명령 46개의 단축키를 원하는 대로 변경하세요. 기존 단축키 또는 **미설정**을 클릭하고 새 키 조합을 누르면 됩니다.
+
+![명령 이름이나 키로 검색하고 단축키를 변경할 수 있는 키보드 단축키 설정(영어 화면)](docs/screenshots/en-shortcuts.png)
+
+- **전역 단축키**　기본적으로 `Ctrl+,`를 누르면 **설정**이 열립니다. **일반 → 전역 단축키로 FileSkiff 열기**에서 **미설정**을 클릭하고 사용 가능한 키 조합을 누르세요. 등록한 후에는 모든 창을 닫아도 다른 앱에서 FileSkiff를 불러올 수 있습니다.
+- **언어와 백그라운드 대기**　언어의 기본값은 **시스템 설정 따르기**입니다. **Windows 로그인 시 시작**과 **알림 영역에 아이콘 표시**는 기본적으로 꺼져 있으며 각각 설정할 수 있습니다. 로그인 시 시작을 켜면 창을 열지 않고 백그라운드에서 대기합니다. 알림 영역의 아이콘을 마우스 오른쪽 버튼으로 클릭하고 **백그라운드 대기 종료**를 선택하면 대기를 중지할 수 있습니다.
+- **경로와 드라이브 공간**　주소 표시줄에 포커스를 두면 전체 경로가 선택됩니다. `Ctrl+L` 또는 `Alt+D`를 누른 다음 `Ctrl+C`로 복사하세요. 사이드바의 각 드라이브 아래에 있는 가는 막대는 사용 중인 공간의 비율을 보여 줍니다.
+
+**내장 명령 도움말**　**설정 → 시스템 통합 → 명령 도움말**에서 명령 이름, 키워드 또는 오류 코드로 검색하세요. 예를 들어 `select`를 검색한 다음 `--select`를 선택하면 사용법, 함께 쓸 수 있는 옵션과 실행 결과를 확인할 수 있습니다. 각 예시는 한 번의 클릭으로 복사할 수 있습니다. 예시를 보거나 복사할 때는 `PATH` 설정이 필요 없으며 명령도 실행되지 않습니다.
 
 ![명령을 검색하고 자세한 사용법을 보며 예시를 복사할 수 있는 내장 도움말(영어 화면)](docs/screenshots/en-command-help.png)
 
@@ -71,8 +79,8 @@ FileSkiff에서는 [Excel과 Word 파일을 읽기 전용으로 미리 볼 수 �
 
 ## 시작하기
 
-1. [v2.0.0-preview.41 릴리스 페이지](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.41)에서 `FileSkiff.exe`를 내려받아 계속 사용할 폴더에 저장한 뒤 일반 사용자 권한으로 실행하세요. 이 미리 보기 버전에는 디지털 서명이 없습니다. PowerShell에서 `Get-FileHash .\FileSkiff.exe -Algorithm SHA256`을 실행하면 릴리스에 있는 `SHA256SUMS.txt`와 결과를 대조할 수 있습니다.
-2. 처음 실행할 때 Windows 표시 언어가 지원 언어에 포함되어 있으면 해당 언어로 시작합니다. [설정 → 일반 → 언어](docs/screenshots/en-settings.png)에서 **한국어**, 简体中文, 繁體中文, English, 日本語 중 하나를 선택하세요. 변경 사항은 바로 적용되며 다음에 실행할 때도 유지됩니다.
+1. [v2.0.0-preview.42 릴리스 페이지](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.42)에서 `FileSkiff.exe`를 내려받아 계속 사용할 폴더에 저장한 뒤 일반 사용자 권한으로 실행하세요. 이 미리 보기 버전에는 디지털 서명이 없습니다. PowerShell에서 `Get-FileHash .\FileSkiff.exe -Algorithm SHA256`을 실행하면 릴리스에 있는 `SHA256SUMS.txt`와 결과를 대조할 수 있습니다.
+2. **시스템 설정 따르기**를 선택하면 지원되는 Windows 표시 언어가 적용됩니다. [설정 → 일반 → 언어](docs/screenshots/en-settings.png)에서 **한국어**, 简体中文, 繁體中文, English, 日本語 중 하나를 선택하세요. 변경 사항은 바로 적용되며 다음에 실행할 때도 유지됩니다.
 3. **Ctrl+F**를 누르고 `보고서 file:` 또는 `보고서 folder:`를 입력해 보세요. 처음에는 백그라운드에서 로컬 인덱스를 만드는 동안 [검색 결과](docs/screenshots/en-search.png)가 차례로 나타납니다. 다음 실행부터는 저장해 둔 인덱스를 사용합니다.
 
 64비트 Windows용 프로그램으로 [Microsoft Edge WebView2 런타임](https://developer.microsoft.com/microsoft-edge/webview2/)과 [Visual C++ x64 런타임](https://aka.ms/vs/17/release/vc_redist.x64.exe)을 사용합니다. 화면을 구성하는 파일은 EXE에 들어 있습니다.
@@ -524,7 +532,7 @@ FileSkiff.exe --quicker-fm call --request-file "C:\Users\Alice\AppData\Local\Tem
 
 [설정 → 정보](docs/screenshots/en-about.png)에서 현재 버전과 GitHub 저장소 주소를 확인하거나 복사할 수 있습니다. **업데이트 확인**을 누르면 미리 보기 버전은 안정 버전과 미리 보기 버전 모두에서 업데이트를 찾습니다.
 
-- **독립 실행형 EXE**에서는 **다운로드 및 업데이트**를 누르세요. GitHub 릴리스의 파일 크기와 SHA-256을 확인한 뒤 현재 EXE를 교체합니다. 앱을 닫고 다시 열면 업데이트가 완료되며, 검증된 이전 사본은 다음 실행 시 제거됩니다. 자체 업데이트 기능이 없는 구버전에서는 [새 EXE](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.41/FileSkiff.exe)를 한 번 직접 내려받으세요.
+- **독립 실행형 EXE**에서는 **다운로드 및 업데이트**를 누르세요. GitHub 릴리스의 파일 크기와 SHA-256을 확인한 뒤 현재 EXE를 교체합니다. 앱을 닫고 다시 열면 업데이트가 완료되며, 검증된 이전 사본은 다음 실행 시 제거됩니다. 자체 업데이트 기능이 없는 구버전에서는 [새 EXE](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.42/FileSkiff.exe)를 한 번 직접 내려받으세요.
 - **Quicker로 실행**하는 경우 안내에 따라 [FileSkiff 동작 페이지](https://getquicker.net/Sharedaction?code=8203df46-3205-4466-a393-944edd208461)에서 동작을 업데이트하세요. 처음 다운로드했을 때와 캐시에서 실행할 때 모두 최대화된 창이 열립니다.
 
 EXE를 직접 더블 클릭하면 일반 창으로 열립니다. 바로 가기에서 최대화하려면 실행 파일 경로 뒤에 `--maximized`를 추가하세요. 예를 들어 `FileSkiff.exe --maximized "D:\작업 자료"`로 지정할 수 있습니다.

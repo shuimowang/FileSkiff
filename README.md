@@ -2,11 +2,19 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[Download for Windows x64 · 10.99 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.41/FileSkiff.exe) · [Release notes and checksums](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.41)
+[Download for Windows x64 · 11.13 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.42/FileSkiff.exe) · [Release notes and checksums](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.42)
 
 FileSkiff is a Windows file manager built with Rust. **Double-click `FileSkiff.exe` to get started.** Search local drives, preview files, work with archives, monitor folders and send files between Windows PCs from one app.
 
-**2.0.0-preview.41**　Open **Settings → System integration → Command help** and search by command name, keyword or error code. Try `select` and click `--select` to see its usage, related options and results. Each example has its own copy button. Viewing and copying examples requires no `PATH` setup and never runs a command.
+**2.0.0-preview.42**　Press `Ctrl+Shift+P` in FileSkiff to open **Settings → Keyboard shortcuts**. Search by command name or key and customize any of the 46 in-app commands. Click a binding or **Not set**, then press a new key combination.
+
+![FileSkiff keyboard shortcuts with command and key search and editable bindings](docs/screenshots/en-shortcuts.png)
+
+- **Global shortcut**　Press `Ctrl+,` to open **Settings**. Under **General → Show FileSkiff with a global shortcut**, click **Not set** and press an available key combination. Once registered, the shortcut works from other apps even after you close all FileSkiff windows.
+- **Language and standby**　The language defaults to **Follow system**. **Start when I sign in to Windows** and **Show an icon in the notification area** are separate options, both off by default. Starting at sign-in leaves FileSkiff on standby without opening a window. Right-click the notification icon and choose **Exit standby** to stop it.
+- **Paths and drive space**　Focusing the address bar selects the full path. Press `Ctrl+L` or `Alt+D`, then `Ctrl+C` to copy it. A thin bar under each drive in the sidebar shows the percentage of space used.
+
+**Built-in command help**　Open **Settings → System integration → Command help** and search by command name, keyword or error code. Try `select` and click `--select` to see its usage, related options and results. Each example has its own copy button. Viewing and copying examples requires no `PATH` setup and never runs a command.
 
 ![Built-in command help with searchable commands, usage details and a copy button for each example](docs/screenshots/en-command-help.png)
 
@@ -56,14 +64,14 @@ In this order sheet, enter `G6` in the address box and press **Enter**. The form
 
 ## Get started
 
-1. Download `FileSkiff.exe` from [2.0.0-preview.41](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.41), save it in a folder you plan to keep, and run it as your regular Windows user. The preview build is unsigned. You can check its SHA-256 against `SHA256SUMS.txt` on the release page.
-2. Open **Settings → General → Language** to choose 简体中文, English, 繁體中文, 日本語 or 한국어. FileSkiff uses the Windows display language on first launch when supported. A manual selection takes effect immediately and is saved for future sessions. [See General settings](docs/screenshots/en-settings.png)
+1. Download `FileSkiff.exe` from [2.0.0-preview.42](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.42), save it in a folder you plan to keep, and run it as your regular Windows user. The preview build is unsigned. You can check its SHA-256 against `SHA256SUMS.txt` on the release page.
+2. Open **Settings → General → Language** to choose 简体中文, English, 繁體中文, 日本語 or 한국어. Select **Follow system** to use the Windows display language when supported. A manual selection takes effect immediately and is saved for future sessions. [See General settings](docs/screenshots/en-settings.png)
 3. In the file list, press **Ctrl+F** to search by name. Try `report file:` for files or `report folder:` for folders. FileSkiff builds its own local index in the background and reuses it on subsequent launches. Results appear as indexing progresses. [See search in action](docs/screenshots/en-search.png)
 
 <details>
-<summary>Verify the Windows x64 download (10.99 MiB, 11,527,680 bytes)</summary>
+<summary>Verify the Windows x64 download (11.13 MiB, 11,667,456 bytes)</summary>
 
-From the download folder, run `Get-FileHash .\FileSkiff.exe -Algorithm SHA256` in PowerShell. The SHA-256 for `2.0.0-preview.41` is `32D2E203F9BAA32CED555B923B1AAAEBC5FB7E69C5E6048235D434293925959F`.
+From the download folder, run `Get-FileHash .\FileSkiff.exe -Algorithm SHA256` in PowerShell. The SHA-256 for `2.0.0-preview.42` is `425D450A7F9552609365FC5D2AF60ACF7C73287500F6DF8FCC393C2FF4274BEE`.
 
 </details>
 

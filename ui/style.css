@@ -139,8 +139,18 @@ input::placeholder { color: var(--subtle); }
   border-radius: 2px; background: var(--accent-focus); animation: marker-in var(--motion) var(--ease);
 }
 .place-icon { flex: none; width: 17px; height: 17px; }
+.drive-info {
+  position: relative; display: flex; align-items: baseline; gap: 5px;
+  min-width: 0; flex: 1; line-height: 18px; padding-bottom: 3px;
+}
+.drive-info:has(.place-space:not(:empty))::after {
+  content: ""; position: absolute; inset: auto 0 0; height: 2px; border-radius: 2px;
+  background: linear-gradient(to right, var(--drive-color, var(--accent-focus)) var(--drive-used),
+    color-mix(in srgb, var(--muted) 20%, transparent) var(--drive-used));
+}
 .place-space { margin-left: auto; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
-.place-space.low-space { color: var(--danger); }
+.place-row.low-space { --drive-color: var(--danger); }
+.place-row.low-space .place-space { color: var(--danger); }
 .navigation-bar { height: 42px; padding: 5px 12px 5px 9px; gap: 8px; }
 .navigation-buttons { gap: 2px; flex: none; }
 .address-shell, .filter-field, .search-input-row {

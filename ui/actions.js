@@ -1,7 +1,8 @@
 (() => {
   'use strict';
   const q = window.Qingyu;
-  const { t, isChinese, quantity } = window.FileSkiffI18n;
+  const shortcuts = window.FileSkiffShortcuts;
+  const { t, quantity } = window.FileSkiffI18n;
   const ui = document.querySelector('#menu');
   const dialog = document.querySelector('#dialog');
   let menuEpoch = 0;
@@ -128,12 +129,6 @@
       if (menuAnchor === control) hideMenu();
     });
   }
-  FileSkiffI18n.onChange(() => {
-    const note = t('右键查看浏览记录','Right-click for folder history');
-    back.title = t('后退（Alt+←）','Back (Alt+←)') + ' · ' + note;
-    forward.title = t('前进（Alt+→）','Forward (Alt+→)') + ' · ' + note;
-  });
-
   q.openCrumbMenu = (anchor, parentPath, currentChildPath = '') => {
     if (openMenu && menuAnchor === anchor) return hideMenu();
     const pane = q.activePane();
@@ -286,13 +281,13 @@
     }
     function keydown(event) {
       const key = event.key;
-      if (event.ctrlKey && key.toLowerCase() === 'l') {
+      if (shortcuts.action(event) === 'address') {
         event.preventDefault();
         hideMenu();
         q.focusAddress();
         return;
       }
-      if (key === 'F5') { event.preventDefault(); load(undefined,undefined,true); return; }
+      if (shortcuts.action(event) === 'refresh') { event.preventDefault(); load(undefined,undefined,true); return; }
       // Enter may arrive before the filter timer fires. Open only the first
       // result for this exact input and only while this menu is still active.
       if (event.target === filter && key === 'Enter' && !result && !event.altKey &&
@@ -549,30 +544,30 @@
       const quick = e('div','menu-quick');
       const quickAction = (label, glyph, key, fn) => {
         const control = add(label,glyph,'',fn);
-        control.title = label + (!isChinese() ? ' ('+key+')' : '（'+key+'）');
+        control.title = shortcuts.title(key,label);
         control.setAttribute('aria-label',label);
         quick.append(control);
       };
-      quickAction(t('剪切', 'Cut'),'cut','Ctrl+X',()=>copy(items,true));
-      quickAction(t('复制', 'Copy'),'copy','Ctrl+C',()=>copy(items));
-      quickAction(single?t('重命名', 'Rename'):t('批量更名', 'Rename all'),'rename','F2',()=>rename(items));
-      quickAction(t('删除', 'Delete'),'recycle','Delete',()=>recycle(items));
+      quickAction(t('剪切', 'Cut'),'cut','cut',()=>copy(items,true));
+      quickAction(t('复制', 'Copy'),'copy','copy',()=>copy(items));
+      quickAction(single?t('重命名', 'Rename'):t('批量更名', 'Rename all'),'rename','rename',()=>rename(items));
+      quickAction(t('删除', 'Delete'),'recycle','recycle',()=>recycle(items));
       ui.append(quick);
       sep();
-      add(t('打开', 'Open'),'forward','Enter',()=>q.open(hit),!single);
+      add(t('打开', 'Open'),'forward',shortcuts.first('open'),()=>q.open(hit),!single);
       if (hit?.isDir) add(t('在新标签页中打开', 'Open in new tab'),'add','',()=>{ if(q.searchOpen())q.closeSearch(); q.addTab(hit.path); });
       if (q.searchOpen()) {
-        add(t('打开所在位置', 'Open file location'),'folder','Ctrl+Enter',()=>locate(hit,false),!single);
-        add(t('在新标签页中定位', 'Locate in new tab'),'add','Ctrl+Shift+Enter',()=>locate(hit,true),!single);
+        add(t('打开所在位置', 'Open file location'),'folder',shortcuts.first('locate'),()=>locate(hit,false),!single);
+        add(t('在新标签页中定位', 'Locate in new tab'),'add',shortcuts.first('locateNew'),()=>locate(hit,true),!single);
       }
       if (hit?.isDir) {
         add(q.isPinned(hit.path)?t('从常用位置移除', 'Remove from favorites'):t('添加到常用位置', 'Add to favorites'),'pin','',()=>pin(hit.path));
         add(t('监控文件夹…', 'Monitor folder…'),'monitor','',()=>monitor(hit.path,true));
       }
-      if (!single || window.QingyuPreview.supports(hit)) add(t('完整预览', 'Quick Look'),'preview','Space',()=>preview(hit),!single);
+      if (!single || window.QingyuPreview.supports(hit)) add(t('完整预览', 'Quick Look'),'preview',shortcuts.first('quickLook'),()=>preview(hit),!single);
       sep();
-      add(t('复制路径', 'Copy path'),'copy','Ctrl+Shift+C',()=>copyPath(items));
-      add(t('加入暂存清单', 'Add to file shelf'),'shelf','Alt+S',()=>window.FileSkiffShelf.add(items.map(item=>item.path)));
+      add(t('复制路径', 'Copy path'),'copy',shortcuts.first('copyPath'),()=>copyPath(items));
+      add(t('加入暂存清单', 'Add to file shelf'),'shelf',shortcuts.first('shelfAdd'),()=>window.FileSkiffShelf.add(items.map(item=>item.path)));
       if (items.every(entry=>!entry.isDir)) {
         add(t('局域网发送…', 'Send over LAN…'),'lan','',()=>window.FileSkiffLan.show(items,'send'));
       }
@@ -592,17 +587,17 @@
         add(t('新建压缩包…', 'Create archive…'),'archive','',()=>archive.create(items,pane.path));
       }
       sep();
-      add(t('属性', 'Properties'),'settings','Alt+Enter',()=>perform('properties',{path:hit.path}),!single);
+      add(t('属性', 'Properties'),'settings',shortcuts.first('properties'),()=>perform('properties',{path:hit.path}),!single);
     } else if (pane?.path && !q.searchOpen()) {
-      add(t('新建文件夹', 'New folder'),'new-folder','Ctrl+Shift+N',()=>createFolder(pane.path));
-      add(t('粘贴', 'Paste'),'paste','Ctrl+V',()=>perform('paste',{path:pane.path},t('已粘贴文件', 'Files pasted'),true));
-      add(t('复制当前文件夹路径', 'Copy this folder’s path'),'copy','',()=>copyPath([{path:pane.path}]));
-      add(q.isPinned(pane.path)?t('从常用位置移除', 'Remove from favorites'):t('添加到常用位置', 'Add to favorites'),'pin','Ctrl+D',()=>pin(pane.path));
+      add(t('新建文件夹', 'New folder'),'new-folder',shortcuts.first('newFolder'),()=>createFolder(pane.path));
+      add(t('粘贴', 'Paste'),'paste',shortcuts.first('paste'),()=>perform('paste',{path:pane.path},t('已粘贴文件', 'Files pasted'),true));
+      add(t('复制当前文件夹路径', 'Copy this folder’s path'),'copy',shortcuts.first('copyAddress'),()=>copyPath([{path:pane.path}]));
+      add(q.isPinned(pane.path)?t('从常用位置移除', 'Remove from favorites'):t('添加到常用位置', 'Add to favorites'),'pin',shortcuts.first('pin'),()=>pin(pane.path));
       sep();
-      add(t('刷新', 'Refresh'),'refresh','F5',()=>q.refresh(true));
+      add(t('刷新', 'Refresh'),'refresh',shortcuts.first('refresh'),()=>q.refresh(true));
       add(t('局域网接收…', 'Receive over LAN…'),'lan','',()=>window.FileSkiffLan.show([],'receive'));
-      add(t('在此打开终端', 'Open terminal here'),'terminal','',()=>perform('terminal',{path:pane.path,kind:'default'}));
-      add(t('监控文件夹…', 'Monitor folder…'),'monitor','',()=>monitor(pane.path,true));
+      add(t('在此打开终端', 'Open terminal here'),'terminal',shortcuts.first('terminal'),()=>perform('terminal',{path:pane.path,kind:'default'}));
+      add(t('监控文件夹…', 'Monitor folder…'),'monitor',shortcuts.first('monitor'),()=>monitor(pane.path,true));
     }
     if (!ui.childElementCount) {hideMenu();return;}
     endMenu(event.clientX,event.clientY);
@@ -611,16 +606,16 @@
   q.tabContext=(event,tab)=>{
     beginMenu(event);
     const path=tab[tab.active].path;
-    add(t('复制标签页', 'Duplicate tab'),'add','',()=>q.addTab(path));
-    add(t('复制文件夹路径', 'Copy folder path'),'copy','',()=>copyPath([{path}]));
-    add(t('在此打开终端', 'Open terminal here'),'terminal','',()=>perform('terminal',{path,kind:'default'}));
+    add(t('复制标签页', 'Duplicate tab'),'add',shortcuts.first('duplicateTab'),()=>q.addTab(path));
+    add(t('复制文件夹路径', 'Copy folder path'),'copy',shortcuts.first('copyAddress'),()=>copyPath([{path}]));
+    add(t('在此打开终端', 'Open terminal here'),'terminal',shortcuts.first('terminal'),()=>perform('terminal',{path,kind:'default'}));
     sep();
-    add(t('重新打开关闭的标签页', 'Reopen closed tab'),'refresh','Ctrl+Shift+T',()=>q.reopenTab());
+    add(t('重新打开关闭的标签页', 'Reopen closed tab'),'refresh',shortcuts.first('reopenTab'),()=>q.reopenTab());
     add(t('关闭其他标签页', 'Close other tabs'),'split','',()=>{
       q.switchTab(tab.id);
       for (const other of [...q.state.tabs]) if (other!==tab) q.closeTab(other.id);
     },q.state.tabs.length===1);
-    add(t('关闭标签页', 'Close tab'),'close','Ctrl+W',()=>q.closeTab(tab.id),q.state.tabs.length===1);
+    add(t('关闭标签页', 'Close tab'),'close',shortcuts.first('closeTab'),()=>q.closeTab(tab.id),q.state.tabs.length===1);
     endMenu(event.clientX,event.clientY);
   };
 
@@ -628,7 +623,7 @@
     beginMenu(event);
     add(t('打开', 'Open'),'forward','',()=>q.navigate(place.path));
     add(t('在新标签页中打开', 'Open in new tab'),'add','',()=>q.addTab(place.path));
-    add(t('复制路径', 'Copy path'),'copy','Ctrl+Shift+C',()=>copyPath([{path:place.path}]));
+    add(t('复制路径', 'Copy path'),'copy',shortcuts.first('copyPath'),()=>copyPath([{path:place.path}]));
     if (!/drive/i.test(place.kind)) add(t('监控文件夹…', 'Monitor folder…'),'monitor','',()=>monitor(place.path,true));
     else add(t('磁盘属性', 'Drive properties'),'settings','',()=>perform('properties',{path:place.path}));
     const index=q.state.favorites.indexOf(place);
@@ -675,74 +670,94 @@
       }
       return;
     }
-    // This handler runs in capture. Never let navigation or destructive
-    // file commands intercept input meant for document readers.
-    if (event.target.closest?.('.pdf-reader,.office-reader,.text-tools,.text-search,.preview-source,.preview-folder-filter') &&
-        !(event.altKey && key.toLowerCase()==='p') && key!=='F5' &&
-        !(event.ctrlKey && ['l','t','tab'].includes(key.toLowerCase()))) return;
-    // Do not send Delete, Space or Enter from filter controls to a selected result.
-    if (q.searchOpen() && event.target.closest?.('#searchFilterArea, #searchScopes, .search-kinds, #toggleSearchFilters, #searchMatchMode, #matchHint')
-        && key !== 'Escape' && !(event.ctrlKey && key.toLowerCase()==='f')) return;
-    const typing=event.target instanceof HTMLElement && ['INPUT','TEXTAREA','SELECT'].includes(event.target.tagName);
-    const ctrl=event.ctrlKey,shift=event.shiftKey,alt=event.altKey;
-    const lower=key.toLowerCase();
+    const cmd = shortcuts.action(event);
+    const keyTarget = event.target;
+    if (event.keyCode === 229 || event.getModifierState?.('AltGraph')) return;
+    // Keep document reader widgets, editors, media controls and search
+    // filters in charge of their own keys. A remapping must not allow a
+    // destructive file operation to leak through a text selection.
+    const typing = keyTarget.isContentEditable || keyTarget.closest?.('input,textarea,select,[role="textbox"]');
+    const search = q.searchOpen();
+    if (keyTarget.closest?.('.pdf-reader,.office-reader,.text-tools,.text-search,.preview-source,.preview-folder-filter')
+        && !['preview','refresh','address','newTab','reopenTab','nextTab','previousTab','settings','shortcuts'].includes(cmd)) return;
+    if (search && keyTarget.closest?.('#searchFilterArea, #searchScopes, .search-kinds, #toggleSearchFilters, #searchMatchMode, #matchHint')
+        && key !== 'Escape' && cmd !== 'search') return;
+    if (keyTarget.id === 'searchInput' && (cmd === 'locate' || cmd === 'locateNew')) return;
+    if (typing && event.ctrlKey && !event.altKey && !event.shiftKey && /^[acvxyz]$/i.test(key)) return;
+    const plain = !event.metaKey && !event.ctrlKey && !event.altKey;
+    if (typing && plain && (key.length === 1 || ['Enter','Backspace','Delete'].includes(key))) return;
+    const button = keyTarget instanceof HTMLButtonElement;
+    if (button && plain && (key === 'Enter' || key === ' ')) return;
+
     let run;
-    if (ctrl&&shift&&!alt&&lower==='s'&&!event.repeat) run=()=>window.FileSkiffShelf.show();
-    else if (alt&&!ctrl&&!shift&&lower==='s'&&!event.repeat&&(!typing||q.searchOpen())) run=()=>window.FileSkiffShelf.add(q.selection().map(item=>item.path));
-    else if (ctrl&&!alt&&lower==='f') run=()=>q.showSearch();
-    else if (ctrl&&!alt&&lower==='l'&&!q.searchOpen()) run=()=>q.focusAddress();
-    else if (ctrl&&!alt&&lower==='t'&&!q.searchOpen()) run=shift ? q.reopenTab : ()=>q.addTab(activePath());
-    else if (ctrl&&!alt&&key==='Tab'&&!q.searchOpen()) run=()=>q.cycleTab(shift ? -1 : 1);
-    else if (ctrl&&!alt&&!shift&&!typing&&!q.searchOpen()&&/^[1-9]$/.test(key)) {
-      const tab = key === '9' ? q.state.tabs.at(-1) : q.state.tabs[Number(key)-1];
-      if (tab) run=()=>{
+    if (key === 'Escape' && search) run = q.closeSearch;
+    else if (!search && !typing && !event.metaKey && !event.altKey && event.ctrlKey && !event.shiftKey && /^[1-9]$/.test(key)) {
+      const tab = key === '9' ? q.state.tabs.at(-1) : q.state.tabs[Number(key) - 1];
+      if (tab) run = () => {
         q.switchTab(tab.id);
         q.activePane()?.viewport?.focus({preventScroll:true});
       };
+    } else if (cmd && ['settings','shortcuts','search','refresh','shelf'].includes(cmd)) {
+      if (cmd === 'settings') run = () => commands('settings');
+      if (cmd === 'shortcuts') run = () => {
+        window.FileSkiffSettings.show('shortcuts');
+        document.getElementById('shortcutSearch')?.focus({preventScroll:true});
+      };
+      if (cmd === 'search') run = q.showSearch;
+      if (cmd === 'refresh') run = () => q.refresh(true);
+      if (cmd === 'shelf') run = () => window.FileSkiffShelf.show();
+    } else if (!search && ['address','filter','newWindow','newTab','duplicateTab','closeTab','reopenTab','nextTab','previousTab','preview'].includes(cmd)) {
+      switch (cmd) {
+        case 'address': run = q.focusAddress; break;
+        case 'filter': run = () => { const field = document.getElementById('filter'); field.focus(); field.select(); }; break;
+        case 'newWindow': run = () => q.rpc('new_window', {path:activePath()}); break;
+        case 'newTab': case 'duplicateTab': run = () => q.addTab(activePath()); break;
+        case 'closeTab': run = () => q.closeTab(q.state.activeTab); break;
+        case 'reopenTab': run = q.reopenTab; break;
+        case 'nextTab': case 'previousTab': run = () => q.cycleTab(cmd === 'nextTab' ? 1 : -1); break;
+        case 'preview': run = q.togglePreview; break;
+      }
+    } else if (cmd === 'shelfAdd' && (!typing || search)) {
+      run = () => window.FileSkiffShelf.add(q.selection().map(item=>item.path));
+    } else if (typing || keyTarget.closest?.('.preview-player') || keyTarget.getAttribute?.('role') === 'separator') return;
+    else if (!search && q.otherPane() && (cmd === 'otherPane' || (plain && key === 'Tab' && keyTarget.matches('.viewport')))) {
+      run = () => q.otherPane().viewport.focus({preventScroll:true});
+    } else if (plain && (key === 'ArrowDown' || key === 'ArrowUp' ||
+        (!search && ['Home','End','PageUp','PageDown'].includes(key)) ||
+        (!search && q.viewMode() !== 'details' && (key === 'ArrowLeft' || key === 'ArrowRight')))) {
+      run = () => q.moveSelection(key,event.shiftKey);
+    } else if (search && (cmd === 'locate' || cmd === 'locateNew')) {
+      run = () => locate(q.selection()[0],cmd === 'locateNew');
+    } else if (['copy','copyPath','cut','selectAll','recycle','rename','open','properties','quickLook','operations'].includes(cmd)) {
+      if (cmd === 'selectAll') run = q.selectAll;
+      else if (cmd === 'operations') run = () => window.FileSkiffOperations.show();
+      else if (cmd === 'quickLook') {
+        const item = q.selection()[0];
+        if (item) run = () => preview(item);
+      } else run = () => commands(cmd);
+    } else if (!search) {
+      switch (cmd) {
+        case 'back': run = () => q.history(-1); break;
+        case 'forward': run = () => q.history(1); break;
+        case 'up': run = q.up; break;
+        case 'history': run = () => historyMenu(back.disabled ? forward : back); break;
+        case 'sidebar': run = q.toggleSidebar; break;
+        case 'split': run = q.toggleSplit; break;
+        case 'contextMenu': run = () => {
+          const pane = q.activePane();
+          const row = pane.viewport.querySelector('.cursor');
+          const rect = (row || pane.viewport).getBoundingClientRect();
+          q.context({preventDefault(){},clientX:rect.left+24,clientY:row ? rect.bottom : rect.top+24},pane,row?.entry);
+        }; break;
+        case 'copyAddress': run = () => copyPath([{path:activePath()}]); break;
+        case 'newFolder': case 'paste': case 'pin': case 'archive':
+        case 'terminal': case 'monitor': case 'lan': run = () => commands(cmd); break;
+      }
     }
-    else if (alt&&!shift&&!ctrl&&key==='ArrowDown'&&!typing&&!q.searchOpen())
-      run=()=>historyMenu(back.disabled ? forward : back);
-    else if (ctrl&&!alt&&lower==='b'&&!q.searchOpen()&&!typing) run=q.toggleSidebar;
-    else if (alt&&!ctrl&&lower==='p'&&!q.searchOpen()) run=q.togglePreview;
-    else if (ctrl&&!alt&&lower==='k'&&!q.searchOpen()) run=()=>{
-      const field=document.getElementById('filter');
-      field.focus();field.select();
-    };
-    else if (ctrl&&!alt&&lower==='w'&&!q.searchOpen()) run=()=>q.closeTab(q.state.activeTab);
-    else if (key==='Escape'&&q.searchOpen()) run=()=>q.closeSearch();
-    else if (key==='F5') run=()=>q.refresh(true);
-    else if (typing || event.target.closest?.(".preview-player")) return;
-    else if (event.target.getAttribute?.('role')==='separator') return;
-    else if (shift&&key==='F10'&&!q.searchOpen()) run=()=>{
-      const pane=q.activePane();
-      const row=pane.viewport.querySelector('.cursor');
-      const rect=(row || pane.viewport).getBoundingClientRect();
-      q.context({preventDefault(){},clientX:rect.left+24,clientY:row ? rect.bottom : rect.top+24},pane,row?.entry);
-    };
-    else if (!q.searchOpen()&&q.otherPane()&&(key==='F6'||(key==='Tab'&&!ctrl&&!alt&&event.target.matches('.viewport'))))
-      run=()=>q.otherPane().viewport.focus({preventScroll:true});
-    else if (!q.searchOpen()&&!alt&&!ctrl&&['Home','End','PageUp','PageDown'].includes(key)) run=()=>q.moveSelection(key,shift);
-    else if (!q.searchOpen()&&key==='Backspace'&&!alt&&!ctrl) run=()=>q.history(-1);
-    else if(alt&&key==='ArrowLeft')run=()=>q.history(-1);
-    else if(alt&&key==='ArrowRight')run=()=>q.history(1);
-    else if(alt&&key==='ArrowUp')run=()=>q.up();
-    else if(ctrl&&shift&&lower==='n'&&!q.searchOpen())run=()=>commands('newFolder');
-    else if(ctrl&&shift&&lower==='c')run=()=>commands('copyPath');
-    else if(ctrl&&!alt&&lower==='c')run=()=>commands('copy');
-    else if(ctrl&&!alt&&lower==='x')run=()=>commands('cut');
-    else if(ctrl&&!alt&&lower==='v'&&!q.searchOpen())run=()=>commands('paste');
-    else if(ctrl&&!alt&&lower==='d'&&!q.searchOpen())run=()=>commands('pin');
-    else if(ctrl&&!alt&&lower==='a')run=()=>q.selectAll();
-    else if(key==='Delete'&&!shift&&!event.repeat)run=()=>commands('recycle');
-    else if(key==='F2'&&!event.repeat)run=()=>commands('rename');
-    else if(key==='Enter'&&alt)run=()=>commands('properties');
-    else if(key==='Enter'&&ctrl&&q.searchOpen())run=()=>locate(q.selection()[0],shift);
-    else if(key==='Enter'&&!alt&&!ctrl&&!(event.target instanceof HTMLButtonElement))run=()=>commands('open');
-    else if(key===' '&&!alt&&!ctrl&&!(event.target instanceof HTMLButtonElement)){
-      const item=q.selection()[0];
-      if(item&&!event.repeat)run=()=>preview(item);
-    }else if(!ctrl&&!alt&&(key==='ArrowDown'||key==='ArrowUp'||
-      (!q.searchOpen()&&q.viewMode()!=='details'&&(key==='ArrowLeft'||key==='ArrowRight'))))run=()=>q.moveSelection(key,shift);
-    if(run){event.preventDefault();Promise.resolve().then(run).catch(error=>liveToast(error.message || String(error),true));}
+    if (run) {
+      event.preventDefault();
+      if (event.repeat && cmd && !['back','forward','up','nextTab','previousTab'].includes(cmd)) return;
+      Promise.resolve().then(run).catch(error=>liveToast(error.message || String(error),true));
+    }
   },true);
 })();

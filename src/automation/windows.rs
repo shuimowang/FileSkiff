@@ -173,6 +173,33 @@ fn list(roots: &[String], routing: bool) -> Vec<Window> {
     windows.sort_by_cached_key(|w| std::cmp::Reverse((w.foreground(), prop(w.hwnd, ACTIVE))));
     windows
 }
+// A summon must never navigate, overwrite a tab or interrupt a dialog.
+pub(crate) fn summon(roots: &[String]) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetLastActivePopup, SW_RESTORE, SetForegroundWindow, ShowWindowAsync,
+    };
+    for w in list(roots, true) {
+        if !w.alive() {
+            continue;
+        }
+        let hwnd = w.hwnd as HWND;
+        unsafe {
+            if IsIconic(hwnd) != 0 {
+                ShowWindowAsync(hwnd, SW_RESTORE);
+            }
+            let popup = GetLastActivePopup(hwnd);
+            let target = if !popup.is_null() && IsWindowVisible(popup) != 0 {
+                popup
+            } else {
+                hwnd
+            };
+            SetForegroundWindow(target);
+        }
+        return true;
+    }
+    false
+}
+
 fn has_folder(state: &Value, folder: &str) -> bool {
     let matches = |v: &Value| {
         v.as_str().is_some_and(|p| {

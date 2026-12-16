@@ -3,16 +3,11 @@
 use crate::i18n::t;
 use crate::user_registry::{Key, Transaction, check, failure, wide};
 use serde_json::{Value, json};
-use std::{
-    io,
-    ptr::{null, null_mut},
-};
+use std::ptr::{null, null_mut};
 use windows_sys::Win32::{
-    Foundation::{ERROR_FILE_NOT_FOUND, ERROR_MORE_DATA, ERROR_SUCCESS},
+    Foundation::ERROR_SUCCESS,
     System::Registry::{
-        HKEY_CURRENT_USER, KEY_READ, KEY_WRITE, REG_CREATED_NEW_KEY, REG_OPTION_NON_VOLATILE,
-        REG_SZ, RegCreateKeyTransactedW, RegDeleteKeyTransactedW, RegQueryInfoKeyW,
-        RegQueryValueExW, RegSetValueExW,
+        HKEY_CURRENT_USER, REG_SZ, RegDeleteKeyTransactedW, RegQueryInfoKeyW, RegQueryValueExW,
     },
     UI::Shell::{SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHChangeNotify},
 };
@@ -48,27 +43,7 @@ fn conflict() -> String {
 
 impl Key {
     fn create(path: &str, tx: &Transaction) -> Result<Self> {
-        let mut key = null_mut();
-        let mut disposition = 0;
-        check(unsafe {
-            RegCreateKeyTransactedW(
-                HKEY_CURRENT_USER,
-                wide(path).as_ptr(),
-                0,
-                null(),
-                REG_OPTION_NON_VOLATILE,
-                KEY_READ | KEY_WRITE,
-                null(),
-                &mut key,
-                &mut disposition,
-                tx.0,
-                null(),
-            )
-        })?;
-        let key = Self(key);
-        if disposition != REG_CREATED_NEW_KEY {
-            return Err(conflict());
-        }
+        let key = Self::create_new(path, tx)?.ok_or_else(conflict)?;
         key.set(OWNER, ID)?;
         Ok(key)
     }
@@ -78,47 +53,6 @@ impl Key {
         check(unsafe {
             RegDeleteKeyTransactedW(HKEY_CURRENT_USER, wide(path).as_ptr(), 0, 0, tx.0, null())
         })
-    }
-
-    fn set(&self, name: &str, value: &str) -> Result<()> {
-        let data = wide(value);
-        check(unsafe {
-            RegSetValueExW(
-                self.0,
-                wide(name).as_ptr(),
-                0,
-                REG_SZ,
-                data.as_ptr().cast(),
-                (data.len() * 2) as u32,
-            )
-        })
-    }
-
-    // Compare typed, NUL-terminated bytes without allocating a buffer sized
-    // by an unknown registry value. None means the value does not exist.
-    fn matches(&self, name: &str, value: &str) -> Result<Option<bool>> {
-        let expected = wide(value);
-        let mut data = vec![0u16; expected.len()];
-        let mut size = (data.len() * 2) as u32;
-        let mut kind = 0;
-        let result = unsafe {
-            RegQueryValueExW(
-                self.0,
-                wide(name).as_ptr(),
-                null(),
-                &mut kind,
-                data.as_mut_ptr().cast(),
-                &mut size,
-            )
-        };
-        match result {
-            ERROR_FILE_NOT_FOUND => Ok(None),
-            ERROR_MORE_DATA => Ok(Some(false)),
-            ERROR_SUCCESS => Ok(Some(
-                kind == REG_SZ && size as usize == expected.len() * 2 && data == expected,
-            )),
-            _ => Err(failure(io::Error::from_raw_os_error(result as i32))),
-        }
     }
 
     fn inspect(&self, expected: &[(&str, &str)], children: u32) -> Result<Entry> {

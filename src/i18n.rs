@@ -11,6 +11,15 @@ use std::{
 
 type Catalog = BTreeMap<String, String>;
 
+// Store this choice verbatim. Only a resolved language may reach the
+// catalog, Intl formatters, worker processes and CLI response metadata.
+pub(crate) const FOLLOW_SYSTEM: &str = "system";
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn GetUserDefaultUILanguage() -> u16;
+}
+
 struct Language {
     tag: &'static str,
     name: &'static str,
@@ -70,19 +79,31 @@ fn language_index(tag: &str) -> Option<usize> {
     LANGUAGES.iter().position(|lang| lang.tag == tag)
 }
 
-pub(crate) fn supported_tag(tag: &str) -> Option<&'static str> {
-    language_index(tag).map(|index| LANGUAGES[index].tag)
+pub(crate) fn supported_preference(value: &str) -> Option<&'static str> {
+    match value {
+        FOLLOW_SYSTEM => Some(FOLLOW_SYSTEM),
+        _ => language_index(value).map(|index| LANGUAGES[index].tag),
+    }
 }
 
-pub(crate) fn select(tag: &str) -> bool {
-    let Some(index) = language_index(tag) else {
+fn resolve(value: &str, system_id: impl FnOnce() -> u16) -> Option<usize> {
+    if value == FOLLOW_SYSTEM {
+        language_index(system_language(system_id()))
+    } else {
+        language_index(value)
+    }
+}
+
+pub(crate) fn select(value: &str) -> bool {
+    let Some(index) = resolve(value, || unsafe { GetUserDefaultUILanguage() }) else {
         return false;
     };
     ACTIVE.store(index, Ordering::Relaxed);
     true
 }
 
-pub(crate) fn system_language(id: u16) -> &'static str {
+fn system_language(id: u16) -> &'static str {
+    // The primary language ID occupies the low ten bits of a Windows LANGID.
     match id & 0x03ff {
         0x04 if matches!(id >> 10, 1 | 3 | 5 | 31) => "zh-TW",
         0x04 => "zh-CN",
@@ -156,6 +177,18 @@ pub(crate) use fmt;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn following_windows_tracks_changes_but_a_manual_choice_stays_fixed() {
+        assert_eq!(supported_preference("system"), Some(FOLLOW_SYSTEM));
+        let effective = |choice: &str, id| LANGUAGES[resolve(choice, || id).unwrap()].tag;
+        assert_eq!(effective(FOLLOW_SYSTEM, 0x0411), "ja");
+        assert_eq!(effective(FOLLOW_SYSTEM, 0x0804), "zh-CN");
+        assert_eq!(effective(FOLLOW_SYSTEM, 0x0407), "en");
+        assert_eq!(effective("ja", 0x0804), "ja");
+        assert_eq!(effective("zh-CN", 0x0411), "zh-CN");
+        assert_eq!(supported_preference("invalid"), None);
+    }
 
     #[test]
     fn resolves_windows_language_regions() {

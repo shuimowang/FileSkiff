@@ -2,6 +2,7 @@
 
 mod archive;
 mod automation;
+mod background;
 mod batch_rename;
 mod browser;
 mod copy_log;
@@ -161,6 +162,7 @@ impl ActiveWatches {
 
 struct Model {
     preferences: Arc<preferences::Preferences>,
+    standby: Arc<background::Profile>,
     initial: Vec<launch::Target>,
     automation: Arc<automation::Host>,
     scopes: Vec<String>,
@@ -179,6 +181,7 @@ struct Model {
 impl Model {
     fn new(
         storage: PathBuf,
+        standby: Arc<background::Profile>,
         initial: Vec<launch::Target>,
         automation: Arc<automation::Host>,
         scopes: Vec<String>,
@@ -213,6 +216,7 @@ impl Model {
             storage.clone()
         };
         Self {
+            standby,
             preferences: Arc::new(preferences::Preferences::new(
                 storage,
                 scopes.is_empty() && !initial.is_empty(),
@@ -239,9 +243,11 @@ impl Model {
 
     fn load_state(&self) -> Value {
         let (state, state_error) = self.preferences.load();
-        if let Some(saved) = state["prefs"]["language"].as_str() {
-            i18n::select(saved);
-        }
+        let language = state["prefs"]["language"]
+            .as_str()
+            .and_then(i18n::supported_preference)
+            .unwrap_or(i18n::FOLLOW_SYSTEM);
+        i18n::select(language);
         let defaults = files::locations();
         let path = self
             .initial
@@ -257,7 +263,7 @@ impl Model {
             .unwrap_or_else(|| "C:\\".into());
         let imported = import_favorites(&defaults, &self.scopes);
         json!({"path": path, "launch": self.initial,"automation":self.automation.boot(), "state": state, "stateError": state_error, "favorites": imported,
-            "language": i18n::tag(), "locale": i18n::ui(),
+            "language": language, "locale": i18n::ui(),
             "locations": defaults, "previewFormats": previews::formats(), "about": self.updater.about()})
     }
 
@@ -281,6 +287,8 @@ impl Model {
             "packages_remove" => packages::remove(&strings(a, "ids")?).map(|report| json!(report)),
             "integration" => launch::integration(a, self.hwnd),
             "command_help" => Ok(automation::help_catalog()),
+            "background" => self.standby.request(a),
+            "new_window" => background::new_window(text(a, "path")?, &self.scopes),
             "operations" => files::operations(a),
             "compare" => files::compare::request(a),
             "copy_failures" => files::copy_failures(a),
@@ -531,16 +539,16 @@ fn response(id: u64, result: Result<Value, String>) -> Value {
     }
 }
 
-#[link(name = "kernel32")]
-unsafe extern "system" {
-    fn GetUserDefaultUILanguage() -> u16;
-}
-
 fn main() {
-    // The primary language ID occupies the low ten bits of a Windows LANGID.
-    i18n::select(i18n::system_language(unsafe { GetUserDefaultUILanguage() }));
+    i18n::select(i18n::FOLLOW_SYSTEM);
     let mut arguments = std::env::args().skip(1);
     let command = arguments.next();
+    if command.as_deref() == Some("--standby") {
+        if background::standby(arguments.collect()).is_err() {
+            std::process::exit(1);
+        }
+        return;
+    }
     if matches!(command.as_deref(), Some("--quicker-fm" | "--fm-launch")) {
         if file_manager::run(command.as_deref().unwrap(), arguments.collect()).is_err() {
             eprintln!("FileSkiff could not process the file manager request.");
@@ -632,7 +640,8 @@ fn writes_files(req: &Request) -> bool {
             | "transfer"
             | "copy_retry"
             | "packages_remove"
-    ) || (req.command == "shelf" && req.args["action"] == "copy")
+    ) || (req.command == "background" && req.args["action"] != "status")
+        || (req.command == "shelf" && req.args["action"] == "copy")
         || (req.command == "compare" && req.args["action"] == "sync")
         || (req.command == "operations"
             && matches!(
@@ -736,8 +745,14 @@ fn desktop() -> Result<(), String> {
     }
     let automation =
         automation::Host::attach(window.hwnd() as isize, &roots, incoming, proxy.clone());
+    let standby = Arc::new(background::Profile::new(
+        storage.clone(),
+        roots.clone(),
+        desktop_entry.clone(),
+    ));
     let model = Arc::new(Model::new(
         storage.clone(),
+        Arc::clone(&standby),
         initial,
         Arc::clone(&automation),
         roots,
@@ -859,6 +874,8 @@ fn desktop() -> Result<(), String> {
                     include_str!("../ui/operations.css"),
                     include_str!("../ui/copy.css"),
                     include_str!("../ui/settings.css"),
+                    include_str!("../ui/shortcuts.css"),
+                    include_str!("../ui/background.css"),
                     include_str!("../ui/command_help.css"),
                     include_str!("../ui/welcome.css"),
                     include_str!("../ui/shelf.css"),
@@ -872,6 +889,8 @@ fn desktop() -> Result<(), String> {
                 include_str!("../ui/i18n.js"),
                 include_str!("../ui/search_filters.js"),
                 include_str!("../ui/app.js"),
+                include_str!("../ui/shortcuts.js"),
+                include_str!("../ui/background.js"),
                 include_str!("../ui/recycle.js"),
                 include_str!("../ui/picture_editor.js"),
                 include_str!("../ui/picture.js"),
@@ -948,9 +967,12 @@ fn desktop() -> Result<(), String> {
             }
             if req.command == "ready" {
                 automation.ready();
-                if let Some(check) = maintenance.lock().ok().and_then(|mut value| value.take()) {
-                    let _ = std::thread::Builder::new().name("fileskiff-update-cleanup".into()).spawn(check);
-                }
+                let check = maintenance.lock().ok().and_then(|mut value| value.take());
+                let worker = Arc::clone(&standby);
+                let _ = std::thread::Builder::new().name("fileskiff-after-start".into()).spawn(move || {
+                    if let Some(check)=check {check();}
+                    worker.resume();
+                });
                 let _ = proxy.send_event(DesktopEvent::Reply(response(req.id, Ok(Value::Null))));
                 return;
             }
@@ -971,6 +993,7 @@ fn desktop() -> Result<(), String> {
             }
             if req.command == "language" {
                 let result = if req.args["language"].as_str().is_some_and(i18n::select) {
+                    standby.language_changed();
                     Ok(i18n::ui())
                 } else {
                     Err(t("语言", "Language").to_owned())
@@ -1202,6 +1225,7 @@ mod activity_tests {
         };
         for key in [
             "command_help",
+            "background",
             "integration",
             "operations",
             "copy_failures",
@@ -1220,6 +1244,7 @@ mod activity_tests {
         }
         assert!(!busy("lan", "phone_help"));
         for (key, action) in [
+            ("background", "hotkey"),
             ("integration", "path"),
             ("integration", "set"),
             ("operations", "undo"),

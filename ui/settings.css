@@ -1,7 +1,7 @@
 /* All settings pages share one sidebar, header and scrolling area. */
 .dialog.preferences {
-  width: min(804px, calc(100vw - 32px));
-  height: min(534px, calc(100vh - 30px));
+  width: min(844px, calc(100vw - 32px));
+  height: min(632px, calc(100vh - 30px));
   max-height: none; padding: 0;
   border-radius: 13px; overflow: hidden;
   box-shadow: 0 24px 80px #07192530, 0 3px 12px #07192512;

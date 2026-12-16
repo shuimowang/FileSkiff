@@ -55,14 +55,15 @@
       if (n) b.append(el('span','shelf-count',String(n)));
       b.classList.toggle('loaded', n > 0);
       if (b === entry && sizeLabel) b.append(el('span','shelf-bytes',sizeLabel));
-      b.title = [name(),quantity(n),sizeLabel].filter(Boolean).join(' · ') + ' (Ctrl+Shift+S)';
+      b.title = window.FileSkiffShortcuts.title('shelf', [name(),quantity(n),sizeLabel].filter(Boolean).join(' · '));
       b.setAttribute('aria-label', b.title);
       b.setAttribute('aria-haspopup','dialog');
     }
-    searchAdd.title = t('加入暂存清单（Alt+S）','Add to file shelf (Alt+S)');
+    searchAdd.title = window.FileSkiffShortcuts.title('shelfAdd', t('加入暂存清单','Add to file shelf'));
     searchAdd.setAttribute('aria-label',searchAdd.title);
   }
   onChange(badges);
+  window.FileSkiffShortcuts.onChange(badges);
   badges();
 
   const message = el('div','shelf-message');
@@ -289,8 +290,8 @@
     if (!hasItems) {
       const empty = el('div','shelf-empty');
       empty.append(icon('shelf'),el('strong','',t('把散落的文件放到一起','Collect files from different folders')),
-        el('p','',t('在文件夹或搜索结果中按 Alt+S 添加，也可以拖到状态栏的「暂存」。',
-          'Press Alt+S in a folder or search results, or drag items to Shelf in the status bar.')));
+        el('p','',t('在文件夹或搜索结果中右键添加，也可以拖到状态栏的「暂存」。',
+          'Right-click items in a folder or search results to add them, or drag them to Shelf in the status bar.')));
       const picked=q.selection().map(i=>i.path);
       if(picked.length)empty.append(button('shelfAddSelected','add',t('加入选中的 {items}','Add {items}', {items:quantity(picked.length)}),()=>add(picked)));
       list.append(empty);

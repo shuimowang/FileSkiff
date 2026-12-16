@@ -22,7 +22,7 @@ use std::{
     time::{Duration, Instant},
 };
 pub(crate) use transport::{Host, startup};
-pub(crate) use windows::{focused, unregister};
+pub(crate) use windows::{focused, summon, unregister};
 
 pub(crate) const LIMIT: usize = 8 * 1024 * 1024;
 const DEFAULT_TIMEOUT: u64 = 5000;
@@ -526,9 +526,9 @@ fn select_help_language(roots: &[String]) {
     if !roots.is_empty() {
         storage = storage.join("Scopes").join(crate::scope_key(roots));
     }
-    if let Some(tag) = crate::preferences::saved_language(&storage) {
-        crate::i18n::select(tag);
-    }
+    let language =
+        crate::preferences::saved_language(&storage).unwrap_or(crate::i18n::FOLLOW_SYSTEM);
+    crate::i18n::select(language);
 }
 
 pub(crate) fn handles(args: &[String]) -> bool {

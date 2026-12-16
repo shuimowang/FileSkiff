@@ -259,12 +259,8 @@ pub(crate) fn run() -> Result<(), String> {
     let profile = files::local_app_data()
         .ok_or_else(refusal)?
         .join("QingyuExplorer");
-    if let Ok(data) = fs::read(profile.join("Rust/settings.json")) {
-        if let Ok(settings) = serde_json::from_slice::<serde_json::Value>(&data) {
-            if let Some(code) = settings["prefs"]["language"].as_str() {
-                i18n::select(code);
-            }
-        }
+    if let Some(language) = crate::preferences::saved_language(&profile.join("Rust")) {
+        i18n::select(language);
     }
     let _guard = Guard::maintenance()?;
     let exe = std::env::current_exe().map_err(|_| refusal())?;
@@ -333,6 +329,11 @@ pub(crate) fn run() -> Result<(), String> {
     }
     if binding["menu"] == true {
         summary.push_str(t("• 资源管理器右键菜单\n", "• Explorer context menu\n"));
+    }
+    let login_label = t("登录 Windows 时启动", "Start when I sign in to Windows");
+    if binding["login"] == true {
+        summary.push_str(&format!("• {login_label}\n"));
+        details.push(format!("{remove}  {login_label}"));
     }
     if managed {
         summary.push_str(&format!(
@@ -408,6 +409,9 @@ pub(crate) fn run() -> Result<(), String> {
             shortcuts.len()
         ));
     }
+    if binding["login"] == true {
+        confirm.push_str(&format!("\n{remove}  {login_label}"));
+    }
     if dialog(
         title,
         &confirm,
@@ -420,6 +424,7 @@ pub(crate) fn run() -> Result<(), String> {
         return Ok(());
     }
     let finalizer = Recycle::prepare(&exe)?;
+    crate::background::stop_for_uninstall(&exe)?;
     integration.apply(remove_links)?;
     if managed {
         let report = packages::remove(&ids)?;

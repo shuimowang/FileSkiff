@@ -32,11 +32,17 @@ def check_help(cli: Path, app: Path, profile: Path, env):
         assert not proc.stderr, proc.stderr
         return proc.stdout.decode("utf-8").rstrip("\r\n")
 
+    # A fresh profile and an explicit "follow Windows" preference should
+    # produce the same resolved locale. Help must not persist that locale.
+    default = json.loads(run(cli, "--help", "--json"))
+    assert default["language"] in {"en", "zh-CN", "zh-TW", "ja", "ko"}
+    assert not settings.exists()
+    state = {"active": 0, "tabs": [], "favorites": [], "prefs": {}}
     for language, heading in [
         ("en", "Usage"), ("zh-TW", "用法"), ("ja", "使い方"),
         ("ko", "사용법"), ("zh-CN", "用法"),
     ]:
-        state = {"active": 0, "tabs": [], "favorites": [], "prefs": {"language": language}}
+        state["prefs"]["language"] = language
         saved = json.dumps(state).encode()
         settings.write_bytes(saved)
         overview = run(cli, "--help")
@@ -52,6 +58,13 @@ def check_help(cli: Path, app: Path, profile: Path, env):
             assert page["language"] == language and page["topic"] == topic
             assert page["help"] == (overview if not topic else run(cli, "--help", "--" + topic))
         assert settings.read_bytes() == saved
+    state["prefs"]["language"] = "system"
+    saved = json.dumps(state).encode()
+    settings.write_bytes(saved)
+    followed = json.loads(run(cli, "--help", "--json"))
+    assert followed["language"] == default["language"]
+    assert followed["help"] == default["help"]
+    assert settings.read_bytes() == saved
     assert run(cli, "/?", "select") == run(cli, "--help=select")
     failure = json.loads(run(cli, "--help", "not-a-command", "--json", status=2))
     assert failure["error"] == "invalid_argument"

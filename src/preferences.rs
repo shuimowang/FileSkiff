@@ -111,11 +111,38 @@ fn read(file: &Path) -> Result<Option<Value>, String> {
         .ok_or_else(invalid)
 }
 
-// CLI help only needs the last published setting. The desktop replaces
+// CLI help and background tasks only need the last published setting. The desktop replaces
 // settings atomically, so a reader needs neither a session nor a write lock.
 pub(crate) fn saved_language(storage: &Path) -> Option<&'static str> {
     let state = read(&storage.join(SETTINGS_FILE)).ok()??;
-    crate::i18n::supported_tag(state["prefs"]["language"].as_str()?)
+    crate::i18n::supported_preference(state["prefs"]["language"].as_str()?)
+}
+
+// A background setting belongs to the profile, not to a particular tab
+// snapshot. The GUI merge preserves this top-level field across windows.
+pub(crate) fn background(storage: &Path) -> Result<Value, String> {
+    Ok(read(&storage.join(SETTINGS_FILE))?
+        .and_then(|mut v| v.as_object_mut()?.remove("background"))
+        .unwrap_or_default())
+}
+
+pub(crate) fn replace_background(
+    storage: &Path,
+    expected: &Value,
+    next: &Value,
+) -> Result<(), String> {
+    let file = storage.join(SETTINGS_FILE);
+    let _lock = WriteLock::acquire(&file)?;
+    let mut state = read(&file)?.ok_or_else(busy)?;
+    if &state["background"] != expected {
+        return Err(busy());
+    }
+    if next.is_null() {
+        state.as_object_mut().unwrap().remove("background");
+    } else {
+        state["background"] = next.clone();
+    }
+    publish(&file, &state)
 }
 
 fn publish(path: &Path, data: &Value) -> Result<(), String> {
@@ -406,6 +433,25 @@ mod tests {
     }
 
     #[test]
+    fn standby_settings_survive_an_older_window_saving_its_own_preferences() {
+        let dir = tempdir().unwrap();
+        let base = snapshot();
+        let opened = initialize(dir.path(), &base, false);
+        let cfg = json!({"owner":"local","hotkey":"Ctrl+Alt+E","tray":true});
+        assert!(background(dir.path()).unwrap().is_null());
+        replace_background(dir.path(), &Value::Null, &cfg).unwrap();
+        let mut updated = base.clone();
+        updated["prefs"]["shortcuts"] = json!({"newTab":["Ctrl+J"]});
+        opened.save(2, &updated).unwrap();
+        assert_eq!(background(dir.path()).unwrap(), cfg);
+        assert!(replace_background(dir.path(), &Value::Null, &Value::Null).is_err());
+        replace_background(dir.path(), &cfg, &Value::Null).unwrap();
+        let saved = opened.load().0;
+        assert_eq!(saved["prefs"]["shortcuts"], updated["prefs"]["shortcuts"]);
+        assert!(saved.get("background").is_none());
+    }
+
+    #[test]
     fn cli_reads_the_published_language_without_altering_settings() {
         let dir = tempdir().unwrap();
         let storage = dir.path();
@@ -414,7 +460,7 @@ mod tests {
 
         let path = storage.join(SETTINGS_FILE);
         let mut state = snapshot();
-        for tag in ["zh-CN", "en", "zh-TW", "ja", "ko"] {
+        for tag in ["system", "zh-CN", "en", "zh-TW", "ja", "ko"] {
             state["prefs"]["language"] = tag.into();
             publish(&path, &state).unwrap();
             assert_eq!(saved_language(storage), Some(tag));

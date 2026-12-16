@@ -1,6 +1,6 @@
 # FileSkiff 命令行与第三方接入
 
-**适用版本**　2.0.0-preview.41，命令能力版本 `apiVersion=1`。桌面程序内置这套接口，调用端不需要安装 Quicker、插件、常驻服务或 SDK。本文中的 HWND 和标签 ID 是示例值。
+**适用版本**　2.0.0-preview.42，命令能力版本 `apiVersion=1`。桌面程序内置这套接口，调用端不需要安装 Quicker、插件、常驻服务或 SDK。本文中的 HWND 和标签 ID 是示例值。
 
 ## 最短接入路径
 
@@ -28,7 +28,7 @@ fileskiff --query active --json
 
 ## 在终端查看帮助
 
-`fileskiff --help` 按功能分组显示命令。帮助文字跟随青屿设置中的语言，支持简体中文、繁体中文、英语、日语和韩语。命令名、选项名和 JSON 字段名保持不变。
+`fileskiff --help` 按功能分组显示命令。帮助文字跟随「设置 → 常规 → 语言」的选择，支持简体中文、繁体中文、英语、日语和韩语。选择「跟随系统」时，返回的 `language` 是实际显示语言的代码。命令名、选项名和 JSON 字段名保持不变。
 
 | 想了解什么 | 在终端运行 |
 | --- | --- |
@@ -51,6 +51,8 @@ $reply.help
 ```
 
 返回的单行 JSON 包含 `ok`、`requestId`、`version`、`language`、`topic` 和 `help`。`language` 表示帮助语言，如 `zh-CN`。`topic` 是不带 `--` 的标准名称，如 `select`，查看总览时为 `null`。未知主题返回退出码 2，加 `--json` 时可读取 `error=invalid_argument`。判断程序是否支持某项功能时使用 `--capabilities --json`，避免依赖本地化帮助的具体措辞。
+
+青屿的全局唤出快捷键与命令行可以独立使用。默认在青屿中按 `Ctrl+Shift+P` 可打开「键盘快捷键」并录入全局组合键。只使用命令行时，无需启用登录启动或通知区域图标。
 
 ## 命令与组合
 

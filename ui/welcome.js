@@ -1,7 +1,7 @@
 (() => {
   'use strict';
   const q = window.Qingyu;
-  const {t, choices} = FileSkiffI18n;
+  const {t, fillLanguageMenu} = FileSkiffI18n;
   const make = (tag, cls, text) => {
     const n = document.createElement(tag);
     if (cls) n.className = cls;
@@ -23,11 +23,6 @@
     title.id = 'guideTitle';
     const lang = make('select');
     lang.id = 'guideLanguage';
-    for (const [value,name] of choices()) {
-      const option = new Option(name,value);
-      option.lang = value;
-      lang.add(option);
-    }
     const close = make('button','icon-button');
     close.id = 'guideClose';
     close.append(make('span','icon icon-close'));
@@ -83,7 +78,7 @@
       close.title = t('关闭','Close');
       close.setAttribute('aria-label',close.title);
       lang.setAttribute('aria-label',t('语言','Language'));
-      lang.value = lang.lang = q.state.prefs.language;
+      fillLanguageMenu(lang, q.state.prefs.language);
       themes.replaceChildren(FileSkiffSettings.themePicker());
       label.textContent = t('将 fileskiff 加入用户 PATH','Add fileskiff to your PATH');
       tips.replaceChildren();
