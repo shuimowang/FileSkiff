@@ -3,6 +3,7 @@
 mod keys;
 pub(crate) mod login;
 mod resident;
+mod win_e;
 
 use crate::user_registry::wide;
 use crate::{
@@ -37,6 +38,8 @@ const READY: usize = 1;
 const CONFLICT: usize = 2;
 const NO_ICON: usize = 3;
 const STOPPED: usize = 4;
+const WIN_E_UNAVAILABLE: usize = 5;
+const WIN_E_ACTIVE: u32 = WM_APP + 174;
 
 fn unavailable() -> String {
     t(
@@ -62,6 +65,11 @@ fn other_copy() -> String {
 fn status_error(code: usize) -> String {
     match code {
         CONFLICT => hotkey_busy(),
+        WIN_E_UNAVAILABLE => t(
+            "未能启用 Win+E，仍由系统资源管理器处理。",
+            "Could not enable Win+E. File Explorer still handles it.",
+        )
+        .into(),
         NO_ICON => t(
             "无法注册 Windows 通知图标。",
             "Could not register the notification area icon.",
@@ -91,10 +99,15 @@ struct Options {
     owner: PathBuf,
     tray: bool,
     hotkey: String,
+    #[serde(default, rename = "winE", skip_serializing_if = "std::ops::Not::not")]
+    win_e: bool,
 }
 impl Options {
     fn enabled(&self) -> bool {
-        self.tray || !self.hotkey.is_empty()
+        self.win_e || self.keep_alive(false)
+    }
+    fn keep_alive(&self, startup: bool) -> bool {
+        startup || self.tray || !self.hotkey.is_empty()
     }
     fn stored(&self) -> Value {
         if self.enabled() {
@@ -147,6 +160,22 @@ impl Profile {
             roots,
             target,
             id,
+        }
+    }
+    pub(crate) fn window_lease(&self) -> Option<std::os::windows::io::OwnedHandle> {
+        win_e::join(&win_e::marker(self))
+    }
+    pub(crate) fn window_closed(&self) {
+        let hwnd = self.window();
+        if !hwnd.is_null() && Self::owner(hwnd) {
+            unsafe {
+                windows_sys::Win32::UI::WindowsAndMessaging::PostMessageW(
+                    hwnd,
+                    win_e::RECHECK,
+                    0,
+                    0,
+                );
+            }
         }
     }
     fn target(&self) -> Result<&Path> {
@@ -283,6 +312,7 @@ impl Profile {
         match action {
             "status" => (),
             "tray" => next.tray = flag()?,
+            "winE" => next.win_e = flag()?,
             "startup" if self.roots.is_empty() => {
                 login.as_ref().map_err(Clone::clone)?;
                 startup = flag()?;
@@ -305,19 +335,28 @@ impl Profile {
             if startup != before {
                 login::set(self.target()?, startup)?;
             }
-            let update_profile = matches!(action, "tray" | "hotkey") && updated != raw;
+            let update_profile = matches!(action, "tray" | "hotkey" | "winE") && updated != raw;
             if update_profile {
                 preferences::replace_background(&self.storage, &raw, &updated)?;
             }
             if let Err(error) = self.synchronize(next.enabled() || startup) {
-                if update_profile {
-                    preferences::replace_background(&self.storage, &updated, &raw)?;
+                // A conflict in some other setting must never reverse an
+                // explicit opt-out. Keep the switch off even on an IPC timeout.
+                if action == "winE" && !next.win_e {
+                    let h = self.window();
+                    if !h.is_null() && Self::owner(h) && self.message(h, WIN_E_ACTIVE) != Ok(0) {
+                        return Err(error);
+                    }
+                } else {
+                    if update_profile {
+                        preferences::replace_background(&self.storage, &updated, &raw)?;
+                    }
+                    if startup != before {
+                        login::set(self.target()?, before)?;
+                    }
+                    let _ = self.synchronize(old.enabled() || before);
+                    return Err(error);
                 }
-                if startup != before {
-                    login::set(self.target()?, before)?;
-                }
-                let _ = self.synchronize(old.enabled() || before);
-                return Err(error);
             }
         }
         let h = self.window();
@@ -326,6 +365,8 @@ impl Profile {
         } else {
             self.message(h, STATUS).unwrap_or(0)
         };
+        let win_e_active =
+            state != STOPPED && !h.is_null() && self.message(h, WIN_E_ACTIVE) == Ok(1);
         let warning = if (next.enabled() || startup) && state != READY {
             Some(status_error(state))
         } else {
@@ -333,7 +374,7 @@ impl Profile {
         };
         Ok(
             json!({"startup":startup,"tray":next.tray,"hotkey":next.hotkey,"running":state==READY,
-            "warning":warning,"startupError":login.err(),"scoped":!self.roots.is_empty()}),
+            "winE":next.win_e,"winEActive":win_e_active,"warning":warning,"startupError":login.err(),"scoped":!self.roots.is_empty()}),
         )
     }
 }
@@ -398,4 +439,29 @@ pub(crate) fn standby(args: Vec<String>) -> Result<()> {
         return Ok(());
     }
     resident::run(profile)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn win_e_is_independent_and_does_not_force_standby() {
+        let old = json!({"owner":"C:\\Files\\FileSkiff.exe","tray":false,"hotkey":"Ctrl+Alt+E"});
+        let mut cfg: Options = serde_json::from_value(old.clone()).unwrap();
+        assert!(!cfg.win_e);
+        assert_eq!(cfg.stored(), old);
+        cfg.win_e = true;
+        assert!(cfg.keep_alive(false));
+        assert_eq!(cfg.stored()["hotkey"], "Ctrl+Alt+E");
+        cfg.hotkey.clear();
+        assert!(cfg.enabled());
+        assert!(!cfg.keep_alive(false));
+        assert!(cfg.keep_alive(true));
+        assert_eq!(cfg.stored()["winE"], true);
+        cfg.tray = true;
+        assert!(cfg.keep_alive(false));
+        cfg.tray = false;
+        cfg.win_e = false;
+        assert!(cfg.stored().is_null());
+    }
 }

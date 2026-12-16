@@ -750,6 +750,7 @@ fn desktop() -> Result<(), String> {
         roots.clone(),
         desktop_entry.clone(),
     ));
+    let mut window_lease = standby.window_lease();
     let model = Arc::new(Model::new(
         storage.clone(),
         Arc::clone(&standby),
@@ -1095,6 +1096,8 @@ fn desktop() -> Result<(), String> {
                 }
                 taskbar_shell::clear_window(window.hwnd() as isize);
                 automation::unregister(window.hwnd() as isize);
+                drop(window_lease.take());
+                model.standby.window_closed();
                 closing.store(true, Ordering::Release);
                 files::compare::cancel_active();
                 files::cancel_copies();

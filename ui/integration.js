@@ -171,10 +171,104 @@
     return { section, message, update, lock };
   }
 
+  // Standby is independent of the shell menu and PATH. A saved preference
+  // may still be on after the user explicitly exits the background process.
+  function winETools() {
+    const section = node('section', 'integration-win-e');
+    const line = node('div', 'integration-line');
+    const title = t('使用 Win+E 打开青屿', 'Use Win+E to open FileSkiff');
+    const state = node('span', 'integration-state', t('正在读取状态…', 'Reading status…'));
+    state.id = 'winEState';
+    const toggle = switchButton('winEToggle', title, 'winEState winEHint winEStatus',
+      () => update('winE', toggle.getAttribute('aria-checked') !== 'true'));
+    toggle.disabled = true;
+    line.append(node('strong', '', title), state, toggle);
+    const hint = node('p', 'integration-note');
+    hint.id = 'winEHint';
+    const message = node('p', 'integration-note');
+    message.id = 'winEStatus';
+    message.setAttribute('role', 'status');
+    const retry = button('winERetry', '', () => update(live?.winE ? 'retry' : 'status'));
+    retry.hidden = true;
+    section.append(line, hint, message, retry);
+
+    let live, writing = false, serial = 0;
+    function render(error) {
+      // A slow shutdown may leave the old handler active for a moment.
+      // Keep the switch on until another click can safely retry turning it off.
+      const active = !!live?.winEActive;
+      const enabled = active || !!live?.winE;
+      const paused = enabled && !active;
+      const standby = live?.tray || live?.startup || live?.hotkey;
+      state.textContent = !live ? t('读取失败', 'Unavailable') : paused ? t('已暂停', 'Paused')
+        : active ? t('已启用', 'On') : t('已关闭', 'Off');
+      state.classList.toggle('active', active);
+      toggle.setAttribute('aria-checked', String(enabled));
+      toggle.disabled = !live;
+      if (!enabled) {
+        hint.textContent = t('开启后可用 Win+E 唤出青屿，原有的全局快捷键仍可使用。',
+          'Use Win+E to bring up FileSkiff alongside your existing global shortcut.');
+      } else if (paused) {
+        hint.textContent = t('Win+E 已暂停，恢复前仍打开 Windows 资源管理器。',
+          'Win+E is paused. File Explorer handles it until you resume.');
+      } else if (standby) {
+        hint.textContent = t('按 Win+E 唤回青屿，没有窗口时新建一个。关闭开关或退出后台后恢复资源管理器。',
+          'Win+E brings back FileSkiff or opens a new window. Turn this off or exit standby to restore File Explorer.');
+      } else {
+        hint.textContent = t('按 Win+E 唤回最近使用的青屿窗口。关闭开关或最后一个窗口后恢复资源管理器。',
+          'Win+E brings back your most recent FileSkiff window. Turn this off or close the last window to restore File Explorer.');
+      }
+      message.textContent = error || (paused && live.warning) || '';
+      message.classList.toggle('error', !!message.textContent);
+      retry.hidden = !!live && !paused;
+      retry.disabled = false;
+      retry.textContent = paused ? t('恢复 Win+E', 'Resume Win+E') : t('重试', 'Retry');
+    }
+
+    async function update(action = 'status', value) {
+      if (writing) return;
+      const ticket = ++serial;
+      writing = action !== 'status';
+      if (writing) {
+        toggle.disabled = retry.disabled = true;
+        section.setAttribute('aria-busy', 'true');
+        message.classList.remove('error');
+        message.textContent = t('正在应用更改…', 'Applying changes…');
+      }
+      let next, failure;
+      try {
+        next = await q.rpc('background', { action, value });
+      } catch (error) {
+        failure = error.message;
+        if (writing) {
+          try { next = await q.rpc('background', { action: 'status' }); }
+          catch (readError) { failure = readError.message; }
+        }
+      }
+      if (ticket !== serial || !section.isConnected) return;
+      writing = false;
+      section.setAttribute('aria-busy', 'false');
+      live = next;
+      render(failure);
+    }
+    const refresh = () => update();
+    section.addEventListener('refresh-standby', refresh);
+    return { section, refresh };
+  }
+
+  // Re-check after a tray exit or another window changing the preference.
+  window.addEventListener('focus', () => {
+    document.querySelector('.integration-win-e')?.dispatchEvent(new Event('refresh-standby'));
+  });
+
   function mount(host, tools, context) {
     const panel = node('section', 'integration-panel');
     panel.id = 'integrationPanel';
-    const refresh = button('integrationRefresh', t('刷新状态', 'Refresh status'), () => request(), 'refresh');
+    const winE = winETools();
+    const refresh = button('integrationRefresh', t('刷新状态', 'Refresh status'), () => {
+      winE.refresh();
+      request();
+    }, 'refresh');
     const help = button('commandHelpButton', t('命令帮助', 'Command help'),
       e => context.openCommands('open', e.currentTarget), 'command-guide');
     help.append(node('span', '', t('命令帮助', 'Command help')));
@@ -202,7 +296,7 @@
     const commands = node('section', 'integration-commands');
     commands.id = 'commandExamples';
     commands.hidden = true;
-    body.append(menu, path.section, commands);
+    body.append(menu, winE.section, path.section, commands);
     panel.append(body);
     host.append(panel);
 
@@ -277,6 +371,7 @@
         path.lock(status?.pathEntry);
       }
     }
+    winE.refresh();
     request();
   }
 

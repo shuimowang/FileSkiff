@@ -1,4 +1,4 @@
-//! The worker asks Windows for one explicit combination. No keyboard hook.
+//! User-defined shortcuts use RegisterHotKey. Win+E has a separate, opt-in path.
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN,
 };

@@ -10,6 +10,7 @@
 .integration-note { font-size: 12px; color: var(--muted); margin: 5px 0 0; overflow-wrap: anywhere; }
 .integration-body .error { color: var(--danger); }
 .integration-note:empty { display: none; }
+.integration-win-e #winERetry { margin-top:8px; color:var(--accent); }
 .integration-fixes { margin-top: 8px; }
 .dialog .integration-switch {
   position: relative;

@@ -2,11 +2,15 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[下载 Windows x64 版 · 11.13 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.42/FileSkiff.exe) · [版本说明与校验值](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.42)
+[下载 Windows x64 版 · 11.19 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.43/FileSkiff.exe) · [版本说明与校验值](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.43)
 
 青屿是一款用 Rust 开发的 Windows 文件管理器。**双击 `FileSkiff.exe` 即可独立运行。** 本机搜索、文件预览、压缩解压、文件夹监控和两台 Windows 电脑之间的互传都能直接使用。
 
-**2.0.0-preview.42**　在青屿中按 `Ctrl+Shift+P` 打开「设置 → 键盘快捷键」，按命令名或按键搜索。46 个应用内命令都能自定义快捷键。点击现有绑定或「未设置」，再按下新组合即可。
+**2.0.0-preview.43**　在「设置 → 系统集成」开启「使用 Win+E 打开青屿」，按 `Win+E` 就能回到最近使用的青屿窗口，原来的标签页和选区都在。这个开关默认关闭，可以和自定义全局快捷键一起使用。
+
+![青屿设置中的「使用 Win+E 打开青屿」独立开关，默认关闭](docs/screenshots/zh-win-e.png)
+
+**键盘快捷键**　在青屿中按 `Ctrl+Shift+P` 打开「设置 → 键盘快捷键」，按命令名或按键搜索。46 个应用内命令都能自定义快捷键。点击现有绑定或「未设置」，再按下新组合即可。
 
 ![青屿键盘快捷键设置，可按命令名或按键搜索并修改绑定](docs/screenshots/zh-shortcuts.png)
 
@@ -64,14 +68,14 @@
 
 ## 开始使用
 
-1. 从 [2.0.0-preview.42 发布页](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.42) 下载 `FileSkiff.exe`，放到准备长期使用的目录，双击运行即可。预览版 EXE 未签名，发布页提供 `SHA256SUMS.txt` 供校验。
+1. 从 [2.0.0-preview.43 发布页](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.43) 下载 `FileSkiff.exe`，放到准备长期使用的目录，双击运行即可。预览版 EXE 未签名，发布页提供 `SHA256SUMS.txt` 供校验。
 2. 在「设置 → 常规 → 语言」选择简体中文、English、繁體中文、日本語或 한국어。选择「跟随系统」后，青屿会匹配支持的 Windows 显示语言。手动切换立即生效，下次启动会记住你的选择。[查看常规设置](docs/screenshots/zh-settings.png)
 3. 在文件列表中按 **Ctrl+F** 搜索文件名。试试输入 `报告 file:` 找文件，或输入 `报告 folder:` 找文件夹。首次运行时，青屿会在后台建立本机索引，结果会逐步出现。下次启动直接使用已保存的索引。[查看搜索示例](docs/screenshots/zh-search.png)
 
 <details>
-<summary>核对 Windows x64 版下载文件（11.13 MiB，11,667,456 字节）</summary>
+<summary>核对 Windows x64 版下载文件（11.19 MiB，11,735,040 字节）</summary>
 
-在下载目录中打开 PowerShell，运行 `Get-FileHash .\FileSkiff.exe -Algorithm SHA256`。`2.0.0-preview.42` 的 SHA-256 为 `425D450A7F9552609365FC5D2AF60ACF7C73287500F6DF8FCC393C2FF4274BEE`。
+在下载目录中打开 PowerShell，运行 `Get-FileHash .\FileSkiff.exe -Algorithm SHA256`。`2.0.0-preview.43` 的 SHA-256 为 `1E778E747A51CE7F8B81FD1093414A4215610388DF133005935C26A108573131`。
 
 </details>
 
@@ -276,6 +280,14 @@
 ## 系统集成与外部调用
 
 在「设置 → 系统集成」里，Windows 右键菜单和用户 PATH 仍可分别设置。接入 Quicker 前无需修改这两项。
+
+### 让 Win+E 恢复打开 Windows 资源管理器
+
+在「设置 → 系统集成」关闭「使用 Win+E 打开青屿」即可立即恢复。青屿会记住你的选择，「常规」里的自定义全局快捷键和 Windows 文件关联保持不变。
+
+如果只开启了这一项，关闭最后一个青屿窗口也会让 `Win+E` 恢复打开资源管理器。下次启动青屿时，开关仍然有效。
+
+如果还启用了通知区域图标、全局快捷键或登录启动，青屿在所有窗口关闭后仍会待命。此时按 `Win+E` 会新建一个青屿窗口。想临时恢复系统行为，可以右键点击青屿的通知区域图标，选择「退出后台」。
 
 ### 接入 Quicker 资源管理器
 

@@ -137,6 +137,10 @@
         return;
       }
       if (live?.hotkey === key) return stop();
+      if (key === 'Win+E') {
+        note(t('请在「系统集成」中单独设置 Win+E。', 'Set Win+E separately in System integration.'));
+        return;
+      }
       const conflict = shortcuts.conflict(key);
       if (conflict) {
         note(t('{key} 已分配给「{name}」，请先移除原绑定。','{key} is assigned to “{name}”. Clear it first.',{key,name:conflict}),true);

@@ -2,15 +2,19 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[Windows x64 版をダウンロード](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.42/FileSkiff.exe) · [v2.0.0-preview.42 のリリースノートとチェックサム](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.42)
+[Windows x64 版をダウンロード](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.43/FileSkiff.exe) · [v2.0.0-preview.43 のリリースノートとチェックサム](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.43)
 
-`FileSkiff.exe` · 11,667,456 バイト（11.13 MiB）
+`FileSkiff.exe` · 11,735,040 バイト（11.19 MiB）
 
-**SHA-256**　`425D450A7F9552609365FC5D2AF60ACF7C73287500F6DF8FCC393C2FF4274BEE`
+**SHA-256**　`1E778E747A51CE7F8B81FD1093414A4215610388DF133005935C26A108573131`
 
 FileSkiff は Rust で開発した Windows 用ファイルマネージャーです。**`FileSkiff.exe` をダブルクリックするだけで使えます。** ファイルの検索、プレビュー、圧縮・展開、フォルダーの監視、Windows PC 同士のファイル転送をこのアプリだけで行えます。
 
-**2.0.0-preview.42**　FileSkiff で `Ctrl+Shift+P` を押すと「設定 → キーボードショートカット」が開きます。コマンド名やキーで検索し、アプリ内の 46 個のコマンドにショートカットを割り当てられます。現在の割り当てか「未設定」をクリックして、新しいキーの組み合わせを押してください。
+**2.0.0-preview.43**　「設定 → システム連携」で「Win+E で FileSkiff を開く」をオンにすると、`Win+E` で最後に使ったウィンドウに戻れます。タブや選択状態はそのままです。この設定は既定でオフになっており、独自のグローバルショートカットと併用できます。
+
+![システム連携の「Win+E で FileSkiff を開く」スイッチ。既定はオフ](docs/screenshots/ja-win-e.png)
+
+**キーボードショートカット**　FileSkiff で `Ctrl+Shift+P` を押すと「設定 → キーボードショートカット」が開きます。コマンド名やキーで検索し、アプリ内の 46 個のコマンドにショートカットを割り当てられます。現在の割り当てか「未設定」をクリックして、新しいキーの組み合わせを押してください。
 
 ![コマンド名やキーで検索してショートカットを変更できる設定画面（英語表示）](docs/screenshots/en-shortcuts.png)
 
@@ -79,7 +83,7 @@ FileSkiff では、[Excel と Word のファイルを読み取り専用でプレ
 
 ## 使い始める
 
-1. [v2.0.0-preview.42](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.42) から `FileSkiff.exe` をダウンロードし、今後も使うフォルダーに保存します。通常のユーザー権限で起動してください。このプレビュー版にはデジタル署名がありません。ダウンロードしたファイルの SHA-256 は、リリースページの `SHA256SUMS.txt` と照合できます。
+1. [v2.0.0-preview.43](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.43) から `FileSkiff.exe` をダウンロードし、今後も使うフォルダーに保存します。通常のユーザー権限で起動してください。このプレビュー版にはデジタル署名がありません。ダウンロードしたファイルの SHA-256 は、リリースページの `SHA256SUMS.txt` と照合できます。
 2. 初回起動時に言語と外観を選びます。「システムに従う」を選ぶと、対応する Windows の表示言語が使われます。後から「設定 → 全般 → 言語」で簡体字中国語、英語、繁体字中国語、日本語、韓国語に切り替えられます。変更はすぐに反映され、次回以降も有効です。[全般設定の画面](docs/screenshots/en-settings.png)
 3. **Ctrl+F** を押して名前の一部を入力します。初回はバックグラウンドでローカルインデックスを作成し、登録できたものから検索結果に表示します。次回からは保存済みのインデックスを使います。[検索画面](docs/screenshots/en-search.png)
 
@@ -421,6 +425,14 @@ ZIP 内のファイルを選ぶと、アーカイブ全体を展開せずに文�
 
 「設定 → システム連携」で、エクスプローラーの右クリックメニューとユーザーの PATH を個別に設定できます。Quicker との接続にどちらも必須ではありません。
 
+### Win+E で Windows のエクスプローラーを開く設定に戻す
+
+「設定 → システム連携」で「Win+E で FileSkiff を開く」をオフにすると、すぐに元の動作に戻ります。設定は保存されます。「全般」で設定したグローバルショートカットや Windows のファイルの関連付けは変わりません。
+
+この設定だけをオンにした場合は、最後のウィンドウを閉じても元の動作に戻ります。次に FileSkiff を起動すると、再び `Win+E` で FileSkiff を呼び出せます。
+
+通知領域のアイコン、グローバルショートカット、サインイン時の起動のいずれかが有効な場合は、すべてのウィンドウを閉じても待機が続きます。この状態で `Win+E` を押すと、FileSkiff の新しいウィンドウが開きます。一時的にエクスプローラーに戻すには、通知領域のアイコンを右クリックして「バックグラウンド待機を終了」を選びます。
+
 ### Quicker に接続
 
 1. FileSkiff で見慣れたフォルダーを開き、いくつかファイルを選択します。「設定 → システム連携」で「コマンド例」の右上にある「プログラムのパスをコピー」をクリックします。
@@ -526,7 +538,7 @@ FileSkiff.exe --quicker-fm call --request-file "C:\Users\Alice\AppData\Local\Tem
 
 「設定 → バージョン情報」で実行中のバージョンを確認し、GitHub のページを開いたり、アドレスをコピーしたりできます。「更新を確認」を選ぶと、プレビュー版では正式版とプレビュー版の両方を確認します。[バージョン情報の画面](docs/screenshots/en-about.png)
 
-- **単体版**　「ダウンロードして更新」を選ぶと、GitHub リリースのファイルサイズと SHA-256 を照合してから現在の EXE を置き換えます。いったん閉じて開き直すと更新が完了します。古いバージョンで更新機能がない場合は、[リリースページ](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.42)から新しい EXE をダウンロードしてください。
+- **単体版**　「ダウンロードして更新」を選ぶと、GitHub リリースのファイルサイズと SHA-256 を照合してから現在の EXE を置き換えます。いったん閉じて開き直すと更新が完了します。古いバージョンで更新機能がない場合は、[リリースページ](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.43)から新しい EXE をダウンロードしてください。
 - **Quicker 版**　案内が表示されたら [FileSkiff アクションの共有ページ](https://getquicker.net/Sharedaction?code=8203df46-3205-4466-a393-944edd208461)で更新します。アクションから起動すると、初回も次回以降も最大化して開きます。
 
 EXE をダブルクリックすると通常サイズで開きます。ショートカットから最大化して開くには、EXE のパスの後ろに `--maximized` を追加します。開くフォルダーも指定できます。例として `FileSkiff.exe --maximized "D:\Work files"` を使うと、指定した作業フォルダーが最大化して開きます。

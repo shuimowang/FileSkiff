@@ -1,6 +1,6 @@
 # FileSkiff 命令行与第三方接入
 
-**适用版本**　2.0.0-preview.42，命令能力版本 `apiVersion=1`。桌面程序内置这套接口，调用端不需要安装 Quicker、插件、常驻服务或 SDK。本文中的 HWND 和标签 ID 是示例值。
+**适用版本**　2.0.0-preview.43，命令能力版本 `apiVersion=1`。桌面程序内置这套接口，调用端不需要安装 Quicker、插件、常驻服务或 SDK。本文中的 HWND 和标签 ID 是示例值。
 
 ## 最短接入路径
 

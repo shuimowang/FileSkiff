@@ -1,6 +1,6 @@
 [package]
 name = "fileskiff"
-version = "2.0.0-preview.42"
+version = "2.0.0-preview.43"
 edition = "2024"
 description = "FileSkiff, a dual-pane Windows file manager with local search and file previews"
 license = "GPL-3.0-only"

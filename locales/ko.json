@@ -1626,5 +1626,13 @@
   "Press a shortcut such as Ctrl+Alt+E. Esc cancels.": "Ctrl+Alt+E 같은 키 조합을 누르세요. Esc로 취소합니다.",
   "Show FileSkiff with a global shortcut": "전역 단축키로 FileSkiff 열기",
   "Show an icon in the notification area": "알림 영역에 아이콘 표시",
-  "Start in the background without opening a window.": "창을 열지 않고 백그라운드에서 대기합니다."
+  "Start in the background without opening a window.": "창을 열지 않고 백그라운드에서 대기합니다.",
+  "Use Win+E to open FileSkiff": "Win+E로 FileSkiff 열기",
+  "Win+E brings back your most recent FileSkiff window. Turn this off or close the last window to restore File Explorer.": "Win+E로 최근 사용한 FileSkiff 창을 불러옵니다. 이 설정을 끄거나 마지막 창을 닫으면 Win+E로 파일 탐색기가 열립니다.",
+  "Win+E brings back FileSkiff or opens a new window. Turn this off or exit standby to restore File Explorer.": "Win+E로 FileSkiff를 불러오며, 창이 없으면 새 창을 엽니다. 이 설정을 끄거나 대기 모드를 종료하면 Win+E로 파일 탐색기가 열립니다.",
+  "Win+E is paused. File Explorer handles it until you resume.": "Win+E 설정이 일시 중지되었습니다. 다시 사용하기 전까지는 파일 탐색기가 열립니다.",
+  "Resume Win+E": "Win+E 다시 사용",
+  "Set Win+E separately in System integration.": "Win+E는 시스템 통합에서 별도로 설정하세요.",
+  "Could not enable Win+E. File Explorer still handles it.": "Win+E를 사용 설정하지 못했습니다. 파일 탐색기가 계속 열립니다.",
+  "Use Win+E to bring up FileSkiff alongside your existing global shortcut.": "기존 전역 단축키와 함께 Win+E로도 FileSkiff를 열 수 있습니다."
 }

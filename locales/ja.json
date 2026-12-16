@@ -1626,5 +1626,13 @@
   "Press a shortcut such as Ctrl+Alt+E. Esc cancels.": "Ctrl+Alt+E などのキーを押します。Esc でキャンセルします。",
   "Show FileSkiff with a global shortcut": "グローバルショートカットで FileSkiff を開く",
   "Show an icon in the notification area": "通知領域にアイコンを表示",
-  "Start in the background without opening a window.": "ウィンドウを開かずにバックグラウンドで待機します。"
+  "Start in the background without opening a window.": "ウィンドウを開かずにバックグラウンドで待機します。",
+  "Use Win+E to open FileSkiff": "Win+E で FileSkiff を開く",
+  "Win+E brings back your most recent FileSkiff window. Turn this off or close the last window to restore File Explorer.": "Win+E で直近の FileSkiff を表示します。オフにするか最後のウィンドウを閉じると、エクスプローラーが開くように戻ります。",
+  "Win+E brings back FileSkiff or opens a new window. Turn this off or exit standby to restore File Explorer.": "Win+E で FileSkiff を表示し、ウィンドウがなければ開きます。オフにするか待機を終了すると、エクスプローラーが開くように戻ります。",
+  "Win+E is paused. File Explorer handles it until you resume.": "Win+E は一時停止中です。再開するまではエクスプローラーが開きます。",
+  "Resume Win+E": "Win+E を再開",
+  "Set Win+E separately in System integration.": "Win+E は「システム連携」で個別に設定してください。",
+  "Could not enable Win+E. File Explorer still handles it.": "Win+E を有効にできませんでした。引き続きエクスプローラーが開きます。",
+  "Use Win+E to bring up FileSkiff alongside your existing global shortcut.": "既存のグローバルショートカットに加えて、Win+E でも FileSkiff を呼び出せます。"
 }

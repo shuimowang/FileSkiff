@@ -19,6 +19,7 @@ use windows_sys::{
 };
 
 const TRAY: u32 = WM_APP + 170;
+const CHECK_WINDOWS: usize = 32;
 pub(super) const LANGUAGE: u32 = WM_APP + 171;
 static RESTART: OnceLock<u32> = OnceLock::new();
 thread_local! { static HOST:RefCell<Option<Host>>=const{RefCell::new(None)}; }
@@ -28,6 +29,9 @@ struct Host {
     profile: Profile,
     tray: bool,
     key: Option<(i32, String)>,
+    win_e: Option<win_e::Binding>,
+    marker: Vec<u16>,
+    window_only: bool,
     pending: Option<(Instant, Child)>,
     state: usize,
 }
@@ -69,7 +73,15 @@ impl Host {
         let Ok((_, options)) = self.profile.read() else {
             return STOPPED;
         };
-        if !options.enabled() && !self.profile.startup().unwrap_or(false) {
+        let window_only = !options.keep_alive(self.profile.startup().unwrap_or(false));
+        self.window_only = window_only;
+        if !options.win_e {
+            self.win_e.take();
+            unsafe {
+                KillTimer(self.window, CHECK_WINDOWS);
+            }
+        }
+        if window_only && (!options.win_e || !win_e::windows_open(&self.marker)) {
             return STOPPED;
         }
         let old = self.key.as_ref().map_or("", |(_, k)| k.as_str());
@@ -109,7 +121,37 @@ impl Host {
             self.icon(NIM_DELETE);
             self.tray = false;
         }
+        if options.win_e {
+            if let Some(ref binding) = self.win_e
+                && binding.active()
+            {
+                binding.scope(window_only);
+            } else {
+                self.win_e.take();
+                match win_e::Binding::install(self.window, self.marker.clone(), window_only) {
+                    Ok(binding) => self.win_e = Some(binding),
+                    Err(code) => result = code,
+                }
+            }
+            // A normal close sends RECHECK immediately. This timer only
+            // reaps a window-only worker if a GUI process died abruptly.
+            unsafe {
+                if window_only {
+                    SetTimer(self.window, CHECK_WINDOWS, 3000, None);
+                } else {
+                    KillTimer(self.window, CHECK_WINDOWS);
+                }
+            }
+        }
         result
+    }
+    fn stop(&mut self) {
+        self.win_e.take();
+        self.state = STOPPED;
+        unsafe {
+            KillTimer(self.window, CHECK_WINDOWS);
+            PostMessageW(self.window, WM_CLOSE, 0, 0);
+        }
     }
 
     fn summon(&mut self) {
@@ -136,12 +178,29 @@ impl Host {
                 set_language(key);
                 self.state = self.reload();
                 if self.state == STOPPED {
-                    unsafe {
-                        PostMessageW(self.window, WM_CLOSE, 0, 0);
-                    }
+                    self.stop();
                 }
             }
             STATUS => (),
+            WIN_E_ACTIVE => {
+                return self.win_e.as_ref().is_some_and(win_e::Binding::active) as LRESULT;
+            }
+            win_e::SUMMON => {
+                if let Some(binding) = self.win_e.as_ref()
+                    && binding.accepts(key)
+                {
+                    if binding.window_only() && !win_e::windows_open(&self.marker) {
+                        self.stop();
+                    } else {
+                        self.summon();
+                    }
+                }
+            }
+            win_e::RECHECK | WM_TIMER if message == win_e::RECHECK || key == CHECK_WINDOWS => {
+                if self.window_only && !win_e::windows_open(&self.marker) {
+                    self.stop();
+                }
+            }
             LANGUAGE => {
                 set_language(key);
                 if self.tray {
@@ -163,6 +222,9 @@ impl Host {
                 // Also retry if the shell was not ready at sign-in.
                 self.tray = false;
                 self.state = self.reload();
+                if self.state == STOPPED {
+                    self.stop();
+                }
             }
             _ => return 0,
         }
@@ -171,6 +233,7 @@ impl Host {
 }
 impl Drop for Host {
     fn drop(&mut self) {
+        self.win_e.take();
         if self.tray {
             self.icon(NIM_DELETE);
         }
@@ -252,7 +315,19 @@ unsafe extern "system" fn procedure(window: HWND, msg: u32, w: WPARAM, l: LPARAM
         menu(window);
         return 0;
     }
-    if matches!(msg, APPLY | STATUS | WM_HOTKEY | TRAY | LANGUAGE) || Some(&msg) == RESTART.get() {
+    if matches!(
+        msg,
+        APPLY
+            | STATUS
+            | WIN_E_ACTIVE
+            | WM_HOTKEY
+            | TRAY
+            | LANGUAGE
+            | win_e::SUMMON
+            | win_e::RECHECK
+            | WM_TIMER
+    ) || Some(&msg) == RESTART.get()
+    {
         return HOST.with(|slot| {
             let Ok(mut state) = slot.try_borrow_mut() else {
                 return 0;
@@ -300,7 +375,10 @@ pub(super) fn run(profile: Profile) -> Result<()> {
         }
         let mut host = Host {
             window,
+            marker: win_e::marker(&profile),
+            window_only: false,
             profile,
+            win_e: None,
             tray: false,
             key: None,
             pending: None,

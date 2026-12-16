@@ -2,15 +2,19 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[下載 Windows x64 版](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.42/FileSkiff.exe) · [版本說明與 SHA-256 雜湊值](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.42)
+[下載 Windows x64 版](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.43/FileSkiff.exe) · [版本說明與 SHA-256 雜湊值](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.43)
 
-`FileSkiff.exe` · 11,667,456 位元組（11.13 MiB）
+`FileSkiff.exe` · 11,735,040 位元組（11.19 MiB）
 
-**SHA-256**　`425D450A7F9552609365FC5D2AF60ACF7C73287500F6DF8FCC393C2FF4274BEE`
+**SHA-256**　`1E778E747A51CE7F8B81FD1093414A4215610388DF133005935C26A108573131`
 
 青嶼是以 Rust 開發的 Windows 檔案總管。**按兩下 `FileSkiff.exe` 就能獨立執行。** 搜尋本機檔案、預覽內容、壓縮與解壓縮、監看資料夾，以及在兩台 Windows 電腦之間互傳檔案，都能直接使用。
 
-**2.0.0-preview.42**　在青嶼中按 `Ctrl+Shift+P` 開啟「設定 → 鍵盤快速鍵」，依命令名稱或按鍵搜尋。您可以自訂 46 個應用程式內命令的快速鍵。按一下現有的快速鍵或「未設定」，再按下新的組合鍵即可。
+**2.0.0-preview.43**　在「設定 → 系統整合」開啟「使用 Win+E 開啟青嶼」，按 `Win+E` 就能回到最近使用的青嶼視窗，保留原有的分頁與選取項目。此選項預設關閉，可與自訂全域快捷鍵一起使用。
+
+![青嶼「系統整合」中的 Win+E 獨立開關，預設關閉](docs/screenshots/tw-win-e.png)
+
+**鍵盤快速鍵**　在青嶼中按 `Ctrl+Shift+P` 開啟「設定 → 鍵盤快速鍵」，依命令名稱或按鍵搜尋。您可以自訂 46 個應用程式內命令的快速鍵。按一下現有的快速鍵或「未設定」，再按下新的組合鍵即可。
 
 ![青嶼鍵盤快速鍵設定，可依命令名稱或按鍵搜尋並修改快速鍵，畫面為簡體中文](docs/screenshots/zh-shortcuts.png)
 
@@ -81,7 +85,7 @@
 
 ## 開始使用
 
-1. 從 [2.0.0-preview.42 發行頁面](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.42) 下載 `FileSkiff.exe`，放到打算長期使用的資料夾，再按兩下執行。預覽版 EXE 尚未經數位簽署，可用發行頁面的 `SHA256SUMS.txt` 核對檔案。
+1. 從 [2.0.0-preview.43 發行頁面](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.43) 下載 `FileSkiff.exe`，放到打算長期使用的資料夾，再按兩下執行。預覽版 EXE 尚未經數位簽署，可用發行頁面的 `SHA256SUMS.txt` 核對檔案。
 2. 在「設定 → 一般 → 語言」選擇繁體中文、简体中文、English、日本語或 한국어。選擇「跟隨系統」後，青嶼會採用支援的 Windows 顯示語言。手動切換後立即生效，下次啟動時會記住你的選擇。[查看一般設定](docs/screenshots/zh-settings.png)
 3. 按 **Ctrl+F** 搜尋檔名。輸入 `報告 file:` 尋找檔案，或輸入 `報告 folder:` 尋找資料夾。青嶼會在背景建立本機索引，搜尋結果會陸續出現。下次啟動時會沿用已儲存的索引。[查看搜尋範例](docs/screenshots/zh-search.png)
 
@@ -286,6 +290,14 @@
 ## 系統整合與外部呼叫
 
 在「設定 → 系統整合」中，Windows 右鍵選單與使用者 PATH 可分別設定。連接 Quicker 前無須變更這兩項設定。
+
+### 讓 Win+E 恢復開啟 Windows 檔案總管
+
+在「設定 → 系統整合」關閉「使用 Win+E 開啟青嶼」即可立即恢復。青嶼會記住您的選擇，「一般」中的自訂全域快捷鍵和 Windows 檔案關聯維持不變。
+
+如果只開啟這個選項，關閉最後一個青嶼視窗後，`Win+E` 也會恢復開啟檔案總管，直到下次啟動青嶼。
+
+如果也啟用了通知區域圖示、全域快捷鍵或登入時啟動，關閉所有視窗後青嶼仍會在背景待命。此時按 `Win+E` 會開啟新的青嶼視窗。若要暫時恢復系統原有的行為，請在青嶼的通知區域圖示上按右鍵，選擇「結束背景待命」。
 
 ### 連接 Quicker 檔案管理器
 

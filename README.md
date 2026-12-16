@@ -2,11 +2,15 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[Download for Windows x64 · 11.13 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.42/FileSkiff.exe) · [Release notes and checksums](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.42)
+[Download for Windows x64 · 11.19 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.43/FileSkiff.exe) · [Release notes and checksums](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.43)
 
 FileSkiff is a Windows file manager built with Rust. **Double-click `FileSkiff.exe` to get started.** Search local drives, preview files, work with archives, monitor folders and send files between Windows PCs from one app.
 
-**2.0.0-preview.42**　Press `Ctrl+Shift+P` in FileSkiff to open **Settings → Keyboard shortcuts**. Search by command name or key and customize any of the 46 in-app commands. Click a binding or **Not set**, then press a new key combination.
+**2.0.0-preview.43**　Turn on **Settings → System integration → Use Win+E to open FileSkiff**. Press `Win+E` to return to your most recent FileSkiff window with your tabs and selection intact. The switch is off by default and works alongside your custom global shortcut.
+
+![The separate Win+E switch in System integration, shown off by default](docs/screenshots/en-win-e.png)
+
+**Keyboard shortcuts**　Press `Ctrl+Shift+P` in FileSkiff to open **Settings → Keyboard shortcuts**. Search by command name or key and customize any of the 46 in-app commands. Click a binding or **Not set**, then press a new key combination.
 
 ![FileSkiff keyboard shortcuts with command and key search and editable bindings](docs/screenshots/en-shortcuts.png)
 
@@ -64,14 +68,14 @@ In this order sheet, enter `G6` in the address box and press **Enter**. The form
 
 ## Get started
 
-1. Download `FileSkiff.exe` from [2.0.0-preview.42](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.42), save it in a folder you plan to keep, and run it as your regular Windows user. The preview build is unsigned. You can check its SHA-256 against `SHA256SUMS.txt` on the release page.
+1. Download `FileSkiff.exe` from [2.0.0-preview.43](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.43), save it in a folder you plan to keep, and run it as your regular Windows user. The preview build is unsigned. You can check its SHA-256 against `SHA256SUMS.txt` on the release page.
 2. Open **Settings → General → Language** to choose 简体中文, English, 繁體中文, 日本語 or 한국어. Select **Follow system** to use the Windows display language when supported. A manual selection takes effect immediately and is saved for future sessions. [See General settings](docs/screenshots/en-settings.png)
 3. In the file list, press **Ctrl+F** to search by name. Try `report file:` for files or `report folder:` for folders. FileSkiff builds its own local index in the background and reuses it on subsequent launches. Results appear as indexing progresses. [See search in action](docs/screenshots/en-search.png)
 
 <details>
-<summary>Verify the Windows x64 download (11.13 MiB, 11,667,456 bytes)</summary>
+<summary>Verify the Windows x64 download (11.19 MiB, 11,735,040 bytes)</summary>
 
-From the download folder, run `Get-FileHash .\FileSkiff.exe -Algorithm SHA256` in PowerShell. The SHA-256 for `2.0.0-preview.42` is `425D450A7F9552609365FC5D2AF60ACF7C73287500F6DF8FCC393C2FF4274BEE`.
+From the download folder, run `Get-FileHash .\FileSkiff.exe -Algorithm SHA256` in PowerShell. The SHA-256 for `2.0.0-preview.43` is `1E778E747A51CE7F8B81FD1093414A4215610388DF133005935C26A108573131`.
 
 </details>
 
@@ -276,6 +280,14 @@ Transfer folders, user documents, unrelated programs and unrecognized data are p
 ## System integration and launch arguments
 
 In **Settings → System integration**, you can configure the Windows context menu and your user PATH independently. Both are optional for Quicker.
+
+### Make Win+E open File Explorer again
+
+Turn off **Settings → System integration → Use Win+E to open FileSkiff**. The change takes effect immediately. FileSkiff remembers your choice and leaves your global shortcut and Windows file associations unchanged.
+
+If this is the only option you enabled, closing the last FileSkiff window also returns `Win+E` to File Explorer until you start FileSkiff again.
+
+The notification icon, a global shortcut or sign-in startup can keep FileSkiff on standby after all windows close. In that case, `Win+E` opens a new FileSkiff window. To return the shortcut to File Explorer temporarily, right-click the FileSkiff notification icon and choose **Exit standby**.
 
 ### Connect FileSkiff to Quicker
 

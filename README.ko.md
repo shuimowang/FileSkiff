@@ -2,15 +2,19 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[Windows x64용 FileSkiff.exe 다운로드](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.42/FileSkiff.exe) · [v2.0.0-preview.42 변경 사항 및 체크섬](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.42)
+[Windows x64용 FileSkiff.exe 다운로드](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.43/FileSkiff.exe) · [v2.0.0-preview.43 변경 사항 및 체크섬](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.43)
 
-`FileSkiff.exe` · 11,667,456바이트(11.13 MiB)
+`FileSkiff.exe` · 11,735,040바이트(11.19 MiB)
 
-**SHA-256**　`425D450A7F9552609365FC5D2AF60ACF7C73287500F6DF8FCC393C2FF4274BEE`
+**SHA-256**　`1E778E747A51CE7F8B81FD1093414A4215610388DF133005935C26A108573131`
 
 FileSkiff는 Rust로 만든 Windows 파일 관리자입니다. **`FileSkiff.exe`를 더블 클릭하면 바로 시작할 수 있습니다.** 파일 검색, 미리 보기, 압축과 압축 풀기, 폴더 감시, Windows PC 간 파일 전송을 한 앱에서 처리할 수 있습니다.
 
-**2.0.0-preview.42**　FileSkiff에서 `Ctrl+Shift+P`를 누르면 **설정 → 키보드 단축키**가 열립니다. 명령 이름이나 키로 검색하고 앱 내 명령 46개의 단축키를 원하는 대로 변경하세요. 기존 단축키 또는 **미설정**을 클릭하고 새 키 조합을 누르면 됩니다.
+**2.0.0-preview.43**　**설정 → 시스템 통합**에서 **Win+E로 FileSkiff 열기**를 켜면 `Win+E`를 눌러 최근에 사용한 창으로 돌아갈 수 있습니다. 탭과 선택 항목은 그대로 유지됩니다. 이 옵션은 기본적으로 꺼져 있으며 기존 전역 단축키와 함께 사용할 수 있습니다.
+
+![시스템 통합의 Win+E 전용 스위치가 기본값인 꺼짐으로 표시된 화면](docs/screenshots/ko-win-e.png)
+
+**키보드 단축키**　FileSkiff에서 `Ctrl+Shift+P`를 누르면 **설정 → 키보드 단축키**가 열립니다. 명령 이름이나 키로 검색하고 앱 내 명령 46개의 단축키를 원하는 대로 변경하세요. 기존 단축키 또는 **미설정**을 클릭하고 새 키 조합을 누르면 됩니다.
 
 ![명령 이름이나 키로 검색하고 단축키를 변경할 수 있는 키보드 단축키 설정(영어 화면)](docs/screenshots/en-shortcuts.png)
 
@@ -79,7 +83,7 @@ FileSkiff에서는 [Excel과 Word 파일을 읽기 전용으로 미리 볼 수 �
 
 ## 시작하기
 
-1. [v2.0.0-preview.42 릴리스 페이지](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.42)에서 `FileSkiff.exe`를 내려받아 계속 사용할 폴더에 저장한 뒤 일반 사용자 권한으로 실행하세요. 이 미리 보기 버전에는 디지털 서명이 없습니다. PowerShell에서 `Get-FileHash .\FileSkiff.exe -Algorithm SHA256`을 실행하면 릴리스에 있는 `SHA256SUMS.txt`와 결과를 대조할 수 있습니다.
+1. [v2.0.0-preview.43 릴리스 페이지](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.43)에서 `FileSkiff.exe`를 내려받아 계속 사용할 폴더에 저장한 뒤 일반 사용자 권한으로 실행하세요. 이 미리 보기 버전에는 디지털 서명이 없습니다. PowerShell에서 `Get-FileHash .\FileSkiff.exe -Algorithm SHA256`을 실행하면 릴리스에 있는 `SHA256SUMS.txt`와 결과를 대조할 수 있습니다.
 2. **시스템 설정 따르기**를 선택하면 지원되는 Windows 표시 언어가 적용됩니다. [설정 → 일반 → 언어](docs/screenshots/en-settings.png)에서 **한국어**, 简体中文, 繁體中文, English, 日本語 중 하나를 선택하세요. 변경 사항은 바로 적용되며 다음에 실행할 때도 유지됩니다.
 3. **Ctrl+F**를 누르고 `보고서 file:` 또는 `보고서 folder:`를 입력해 보세요. 처음에는 백그라운드에서 로컬 인덱스를 만드는 동안 [검색 결과](docs/screenshots/en-search.png)가 차례로 나타납니다. 다음 실행부터는 저장해 둔 인덱스를 사용합니다.
 
@@ -428,6 +432,14 @@ FileSkiff는 동시에 실행하는 미리 보기 작업 수를 제한합니다.
 
 **설정 → 시스템 통합**에서 Windows 바로 가기 메뉴와 사용자 PATH를 각각 설정할 수 있습니다. Quicker에 연결할 때는 두 설정 모두 선택 사항입니다.
 
+### Win+E로 Windows 파일 탐색기 다시 열기
+
+**설정 → 시스템 통합**에서 **Win+E로 FileSkiff 열기**를 끄면 즉시 원래 동작으로 돌아갑니다. FileSkiff는 이 설정을 저장하며 **일반**에서 지정한 전역 단축키나 Windows 파일 연결은 변경하지 않습니다.
+
+이 옵션만 켠 경우 마지막 FileSkiff 창을 닫으면 다음에 FileSkiff를 실행할 때까지 `Win+E`로 파일 탐색기가 열립니다.
+
+알림 영역 아이콘, 전역 단축키, 로그인 시 시작 중 하나라도 켜 두면 창을 모두 닫아도 FileSkiff가 백그라운드에서 대기합니다. 이때 `Win+E`를 누르면 새 FileSkiff 창이 열립니다. 일시적으로 파일 탐색기를 사용하려면 알림 영역의 FileSkiff 아이콘을 마우스 오른쪽 버튼으로 클릭하고 **백그라운드 대기 종료**를 선택하세요.
+
 ### Quicker 연결
 
 1. FileSkiff에서 익숙한 폴더를 열고 파일 몇 개를 선택하세요. **설정 → 시스템 통합**으로 이동한 뒤 **명령 예시** 오른쪽 위의 **프로그램 경로 복사**를 누르세요.
@@ -532,7 +544,7 @@ FileSkiff.exe --quicker-fm call --request-file "C:\Users\Alice\AppData\Local\Tem
 
 [설정 → 정보](docs/screenshots/en-about.png)에서 현재 버전과 GitHub 저장소 주소를 확인하거나 복사할 수 있습니다. **업데이트 확인**을 누르면 미리 보기 버전은 안정 버전과 미리 보기 버전 모두에서 업데이트를 찾습니다.
 
-- **독립 실행형 EXE**에서는 **다운로드 및 업데이트**를 누르세요. GitHub 릴리스의 파일 크기와 SHA-256을 확인한 뒤 현재 EXE를 교체합니다. 앱을 닫고 다시 열면 업데이트가 완료되며, 검증된 이전 사본은 다음 실행 시 제거됩니다. 자체 업데이트 기능이 없는 구버전에서는 [새 EXE](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.42/FileSkiff.exe)를 한 번 직접 내려받으세요.
+- **독립 실행형 EXE**에서는 **다운로드 및 업데이트**를 누르세요. GitHub 릴리스의 파일 크기와 SHA-256을 확인한 뒤 현재 EXE를 교체합니다. 앱을 닫고 다시 열면 업데이트가 완료되며, 검증된 이전 사본은 다음 실행 시 제거됩니다. 자체 업데이트 기능이 없는 구버전에서는 [새 EXE](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.43/FileSkiff.exe)를 한 번 직접 내려받으세요.
 - **Quicker로 실행**하는 경우 안내에 따라 [FileSkiff 동작 페이지](https://getquicker.net/Sharedaction?code=8203df46-3205-4466-a393-944edd208461)에서 동작을 업데이트하세요. 처음 다운로드했을 때와 캐시에서 실행할 때 모두 최대화된 창이 열립니다.
 
 EXE를 직접 더블 클릭하면 일반 창으로 열립니다. 바로 가기에서 최대화하려면 실행 파일 경로 뒤에 `--maximized`를 추가하세요. 예를 들어 `FileSkiff.exe --maximized "D:\작업 자료"`로 지정할 수 있습니다.

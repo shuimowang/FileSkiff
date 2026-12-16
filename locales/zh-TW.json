@@ -1626,5 +1626,13 @@
   "Press a shortcut such as Ctrl+Alt+E. Esc cancels.": "按下組合鍵，例如 Ctrl+Alt+E。按 Esc 取消。",
   "Show FileSkiff with a global shortcut": "全域快捷鍵喚出青嶼",
   "Show an icon in the notification area": "在通知區域顯示圖示",
-  "Start in the background without opening a window.": "只在背景待命，不開啟視窗。"
+  "Start in the background without opening a window.": "只在背景待命，不開啟視窗。",
+  "Use Win+E to open FileSkiff": "使用 Win+E 開啟青嶼",
+  "Win+E brings back your most recent FileSkiff window. Turn this off or close the last window to restore File Explorer.": "按 Win+E 喚回最近使用的青嶼視窗。關閉此設定或最後一個視窗後，Win+E 會恢復開啟檔案總管。",
+  "Win+E brings back FileSkiff or opens a new window. Turn this off or exit standby to restore File Explorer.": "按 Win+E 喚回青嶼，沒有視窗時會開啟新視窗。關閉此設定或結束背景待命後，Win+E 會恢復開啟檔案總管。",
+  "Win+E is paused. File Explorer handles it until you resume.": "已暫停使用 Win+E 喚出青嶼，恢復前會開啟檔案總管。",
+  "Resume Win+E": "恢復 Win+E",
+  "Set Win+E separately in System integration.": "請在「系統整合」中另行設定 Win+E。",
+  "Could not enable Win+E. File Explorer still handles it.": "無法啟用 Win+E，仍由檔案總管處理。",
+  "Use Win+E to bring up FileSkiff alongside your existing global shortcut.": "開啟後可用 Win+E 喚出青嶼，原有的全域快捷鍵仍可使用。"
 }
