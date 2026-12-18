@@ -36,10 +36,10 @@ fn save_error(error: io::Error) -> String {
 
 // A crashed writer cannot strand a permanent lock file. An abandoned mutex
 // grants ownership too; always re-read the published file after acquiring it.
-struct WriteLock(HANDLE);
+pub(crate) struct WriteLock(HANDLE);
 
 impl WriteLock {
-    fn acquire(file: &Path) -> Result<Self, String> {
+    pub(crate) fn acquire(file: &Path) -> Result<Self, String> {
         let id = Sha256::digest(path_key(file).as_bytes());
         let name: Vec<_> = format!(r"Local\FileSkiff.Settings.{id:x}")
             .encode_utf16()

@@ -53,7 +53,7 @@
   function rpc(command, args = {}) {
     const task = new Promise((resolve, reject) => {
       const id = ++nextRequest;
-      const waitsForUserOrDisk = (command === "compare" && ["scan","sync"].includes(args.action)) ||
+      const waitsForUserOrDisk = (command === "bin" && args.action !== "list") || (command === "compare" && ["scan","sync"].includes(args.action)) ||
         command === "packages_list" || command === "packages_remove" || command === "shelf" || ["update_install", "update_check", "transfer", "copy_retry", "paste", "recycle", "pick_folder", "picture_export", "archive_create", "archive_extract", "archive_list", "archive_unlock", "batch_rename_apply", "dissolve"].includes(command)
         || (command === "monitor" && args.action === "choose");
       const timer = waitsForUserOrDisk ? undefined : setTimeout(() => {
@@ -172,6 +172,80 @@
   }
   const typeOf = item => item.isDir ? t("文件夹", "Folder") : item.extension ? t("{ext} 文件", "{ext} file", {ext: item.extension.toUpperCase()}) : t("文件", "File");
   const currentTab = () => state.tabs.find(tab => tab.id === state.activeTab);
+  // Virtual views are attached to a real tab without touching its directory
+  // history, selection or preview. Each tool has one instance per window.
+  const pages = new Map();
+  const pageFor = (tab = currentTab()) => pages.get(tab);
+  const pageOfKind = kind => [...pages.values()].find(page => page.kind === kind);
+  const app = document.querySelector(".app");
+  let visiblePage = null;
+  function syncPage() {
+    for (const [tab, page] of pages) {
+      if (!state.tabs.includes(tab)) {
+        pages.delete(tab);
+        page.dispose();
+      }
+    }
+    const page = pageFor() || null;
+    if (page === visiblePage) return;
+    if (visiblePage?.panel.isConnected) {
+      visiblePage.dismiss();
+      visiblePage.panel.hidden = true;
+    }
+    visiblePage = page;
+    app.classList.toggle("page-active", !!page);
+    app.classList.toggle("bin-active", page?.kind === "recycleBin");
+    app.classList.toggle("recent-active", page?.kind === "recent");
+    app.querySelector(".body").inert = app.querySelector(".status-bar").inert = !!page;
+    if (!page) return;
+    window.QingyuPreview.pausePlayback();
+    page.panel.hidden = false;
+    if (page.started) page.resume?.();
+    if (!document.querySelector("dialog:modal")) page.focus();
+  }
+  function showPage(kind, build) {
+    const existing = pageOfKind(kind);
+    if (existing) {
+      if (existing.tab !== currentTab()) switchTab(existing.tab.id);
+      existing.focus();
+      return;
+    }
+    const tab = currentTab();
+    if (!tab || pageFor(tab)?.mutating()) return;
+    mountPage(tab, kind, build);
+    api.renderLocation();
+  }
+  function mountPage(tab, kind, build) {
+    const prior = pageFor(tab);
+    const scroll = prior?.scroll || [tab.left, tab.right].filter(p => p.viewport?.isConnected)
+      .map(pane => ({pane, path:pane.path, top:pane.viewport.scrollTop, left:pane.viewport.scrollLeft}));
+    prior?.dispose();
+    const page = {tab, kind, build, scroll, ...build(prior?.kind === kind ? prior : null)};
+    pages.set(tab, page);
+    page.panel.hidden = true;
+    app.append(page.panel);
+    syncPage();
+    page.start();
+    page.started = true;
+  }
+  function leavePage(focus = true) {
+    const page = pageFor();
+    if (!page) return true;
+    if (page.mutating()) return false;
+    pages.delete(page.tab);
+    page.dispose();
+    syncPage();
+    api.renderLocation();
+    for (const saved of page.scroll) {
+      const viewport = saved.pane.viewport;
+      if (viewport?.isConnected && same(saved.pane.path, saved.path)) {
+        viewport.scrollTop = saved.top;
+        viewport.scrollLeft = saved.left;
+      }
+    }
+    if (focus) activePane()?.viewport?.focus({preventScroll:true});
+    return true;
+  }
   const activePane = () => currentTab()?.[currentTab().active];
   const viewMode = () => activePane()?.viewMode ?? state.prefs.viewMode;
   const validViewMode = mode => typeof mode === "string" && Object.hasOwn(viewLabels, mode);
@@ -318,6 +392,9 @@
     if (revealed) tab.left.revealed = [revealed];
     state.tabs.push(tab);
     switchTab(tab.id);
+    tab.left.loadTask?.then(ok => {
+      if (ok) window.FileSkiffRecent.record(tab.left.path, true);
+    });
     return tab;
   }
   const recentlyClosed = [];
@@ -352,6 +429,7 @@
     switchTab(state.tabs[(i + delta + state.tabs.length) % state.tabs.length].id);
   }
   function closeTab(id = state.activeTab) {
+    if (state.tabs.length === 1 && pageFor()) return pageFor().goBack();
     const index = state.tabs.findIndex(tab => tab.id === id);
     if (index < 0) return;
     if (state.tabs.length === 1) { toast(t("请保留至少一个标签页。", "Keep at least one tab open.")); return; }
@@ -371,6 +449,7 @@
     if (!tab) return;
     const changed = state.activeTab && state.activeTab !== id;
     state.activeTab = id;
+    syncPage();
     renderPanes();
     if (changed) {
       focusDirectory(activePane());
@@ -428,6 +507,7 @@
   }
 
   function renderTabs() {
+    syncPage();
     queueContext();
     for (const [id, node] of tabNodes)
       if (!state.tabs.some(tab => tab.id === id)) { node.remove(); tabNodes.delete(id); }
@@ -447,7 +527,8 @@
         node.addEventListener("contextmenu", event => api.tabContext(event, tab));
         node.addEventListener("click", () => {
           if (tab.id !== state.activeTab) switchTab(tab.id);
-          activePane().viewport.focus({ preventScroll: true });
+          if (pageFor(tab)) pageFor(tab).focus();
+          else activePane().viewport.focus({ preventScroll: true });
         });
         node.addEventListener("auxclick", event => { if (event.button === 1) closeTab(tab.id); });
         node.addEventListener("keydown", event => {
@@ -457,10 +538,11 @@
         tabNodes.set(tab.id, node);
       }
       tab.path = tab[tab.active].path;
-      if (node.title !== tab.path) {
-        node.firstElementChild.replaceWith(fileIcon({ path: tab.path, isDir: true }, "tab-icon", true));
-        node.title = tab.path;
-        node.querySelector(".tab-name").textContent = basename(tab.path);
+      const page = pageFor(tab), title = page?.title || tab.path;
+      if (node.title !== title) {
+        node.firstElementChild.replaceWith(page ? glyph(page.glyph) : fileIcon({ path: tab.path, isDir: true }, "tab-icon", true));
+        node.title = title;
+        node.querySelector(".tab-name").textContent = page ? title : basename(tab.path);
         scheduleIcons();
       }
       node.querySelector(".tab-close").hidden = state.tabs.length === 1;
@@ -621,7 +703,7 @@
     byId("sortButton").title = t("排序 · ", "Sort · ") + currentSort[1] + (pane.descending ? t("降序", " descending") : t("升序", " ascending"));
     const viewButton = document.querySelector('[data-action="view"]');
     if (viewButton) viewButton.title = t("视图 · ", "View · ") + viewLabels[pane.viewMode];
-    const caption = basename(pane.path);
+    const caption = pageFor()?.title || basename(pane.path);
     if (caption !== lastCaption) { lastCaption = caption; rpc("caption", { text: caption }).catch(() => {}); }
     updateStatus();
   }
@@ -644,6 +726,74 @@
   function isPinned(path) {
     return state.favorites.some(place => same(place.path, path));
   }
+  // These are Windows known folders, independent of the user's ordered pins.
+  const quickPlaces = [
+    ["desktop", "M4 3h16a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z", "M12 18v3.5M8 21.5h8"],
+    ["downloads", "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0Z", "M12 6.5V17m-4.5-4.5L12 17l4.5-4.5"],
+    ["documents", "M5 2h9l5 5v15H5Z", "M14 2v5h5M8 12h8M8 16h8"]
+  ];
+  const quickTools = [
+    ["recent", "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0Z", "M12 6.5V12l4 2.5"],
+    ["shelf", "M2 14l3.5-9h13l3.5 9v5a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1Z", "M2 14h6l1.5 3h5l1.5-3h6M9 9h6"],
+    ["recycle", "M5 6h14l-1 14a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 6 20Z", "M3 6h18M9 6V2.5h6V6M10 10v7m4-7v7"]
+  ];
+  function locationButton(place, pane, cls) {
+    const row = button("", cls);
+    row.dataset.path = place.path;
+    row.title = place.path;
+    row.setAttribute("aria-current", String(!pageFor() && same(place.path, pane?.path)));
+    row.addEventListener("click", () => navigate(place.path));
+    row.addEventListener("auxclick", e => { if (e.button === 1) addTab(place.path); });
+    row.addEventListener("contextmenu", e => {
+      e.preventDefault();
+      api.placeContext?.(e, place);
+    });
+    return row;
+  }
+  function renderQuickPlaces(content, pane) {
+    const group = el("div", "quick-places");
+    const ns = "http://www.w3.org/2000/svg";
+    function append(item, [kind, outline, detail], label, hint) {
+      item.dataset.kind = kind;
+      item.title = hint;
+      item.setAttribute("aria-label", label);
+      const svg = document.createElementNS(ns, "svg");
+      svg.setAttribute("viewBox", "0 0 24 24");
+      svg.setAttribute("aria-hidden", "true");
+      for (const d of [outline, detail]) {
+        const shape = document.createElementNS(ns, "path");
+        shape.setAttribute("d", d);
+        svg.append(shape);
+      }
+      item.append(svg, el("span", "quick-place-label", label));
+      group.append(item);
+    }
+    for (const spec of quickPlaces) {
+      const place = state.locations.find(p => p.kind === spec[0] && p.path);
+      if (!place) continue;
+      const label = placeName(place);
+      append(locationButton(place, pane, "quick-place"), spec, label, label + "\n" + place.path);
+    }
+    const commands = {
+      recent: [t("最近", "Recent"), t("最近访问", "Recent items"), () => window.FileSkiffRecent.show()],
+      shelf: [t("暂存", "Shelf"), t("暂存清单", "File shelf"), () => window.FileSkiffShelf.show()],
+      recycle: [t("回收站", "Bin"), t("打开回收站", "Open Recycle Bin"), () => window.FileSkiffBin.show()]
+    };
+    for (const spec of quickTools) {
+      const kind = spec[0], [label, hint, run] = commands[kind];
+      const item = button("", "quick-place");
+      append(item, spec, label, hint);
+      if (kind === "shelf") item.setAttribute("aria-haspopup", "dialog");
+      else item.setAttribute("aria-current", String(pageFor()?.kind === (kind === "recent" ? "recent" : "recycleBin")));
+      if (kind === "shelf") window.FileSkiffShelf?.updateQuickButton(item);
+      item.addEventListener("click", () => {
+        if (kind === "shelf" && !leavePage(false)) return;
+        run();
+      });
+    }
+    content.append(group);
+  }
+
   function renderSidebar() {
     const content = document.createDocumentFragment(), pane = activePane();
     const drives = state.locations.filter(place => ["drive", "systemDrive"].includes(place.kind));
@@ -662,11 +812,9 @@
         heading.append(free);
       }
       content.append(heading);
+      if (isFavorites) renderQuickPlaces(content, pane);
       for (const place of places) {
-        const row = button("", "place-row");
-        row.dataset.path = place.path;
-        row.title = place.path;
-        row.setAttribute("aria-current", String(same(place.path, pane?.path)));
+        const row = locationButton(place, pane, "place-row");
         const name = el("span", "place-name", placeName(place));
         if (!isFavorites) {
           // The letter, unlike the generic drive label, must always stay visible.
@@ -675,12 +823,6 @@
             el("span", "drive-letter", place.path.slice(0, 2)));
         }
         row.append(placeIcon(place));
-        row.addEventListener("click", () => navigate(place.path));
-        row.addEventListener("auxclick", e => { if (e.button === 1) addTab(place.path); });
-        row.addEventListener("contextmenu", e => {
-          e.preventDefault();
-          api.placeContext?.(e, place);
-        });
         if (isFavorites) {
           row.dataset.favorite = "true";
           row.append(name);
@@ -1345,7 +1487,7 @@
   }
 
   function focusDirectory(pane) {
-    if (pane === activePane() && pane.viewport?.isConnected && !searchOpen() && !document.querySelector("dialog:modal"))
+    if (!pageFor() && pane === activePane() && pane.viewport?.isConnected && !searchOpen() && !document.querySelector("dialog:modal"))
       pane.viewport.focus({ preventScroll: true });
   }
 
@@ -1407,6 +1549,7 @@
       if (options.command) pane.revealed = startup.hidden;
       else if (replacing) pane.revealed = null;
       pane.path = page.path;
+      if (options.recordVisit) window.FileSkiffRecent.record(page.path, true);
       pane.parent = page.parent;
       pane.total = page.total;
       pane.omitted = page.omitted || 0;
@@ -1511,8 +1654,9 @@
 
   function navigate(path, pane = activePane()) {
     if (!pane || pane.kind !== "directory") return Promise.resolve(false);
+    if (!leavePage(false)) return Promise.resolve(false);
     focusDirectory(pane);
-    return browse(pane, path, { reset: !same(path, pane.path) });
+    return browse(pane, path, { reset: !same(path, pane.path), recordVisit: true });
   }
   async function revealPath(pane, path, { sourceFolder = false } = {}) {
     if (!pane?.key || !path || !pane.viewport?.isConnected || pane !== activePane() || searchOpen()) return false;
@@ -1533,12 +1677,16 @@
     return true;
   }
   function history(delta) {
+    if (pageFor()) {
+      if (delta < 0) pageFor().goBack();
+      return;
+    }
     const pane = activePane();
     if (!pane || searchOpen() || !Number.isInteger(delta) || !delta) return;
     const index = pane.historyAt + delta;
     if (index < 0 || index >= pane.history.length) return;
     focusDirectory(pane);
-    return browse(pane, pane.history[index], { historyAt: index, reset: true });
+    return browse(pane, pane.history[index], { historyAt: index, reset: true, recordVisit: true });
   }
   function up() {
     if (searchOpen()) return;
@@ -1740,11 +1888,11 @@
       return navigate(item.path, pane?.kind === "directory" ? pane : activePane());
     }
     if (window.QingyuArchive.isArchive(item.path)) return window.QingyuArchive.show(item.path, otherPane()?.path);
-    return rpc("open", { path: item.path }).catch(report);
+    return rpc("open", { path: item.path }).then(() => window.FileSkiffRecent.record(item.path, false)).catch(report);
   }
   function dropTarget(hit) {
-    const tab = currentTab(), host = hit?.closest(".pane"), sidebar = hit?.closest(".place-row");
-    const shelf = hit?.closest("#shelfButton, #shelfSearchButton, #shelfDialog");
+    const tab = currentTab(), host = hit?.closest(".pane"), sidebar = hit?.closest(".place-row, .quick-place[data-path]");
+    const shelf = hit?.closest("#shelfButton, #shelfSearchButton, #shelfDialog, .quick-place[data-kind=shelf]");
     if (shelf) return { shelf: true, node: shelf };
     if (!tab || (!host && !sidebar)) return null;
     const pane = host?.dataset.pane === tab.right.id ? tab.right : tab.left;
@@ -1973,6 +2121,7 @@
     paintPreview(); renderChrome(); save();
   }
   function paintPreview(force = false, fromWatch = false) {
+    if (pageFor()) return;
     const items = selection(activePane());
     const item = items.length === 1 ? items[0] : null;
     const key = item ? JSON.stringify([item.path, item.size, item.modified, state.prefs.autoPlay]) : "";
@@ -2053,6 +2202,7 @@
 
   let searchComposing = false, lastSearchEdit = -Infinity, searchRead = null;
   function showSearch() {
+    if (!leavePage(false)) return;
     if (!searchOpen()) {
       window.QingyuPreview.pausePlayback();
       dom.searchPanel.hidden = false;
@@ -2099,7 +2249,7 @@
     } else {
       clearTimeout(filterTimer);
       if (same(folder, pane.path)) pane.filter = dom.filter.value = "";
-      if (!await browse(pane, folder, { reset: true, skipReveal: true, refresh: true })) return;
+      if (!await browse(pane, folder, { reset: true, skipReveal: true, refresh: true, recordVisit: true })) return;
     }
     if (pane !== activePane() || !same(folder, pane.path) || pane.key === null) return;
     if (!await revealPath(pane, item.path) && pane === activePane() && same(folder, pane.path))
@@ -2469,6 +2619,10 @@
     const pack = await rpc("language", { language });
     state.prefs.language = language;
     setLanguage(pack);
+    for (const page of [...pages.values()]) {
+      if (!page.mutating()) mountPage(page.tab, page.kind, page.build);
+    }
+    renderTabs();
     applyAppearance();
     setupViewShortcuts();
     for (const tab of state.tabs) {
@@ -2548,17 +2702,22 @@
     });
     const tabs=state.tabs.map(tab=>{
       const pane=tab[tab.active];
+      const page = pageFor(tab);
+      if (page) return {id:tab.id, title:page.title, path:null, active:tab===current,
+        activePane:"left", left:null, right:null, split:false, view:page.kind,
+        panes:{left:{path:null,ready:false,selection:[],selectionCount:0,truncated:false},right:null}};
       return {id:tab.id,title:basename(pane.path),path:pane.path,active:tab===current,activePane:tab.active,
         left:tab.left.path,right:tab.split?tab.right.path:null,split:tab.split,
         panes:{left:describe(tab.left),right:tab.split?describe(tab.right):null}};
     });
-    const picked=selection().map(item=>item.path);
-    const snapshot={schema:2,path:active?.path??null,view:searchOpen()?"search":"directory",
-      activeTab:state.tabs.indexOf(current),activeTabId:current?.id??null,activePane:current?.active??null,
-      ready:!!active && active.key!==null && !active.loading && !active.error,
+    const page = !searchOpen() && pageFor();
+    const picked=page?[]:selection().map(item=>item.path);
+    const snapshot={schema:2,path:page?null:(active?.path??null),view:page?page.kind:searchOpen()?"search":"directory",
+      activeTab:state.tabs.indexOf(current),activeTabId:current?.id??null,activePane:page?"left":current?.active??null,
+      ready:!page && !!active && active.key!==null && !active.loading && !active.error,
       tabs,selection:picked,selectionCount:picked.length,truncated:false};
     // The active pane's selection is already stored at the top level.
-    if(current && !searchOpen()) delete tabs[snapshot.activeTab].panes[current.active].selection;
+    if(current && !page && !searchOpen()) delete tabs[snapshot.activeTab].panes[current.active].selection;
     if(new TextEncoder().encode(JSON.stringify(snapshot)).length>1000000) {
       const groups=[snapshot,...tabs.flatMap(t=>[t.panes.left,t.panes.right])].filter(p=>p?.selection?.length)
         .map(p=>({p,n:new TextEncoder().encode(JSON.stringify(p.selection)).length})).sort((a,b)=>b.n-a.n);
@@ -2567,7 +2726,7 @@
         if(excess<=0) break;
         p.selection=[];p.truncated=true;excess-=n-2;
       }
-      if(current && !searchOpen()) tabs[snapshot.activeTab].panes[current.active].truncated=snapshot.truncated;
+      if(current && !page && !searchOpen()) tabs[snapshot.activeTab].panes[current.active].truncated=snapshot.truncated;
     }
     return snapshot;
   }
@@ -2603,6 +2762,11 @@
   window.addEventListener("blur", publishContext);
   const api = window.Qingyu = { rpc, toast, state, fileIcon, scheduleIcons, searchPane: search, locateSearchItem, setTheme, toggleSidebar, activePane, otherPane, selection, navigate, refresh, open, addTab, closeTab,
     currentTab, switchTab, cycleTab, reopenTab, sortBy, get headerColumns() { return headerColumns(); }, changeLanguage, revealPath, isPinned, same, toggleSplit, togglePreview, viewMode, setViewMode, showSearch, closeSearch, searchOpen, save, saveNow, renderSidebar, select, selectAll,
+    pageFor, pageOfKind, showPage, leavePage,
+    renderLocation() {
+      renderTabs(); renderSidebar(); renderChrome();
+      if (!pageFor()) paintPreview();
+    },
     moveSelection, history, up, focusAddress, formatSize, typeOf, parentOf, basename, repaint: () => {
       for (const pane of [currentTab()?.left, currentTab()?.right].filter(Boolean)) queueRows(pane);
       renderChrome(); paintPreview(); renderSidebar();
@@ -2816,7 +2980,7 @@
   });
   document.addEventListener("keydown", e => {
     if (e.defaultPrevented || e.isComposing || editTarget(e.target) || e.target.closest?.(".preview-player") ||
-      floating() || searchOpen() || e.altKey || e.ctrlKey || e.metaKey) return;
+      floating() || pageFor() || searchOpen() || e.altKey || e.ctrlKey || e.metaKey) return;
     if (e.key === "Escape") {
       if (gesture) finishGesture(null, false);
       else if (activePane()?.filter) clearFilter();
@@ -2853,7 +3017,7 @@
       let side = req.pane || tab?.active;
       if (!tab && !req.newTab) {
         for (const existing of tabs) {
-          if (used.has(existing)) continue;
+          if (used.has(existing) || pageFor(existing)) continue;
           const match = (existing.split ? [existing.active, existing.active==='left'?'right':'left'] : ['left'])
             .find(s => same(existing[s].path,target.folder));
           if (match) { tab=existing; side=match; break; }
@@ -2873,6 +3037,9 @@
     if (document.querySelector('dialog:modal:not(.quick-look)') ||
         (window.QingyuPreview.isOpen() && (!foreground || !window.QingyuPreview.close())))
       throw commandError('busy','Close the current dialog or save the preview edit first.',true);
+    const virtualTarget = plan.find(op => op.target && pageFor(op.tab));
+    if (virtualTarget && (!foreground || virtualTarget.tab !== currentTab() || !leavePage(false)))
+      throw commandError('busy', 'This tab is showing a virtual location.', true);
     if(foreground) closeSearch();
     clearTimeout(filterTimer);
     state.tabs.push(...extra);
@@ -2880,6 +3047,7 @@
       const pane=op.tab[op.side];
       op.pane=pane;
       if (!op.target) {
+        if (pageFor(op.tab)) return true;
         if (pane.key!=null && !pane.loading) return true;
         if (pane.loadTask && pane.loading) return pane.loadTask;
       }
@@ -2895,6 +3063,7 @@
     } else { renderTabs(); save(); }
     const loaded=await Promise.all(jobs);
     const results=plan.map(({tab,pane,target,side,epoch},i)=>{
+      if (!target && pageFor(tab)) return {tabId:tab.id,pane:'left',path:null,view:pageFor(tab).kind,selectionCount:0,ready:true};
       if (!loaded[i] || pane.loading || pane.key===null || pane.error ||
           !state.tabs.includes(tab) || tab[side]!==pane || (epoch!==undefined && epoch!==pane.epoch) ||
           (target && !same(pane.path,target.folder)))
@@ -2908,7 +3077,7 @@
     });
     if(foreground && activePane()!==first.pane)
       throw commandError('not_ready','The active tab changed.');
-    if(foreground) focusDirectory(first.pane);
+    if(foreground && !pageFor()) focusDirectory(first.pane);
     const preview=!!first.target?.preview;
     if(preview){
       const file=first.pane.selected.values().next().value;

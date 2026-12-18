@@ -99,7 +99,7 @@
   }
 
   const maxKeys = 3;
-  let groups, commands, byChord, globalKey = '';
+  let groups, commands, byChord;
   const changed = new Set();
   function rebuild() {
     const stored = q.state.prefs.shortcuts;
@@ -192,12 +192,10 @@
     reset.append(make('span','',restore));
     const message = make('div','shortcut-message');
     message.setAttribute('role','status');
-    const globalHost = make('div','shortcut-global');
     const list = make('div','shortcut-list');
     header.append(icon,input,reset);
-    root.append(header,message,globalHost,list);
+    root.append(header,message,list);
     host.append(root);
-    window.FileSkiffBackground?.mountHotkey(globalHost);
 
     let listening = null, updating = false, confirming = false;
 
@@ -215,7 +213,6 @@
       note();
     }
     function taken(key, id, slot) {
-      if (key === globalKey) return t('全局快捷键','Global shortcut');
       if (byChord.get(key) === id && commands.get(id).assigned[slot] === key) return '';
       return conflict(key);
     }
@@ -326,9 +323,9 @@
       if (Object.hasOwn(q.state.prefs.shortcuts,id)) {
         const undo = button('shortcut-icon',restore + ' · ' + label,'refresh');
         undo.addEventListener('click',()=>{
-          const collision = defaults.find(key => key===globalKey || (byChord.has(key) && byChord.get(key)!==id));
+          const collision = defaults.find(key => byChord.has(key) && byChord.get(key)!==id);
           if (collision) {
-            const name = collision===globalKey ? t('全局快捷键','Global shortcut') : conflict(collision);
+            const name = conflict(collision);
             note(t('{key} 已分配给「{name}」，请先移除原绑定。','{key} is assigned to “{name}”. Clear it first.',{key:display(collision),name}),true);
           } else save(id,defaults);
         });
@@ -343,9 +340,7 @@
       const query = normalize(input.value);
       const out = document.createDocumentFragment();
       let count = 0;
-      const exact = query && [globalKey, ...byChord.keys()].find(k => normalize(k) === query || normalize(display(k)) === query);
-      globalHost.hidden = !!query && (exact ? globalKey !== exact :
-        !normalize([globalHost.textContent,globalKey].join(' ')).includes(query));
+      const exact = query && [...byChord.keys()].find(k => normalize(k) === query || normalize(display(k)) === query);
       for (const [heading,items] of groups) {
         const group = make('div','shortcut-group');
         for (const [id] of items) {
@@ -358,13 +353,13 @@
         }
         if (group.childElementCount) out.append(make('h3','shortcut-heading',heading),group);
       }
-      if (!count && globalHost.hidden) out.append(make('p','shortcut-empty',t('没有匹配项','No matches')));
+      if (!count) out.append(make('p','shortcut-empty',t('没有匹配项','No matches')));
       list.replaceChildren(out);
       reset.disabled = !Object.keys(q.state.prefs.shortcuts).length;
     }
     input.addEventListener('input',()=>{ stop(); render(); });
     root.addEventListener('keydown',event=>{
-      if (event.defaultPrevented || event.isComposing || event.target.closest('.shortcut-global')) return;
+      if (event.defaultPrevented || event.isComposing) return;
       if (event.key === 'Escape' && (confirming || input.value)) {
         event.preventDefault();
         stop();
@@ -389,12 +384,8 @@
       if (updating) return;
       if (!confirming) {
         stop();
-        if (globalKey && [...commands.values()].some(cmd=>cmd.defaults.includes(globalKey))) {
-          note(t('{key} 已分配给「{name}」，请先移除原绑定。','{key} is assigned to “{name}”. Clear it first.',{key:display(globalKey),name:t('全局快捷键','Global shortcut')}),true);
-          return;
-        }
         confirming=true;
-        note(t('再次点击以重置窗口内的快捷键。全局快捷键将保留。','Click again to reset in-app shortcuts. The global shortcut will be kept.'));
+        note(t('再次点击将恢复全部默认快捷键。','Click again to restore all default shortcuts.'));
         reset.classList.add('confirm');
         reset.lastChild.textContent=t('确认重置','Confirm reset');
       } else save(null);
@@ -412,8 +403,7 @@
   onChange(rebuild);
   rebuild();
   window.FileSkiffShortcuts = {
-    mount, load, fromEvent, conflict, title, first, format,
-    setGlobal(value) { globalKey = value || ''; },
+    mount, load, title, first, format,
     action: event => byChord.get(fromEvent(event)),
     onChange(fn) { changed.add(fn); return ()=>changed.delete(fn); },
   };

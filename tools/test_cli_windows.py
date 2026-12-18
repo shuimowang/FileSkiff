@@ -71,6 +71,40 @@ def check_help(cli: Path, app: Path, profile: Path, env):
     print("Localized help and JSON passed")
 
 
+def close_test_resident(app: Path):
+    # A successful GUI close now leaves a tray owner behind. Match its full
+    # executable path before requesting normal shutdown of that process.
+    from ctypes import wintypes as wt
+
+    user, kernel = ctypes.WinDLL("user32"), ctypes.WinDLL("kernel32")
+    kernel.OpenProcess.restype = wt.HANDLE
+    kernel.CloseHandle.argtypes = [wt.HANDLE]
+    kernel.QueryFullProcessImageNameW.argtypes = [wt.HANDLE, wt.DWORD, wt.LPWSTR, ctypes.POINTER(wt.DWORD)]
+    closed = []
+
+    @ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
+    def probe(hwnd, unused):
+        cls = ctypes.create_unicode_buffer(128)
+        user.GetClassNameW(wt.HWND(hwnd), cls, len(cls))
+        if not cls.value.startswith("FileSkiff.Standby.1."):
+            return True
+        pid = wt.DWORD()
+        user.GetWindowThreadProcessId(wt.HWND(hwnd), ctypes.byref(pid))
+        handle = kernel.OpenProcess(0x1000, False, pid.value)
+        if handle:
+            try:
+                image = ctypes.create_unicode_buffer(32768)
+                length = wt.DWORD(len(image))
+                if kernel.QueryFullProcessImageNameW(handle, 0, image, ctypes.byref(length)) and Path(image.value) == app:
+                    closed.append(user.PostMessageW(wt.HWND(hwnd), 0x0010, 0, 0))
+            finally:
+                kernel.CloseHandle(handle)
+        return True
+
+    assert user.EnumWindows(probe, 0)
+    assert all(closed)
+
+
 def exercise(work: Path, application: Path, launcher: Path):
     app = work / "App" / "FileSkiff.exe"
     cli = work / "Commands" / "fileskiff.exe"
@@ -170,6 +204,7 @@ def exercise(work: Path, application: Path, launcher: Path):
             if time.monotonic() >= deadline:
                 raise TimeoutError("An isolated window is still open")
             time.sleep(0.05)
+        close_test_resident(app)
 
 
 if __name__ == "__main__":

@@ -606,10 +606,12 @@
   q.tabContext=(event,tab)=>{
     beginMenu(event);
     const path=tab[tab.active].path;
-    add(t('复制标签页', 'Duplicate tab'),'add',shortcuts.first('duplicateTab'),()=>q.addTab(path));
-    add(t('复制文件夹路径', 'Copy folder path'),'copy',shortcuts.first('copyAddress'),()=>copyPath([{path}]));
-    add(t('在此打开终端', 'Open terminal here'),'terminal',shortcuts.first('terminal'),()=>perform('terminal',{path,kind:'default'}));
-    sep();
+    if (!q.pageFor(tab)) {
+      add(t('复制标签页', 'Duplicate tab'),'add',shortcuts.first('duplicateTab'),()=>q.addTab(path));
+      add(t('复制文件夹路径', 'Copy folder path'),'copy',shortcuts.first('copyAddress'),()=>copyPath([{path}]));
+      add(t('在此打开终端', 'Open terminal here'),'terminal',shortcuts.first('terminal'),()=>perform('terminal',{path,kind:'default'}));
+      sep();
+    }
     add(t('重新打开关闭的标签页', 'Reopen closed tab'),'refresh',shortcuts.first('reopenTab'),()=>q.reopenTab());
     add(t('关闭其他标签页', 'Close other tabs'),'split','',()=>{
       q.switchTab(tab.id);
@@ -626,7 +628,7 @@
     add(t('复制路径', 'Copy path'),'copy',shortcuts.first('copyPath'),()=>copyPath([{path:place.path}]));
     if (!/drive/i.test(place.kind)) add(t('监控文件夹…', 'Monitor folder…'),'monitor','',()=>monitor(place.path,true));
     else add(t('磁盘属性', 'Drive properties'),'settings','',()=>perform('properties',{path:place.path}));
-    const index=q.state.favorites.indexOf(place);
+    const index=event.currentTarget?.dataset.favorite ? q.state.favorites.indexOf(place) : -1;
     if(index>=0) {
       sep();
       add(t('移到最上面', 'Move to top'),'up','',()=>{
@@ -678,6 +680,29 @@
     // destructive file operation to leak through a text selection.
     const typing = keyTarget.isContentEditable || keyTarget.closest?.('input,textarea,select,[role="textbox"]');
     const search = q.searchOpen();
+    const page = q.pageFor();
+    if (!search && page) {
+      // Never let an action reach a selection in the concealed directory.
+      const tabNumber = event.ctrlKey && !event.shiftKey && !event.altKey && /^[1-9]$/.test(key);
+      if (key === 'Escape' || (cmd === 'back' && (!typing || event.altKey)) || (event.altKey && key === 'ArrowLeft')) {
+        event.preventDefault();
+        if (!event.repeat) page.goBack();
+        return;
+      }
+      if (cmd === 'refresh') {
+        event.preventDefault();
+        if (!event.repeat) page.refresh();
+        return;
+      }
+      if (key.toLowerCase() === 'f' && event.ctrlKey && !event.altKey && !event.shiftKey) {
+        event.preventDefault(); page.focus(); return;
+      }
+      if (cmd === 'address' || cmd === 'shelf') {
+        if (!q.leavePage(false)) return;
+      } else if (!tabNumber && !['settings','shortcuts','sidebar','newTab','closeTab','nextTab','previousTab','reopenTab'].includes(cmd)) {
+        return;
+      }
+    }
     if (keyTarget.closest?.('.pdf-reader,.office-reader,.text-tools,.text-search,.preview-source,.preview-folder-filter')
         && !['preview','refresh','address','newTab','reopenTab','nextTab','previousTab','settings','shortcuts'].includes(cmd)) return;
     if (search && keyTarget.closest?.('#searchFilterArea, #searchScopes, .search-kinds, #toggleSearchFilters, #searchMatchMode, #matchHint')

@@ -14,7 +14,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicIsize, AtomicUsize, Ordering::Relaxed},
+        atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed},
         mpsc,
     },
     thread::{self, JoinHandle},
@@ -43,56 +43,132 @@ pub fn config_path(home: &Path, scopes: &[String]) -> PathBuf {
     root.join("folder-monitors.xml")
 }
 
+// Only a UI process may show dialogs or open a location. None of these
+// operations are accepted by the standby IPC server.
+pub(crate) fn local(hwnd: isize, args: &Value) -> Result<Value, String> {
+    match args["action"].as_str() {
+        Some("choose") => {
+            let folder = args["folder"].as_str().unwrap_or_default();
+            let path = crate::files::choose_folder(hwnd, folder)?;
+            return Ok(json!(path));
+        }
+        Some("locate") => {
+            let root = settings::normalize(Path::new(args["folder"].as_str().unwrap_or_default()))?;
+            let parent = args["path"]
+                .as_str()
+                .and_then(|path| Path::new(path).parent());
+            let folder = parent.filter(|p| p.is_dir()).unwrap_or(&root);
+            if !folder.is_dir() {
+                return Err(t(
+                    "该位置已经不可用。",
+                    "This location is no longer available.",
+                )
+                .into());
+            }
+            return crate::files::open(&folder.to_string_lossy()).map(|_| Value::Null);
+        }
+        _ => Err(t("未知监控操作。", "Unknown monitoring operation.").into()),
+    }
+}
+
+pub(crate) fn enabled(path: &Path) -> bool {
+    settings::read(path).is_ok_and(|rules| rules.iter().any(|rule| rule.enabled))
+}
+
+// A disabled profile can be viewed and edited without a resident process.
+// The profile change mutex serializes windows; the watcher mutex also fences
+// older installations. No watcher is ever created by this code path.
+pub(crate) fn offline(path: &Path, args: &Value) -> Result<Value, String> {
+    let editing = matches!(args["action"].as_str(), Some("save" | "remove"));
+    let _guard = if editing {
+        let mut lock = windows::Owner::new(path).map_err(|e| e.to_string())?;
+        if !lock.acquire().map_err(|e| e.to_string())? {
+            return Err(t(
+                "监控由另一个青屿窗口管理。",
+                "Another FileSkiff window manages folder monitoring.",
+            )
+            .into());
+        }
+        Some(lock)
+    } else {
+        None
+    };
+    let mut rules = settings::read(path)?;
+    if editing {
+        if rules.iter().any(|r| r.enabled) {
+            return Err(t("文件夹监控已关闭。", "Folder monitoring is off.").into());
+        }
+        edit(path, &mut rules, args)?;
+    }
+    let paused = rules.iter().any(|r| r.enabled);
+    let rows: Vec<_> = rules
+        .iter()
+        .map(|r| r.view(t("已暂停", "Paused")))
+        .collect();
+    Ok(
+        json!({"version":0,"rules":rows,"control":!paused,"events":[],"paused":paused,"active":0,"problem":null}),
+    )
+}
+
+fn edit(path: &Path, rules: &mut Vec<Rule>, args: &Value) -> Result<(), String> {
+    let prior = args["key"]
+        .as_str()
+        .map(|key| {
+            rules
+                .iter()
+                .position(|rule| rule.key() == key)
+                .ok_or(t("所选规则已更新。", "The selected rule has changed."))
+        })
+        .transpose()?;
+    if args["action"] == "remove" {
+        rules.remove(prior.ok_or(t("请选择一条监控规则。", "Select a monitoring rule."))?);
+    } else {
+        let rule = Rule::from_request(args, prior.map(|index| &rules[index]))?;
+        if rules.iter().enumerate().any(|(index, item)| {
+            Some(index) != prior && settings::same_folder(&item.folder, &rule.folder)
+        }) {
+            return Err(t(
+                "这个文件夹已有监控规则，请编辑原规则。",
+                "This folder already has a monitoring rule. Edit the existing rule.",
+            )
+            .into());
+        }
+        if let Some(index) = prior {
+            rules[index] = rule;
+        } else {
+            rules.push(rule);
+        }
+    }
+    settings::save(path, rules)
+}
+
 pub struct Monitor {
     send: mpsc::Sender<Command>,
     worker: Mutex<Option<JoinHandle<()>>>,
-    owner_window: AtomicIsize,
+    active: Arc<AtomicUsize>,
 }
 
 impl Monitor {
-    pub fn new(path: PathBuf, on_tray_click: impl Fn() + Send + 'static) -> Self {
+    pub fn active(&self) -> usize {
+        self.active.load(Relaxed)
+    }
+    pub fn new(path: PathBuf, tray: isize) -> Self {
+        let active = Arc::new(AtomicUsize::new(0));
+        let count = active.clone();
         let (send, requests) = mpsc::channel();
         let commands = send.clone();
         let worker = thread::Builder::new()
             .name("qingyu-folder-monitor".into())
-            .spawn(move || Worker::new(path, commands).run(requests, on_tray_click))
+            .spawn(move || Worker::new(path, commands, tray).run(requests, count))
             .ok();
         Self {
             send,
             worker: Mutex::new(worker),
-            owner_window: AtomicIsize::new(0),
+            active,
         }
-    }
-
-    pub fn set_owner_window(&self, hwnd: isize) {
-        self.owner_window.store(hwnd, Relaxed);
     }
 
     pub fn request(&self, args: &Value) -> Result<Value, String> {
-        match args["action"].as_str() {
-            Some("choose") => {
-                let folder = args["folder"].as_str().unwrap_or_default();
-                let path = crate::files::choose_folder(self.owner_window.load(Relaxed), folder)?;
-                return Ok(json!(path));
-            }
-            Some("locate") => {
-                let root =
-                    settings::normalize(Path::new(args["folder"].as_str().unwrap_or_default()))?;
-                let parent = args["path"]
-                    .as_str()
-                    .and_then(|path| Path::new(path).parent());
-                let folder = parent.filter(|p| p.is_dir()).unwrap_or(&root);
-                if !folder.is_dir() {
-                    return Err(t(
-                        "该位置已经不可用。",
-                        "This location is no longer available.",
-                    )
-                    .into());
-                }
-                return crate::files::open(&folder.to_string_lossy()).map(|_| Value::Null);
-            }
-            _ => {}
-        }
         let (send, receive) = mpsc::sync_channel(1);
         self.send
             .send(Command::Request(args.clone(), send))
@@ -363,13 +439,13 @@ struct Worker {
     raw: mpsc::Receiver<RawChange>,
     lost: Arc<AtomicUsize>,
     commands: mpsc::Sender<Command>,
-    tray: Option<windows::Tray>,
+    tray: isize,
     notification_error: bool,
     notifications: (usize, String),
 }
 
 impl Worker {
-    fn new(path: PathBuf, commands: mpsc::Sender<Command>) -> Self {
+    fn new(path: PathBuf, commands: mpsc::Sender<Command>, tray: isize) -> Self {
         let (raw_send, raw) = mpsc::sync_channel(MAX_RAW);
         Self {
             path,
@@ -380,24 +456,33 @@ impl Worker {
             log: VecDeque::new(),
             slots: Vec::new(),
             next_slot: 1,
-            version: 1,
+            version: clock_millis(),
             raw_send,
             raw,
             lost: Arc::new(AtomicUsize::new(0)),
             commands,
-            tray: None,
+            tray,
             notification_error: false,
             notifications: (0, String::new()),
         }
     }
 
-    fn run(mut self, requests: mpsc::Receiver<Command>, on_tray_click: impl Fn()) {
+    fn run(mut self, requests: mpsc::Receiver<Command>, active: Arc<AtomicUsize>) {
         if self.path.is_file() {
             self.acquire();
         }
         let mut next = Instant::now() + PUMP;
         loop {
-            match requests.recv_timeout(next.saturating_duration_since(Instant::now())) {
+            // With every rule paused or removed there is no work to pump.
+            // Sleep until a UI command arrives, while retaining the session log.
+            let request = if self.control() && !self.slots.iter().any(|s| s.rule.enabled) {
+                requests
+                    .recv()
+                    .map_err(|_| mpsc::RecvTimeoutError::Disconnected)
+            } else {
+                requests.recv_timeout(next.saturating_duration_since(Instant::now()))
+            };
+            match request {
                 Ok(Command::Request(args, response)) => {
                     let _ = response.send(self.request(&args));
                 }
@@ -415,14 +500,14 @@ impl Worker {
             if now >= next {
                 self.tick(now);
                 next = now + PUMP;
-                if self.tray.as_mut().is_some_and(windows::Tray::pump) {
-                    on_tray_click();
-                }
             }
+            active.store(
+                self.slots.iter().filter(|s| s.watcher.is_some()).count(),
+                Relaxed,
+            );
         }
-        // Release watch/action slots and the notification icon before yielding the legacy mutex.
         self.slots.clear();
-        self.tray.take();
+        active.store(0, Relaxed);
     }
 
     fn control(&self) -> bool {
@@ -677,35 +762,7 @@ impl Worker {
             return Err(problem.clone());
         }
         let mut rules: Vec<_> = self.slots.iter().map(|slot| slot.rule.clone()).collect();
-        let prior = args["key"]
-            .as_str()
-            .map(|key| {
-                rules
-                    .iter()
-                    .position(|rule| rule.key() == key)
-                    .ok_or(t("所选规则已更新。", "The selected rule has changed."))
-            })
-            .transpose()?;
-        if args["action"] == "remove" {
-            rules.remove(prior.ok_or(t("请选择一条监控规则。", "Select a monitoring rule."))?);
-        } else {
-            let rule = Rule::from_request(args, prior.map(|index| &rules[index]))?;
-            if rules.iter().enumerate().any(|(index, item)| {
-                Some(index) != prior && settings::same_folder(&item.folder, &rule.folder)
-            }) {
-                return Err(t(
-                    "这个文件夹已有监控规则，请编辑原规则。",
-                    "This folder already has a monitoring rule. Edit the existing rule.",
-                )
-                .into());
-            }
-            if let Some(index) = prior {
-                rules[index] = rule;
-            } else {
-                rules.push(rule);
-            }
-        }
-        settings::save(&self.path, &rules)?;
+        edit(&self.path, &mut rules, args)?;
         self.apply(rules);
         Ok(self.status(None))
     }
@@ -816,7 +873,7 @@ impl Worker {
             .iter()
             .any(|slot| slot.rule.enabled && slot.rule.notify)
         {
-            self.tray.take();
+            self.notifications = Default::default();
             return;
         }
         let (count, leaf) = std::mem::take(&mut self.notifications);
@@ -831,15 +888,7 @@ impl Worker {
                 "{count} file changes. Click to view the log."; count
             )
         };
-        let result = (|| {
-            if self.tray.is_none() {
-                self.tray = Some(windows::Tray::new()?);
-            }
-            self.tray
-                .as_mut()
-                .expect("monitor notification icon initialized")
-                .notify(&message)
-        })();
+        let result = windows::notify(self.tray, &message);
         match result {
             Ok(()) => self.notification_error = false,
             Err(error) if !self.notification_error => {
@@ -917,6 +966,53 @@ mod tests {
     use super::*;
     use std::fs;
 
+    #[test]
+    fn saving_first_rule_offline_and_resuming_does_not_open_a_second_watcher() {
+        let temp = tempfile::tempdir().unwrap();
+        let config = temp.path().join("folder-monitors.xml");
+        let watched = temp.path().join("inbox");
+        fs::create_dir(&watched).unwrap();
+        let empty = offline(&config, &json!({"action":"status"})).unwrap();
+        assert_eq!(empty["control"], true);
+        assert!(!enabled(&config));
+        let new =
+            json!({"action":"save","folder":watched,"enabled":true,"notify":false,"events":15});
+        let saved = offline(&config, &new).unwrap();
+        assert_eq!(saved["paused"], true);
+        assert!(enabled(&config));
+        assert!(offline(&config, &new).is_err());
+        let client = Monitor::new(config.clone(), 0);
+        let active = wait_for(&client, Duration::from_secs(5), |s| s["active"] == 1);
+        let mut args = active["rules"][0].clone();
+        args["action"] = json!("save");
+        args["enabled"] = json!(false);
+        assert_eq!(client.request(&args).unwrap()["active"], 0);
+        assert!(!enabled(&config));
+        args["enabled"] = json!(true);
+        client.request(&args).unwrap();
+        wait_for(&client, Duration::from_secs(5), |s| s["active"] == 1);
+        assert!(enabled(&config));
+        client.shutdown();
+        let paused = offline(&config, &json!({"action":"status"})).unwrap();
+        assert_eq!(paused["control"], false);
+        assert_eq!(paused["rules"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn malformed_offline_rules_are_never_overwritten() {
+        let temp = tempfile::tempdir().unwrap();
+        let config = temp.path().join("folder-monitors.xml");
+        fs::write(&config, "<broken>").unwrap();
+        assert!(
+            offline(
+                &config,
+                &json!({"action":"save","folder":temp.path(),"events":1})
+            )
+            .is_err()
+        );
+        assert_eq!(fs::read_to_string(&config).unwrap(), "<broken>");
+    }
+
     fn status(monitor: &Monitor) -> Value {
         monitor.request(&json!({"action": "status"})).unwrap()
     }
@@ -950,7 +1046,7 @@ mod tests {
         let folder = fixture.path().join("重建目录");
         fs::create_dir(&folder).unwrap();
         let original = windows::directory_identity(&folder).unwrap();
-        let monitor = Monitor::new(fixture.path().join("monitor.xml"), || {});
+        let monitor = Monitor::new(fixture.path().join("monitor.xml"), 0);
         monitor
             .request(&json!({
                 "action":"save","folder":folder,"events":1,"enabled":true,"notify":false
@@ -995,8 +1091,8 @@ mod tests {
             "<folderMonitors><folder path=\"{old_path}\" events=\"15\" enabled=\"1\" recursive=\"0\" notify=\"0\" /></folderMonitors>"
         )).unwrap();
 
-        let first = Monitor::new(xml.clone(), || {});
-        let second = Monitor::new(xml.clone(), || {});
+        let first = Monitor::new(xml.clone(), 0);
+        let second = Monitor::new(xml.clone(), 0);
         let owner = status(&first);
         let other = status(&second);
         let (first, second, active, inactive) = if owner["control"] == true {

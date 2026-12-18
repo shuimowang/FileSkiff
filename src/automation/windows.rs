@@ -173,8 +173,29 @@ fn list(roots: &[String], routing: bool) -> Vec<Window> {
     windows.sort_by_cached_key(|w| std::cmp::Reverse((w.foreground(), prop(w.hwnd, ACTIVE))));
     windows
 }
+// Close only verified windows belonging to this installation and scope.
+// Each window retains its normal checks for active file and transfer jobs.
+pub(crate) fn close_windows(roots: &[String], request_close: bool) -> bool {
+    let mut open = false;
+    for window in list(roots, false) {
+        if window.matches(roots) && window.alive() {
+            open = true;
+            if request_close {
+                unsafe {
+                    windows_sys::Win32::UI::WindowsAndMessaging::PostMessageW(
+                        window.hwnd as HWND,
+                        windows_sys::Win32::UI::WindowsAndMessaging::WM_CLOSE,
+                        0,
+                        0,
+                    );
+                }
+            }
+        }
+    }
+    open
+}
 // A summon must never navigate, overwrite a tab or interrupt a dialog.
-pub(crate) fn summon(roots: &[String]) -> bool {
+pub(crate) fn summon(roots: &[String], monitor: bool) -> bool {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         GetLastActivePopup, SW_RESTORE, SetForegroundWindow, ShowWindowAsync,
     };
@@ -194,6 +215,14 @@ pub(crate) fn summon(roots: &[String]) -> bool {
                 hwnd
             };
             SetForegroundWindow(target);
+            if monitor {
+                windows_sys::Win32::UI::WindowsAndMessaging::PostMessageW(
+                    hwnd,
+                    crate::background::SHOW_MONITOR,
+                    0,
+                    0,
+                );
+            }
         }
         return true;
     }

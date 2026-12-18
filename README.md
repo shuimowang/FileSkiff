@@ -2,20 +2,27 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[Download for Windows x64 · 11.19 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.43/FileSkiff.exe) · [Release notes and checksums](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.43)
+[Download for Windows x64 · 2.0.0-preview.52 · 11.34 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.52/FileSkiff.exe) · [Release notes and checksums](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.52)
 
 FileSkiff is a Windows file manager built with Rust. **Double-click `FileSkiff.exe` to get started.** Search local drives, preview files, work with archives, monitor folders and send files between Windows PCs from one app.
 
-**2.0.0-preview.43**　Turn on **Settings → System integration → Use Win+E to open FileSkiff**. Press `Win+E` to return to your most recent FileSkiff window with your tabs and selection intact. The switch is off by default and works alongside your custom global shortcut.
+**2.0.0-preview.52** adds two rows of shortcuts above your saved favorites. Open **Desktop**, **Downloads** or **Documents** from the first row. The second row opens **Recent**, **Shelf** and **Bin**. Your existing favorites and drives keep their order.
 
-![The separate Win+E switch in System integration, shown off by default](docs/screenshots/en-win-e.png)
+- **Recent** opens in the current tab. Search by name or path across the last **100 items** opened in FileSkiff. This history stays on your PC across restarts. Turn off **Keep recent items**, remove individual entries or clear the history without touching the files. **Downloads** lists files in your Downloads folder by modification time, independently of this history.
+- **Shelf** collects items from different folders. Drag files onto its icon and check the badge for the current count. The shelf clears when you close its window.
+- **Bin** opens the Windows Recycle Bin in the current tab. Search by name or original folder, sort by deletion date or size, and restore one or more items. FileSkiff skips name conflicts. Press `Alt+Left` or `Esc` in Recent or Bin to return to your folder with the same selection and scroll position.
+
+![Recent items grouped by day with names, locations and quick actions](docs/screenshots/en-recent.png)
+
+![Recycle Bin in a FileSkiff tab with original locations, deletion dates and sizes](docs/screenshots/en-bin.png)
+
+**Permanent deletion cannot be undone.** Emptying the bin requires confirmation and only affects the items listed when you were asked. New arrivals stay in the bin. FileSkiff loads up to 5,000 items and disables emptying while a filter is active or the list is incomplete. Minimize the progress dialog to follow the operation above the list. The results show how many items were deleted and which failed.
+
+**FileSkiff stays in the system tray when you close the last window.** Folder monitoring continues until you choose **Exit FileSkiff** from the tray menu. To bring FileSkiff back from another app, enable **Settings → System integration → Use Win+E to open FileSkiff**. This replaces the previous custom global shortcut. In-app shortcuts remain configurable.
 
 **Keyboard shortcuts**　Press `Ctrl+Shift+P` in FileSkiff to open **Settings → Keyboard shortcuts**. Search by command name or key and customize any of the 46 in-app commands. Click a binding or **Not set**, then press a new key combination.
 
-![FileSkiff keyboard shortcuts with command and key search and editable bindings](docs/screenshots/en-shortcuts.png)
-
-- **Global shortcut**　Press `Ctrl+,` to open **Settings**. Under **General → Show FileSkiff with a global shortcut**, click **Not set** and press an available key combination. Once registered, the shortcut works from other apps even after you close all FileSkiff windows.
-- **Language and standby**　The language defaults to **Follow system**. **Start when I sign in to Windows** and **Show an icon in the notification area** are separate options, both off by default. Starting at sign-in leaves FileSkiff on standby without opening a window. Right-click the notification icon and choose **Exit standby** to stop it.
+- **Language and startup**　The language defaults to **Follow system**. Press `Ctrl+,` and open **General** to enable **Start when I sign in to Windows**. This option is off by default. When enabled, FileSkiff starts in the background and resumes active monitoring rules without opening a window.
 - **Paths and drive space**　Focusing the address bar selects the full path. Press `Ctrl+L` or `Alt+D`, then `Ctrl+C` to copy it. A thin bar under each drive in the sidebar shows the percentage of space used.
 
 **Built-in command help**　Open **Settings → System integration → Command help** and search by command name, keyword or error code. Try `select` and click `--select` to see its usage, related options and results. Each example has its own copy button. Viewing and copying examples requires no `PATH` setup and never runs a command.
@@ -68,14 +75,14 @@ In this order sheet, enter `G6` in the address box and press **Enter**. The form
 
 ## Get started
 
-1. Download `FileSkiff.exe` from [2.0.0-preview.43](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.43), save it in a folder you plan to keep, and run it as your regular Windows user. The preview build is unsigned. You can check its SHA-256 against `SHA256SUMS.txt` on the release page.
-2. Open **Settings → General → Language** to choose 简体中文, English, 繁體中文, 日本語 or 한국어. Select **Follow system** to use the Windows display language when supported. A manual selection takes effect immediately and is saved for future sessions. [See General settings](docs/screenshots/en-settings.png)
+1. Download `FileSkiff.exe` from [2.0.0-preview.52](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.52), save it in a folder you plan to keep, and run it as your regular Windows user. The preview build is unsigned. You can check its SHA-256 against `SHA256SUMS.txt` on the release page.
+2. Open **Settings → General → Language** to choose 简体中文, English, 繁體中文, 日本語 or 한국어. Select **Follow system** to use the Windows display language when supported. A manual selection takes effect immediately and is saved for future sessions.
 3. In the file list, press **Ctrl+F** to search by name. Try `report file:` for files or `report folder:` for folders. FileSkiff builds its own local index in the background and reuses it on subsequent launches. Results appear as indexing progresses. [See search in action](docs/screenshots/en-search.png)
 
 <details>
-<summary>Verify the Windows x64 download (11.19 MiB, 11,735,040 bytes)</summary>
+<summary>Verify the Windows x64 download (11.34 MiB, 11,893,760 bytes)</summary>
 
-From the download folder, run `Get-FileHash .\FileSkiff.exe -Algorithm SHA256` in PowerShell. The SHA-256 for `2.0.0-preview.43` is `1E778E747A51CE7F8B81FD1093414A4215610388DF133005935C26A108573131`.
+From the download folder, run `Get-FileHash .\FileSkiff.exe -Algorithm SHA256` in PowerShell. The SHA-256 for `2.0.0-preview.52` is `1857FD38BBEBF4F0ED93D192793E2737CA3D52BDCAF1469E850399DE9D344B94`.
 
 </details>
 
@@ -271,7 +278,7 @@ If Windows remembers an older target and the pin still opens the previous versio
 - **To uninstall**, save your work, finish transfers and close other FileSkiff windows. Go to **Settings → Cleanup & uninstall**, or run `FileSkiff.exe --uninstall`. Review the executable path, integrations and data before the final confirmation.
 
 - **Uninstall and keep preferences** removes the current EXE, recognized indexes and caches. Your settings and saved copy recovery records remain available if you reinstall.
-- **Remove app and data** also permanently deletes this Windows user’s FileSkiff preferences, favorites, monitoring rules, verified copy recovery records and saved archive passwords. This affects other copies that share the same profile. Review any unfinished copies first.
+- **Remove app and data** also permanently deletes this Windows user’s FileSkiff preferences, favorites, recent history, monitoring rules, verified copy recovery records and saved archive passwords. This affects other copies that share the same profile. Review any unfinished copies first.
 
 Both options remove verified command and Explorer menu registrations for this copy. Shortcut removal is optional. Windows PowerShell verifies the EXE again after exit and moves it to the Recycle Bin. If the helper cannot start, the uninstall stops.
 
@@ -281,13 +288,11 @@ Transfer folders, user documents, unrelated programs and unrecognized data are p
 
 In **Settings → System integration**, you can configure the Windows context menu and your user PATH independently. Both are optional for Quicker.
 
-### Make Win+E open File Explorer again
+### System tray, Win+E and quitting FileSkiff
 
-Turn off **Settings → System integration → Use Win+E to open FileSkiff**. The change takes effect immediately. FileSkiff remembers your choice and leaves your global shortcut and Windows file associations unchanged.
-
-If this is the only option you enabled, closing the last FileSkiff window also returns `Win+E` to File Explorer until you start FileSkiff again.
-
-The notification icon, a global shortcut or sign-in startup can keep FileSkiff on standby after all windows close. In that case, `Win+E` opens a new FileSkiff window. To return the shortcut to File Explorer temporarily, right-click the FileSkiff notification icon and choose **Exit standby**.
+- **Open FileSkiff.** The tray icon appears automatically while FileSkiff is running. Click or double-click it to return to your most recent window or open a new one. Right-click it and choose **Folder monitor** to review changes or edit rules.
+- **Use Win+E.** Turn on **Settings → System integration → Use Win+E to open FileSkiff**. This switch is off by default. It works independently of sign-in startup and folder monitoring. Turning it off returns `Win+E` to File Explorer immediately.
+- **Quit completely.** Right-click the tray icon and choose **Exit FileSkiff** to close all windows, stop background monitoring and return `Win+E` to File Explorer. If a file operation or transfer is in progress, FileSkiff asks for confirmation.
 
 ### Connect FileSkiff to Quicker
 
@@ -311,7 +316,7 @@ When the `fileskiff` command on your user PATH points to this version, FileSkiff
 | Open Quick Look | `FileSkiff.exe --preview "D:\Work files\Plan.pdf"` |
 | Maximize the window at Downloads | `FileSkiff.exe --maximized shell:Downloads` |
 
-The default is a new window. Use `--reuse` to prefer an existing tab or `--new-tab` to add one. Items sharing a parent are selected together. Different directories open in separate tabs, up to 24. A bare file path selects the item without executing it. Hidden targets are revealed in the current pane only. FileSkiff understands `/n` and `/e` prefixes and common filesystem aliases such as `shell:Desktop` and `shell:Downloads`. Keep using Explorer for virtual folders such as This PC and Recycle Bin, `/root` restrictions and special Shell objects.
+The default is a new window. Use `--reuse` to prefer an existing tab or `--new-tab` to add one. Items sharing a parent are selected together. Different directories open in separate tabs, up to 24. A bare file path selects the item without executing it. Hidden targets are revealed in the current pane only. FileSkiff understands `/n` and `/e` prefixes and common filesystem aliases such as `shell:Desktop` and `shell:Downloads`. Use **Bin** in the sidebar to browse the Recycle Bin. Keep using Explorer for command lines that target virtual Shell folders such as This PC or the Recycle Bin, or rely on `/root` restrictions.
 
 In **System integration**, click a command example to see its details or use the icon on the right to copy it. To run the short `fileskiff` command, add it to your user `PATH` and reopen your terminal.
 
@@ -381,7 +386,7 @@ Each line below represents a separate request. Create a new randomly named file 
 ```
 
 - Opening a folder or revealing one item starts a new window. An effect of `requested` confirms dispatch only. The UI may still be loading. Avoid automatic retries after a timeout or a lost reply. Use ordinary absolute local drive paths. UNC and long paths are unsupported.
-- The v1 L2 `context` operation reads the specified window’s folder and selected paths. Supply the actual decimal top-level window handle and process ID. Only requested fields are returned. Access errors never redirect the query to another window. Search reports a virtual location. Remote navigation, selection changes and history access are unavailable.
+- The v1 L2 `context` operation reads the specified window’s folder and selected paths. Supply the actual decimal top-level window handle and process ID. Only requested fields are returned. Access errors never redirect the query to another window. Search, Recent and Bin report virtual locations. Remote navigation, selection changes and history access are unavailable.
 - Each request and response is limited to 256 KiB. An oversized selection returns `tooLarge`. You can still request `location` alone. Check `status` and `error.code` even if the exit code is zero. Discovery and queries never open the GUI.
 - If an older `fileskiff` launcher fails to forward protocol output, use **Repair command** under **Settings → System integration** or invoke the new EXE by its absolute path.
 
@@ -413,6 +418,12 @@ Click the address-bar star or press **Ctrl+D** to toggle the active folder in Fa
 | Rename a group | Select files and press **F2**. Preview replacements, prefixes, suffixes and numbering before applying them. |
 | Move contents up one level | Right-click a folder and choose **Move contents up and remove folder**. Conflicting names are numbered and the source is removed only once empty. |
 | Track changes | Right-click a folder and choose **Monitor folder**. Watch creation, modification, rename and deletion events while the app runs. |
+
+### Folder monitor
+
+To track new downloads, right-click the Downloads folder, choose **Monitor folder…** and select creation events. You can include subfolders and enable Windows notifications. Enabled rules keep running with all windows closed, even when `Win+E` and sign-in startup are off.
+
+Right-click the tray icon and choose **Folder monitor → Activity**. All windows share the latest **500 events** in memory. **Clear log** clears the list for every window. Quitting FileSkiff clears it too. Your saved rules remain available the next time FileSkiff starts.
 
 ## File history and search
 

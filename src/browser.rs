@@ -353,6 +353,27 @@ impl Browser {
         if folders_only {
             return Ok(listing.folder_page(args));
         }
+        if flag(args, "recentDownloads") {
+            // Only used when the user opens Downloads in Recent. Reuse the
+            // existing directory scan, without evicting a pane's paged view.
+            let snapshot = Snapshot::new(listing, &json!({"sort":"modified","descending":true}));
+            let start = snapshot.reverse_at.unwrap_or(0);
+            let files: Vec<_> = (start..snapshot.len())
+                .map(|i| snapshot.entry(i))
+                .filter(|entry| {
+                    !matches!(
+                        entry
+                            .extension
+                            .trim_start_matches('.')
+                            .to_ascii_lowercase()
+                            .as_str(),
+                        "crdownload" | "part" | "partial" | "tmp" | "download" | "opdownload"
+                    )
+                })
+                .take(100)
+                .collect();
+            return Ok(json!({"files":files}));
+        }
         let snapshot = Snapshot::new(listing, args);
         let data = &snapshot.listing.data;
         let retained = snapshot.retained(args);

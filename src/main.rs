@@ -23,6 +23,7 @@ mod preview_reply;
 mod previews;
 mod profile_cleanup;
 mod quicker;
+mod recent;
 mod shelf;
 mod shell_menu;
 mod taskbar_shell;
@@ -61,6 +62,7 @@ enum DesktopEvent {
     Automation(automation::Incoming),
     Reply(Value),
     UpdateProgress(u64, u64),
+    BinProgress(files::bin::Progress),
     FilesChanged,
     ExternalDrop(Value),
     Caption(String),
@@ -168,7 +170,8 @@ struct Model {
     scopes: Vec<String>,
     browser: Arc<Browser>,
     active_watches: Mutex<Option<ActiveWatches>>,
-    monitor: monitor::Monitor,
+    storage: PathBuf,
+    bin: files::bin::Bin,
     archive_home: PathBuf,
     index: index::IndexService,
     updater: update::Updater,
@@ -191,7 +194,6 @@ impl Model {
         let home = get_profile();
         let browser = Arc::new(Browser::default());
         let changed_browser = Arc::clone(&browser);
-        let monitor_events = proxy.clone();
         let updater = update::Updater::new(proxy.clone());
         let watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
             let relevant = event.as_ref().map_or(true, |event| {
@@ -207,9 +209,6 @@ impl Model {
             watcher,
             paths: HashSet::new(),
         });
-        let monitor = monitor::Monitor::new(monitor::config_path(&home, &scopes), move || {
-            let _ = monitor_events.send_event(DesktopEvent::MonitorOpen);
-        });
         let archive_home = if scopes.is_empty() {
             home.clone()
         } else {
@@ -217,13 +216,14 @@ impl Model {
         };
         Self {
             standby,
+            storage: storage.clone(),
             preferences: Arc::new(preferences::Preferences::new(
                 storage,
                 scopes.is_empty() && !initial.is_empty(),
             )),
             initial,
             automation,
-            monitor,
+            bin: Default::default(),
             archive_home,
             updater,
             lan: lan::Service::default(),
@@ -278,7 +278,12 @@ impl Model {
         self.context.update(snapshot)
     }
 
-    fn dispatch(&self, req: &Request, cancelled: &dyn Fn() -> bool) -> Result<Value, String> {
+    fn dispatch(
+        &self,
+        req: &Request,
+        cancelled: &dyn Fn() -> bool,
+        events: &EventLoopProxy<DesktopEvent>,
+    ) -> Result<Value, String> {
         let a = &req.args;
         let path = || text(a, "path");
         let result = match req.command.as_str() {
@@ -294,6 +299,10 @@ impl Model {
             "copy_failures" => files::copy_failures(a),
             "copy_retry" => files::copy_retry(a),
             "shelf" => shelf::request(a),
+            "recent" => recent::request(&self.storage, a),
+            "bin" => self.bin.request(a, self.hwnd, cancelled, |progress| {
+                let _ = events.send_event(DesktopEvent::BinProgress(progress));
+            }),
             "window_context" => self.publish_context(req.id, a.get("snapshot")).map(unit),
             "cli_result" => {
                 let mut reply = a["reply"].clone();
@@ -343,7 +352,10 @@ impl Model {
                 flag(a, "showProtected"),
             )),
             "search" => self.index.request(a),
-            "monitor" => self.monitor.request(a),
+            "monitor" if matches!(a["action"].as_str(), Some("choose" | "locate")) => {
+                monitor::local(self.hwnd, a)
+            }
+            "monitor" => self.standby.monitor(a),
             "archive_list" | "archive_preview" | "archive_unlock" | "archive_create"
             | "archive_extract" | "archive_forget" | "archive_cancel" => {
                 archive::handle(&req.command, a, &self.archive_home)
@@ -408,7 +420,8 @@ impl Model {
                 | "archive_extract"
                 | "preview_save_text"
                 | "picture_export"
-        ) || (req.command == "shelf" && a["action"] == "copy")
+        ) || (req.command == "bin" && a["action"] == "restore")
+            || (req.command == "shelf" && a["action"] == "copy")
             || (req.command == "compare" && a["action"] == "sync")
             || (req.command == "operations"
                 && matches!(a["action"].as_str(), Some("undo" | "redo")))
@@ -558,7 +571,13 @@ fn main() {
     }
     if !matches!(
         command.as_deref(),
-        Some("--preview-worker" | "--index-worker" | "--quicker-sha256" | "--cli-host")
+        Some(
+            "--preview-worker"
+                | "--index-worker"
+                | "--quicker-sha256"
+                | "--cli-host"
+                | "--monitor-panel"
+        )
     ) {
         let cli_args = std::env::args().skip(1).collect::<Vec<_>>();
         if automation::handles(&cli_args) {
@@ -641,6 +660,8 @@ fn writes_files(req: &Request) -> bool {
             | "copy_retry"
             | "packages_remove"
     ) || (req.command == "background" && req.args["action"] != "status")
+        || (req.command == "bin"
+            && matches!(req.args["action"].as_str(), Some("restore" | "delete")))
         || (req.command == "shelf" && req.args["action"] == "copy")
         || (req.command == "compare" && req.args["action"] == "sync")
         || (req.command == "operations"
@@ -662,6 +683,7 @@ fn desktop() -> Result<(), String> {
     use std::time::{Duration, Instant};
     let _session = uninstall::Guard::desktop()?;
     let mut arguments = std::env::args().skip(1).peekable();
+    let open_monitor = arguments.next_if(|arg| arg == "--monitor-panel").is_some();
     let managed_hash = if arguments.peek().map(String::as_str) == Some("--quicker-sha256") {
         arguments.next();
         arguments
@@ -702,8 +724,23 @@ fn desktop() -> Result<(), String> {
     if desktop_entry.is_some() {
         let _ = taskbar_shell::set_process_id();
     }
-    let event_loop = EventLoopBuilder::<DesktopEvent>::with_user_event().build();
+    use tao::platform::windows::EventLoopBuilderExtWindows;
+    let mut builder = EventLoopBuilder::<DesktopEvent>::with_user_event();
+    let forward = Arc::new(std::sync::OnceLock::<EventLoopProxy<DesktopEvent>>::new());
+    let listener = forward.clone();
+    builder.with_msg_hook(move |message| {
+        let msg = unsafe { &*message.cast::<windows_sys::Win32::UI::WindowsAndMessaging::MSG>() };
+        if msg.message == background::SHOW_MONITOR
+            && let Some(target) = listener.get()
+        {
+            let _ = target.send_event(DesktopEvent::MonitorOpen);
+            return true;
+        }
+        false
+    });
+    let event_loop = builder.build();
     let proxy = event_loop.create_proxy();
+    let _ = forward.set(proxy.clone());
     let ico = ico::IconDir::read(std::io::Cursor::new(include_bytes!(
         "../assets/FileSkiff.ico"
     )))
@@ -750,7 +787,6 @@ fn desktop() -> Result<(), String> {
         roots.clone(),
         desktop_entry.clone(),
     ));
-    let mut window_lease = standby.window_lease();
     let model = Arc::new(Model::new(
         storage.clone(),
         Arc::clone(&standby),
@@ -760,7 +796,6 @@ fn desktop() -> Result<(), String> {
         window.hwnd(),
         proxy.clone(),
     ));
-    model.monitor.set_owner_window(window.hwnd());
     let closing = Arc::new(AtomicBool::new(false));
     let (jobs, pending) = mpsc::sync_channel::<Request>(80);
     // Decodes and archive views must not occupy all file management workers.
@@ -807,7 +842,7 @@ fn desktop() -> Result<(), String> {
                 let mut result = if superseded {
                     obsolete()
                 } else {
-                    model.dispatch(&req, &stale)
+                    model.dispatch(&req, &stale, &events)
                 };
                 // A slow codec can finish after the selection has moved. Avoid
                 // sending its large result to the UI, and release any media token.
@@ -867,6 +902,7 @@ fn desktop() -> Result<(), String> {
                     include_str!("../ui/office.css"),
                     include_str!("../ui/compare.css"),
                     include_str!("../ui/recycle.css"),
+                    include_str!("../ui/bin.css"),
                     include_str!("../ui/archive.css"),
                     include_str!("../ui/batch_rename.css"),
                     include_str!("../ui/monitor.css"),
@@ -880,6 +916,7 @@ fn desktop() -> Result<(), String> {
                     include_str!("../ui/command_help.css"),
                     include_str!("../ui/welcome.css"),
                     include_str!("../ui/shelf.css"),
+                    include_str!("../ui/recent.css"),
                 ]
                 .join("\n")
             ),
@@ -893,6 +930,7 @@ fn desktop() -> Result<(), String> {
                 include_str!("../ui/shortcuts.js"),
                 include_str!("../ui/background.js"),
                 include_str!("../ui/recycle.js"),
+                include_str!("../ui/bin.js"),
                 include_str!("../ui/picture_editor.js"),
                 include_str!("../ui/picture.js"),
                 include_str!("../ui/pdf.js"),
@@ -912,6 +950,7 @@ fn desktop() -> Result<(), String> {
                 include_str!("../ui/operations.js"),
                 include_str!("../ui/copy.js"),
                 include_str!("../ui/shelf.js"),
+                include_str!("../ui/recent.js"),
                 include_str!("../ui/compare.js"),
                 include_str!("../ui/actions.js"),
                 include_str!("../ui/infotip.js"),
@@ -926,7 +965,7 @@ fn desktop() -> Result<(), String> {
     let ipc_closing = closing.clone();
     let ipc_preferences = Arc::clone(&model.preferences);
     let queued = Arc::clone(&writing);
-    let maintenance = Mutex::new(packages::desktop::maintenance(managed_hash, desktop_entry));
+    let maintenance = Mutex::new(Some((managed_hash, desktop_entry)));
     let thumbnails = thumbnails::ThumbnailService::new();
     let media = previews::MediaService::new(Arc::clone(&closing));
     let web=WebViewBuilder::new_with_web_context(&mut context)
@@ -968,12 +1007,17 @@ fn desktop() -> Result<(), String> {
             }
             if req.command == "ready" {
                 automation.ready();
-                let check = maintenance.lock().ok().and_then(|mut value| value.take());
-                let worker = Arc::clone(&standby);
-                let _ = std::thread::Builder::new().name("fileskiff-after-start".into()).spawn(move || {
-                    if let Some(check)=check {check();}
-                    worker.resume();
-                });
+                if open_monitor {let _=proxy.send_event(DesktopEvent::MonitorOpen);}
+                if let Some((hash, launcher)) = maintenance.lock().ok().and_then(|mut value| value.take()) {
+                    let worker = Arc::clone(&standby);
+                    let _ = std::thread::Builder::new().name("fileskiff-after-start".into()).spawn(move || {
+                        // Publish the receipt first, then bind Win+E without
+                        // waiting for Shell link migration or old-package scans.
+                        let sweep = packages::desktop::maintenance(hash, launcher);
+                        worker.resume();
+                        if let Some(check) = sweep { check(); }
+                    });
+                }
                 let _ = proxy.send_event(DesktopEvent::Reply(response(req.id, Ok(Value::Null))));
                 return;
             }
@@ -1092,12 +1136,11 @@ fn desktop() -> Result<(), String> {
                         return;
                     }
                 } else if task_active && !uninstall::confirm_close(window.hwnd()) {
+                    model.standby.cancel_exit();
                     return;
                 }
                 taskbar_shell::clear_window(window.hwnd() as isize);
                 automation::unregister(window.hwnd() as isize);
-                drop(window_lease.take());
-                model.standby.window_closed();
                 closing.store(true, Ordering::Release);
                 files::compare::cancel_active();
                 files::cancel_copies();
@@ -1132,7 +1175,6 @@ fn desktop() -> Result<(), String> {
                             std::thread::sleep(Duration::from_millis(20));
                         }
                         worker.lan.shutdown();
-                        worker.monitor.shutdown();
                         let _ = finished.send_event(DesktopEvent::ShutdownComplete);
                     });
                 if cleanup.is_err() {
@@ -1149,6 +1191,12 @@ fn desktop() -> Result<(), String> {
                 let _ = web.evaluate_script(&format!(
                     "window.FileSkiffAbout?.progress({received}, {total})"
                 ));
+            }
+            Event::UserEvent(DesktopEvent::BinProgress(progress)) => {
+                if let Ok(args) = serde_json::to_string(&progress) {
+                    let _ =
+                        web.evaluate_script(&format!("window.FileSkiffBin?.progress(...{args})"));
+                }
             }
             Event::UserEvent(DesktopEvent::Reply(data)) => {
                 let _ = web.evaluate_script(&format!("window.qingyuReceive?.({data})"));
@@ -1245,9 +1293,12 @@ mod activity_tests {
         ] {
             assert!(!busy(key, "status"), "{key}");
         }
+        assert!(!busy("bin", "list"));
         assert!(!busy("lan", "phone_help"));
         for (key, action) in [
-            ("background", "hotkey"),
+            ("bin", "restore"),
+            ("bin", "delete"),
+            ("background", "winE"),
             ("integration", "path"),
             ("integration", "set"),
             ("operations", "undo"),

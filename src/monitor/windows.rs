@@ -6,37 +6,20 @@ use ::windows::Win32::{
     },
 };
 use sha2::{Digest, Sha256};
-use std::cell::Cell;
 use std::ffi::OsStr;
 use std::io;
 use std::os::windows::ffi::OsStrExt;
 use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
 use std::path::Path;
-use std::ptr::{null, null_mut};
-use std::sync::OnceLock;
+use std::ptr::null;
 use windows_sys::Win32::{
-    Foundation::{
-        CloseHandle, ERROR_CLASS_ALREADY_EXISTS, GetLastError, HANDLE, HWND, WAIT_ABANDONED,
-        WAIT_OBJECT_0, WAIT_TIMEOUT,
-    },
+    Foundation::{CloseHandle, HANDLE, HWND, WAIT_ABANDONED, WAIT_OBJECT_0, WAIT_TIMEOUT},
     System::{
-        LibraryLoader::GetModuleHandleW,
         SystemInformation::GetSystemTime,
         Threading::{CreateMutexW, ReleaseMutex, WaitForSingleObject},
     },
-    UI::{
-        Shell::{
-            NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_INFO, NIM_ADD, NIM_DELETE, NIM_MODIFY,
-            NIN_BALLOONUSERCLICK, NOTIFYICONDATAW, Shell_NotifyIconW,
-        },
-        WindowsAndMessaging::{
-            CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, IDI_APPLICATION,
-            LoadIconW, MSG, PM_REMOVE, PeekMessageW, RegisterClassW, RegisterWindowMessageW,
-            TranslateMessage, WM_APP, WM_LBUTTONDBLCLK, WNDCLASSW, WS_POPUP,
-        },
-    },
+    UI::Shell::{NIF_INFO, NIIF_INFO, NIM_MODIFY, NOTIFYICONDATAW, Shell_NotifyIconW},
 };
-use windows_sys::core::w;
 
 pub(super) struct Owner {
     handle: HANDLE,
@@ -84,154 +67,29 @@ impl Drop for Owner {
     }
 }
 
-const OPEN_MONITOR: u32 = WM_APP + 67;
-const CLASS: *const u16 = w!("QingyuRustMonitorTray");
-fn label() -> &'static str {
-    t("青屿文件夹监控", "FileSkiff folder monitor")
-}
-static TASKBAR_CREATED: OnceLock<u32> = OnceLock::new();
-thread_local! {
-    static OPEN: Cell<bool> = const { Cell::new(false) };
-    static RESTORE: Cell<bool> = const { Cell::new(false) };
-}
-
-pub(super) struct Tray {
-    data: NOTIFYICONDATAW,
-    language: &'static str,
-}
-
-impl Tray {
-    pub fn new() -> io::Result<Self> {
-        unsafe {
-            let instance = GetModuleHandleW(null());
-            let registered = RegisterClassW(&WNDCLASSW {
-                lpfnWndProc: Some(tray_window),
-                hInstance: instance,
-                lpszClassName: CLASS,
-                ..WNDCLASSW::default()
-            });
-            if registered == 0 && GetLastError() != ERROR_CLASS_ALREADY_EXISTS {
-                return Err(io::Error::last_os_error());
-            }
-            TASKBAR_CREATED.get_or_init(|| RegisterWindowMessageW(w!("TaskbarCreated")));
-            let window = CreateWindowExW(
-                0,
-                CLASS,
-                wide(label()).as_ptr(),
-                WS_POPUP,
-                0,
-                0,
-                0,
-                0,
-                null_mut(),
-                null_mut(),
-                instance,
-                null(),
-            );
-            if window.is_null() {
-                return Err(io::Error::last_os_error());
-            }
-            let icon = LoadIconW(instance, 1_usize as *const u16);
-            let icon = if icon.is_null() {
-                LoadIconW(null_mut(), IDI_APPLICATION)
-            } else {
-                icon
-            };
-            let mut data = NOTIFYICONDATAW {
-                cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
-                hWnd: window,
-                uID: 1,
-                uFlags: NIF_ICON | NIF_MESSAGE | NIF_TIP,
-                uCallbackMessage: OPEN_MONITOR,
-                hIcon: icon,
-                ..NOTIFYICONDATAW::default()
-            };
-            fill(&mut data.szTip, label());
-            let mut tray = Self {
-                data,
-                language: crate::i18n::tag(),
-            };
-            tray.add()?;
-            Ok(tray)
-        }
+// Use the resident's existing tray icon. Creating another shell window
+// here would leave users with two icons and separate exit paths.
+pub(super) fn notify(window: isize, message: &str) -> io::Result<()> {
+    let mut data = NOTIFYICONDATAW {
+        cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
+        hWnd: window as HWND,
+        uID: 1,
+        uFlags: NIF_INFO,
+        dwInfoFlags: NIIF_INFO,
+        ..Default::default()
+    };
+    fill(&mut data.szInfo, message);
+    fill(
+        &mut data.szInfoTitle,
+        t("青屿文件夹监控", "FileSkiff folder monitor"),
+    );
+    if unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) } == 0 {
+        return Err(io::Error::other(t(
+            "Windows 当前无法接收文件变化通知。",
+            "Windows cannot receive file change notifications right now.",
+        )));
     }
-
-    fn add(&mut self) -> io::Result<()> {
-        self.data.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
-        if unsafe { Shell_NotifyIconW(NIM_ADD, &self.data) } == 0 {
-            return Err(io::Error::other(t(
-                "无法注册 Windows 通知图标。",
-                "Could not register the notification area icon.",
-            )));
-        }
-        Ok(())
-    }
-
-    pub fn notify(&mut self, message: &str) -> io::Result<()> {
-        self.data.uFlags = NIF_INFO;
-        fill(&mut self.data.szInfo, message);
-        fill(&mut self.data.szInfoTitle, label());
-        self.data.dwInfoFlags = NIIF_INFO;
-        if unsafe { Shell_NotifyIconW(NIM_MODIFY, &self.data) } == 0 {
-            return Err(io::Error::other(t(
-                "Windows 当前无法接收文件变化通知。",
-                "Windows cannot receive file change notifications right now.",
-            )));
-        }
-        Ok(())
-    }
-
-    pub fn pump(&mut self) -> bool {
-        let mut event = MSG::default();
-        unsafe {
-            while PeekMessageW(&mut event, self.data.hWnd, 0, 0, PM_REMOVE) != 0 {
-                TranslateMessage(&event);
-                DispatchMessageW(&event);
-            }
-        }
-        let language = crate::i18n::tag();
-        if self.language != language {
-            fill(&mut self.data.szTip, label());
-            self.data.uFlags = NIF_TIP;
-            unsafe { Shell_NotifyIconW(NIM_MODIFY, &self.data) };
-            self.language = language;
-        }
-        if RESTORE.with(|restore| restore.replace(false)) {
-            let _ = self.add();
-        }
-        OPEN.with(|open| open.replace(false))
-    }
-}
-
-impl Drop for Tray {
-    fn drop(&mut self) {
-        unsafe {
-            Shell_NotifyIconW(NIM_DELETE, &self.data);
-            DestroyWindow(self.data.hWnd);
-        }
-    }
-}
-
-unsafe extern "system" fn tray_window(
-    window: HWND,
-    message: u32,
-    key: usize,
-    detail: isize,
-) -> isize {
-    if message == OPEN_MONITOR {
-        if matches!(detail as u32, NIN_BALLOONUSERCLICK | WM_LBUTTONDBLCLK) {
-            OPEN.with(|open| open.set(true));
-        }
-        return 0;
-    }
-    if TASKBAR_CREATED
-        .get()
-        .is_some_and(|value| *value != 0 && message == *value)
-    {
-        RESTORE.with(|restore| restore.set(true));
-        return 0;
-    }
-    unsafe { DefWindowProcW(window, message, key, detail) }
+    Ok(())
 }
 
 pub(super) fn iso_time() -> String {

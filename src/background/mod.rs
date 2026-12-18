@@ -1,7 +1,7 @@
-//! Optional per-installation standby. This process has no browser, index,
-//! folder watchers or file-operation workers. Only the UI can change settings.
-mod keys;
+//! One resident per profile serves Win+E, the tray and configured folder
+//! monitors. No browser, disk index or file-operation UI is required.
 pub(crate) mod login;
+mod monitor_pipe;
 mod resident;
 mod win_e;
 
@@ -35,23 +35,20 @@ type Result<T> = std::result::Result<T, String>;
 const APPLY: u32 = WM_APP + 168;
 const STATUS: u32 = WM_APP + 169;
 const READY: usize = 1;
-const CONFLICT: usize = 2;
 const NO_ICON: usize = 3;
 const STOPPED: usize = 4;
 const WIN_E_UNAVAILABLE: usize = 5;
 const WIN_E_ACTIVE: u32 = WM_APP + 174;
+const MONITOR_READY: u32 = WM_APP + 175;
+pub(crate) const SHOW_MONITOR: u32 = WM_APP + 176;
+const TRAY_ACTIVE: u32 = WM_APP + 177;
+const WATCH_COUNT: u32 = WM_APP + 178;
+const CANCEL_EXIT: u32 = WM_APP + 179;
 
 fn unavailable() -> String {
     t(
         "无法启动后台服务，请重试。",
         "Could not start standby. Try again.",
-    )
-    .into()
-}
-fn hotkey_busy() -> String {
-    t(
-        "快捷键已被占用或由系统保留，请换一组。",
-        "This shortcut is in use or reserved by Windows. Try another.",
     )
     .into()
 }
@@ -64,7 +61,6 @@ fn other_copy() -> String {
 }
 fn status_error(code: usize) -> String {
     match code {
-        CONFLICT => hotkey_busy(),
         WIN_E_UNAVAILABLE => t(
             "未能启用 Win+E，仍由系统资源管理器处理。",
             "Could not enable Win+E. File Explorer still handles it.",
@@ -97,24 +93,20 @@ fn set_language(id: usize) {
 #[serde(deny_unknown_fields)]
 struct Options {
     owner: PathBuf,
-    tray: bool,
-    hotkey: String,
     #[serde(default, rename = "winE", skip_serializing_if = "std::ops::Not::not")]
     win_e: bool,
 }
 impl Options {
-    fn enabled(&self) -> bool {
-        self.win_e || self.keep_alive(false)
-    }
-    fn keep_alive(&self, startup: bool) -> bool {
-        startup || self.tray || !self.hotkey.is_empty()
+    fn from_saved(mut raw: Value) -> Result<Self> {
+        // The tray now belongs to the running app, not a preference.
+        if let Some(fields) = raw.as_object_mut() {
+            fields.remove("hotkey");
+            fields.remove("tray");
+        }
+        serde_json::from_value(raw).map_err(|_| unavailable())
     }
     fn stored(&self) -> Value {
-        if self.enabled() {
-            json!(self)
-        } else {
-            Value::Null
-        }
+        if self.win_e { json!(self) } else { Value::Null }
     }
 }
 
@@ -162,22 +154,6 @@ impl Profile {
             id,
         }
     }
-    pub(crate) fn window_lease(&self) -> Option<std::os::windows::io::OwnedHandle> {
-        win_e::join(&win_e::marker(self))
-    }
-    pub(crate) fn window_closed(&self) {
-        let hwnd = self.window();
-        if !hwnd.is_null() && Self::owner(hwnd) {
-            unsafe {
-                windows_sys::Win32::UI::WindowsAndMessaging::PostMessageW(
-                    hwnd,
-                    win_e::RECHECK,
-                    0,
-                    0,
-                );
-            }
-        }
-    }
     fn target(&self) -> Result<&Path> {
         self.target.as_deref().ok_or_else(other_copy)
     }
@@ -185,7 +161,7 @@ impl Profile {
         let raw = preferences::background(&self.storage)?;
         let mut current = Options::default();
         if !raw.is_null() {
-            current = serde_json::from_value(raw.clone()).map_err(|_| unavailable())?;
+            current = Options::from_saved(raw.clone())?;
             // This is an ownership marker, never a launch path. Moving a
             // portable app must not strand the settings or silently take
             // over a different installation's running worker.
@@ -243,7 +219,56 @@ impl Profile {
         }
         crate::window_context::peer(pid)
     }
-    fn synchronize(&self, enabled: bool) -> Result<()> {
+    fn monitor_path(&self) -> PathBuf {
+        crate::monitor::config_path(&crate::get_profile(), &self.roots)
+    }
+    fn watches(&self) -> bool {
+        crate::monitor::enabled(&self.monitor_path())
+    }
+
+    pub(crate) fn monitor(&self, args: &Value) -> Result<Value> {
+        let action = crate::text(args, "action")?;
+        if !matches!(action, "save" | "remove" | "status" | "clear" | "resume") {
+            return Err(t("未知监控操作。", "Unknown monitoring operation.").into());
+        }
+        let _lock = self.lock()?;
+        let editing = matches!(action, "save" | "remove");
+        let h = self.window();
+        if !h.is_null() && !Self::owner(h) {
+            return Err(other_copy());
+        }
+        if !h.is_null() && self.message(h, MONITOR_READY)? == 1 {
+            let reply = if action == "resume" {
+                monitor_pipe::request(h, &json!({"action":"status"}))?
+            } else {
+                monitor_pipe::request(h, args)?
+            };
+            return Ok(reply);
+        }
+
+        // A read never undoes an explicit Exit standby. An initial save or
+        // Resume starts the watcher after releasing the XML ownership lock.
+        if editing || action == "resume" {
+            if !crate::window_context::ordinary_client() {
+                return Err(unavailable());
+            }
+            self.target()?;
+            self.read()?;
+        }
+        let offline = crate::monitor::offline(&self.monitor_path(), args)?;
+        if (editing || action == "resume") && offline["paused"] == true {
+            let result = self.synchronize();
+            let h = self.window();
+            if !h.is_null() && Self::owner(h) && self.message(h, MONITOR_READY)? == 1 {
+                return monitor_pipe::request(h, &json!({"action":"status"}));
+            }
+            result?;
+            return Err(unavailable());
+        }
+        Ok(offline)
+    }
+
+    fn synchronize(&self) -> Result<()> {
         let mut hwnd = self.window();
         if !hwnd.is_null() && !Self::owner(hwnd) {
             // Notify an older managed worker to re-check its stable launcher.
@@ -253,14 +278,8 @@ impl Profile {
             }
             hwnd = null_mut();
         }
-        if !enabled {
-            if !hwnd.is_null() {
-                self.message(hwnd, WM_CLOSE)?;
-            }
-            return Ok(());
-        }
         if hwnd.is_null() {
-            let child = start(true, &self.roots, None)?;
+            let child = start(true, &self.roots, None, false)?;
             if unsafe { WaitForInputIdle(child.as_raw_handle(), 3500) } != 0 {
                 return Err(unavailable());
             }
@@ -281,10 +300,16 @@ impl Profile {
             return;
         }
         let Ok(_lock) = self.lock() else { return };
-        if let Ok((_, cfg)) = self.read()
-            && (cfg.enabled() || self.startup().unwrap_or(false))
-        {
-            let _ = self.synchronize(true);
+        if self.read().is_ok() {
+            let _ = self.synchronize();
+        }
+    }
+    pub(crate) fn cancel_exit(&self) {
+        let h = self.window();
+        if !h.is_null() && Self::owner(h) {
+            unsafe {
+                windows_sys::Win32::UI::WindowsAndMessaging::PostMessageW(h, CANCEL_EXIT, 0, 0);
+            }
         }
     }
     pub(crate) fn language_changed(&self) {
@@ -311,18 +336,10 @@ impl Profile {
         let flag = || a["value"].as_bool().ok_or_else(unavailable);
         match action {
             "status" => (),
-            "tray" => next.tray = flag()?,
             "winE" => next.win_e = flag()?,
             "startup" if self.roots.is_empty() => {
                 login.as_ref().map_err(Clone::clone)?;
                 startup = flag()?;
-            }
-            "hotkey" => {
-                let key = crate::text(a, "value")?;
-                if !key.is_empty() && keys::parse(key).is_none() {
-                    return Err(hotkey_busy());
-                }
-                next.hotkey = key.to_owned();
             }
             "retry" => (),
             _ => return Err(unavailable()),
@@ -335,11 +352,11 @@ impl Profile {
             if startup != before {
                 login::set(self.target()?, startup)?;
             }
-            let update_profile = matches!(action, "tray" | "hotkey" | "winE") && updated != raw;
+            let update_profile = action == "winE" && updated != raw;
             if update_profile {
                 preferences::replace_background(&self.storage, &raw, &updated)?;
             }
-            if let Err(error) = self.synchronize(next.enabled() || startup) {
+            if let Err(error) = self.synchronize() {
                 // A conflict in some other setting must never reverse an
                 // explicit opt-out. Keep the switch off even on an IPC timeout.
                 if action == "winE" && !next.win_e {
@@ -354,7 +371,7 @@ impl Profile {
                     if startup != before {
                         login::set(self.target()?, before)?;
                     }
-                    let _ = self.synchronize(old.enabled() || before);
+                    let _ = self.synchronize();
                     return Err(error);
                 }
             }
@@ -367,15 +384,14 @@ impl Profile {
         };
         let win_e_active =
             state != STOPPED && !h.is_null() && self.message(h, WIN_E_ACTIVE) == Ok(1);
-        let warning = if (next.enabled() || startup) && state != READY {
+        let tray = state != STOPPED && self.message(h, TRAY_ACTIVE) == Ok(1);
+        let warning = if state != READY {
             Some(status_error(state))
         } else {
             None
         };
-        Ok(
-            json!({"startup":startup,"tray":next.tray,"hotkey":next.hotkey,"running":state==READY,
-            "winE":next.win_e,"winEActive":win_e_active,"warning":warning,"startupError":login.err(),"scoped":!self.roots.is_empty()}),
-        )
+        Ok(json!({"startup":startup,"tray":tray,"running":state==READY,
+            "winE":next.win_e,"winEActive":win_e_active,"warning":warning,"startupError":login.err(),"scoped":!self.roots.is_empty()}))
     }
 }
 
@@ -389,10 +405,12 @@ pub(crate) fn stop_for_uninstall(exe: &Path) -> Result<()> {
     Ok(())
 }
 
-fn start(standby: bool, roots: &[String], folder: Option<&Path>) -> Result<Child> {
+fn start(standby: bool, roots: &[String], folder: Option<&Path>, monitor: bool) -> Result<Child> {
     let mut cmd = Command::new(env::current_exe().map_err(|_| unavailable())?);
     if standby {
         cmd.arg("--standby");
+    } else if monitor {
+        cmd.arg("--monitor-panel");
     }
     if let Some(folder) = folder {
         cmd.arg("--open").arg(folder);
@@ -412,7 +430,7 @@ pub(crate) fn new_window(path: &str, roots: &[String]) -> Result<Value> {
     if !folder.is_absolute() || !folder.is_dir() {
         return Err(t("找不到文件夹。", "Folder not found.").into());
     }
-    start(false, roots, Some(folder)).map(|_| Value::Null)
+    start(false, roots, Some(folder), false).map(|_| Value::Null)
 }
 
 pub(crate) fn standby(args: Vec<String>) -> Result<()> {
@@ -430,10 +448,7 @@ pub(crate) fn standby(args: Vec<String>) -> Result<()> {
     }
     i18n::select(preferences::saved_language(&storage).unwrap_or(i18n::FOLLOW_SYSTEM));
     let profile = Profile::new(storage, roots, packages::desktop::launcher(None));
-    let (_, cfg) = profile.read()?;
-    if !cfg.enabled() && !profile.startup().unwrap_or(false) {
-        return Ok(());
-    }
+    profile.read()?;
     let existing = profile.window();
     if !existing.is_null() && Profile::owner(existing) {
         return Ok(());
@@ -445,23 +460,32 @@ pub(crate) fn standby(args: Vec<String>) -> Result<()> {
 mod tests {
     use super::*;
     #[test]
-    fn win_e_is_independent_and_does_not_force_standby() {
-        let old = json!({"owner":"C:\\Files\\FileSkiff.exe","tray":false,"hotkey":"Ctrl+Alt+E"});
-        let mut cfg: Options = serde_json::from_value(old.clone()).unwrap();
-        assert!(!cfg.win_e);
-        assert_eq!(cfg.stored(), old);
-        cfg.win_e = true;
-        assert!(cfg.keep_alive(false));
-        assert_eq!(cfg.stored()["hotkey"], "Ctrl+Alt+E");
-        cfg.hotkey.clear();
-        assert!(cfg.enabled());
-        assert!(!cfg.keep_alive(false));
-        assert!(cfg.keep_alive(true));
-        assert_eq!(cfg.stored()["winE"], true);
-        cfg.tray = true;
-        assert!(cfg.keep_alive(false));
-        cfg.tray = false;
-        cfg.win_e = false;
-        assert!(cfg.stored().is_null());
+    fn win_e_is_independent_of_the_tray() {
+        let mut options = Options::default();
+        assert!(options.stored().is_null());
+        options.win_e = true;
+        let saved = options.stored();
+        assert_eq!(saved["winE"], true);
+        assert!(saved.get("tray").is_none());
+        assert!(saved.get("hotkey").is_none());
+        assert!(Options::from_saved(saved).unwrap().win_e);
+        options.win_e = false;
+        assert!(options.stored().is_null());
+    }
+
+    #[test]
+    fn migration_keeps_win_e_and_drops_retired_settings() {
+        let mut old =
+            json!({"owner":"C:\\Files\\FileSkiff.exe","tray":false,"hotkey":"Ctrl+Alt+E"});
+        let retired = Options::from_saved(old.clone()).unwrap();
+        assert!(retired.stored().is_null());
+        old["winE"] = json!(true);
+        let migrated = Options::from_saved(old.clone()).unwrap();
+        assert!(migrated.win_e);
+        assert_eq!(migrated.stored()["owner"], old["owner"]);
+        assert_eq!(migrated.stored()["winE"], true);
+        assert!(migrated.stored().get("hotkey").is_none());
+        old["other"] = json!(true);
+        assert!(Options::from_saved(old).is_err());
     }
 }

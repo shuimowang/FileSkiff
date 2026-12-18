@@ -339,6 +339,8 @@ fn project(snapshot: &Value, result: &mut Value, location: bool, selection: bool
     if location {
         result["location"] = match snapshot["view"].as_str() {
             Some("search") => json!({"kind":"virtual","label":"Search"}),
+            Some("recycleBin") => json!({"kind":"virtual","label":"Recycle Bin"}),
+            Some("recent") => json!({"kind":"virtual","label":"Recent"}),
             Some("directory") => {
                 let path = snapshot["path"].as_str().ok_or(Error::Unsupported)?;
                 json!({"kind":"fileSystem","path":local_path(path)?})

@@ -1006,16 +1006,14 @@ enum Mode<'a> {
     Selected(&'a [String]),
 }
 
-pub(crate) fn after_start(verified_digest: Option<&str>) -> Result<Report, String> {
-    let Some(expected) =
-        verified_digest.filter(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
-    else {
-        return Ok(Report::default());
-    };
+fn after_start(expected: &str) -> Result<Report, String> {
+    // Reacquire only after standby has finished its own cache verification.
     let Some(cache) = Cache::current().map_err(|e| e.to_string())? else {
         return Ok(Report::default());
     };
-    if !cache.record_start(expected).map_err(|e| e.to_string())? {
+    if !cache.sha.eq_ignore_ascii_case(expected)
+        || verified_receipt(&cache.exe, &cache.sha, false).is_err()
+    {
         return Ok(Report::default());
     }
     // This runs on the post-start worker, only after a verified Quicker launch.

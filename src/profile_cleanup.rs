@@ -60,6 +60,7 @@ enum Dir {
 
 #[derive(Clone, Copy)]
 enum Kind {
+    Recent,
     CopyLog,
     LegacyBinary,
     Database,
@@ -81,7 +82,9 @@ enum Kind {
 impl Kind {
     fn group(self) -> Group {
         match self {
-            Self::Settings | Self::Places | Self::Monitors | Self::CopyLog => Group::Settings,
+            Self::Settings | Self::Places | Self::Monitors | Self::CopyLog | Self::Recent => {
+                Group::Settings
+            }
             Self::Password => Group::Passwords,
             _ => Group::Cache,
         }
@@ -136,6 +139,7 @@ fn kind(parent: Dir, name: &str) -> Option<Kind> {
     use Dir::*;
     Some(match (parent, name) {
         (Rust | Scoped, "settings.json") => Kind::Settings,
+        (Rust | Scoped, crate::recent::FILE_NAME) => Kind::Recent,
         (Rust | Scoped, s) if crate::copy_log::is_name(s) => Kind::CopyLog,
         (Compatibility, "Qingyu.Compatibility.exe") => Kind::LegacyBinary,
         (Root | ScopedLegacy, "folder-monitors.xml") => Kind::Monitors,
@@ -174,6 +178,7 @@ fn recognizable(kind: Kind, path: &Path, file: &File, len: u64) -> bool {
         use Kind::*;
         match kind {
             CopyLog => return Some(crate::copy_log::owns(path, file)),
+            Recent => return Some(crate::recent::owns(file)),
             LegacyBinary => {
                 if len != 75_034_112 {
                     return None;

@@ -43,13 +43,16 @@ fn pipe_name(w: Window) -> String {
         w.pid, w.hwnd, w.nonce
     )
 }
-fn write(output: &mut impl Write, body: &impl Serialize) -> io::Result<()> {
+pub(crate) fn write(output: &mut impl Write, body: &impl Serialize) -> io::Result<()> {
     let mut bytes = serde_json::to_vec(body)?;
     bytes.push(b'\n');
     output.write_all(&bytes)?;
     output.flush()
 }
-fn read<T: serde::de::DeserializeOwned>(input: &mut impl BufRead, limit: usize) -> io::Result<T> {
+pub(crate) fn read<T: serde::de::DeserializeOwned>(
+    input: &mut impl BufRead,
+    limit: usize,
+) -> io::Result<T> {
     let mut bytes = Vec::new();
     input.take(limit as u64 + 1).read_until(b'\n', &mut bytes)?;
     if bytes.pop() != Some(b'\n') || bytes.len() > limit {
@@ -217,7 +220,10 @@ fn existing(target: Window, req: &Incoming, budget: &Budget) -> Result<Value> {
     response(&mut BufReader::new(pipe), &req.token)
 }
 fn instance(w: Window) -> Result<File> {
-    let name = wide(&pipe_name(w));
+    private_pipe(&pipe_name(w))
+}
+pub(crate) fn private_pipe(endpoint: &str) -> Result<File> {
+    let name = wide(endpoint);
     let mode = PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE;
     window_context::private_object(FILE_GENERIC_READ | FILE_GENERIC_WRITE, |attrs| unsafe {
         CreateNamedPipeW(

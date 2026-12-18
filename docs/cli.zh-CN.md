@@ -1,6 +1,6 @@
 # FileSkiff 命令行与第三方接入
 
-**适用版本**　2.0.0-preview.43，命令能力版本 `apiVersion=1`。桌面程序内置这套接口，调用端不需要安装 Quicker、插件、常驻服务或 SDK。本文中的 HWND 和标签 ID 是示例值。
+**适用版本**　2.0.0-preview.52，命令能力版本 `apiVersion=1`。桌面程序内置这套接口，调用端不需要安装 Quicker、插件、常驻服务或 SDK。本文中的 HWND 和标签 ID 是示例值。
 
 ## 最短接入路径
 
@@ -52,7 +52,7 @@ $reply.help
 
 返回的单行 JSON 包含 `ok`、`requestId`、`version`、`language`、`topic` 和 `help`。`language` 表示帮助语言，如 `zh-CN`。`topic` 是不带 `--` 的标准名称，如 `select`，查看总览时为 `null`。未知主题返回退出码 2，加 `--json` 时可读取 `error=invalid_argument`。判断程序是否支持某项功能时使用 `--capabilities --json`，避免依赖本地化帮助的具体措辞。
 
-青屿的全局唤出快捷键与命令行可以独立使用。默认在青屿中按 `Ctrl+Shift+P` 可打开「键盘快捷键」并录入全局组合键。只使用命令行时，无需启用登录启动或通知区域图标。
+命令行与 `Win+E` 相互独立。按 `Ctrl+Shift+P` 可修改应用内快捷键。若要从其他应用唤出青屿，可在「设置 → 系统集成」开启「使用 Win+E 打开青屿」。窗口全部关闭后，青屿仍在托盘运行。选择「退出青屿」才会停止后台服务。
 
 ## 命令与组合
 
@@ -68,7 +68,7 @@ $reply.help
 | `--current-dir [--window HWND]`、`--selection [--window HWND]` | 返回活动栏的 `path`、`view`、窗口及标签标识。后者还返回 `selection`。省略句柄时采用 `--query active` 的窗口选择规则。 |
 | `--capabilities`、`--version`、`--help [主题]` | 查询能力、版本或[命令帮助](#在终端查看帮助)。可加 `--json`。 |
 | `--uninstall` | 单独使用，交互式打开清理与卸载向导。 |
-| `/select,PATH`、`/open,PATH`、`/e`、`/n` | 常用 Explorer 调用形式。逗号只分隔开关前缀。支持 `shell:Desktop`、`shell:Downloads`、`shell:Documents`、`shell:Pictures`、`shell:Profile` 等文件系统别名。虚拟 Shell 对象、回收站、此电脑及 `/root` 仍需 Explorer。 |
+| `/select,PATH`、`/open,PATH`、`/e`、`/n` | 常用 Explorer 调用形式。逗号只分隔开关前缀。支持 `shell:Desktop`、`shell:Downloads`、`shell:Documents`、`shell:Pictures`、`shell:Profile` 等文件系统别名。侧栏可打开内置回收站。要从命令行直接指定回收站、此电脑等虚拟 Shell 对象，或使用 `/root`，仍需 Explorer。 |
 
 查询类命令每次选一个，不能和导航、选区修改、等待就绪参数混用。`--query` 自带句柄或 `active`，不要再附加 `--window`。独立的 `--quicker-fm describe` 和 `--quicker-fm call --request-file FILE` 沿用[已有接入协议](../README.zh-CN.md)，不与本表的 JSON 回执参数混用。程序内部通信和维护开关不对外提供。
 
@@ -182,6 +182,7 @@ fileskiff --select --paths-file "D:\请求\files.json" --reuse --wait-ready --ti
 
 - `hwnd` 为十进制字符串，`pid` 为数值。`activeTab` 从 0 开始。`activeTabId` 和 `tabs[].id` 在窗口内标识标签，拖动排序时仍然有效。标签关闭或窗口重启后应重新查询。不要跨窗口单独存储标签 ID。
 - `tabId` 表示首个目标标签，`createdTabs` 表示新增标签，`reused` 指是否复用窗口。`results` 按请求中的目录组给出实际标签、栏、路径、数量和就绪状态。需要核对后台请求时，用 `results[i].tabId` 找到 `tabs[].id`，再按 `results[i].pane` 取 `panes.left/right.selection`。顶层 `path/selection/ready` 代表用户当前视图，可能与后台目标不同。
+- 在「最近」或「回收站」页调用 `--query HWND --json` 时，`view` 分别为 `recent` 或 `recycleBin`。此时 `path=null`、`ready=false`、`selection=[]`，不会返回下方目录的原选区。`--current-dir` 和 `--selection` 会返回 `not_ready`。
 - `tabs[].selection` 和 `ready` 是各自活动栏的状态。`left/right` 是兼容字段，保存目录路径。`panes.right=null` 表示没有右栏。恢复会话中尚未加载的标签可出现 `ready=false`。`view=search` 时顶层选区来自搜索结果，实际栏的选区看 `panes`。`--query` 读取最近公布的快照，手工交互到快照发布有很短的异步间隔。
 - `selectionCount` 为真实数量。共享快照上限为 1 MiB，预留序列化空间后可能提前截断。`truncated=true` 时不可把空数组当作没有选择。`--selection` 及涉及该组的等待请求会报告 `too_large`。自动化程序应缩小批次，判断是否已经派发。
 - `--list-windows` 只给出 `hwnd/pid/visible/foreground/minimized/ready/path/tabCount/activeTabId/activePane` 等摘要。`--query HWND` 不加 `--json` 保留原先的数字 HWND、`tabs[].active` 栏名和失败退出码 1。新程序加 `--json`，此时 `tabs[].active` 为布尔值。

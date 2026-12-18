@@ -7,10 +7,9 @@ use windows_sys::{
         Foundation::{LPARAM, LRESULT, POINT, WPARAM},
         System::LibraryLoader::GetModuleHandleW,
         UI::{
-            Input::KeyboardAndMouse::{RegisterHotKey, UnregisterHotKey},
             Shell::{
-                NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW,
-                Shell_NotifyIconW,
+                NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY,
+                NIN_BALLOONUSERCLICK, NOTIFYICONDATAW, Shell_NotifyIconW,
             },
             WindowsAndMessaging::*,
         },
@@ -19,7 +18,8 @@ use windows_sys::{
 };
 
 const TRAY: u32 = WM_APP + 170;
-const CHECK_WINDOWS: usize = 32;
+const CHECK_EXIT: usize = 1;
+const RESTORE_TRAY: usize = 2;
 pub(super) const LANGUAGE: u32 = WM_APP + 171;
 static RESTART: OnceLock<u32> = OnceLock::new();
 thread_local! { static HOST:RefCell<Option<Host>>=const{RefCell::new(None)}; }
@@ -28,10 +28,9 @@ struct Host {
     window: HWND,
     profile: Profile,
     tray: bool,
-    key: Option<(i32, String)>,
+    quitting: Option<Instant>,
     win_e: Option<win_e::Binding>,
-    marker: Vec<u16>,
-    window_only: bool,
+    monitor: Option<std::sync::Arc<crate::monitor::Monitor>>,
     pending: Option<(Instant, Child)>,
     state: usize,
 }
@@ -52,11 +51,7 @@ impl Host {
             },
             ..Default::default()
         };
-        let mut title = t("青屿文件管理器", "FileSkiff").to_string();
-        if let Some((_, key)) = &self.key {
-            title.push_str("  ·  ");
-            title.push_str(key);
-        }
+        let title = t("青屿文件管理器", "FileSkiff");
         for (dest, c) in data.szTip.iter_mut().take(127).zip(title.encode_utf16()) {
             *dest = c;
         }
@@ -65,97 +60,85 @@ impl Host {
 
     fn reload(&mut self) -> usize {
         // A managed EXE is valid only while its stable launcher points here.
-        if crate::update::managed_path(&env::current_exe().unwrap_or_default())
-            && packages::desktop::launcher(None) != self.profile.target
+        // Entry ownership was verified on startup. A concurrent package
+        // sweep can hold the cache mutex, so don't reacquire it on every
+        // window open or confuse a busy cache with a version change.
+        let exe = env::current_exe().unwrap_or_default();
+        if crate::update::managed_path(&exe)
+            && packages::desktop::owned_launcher(&exe) != self.profile.target
         {
             return STOPPED;
         }
         let Ok((_, options)) = self.profile.read() else {
             return STOPPED;
         };
-        let window_only = !options.keep_alive(self.profile.startup().unwrap_or(false));
-        self.window_only = window_only;
+        // Win+E must work when there is no window to restore. Only a
+        // user opt-out, standby exit or installation change should release it.
         if !options.win_e {
             self.win_e.take();
-            unsafe {
-                KillTimer(self.window, CHECK_WINDOWS);
-            }
         }
-        if window_only && (!options.win_e || !win_e::windows_open(&self.marker)) {
-            return STOPPED;
-        }
-        let old = self.key.as_ref().map_or("", |(_, k)| k.as_str());
+        let watches = self.profile.watches();
         let mut result = READY;
-        if old != options.hotkey {
-            // Acquire the replacement before releasing the working binding.
-            let id = if self.key.as_ref().is_some_and(|(id, _)| *id == 1) {
-                2
-            } else {
-                1
-            };
-            if options.hotkey.is_empty()
-                || keys::parse(&options.hotkey).is_some_and(|(mods, vk)| unsafe {
-                    RegisterHotKey(self.window, id, mods, vk) != 0
-                })
-            {
-                if let Some((prior, _)) = self.key.take() {
-                    unsafe {
-                        UnregisterHotKey(self.window, prior);
-                    }
-                }
-                if !options.hotkey.is_empty() {
-                    self.key = Some((id, options.hotkey));
-                }
-            } else {
-                result = CONFLICT;
+        if watches && self.monitor.is_none() {
+            match monitor_pipe::listen(&self.profile, self.window) {
+                Ok(service) => self.monitor = Some(service),
+                Err(_) => result = 0,
             }
         }
-        if options.tray {
-            if !self.tray || !self.icon(NIM_MODIFY) {
-                self.tray = self.icon(NIM_ADD);
-                if !self.tray && result == READY {
-                    result = NO_ICON;
-                }
-            }
-        } else if self.tray {
-            self.icon(NIM_DELETE);
-            self.tray = false;
+        if !self.tray || !self.icon(NIM_MODIFY) {
+            self.tray = self.icon(NIM_ADD);
         }
-        if options.win_e {
-            if let Some(ref binding) = self.win_e
-                && binding.active()
-            {
-                binding.scope(window_only);
-            } else {
-                self.win_e.take();
-                match win_e::Binding::install(self.window, self.marker.clone(), window_only) {
-                    Ok(binding) => self.win_e = Some(binding),
-                    Err(code) => result = code,
-                }
-            }
-            // A normal close sends RECHECK immediately. This timer only
-            // reaps a window-only worker if a GUI process died abruptly.
+        if !self.tray {
             unsafe {
-                if window_only {
-                    SetTimer(self.window, CHECK_WINDOWS, 3000, None);
-                } else {
-                    KillTimer(self.window, CHECK_WINDOWS);
-                }
+                SetTimer(self.window, RESTORE_TRAY, 4000, None);
+            }
+            if result == READY {
+                result = NO_ICON;
+            }
+        }
+        if options.win_e && !self.win_e.as_ref().is_some_and(win_e::Binding::active) {
+            self.win_e.take();
+            match win_e::Binding::install(self.window) {
+                Ok(binding) => self.win_e = Some(binding),
+                Err(code) => result = code,
             }
         }
         result
+    }
+    fn exit_app(&mut self) {
+        if self.quitting.is_some() {
+            return;
+        }
+        if !automation::close_windows(&self.profile.roots, true) {
+            self.stop();
+            return;
+        }
+        // Continue pumping the tray and monitor while a window asks about
+        // ongoing operations. A refusal disarms this request immediately.
+        self.quitting = Some(Instant::now());
+        unsafe {
+            SetTimer(self.window, CHECK_EXIT, 160, None);
+        }
+    }
+    fn cancel_exit(&mut self) {
+        self.quitting = None;
+        unsafe {
+            KillTimer(self.window, CHECK_EXIT);
+        }
     }
     fn stop(&mut self) {
         self.win_e.take();
         self.state = STOPPED;
         unsafe {
-            KillTimer(self.window, CHECK_WINDOWS);
             PostMessageW(self.window, WM_CLOSE, 0, 0);
         }
     }
 
-    fn summon(&mut self) {
-        if automation::summon(&self.profile.roots) {
+    fn summon(&mut self, monitor: bool) {
+        if self.quitting.is_some() {
+            return;
+        }
+        if automation::summon(&self.profile.roots, monitor) {
             self.pending = None;
             return;
         }
@@ -165,7 +148,7 @@ impl Host {
         {
             return;
         }
-        if let Ok(child) = start(false, &self.profile.roots, None) {
+        if let Ok(child) = start(false, &self.profile.roots, None, monitor) {
             unsafe {
                 AllowSetForegroundWindow(child.id());
             }
@@ -182,6 +165,36 @@ impl Host {
                 }
             }
             STATUS => (),
+            MONITOR_READY => return self.monitor.is_some() as LRESULT,
+            SHOW_MONITOR => self.summon(true),
+            WATCH_COUNT => return self.monitor.as_ref().map_or(0, |m| m.active() as LRESULT),
+            TRAY_ACTIVE => return self.tray as LRESULT,
+            CANCEL_EXIT => self.cancel_exit(),
+            WM_TIMER if key == CHECK_EXIT && self.quitting.is_some() => {
+                if !automation::close_windows(&self.profile.roots, false) {
+                    self.cancel_exit();
+                    self.stop();
+                } else if self
+                    .quitting
+                    .is_some_and(|time| time.elapsed() > Duration::from_secs(120))
+                {
+                    self.cancel_exit();
+                }
+            }
+            WM_TIMER if key == RESTORE_TRAY => {
+                if self.tray || self.icon(NIM_ADD) {
+                    self.tray = true;
+                    unsafe {
+                        KillTimer(self.window, RESTORE_TRAY);
+                    }
+                    if self.state == NO_ICON {
+                        self.state = READY;
+                    }
+                }
+            }
+            TRAY if self.tray && key == 1 && detail as u32 == NIN_BALLOONUSERCLICK => {
+                self.summon(true)
+            }
             WIN_E_ACTIVE => {
                 return self.win_e.as_ref().is_some_and(win_e::Binding::active) as LRESULT;
             }
@@ -189,16 +202,7 @@ impl Host {
                 if let Some(binding) = self.win_e.as_ref()
                     && binding.accepts(key)
                 {
-                    if binding.window_only() && !win_e::windows_open(&self.marker) {
-                        self.stop();
-                    } else {
-                        self.summon();
-                    }
-                }
-            }
-            win_e::RECHECK | WM_TIMER if message == win_e::RECHECK || key == CHECK_WINDOWS => {
-                if self.window_only && !win_e::windows_open(&self.marker) {
-                    self.stop();
+                    self.summon(false);
                 }
             }
             LANGUAGE => {
@@ -207,16 +211,11 @@ impl Host {
                     self.icon(NIM_MODIFY);
                 }
             }
-            WM_HOTKEY => {
-                if self.key.as_ref().is_some_and(|(id, _)| *id == key as i32) {
-                    self.summon();
-                }
-            }
             TRAY if self.tray
                 && key == 1
                 && matches!(detail as u32, WM_LBUTTONUP | WM_LBUTTONDBLCLK) =>
             {
-                self.summon()
+                self.summon(false)
             }
             _ if Some(&message) == RESTART.get() && message != 0 => {
                 // Also retry if the shell was not ready at sign-in.
@@ -234,13 +233,11 @@ impl Host {
 impl Drop for Host {
     fn drop(&mut self) {
         self.win_e.take();
+        if let Some(monitor) = self.monitor.take() {
+            monitor.shutdown();
+        }
         if self.tray {
             self.icon(NIM_DELETE);
-        }
-        if let Some((id, _)) = self.key.take() {
-            unsafe {
-                UnregisterHotKey(self.window, id);
-            }
         }
     }
 }
@@ -259,12 +256,18 @@ fn menu(window: HWND) {
             1,
             wide(t("打开青屿", "Open FileSkiff")).as_ptr(),
         );
+        AppendMenuW(
+            menu,
+            MF_STRING,
+            3,
+            wide(t("文件夹监控", "Folder monitor")).as_ptr(),
+        );
         AppendMenuW(menu, MF_SEPARATOR, 0, null());
         AppendMenuW(
             menu,
             MF_STRING,
             2,
-            wide(t("退出后台", "Exit standby")).as_ptr(),
+            wide(t("退出青屿", "Exit FileSkiff")).as_ptr(),
         );
         let mut point = POINT::default();
         GetCursorPos(&mut point);
@@ -284,7 +287,16 @@ fn menu(window: HWND) {
                 PostMessageW(window, TRAY, 1, WM_LBUTTONUP as isize);
             }
             2 => {
-                PostMessageW(window, WM_CLOSE, 0, 0);
+                HOST.with(|slot| {
+                    if let Ok(mut host) = slot.try_borrow_mut()
+                        && let Some(host) = host.as_mut()
+                    {
+                        host.exit_app();
+                    }
+                });
+            }
+            3 => {
+                PostMessageW(window, SHOW_MONITOR, 0, 0);
             }
             _ => {
                 PostMessageW(window, WM_NULL, 0, 0);
@@ -319,13 +331,16 @@ unsafe extern "system" fn procedure(window: HWND, msg: u32, w: WPARAM, l: LPARAM
         msg,
         APPLY
             | STATUS
+            | MONITOR_READY
+            | TRAY_ACTIVE
+            | WATCH_COUNT
+            | CANCEL_EXIT
+            | WM_TIMER
+            | SHOW_MONITOR
             | WIN_E_ACTIVE
-            | WM_HOTKEY
             | TRAY
             | LANGUAGE
             | win_e::SUMMON
-            | win_e::RECHECK
-            | WM_TIMER
     ) || Some(&msg) == RESTART.get()
     {
         return HOST.with(|slot| {
@@ -375,12 +390,11 @@ pub(super) fn run(profile: Profile) -> Result<()> {
         }
         let mut host = Host {
             window,
-            marker: win_e::marker(&profile),
-            window_only: false,
             profile,
             win_e: None,
+            monitor: None,
             tray: false,
-            key: None,
+            quitting: None,
             pending: None,
             state: STOPPED,
         };

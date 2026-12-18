@@ -292,6 +292,7 @@
   }
 
   function show(path, destination, initialMember = '') {
+    let recorded = false;
     const {dialog, close} = modal('archive-browser', q.basename(path));
     const find = input('search');
     find.className = 'archive-search';
@@ -684,6 +685,10 @@
         if (!dialog.open) return;
         const index = await inSlices(indexEntries(result.entries,collator),() => dialog.open);
         if (!index || !dialog.open) return;
+        if (!recorded) {
+          recorded = true;
+          window.FileSkiffRecent.record(path, false);
+        }
         entries = result.entries;
         groups = index.groups;
         folded = [];

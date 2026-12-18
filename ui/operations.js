@@ -626,7 +626,7 @@
   });
   dialog.addEventListener('close', () => { clearTimeout(retry); confirmClear = false; });
   document.addEventListener('keydown', event => {
-    if (event.defaultPrevented || event.isComposing) return;
+    if (event.defaultPrevented || event.isComposing || q.pageFor()) return;
     const action = window.FileSkiffShortcuts.action(event);
     if (!['undo', 'redo'].includes(action) || event.target.isContentEditable ||
         event.target.closest?.('input,textarea,select,[role="textbox"],.monitor-dialog,.pdf-reader,.office-reader') ||

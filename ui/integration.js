@@ -199,24 +199,24 @@
       const active = !!live?.winEActive;
       const enabled = active || !!live?.winE;
       const paused = enabled && !active;
-      const standby = live?.tray || live?.startup || live?.hotkey;
       state.textContent = !live ? t('读取失败', 'Unavailable') : paused ? t('已暂停', 'Paused')
         : active ? t('已启用', 'On') : t('已关闭', 'Off');
       state.classList.toggle('active', active);
       toggle.setAttribute('aria-checked', String(enabled));
       toggle.disabled = !live;
-      if (!enabled) {
-        hint.textContent = t('开启后可用 Win+E 唤出青屿，原有的全局快捷键仍可使用。',
-          'Use Win+E to bring up FileSkiff alongside your existing global shortcut.');
-      } else if (paused) {
+      if (paused) {
         hint.textContent = t('Win+E 已暂停，恢复前仍打开 Windows 资源管理器。',
           'Win+E is paused. File Explorer handles it until you resume.');
-      } else if (standby) {
-        hint.textContent = t('按 Win+E 唤回青屿，没有窗口时新建一个。关闭开关或退出后台后恢复资源管理器。',
-          'Win+E brings back FileSkiff or opens a new window. Turn this off or exit standby to restore File Explorer.');
       } else {
-        hint.textContent = t('按 Win+E 唤回最近使用的青屿窗口。关闭开关或最后一个窗口后恢复资源管理器。',
-          'Win+E brings back your most recent FileSkiff window. Turn this off or close the last window to restore File Explorer.');
+        hint.textContent = enabled
+          ? t('关闭所有窗口后，按 Win+E 仍可唤出青屿。关闭此开关或从托盘退出青屿后，Win+E 恢复打开资源管理器。',
+            'Win+E reopens FileSkiff even after all windows close. Turn this off or quit from the tray to restore File Explorer.')
+          : t('开启后，按 Win+E 即可打开青屿或唤回最近使用的窗口。',
+            'Use Win+E to open FileSkiff or bring back your most recent window.');
+        if (live && !live.startup) {
+          hint.textContent += ' ' + t('登录启动在「常规」中单独设置。',
+            'Startup at sign-in is a separate setting in General.');
+        }
       }
       message.textContent = error || (paused && live.warning) || '';
       message.classList.toggle('error', !!message.textContent);

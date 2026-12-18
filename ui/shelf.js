@@ -45,7 +45,24 @@
   const searchAdd = button('shelfSearchAdd', 'add', '', () => add(q.selection().map(i => i.path)), true);
   document.getElementById('operationsButton').before(entry);
   document.getElementById('searchLocate').before(searchAdd, searchEntry);
+  function updateQuickButton(b) {
+    if (!b) return;
+    const count = state.items.length;
+    let badge = b.querySelector('.quick-count');
+    if (!count) badge?.remove();
+    else {
+      if (!badge) {
+        badge = el('span','quick-count');
+        badge.setAttribute('aria-hidden','true');
+        b.append(badge);
+      }
+      badge.textContent = count > 99 ? '99+' : String(count);
+    }
+    b.title = window.FileSkiffShortcuts.title('shelf', count ? name() + ' · ' + quantity(count) : name());
+    b.setAttribute('aria-label', b.title);
+  }
   function badges() {
+    updateQuickButton(document.querySelector('.quick-place[data-kind=shelf]'));
     const n = state.items.length;
     const plain = state.items.filter(item => !item.isDir && !item.issue);
     const size = plain.length ? q.formatSize(plain.reduce((sum,item)=>sum+(item.size||0),0)) : '';
@@ -457,5 +474,5 @@
     const rows=[...list.children],index=rows.indexOf(row);
     rows[Math.max(0,Math.min(rows.length-1,index+(event.key==='ArrowDown'?1:-1)))]?.querySelector('input')?.focus();
   });
-  window.FileSkiffShelf={add,show,pathNames};
+  window.FileSkiffShelf={add,show,pathNames,updateQuickButton};
 })();

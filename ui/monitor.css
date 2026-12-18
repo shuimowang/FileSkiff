@@ -24,6 +24,7 @@
   min-width: 0;
 }
 .monitor-header { justify-content: space-between; gap: 12px; cursor: move; touch-action: none; }
+.monitor-header > div { min-width: 0; flex: 1; overflow-wrap: anywhere; }
 .monitor-dialog .monitor-title { margin: 0; font-size: 18px; line-height: 1.35; }
 .monitor-status, .monitor-help { margin: 4px 0 0; color: var(--muted); }
 .monitor-status.error, .monitor-error { color: var(--danger); }

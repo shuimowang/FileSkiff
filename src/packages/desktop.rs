@@ -229,23 +229,31 @@ pub(crate) fn launcher(expected: Option<&str>) -> Option<PathBuf> {
         .then_some(helper)
 }
 
-// Consume this once, after the real window reports ready. A taskbar launch
-// may retry a skipped sweep, but cannot issue a receipt or rebind an entry.
+// The standby process checks the launch receipt before binding Win+E.
+// Do this small verification now and leave the expensive work to the caller.
 pub(crate) fn maintenance(
     expected: Option<String>,
     launcher: Option<PathBuf>,
 ) -> Option<impl FnOnce()> {
     let helper = launcher.filter(|path| crate::update::managed_path(path));
-    if expected.is_none() && helper.is_none() {
-        return None;
-    }
+    let verified = match expected {
+        Some(hash) => Some(record_and_release(Cache::current().ok()??, hash)?),
+        None if helper.is_some() => None,
+        None => return None,
+    };
     Some(move || {
-        if let Some(hash) = expected {
-            let _ = after_start(Some(&hash));
-        } else if let Some(path) = helper {
-            let _ = retry(&path);
+        if let Some(hash) = verified {
+            let _ = after_start(&hash);
+        } else if let Some(helper) = helper {
+            let _ = retry(&helper);
         }
     })
+}
+
+// The child needs its own Cache::current() for its launcher and receipt
+// checks. Holding Cache inside the returned closure blocks that child.
+fn record_and_release(cache: Cache, hash: String) -> Option<String> {
+    cache.record_start(&hash).ok()?.then_some(hash)
 }
 
 // An empty legacy directory or its leftover install lock is not a package.
@@ -378,6 +386,25 @@ mod tests {
         assert!(cache.record_start(&cache.sha).unwrap());
         cache
     }
+    #[test]
+    fn standby_can_verify_the_receipt_before_the_sweep() {
+        let (_temp, root) = fixture();
+        let cache = open(&root, 44);
+        let path = cache.exe.clone();
+        let version = cache.version.clone();
+        let hash = cache.sha.clone();
+        let receipt = record_and_release(cache, hash).unwrap();
+        // A Windows mutex is reentrant on one thread. Use a different
+        // thread to model the actual standby child opening this folder.
+        std::thread::spawn(move || {
+            let child = Cache::open(&path, &version).unwrap().unwrap();
+            assert_eq!(child.sha, receipt);
+            assert!(verified_receipt(&path, &receipt, false).is_ok());
+        })
+        .join()
+        .unwrap();
+    }
+
     fn link(file: &Path, target: &Path, args: &str) {
         unsafe {
             let status = CoInitializeEx(None, COINIT_APARTMENTTHREADED);

@@ -1,17 +1,12 @@
 //! Session-local Win+E override. No Explorer policy or Shell registration is
 //! changed. The hook only handles the E key, never records or forwards text,
 //! and lets Windows handle the shortcut if the resident cannot accept it.
-use super::{CONFLICT, Profile, WIN_E_UNAVAILABLE, wide};
-use sha2::{Digest, Sha256};
+use super::WIN_E_UNAVAILABLE;
 use std::{
     cell::RefCell,
     os::windows::io::{FromRawHandle, OwnedHandle},
     ptr::null_mut,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-        mpsc,
-    },
+    sync::mpsc,
     thread::{self, JoinHandle},
     time::Duration,
 };
@@ -19,7 +14,7 @@ use windows_sys::Win32::{
     Foundation::{ERROR_ALREADY_EXISTS, GetLastError, HWND, LPARAM, LRESULT, WPARAM},
     System::{
         LibraryLoader::GetModuleHandleW,
-        Threading::{CreateEventW, GetCurrentThreadId, OpenEventW, SYNCHRONIZATION_SYNCHRONIZE},
+        Threading::{CreateEventW, GetCurrentThreadId},
     },
     UI::{
         Input::KeyboardAndMouse::{
@@ -32,36 +27,9 @@ use windows_sys::Win32::{
 
 const MENU_MASK: u16 = 0xE8;
 pub(super) const SUMMON: u32 = WM_APP + 172;
-pub(super) const RECHECK: u32 = WM_APP + 173;
-
-// Each GUI window owns a handle to the same lifetime marker. The resident
-// never keeps it open. Windows releases it even on abnormal GUI termination.
-pub(super) fn marker(profile: &Profile) -> Vec<u16> {
-    let exe = std::env::current_exe().unwrap_or_default();
-    let id = Sha256::digest(crate::files::path_key(&exe).as_bytes());
-    wide(&format!(
-        r"Local\FileSkiff.Windows.{}.{id:x}",
-        &profile.id[..32]
-    ))
-}
-pub(super) fn join(name: &[u16]) -> Option<OwnedHandle> {
-    let h = unsafe { CreateEventW(null_mut(), 1, 0, name.as_ptr()) };
-    (!h.is_null()).then(|| unsafe { OwnedHandle::from_raw_handle(h) })
-}
-pub(super) fn windows_open(name: &[u16]) -> bool {
-    let h = unsafe { OpenEventW(SYNCHRONIZATION_SYNCHRONIZE, 0, name.as_ptr()) };
-    if h.is_null() {
-        return false;
-    }
-    drop(unsafe { OwnedHandle::from_raw_handle(h) });
-    true
-}
-
 struct Target {
     hwnd: HWND,
     generation: usize,
-    marker: Vec<u16>,
-    require_window: Arc<AtomicBool>,
     held: bool,
     pending: bool,
 }
@@ -91,12 +59,6 @@ impl Target {
         ) {
             return false;
         }
-        if self.require_window.load(Ordering::Acquire) && !windows_open(&self.marker) {
-            unsafe {
-                PostMessageW(self.hwnd, RECHECK, 0, 0);
-            }
-            return false;
-        }
         // Without E the shell would see a bare Windows key on release,
         // opening Start over the restored window. Mark this one chord as
         // used with an unassigned, non-printing virtual key. If Windows
@@ -113,7 +75,7 @@ impl Target {
         }
         self.held = true;
         self.pending = true;
-        self.held
+        true
     }
 }
 
@@ -139,7 +101,6 @@ pub(super) struct Binding {
     thread: Option<JoinHandle<()>>,
     tid: u32,
     generation: usize,
-    require_window: Arc<AtomicBool>,
 }
 
 impl Binding {
@@ -149,15 +110,7 @@ impl Binding {
     pub(super) fn accepts(&self, id: usize) -> bool {
         self.generation == id && self.active()
     }
-    pub(super) fn window_only(&self) -> bool {
-        self.require_window.load(Ordering::Acquire)
-    }
-    pub(super) fn scope(&self, window_only: bool) {
-        self.require_window.store(window_only, Ordering::Release);
-    }
-    pub(super) fn install(hwnd: HWND, marker: Vec<u16>, window_only: bool) -> Result<Self, usize> {
-        let require_window = Arc::new(AtomicBool::new(window_only));
-        let mode = require_window.clone();
+    pub(super) fn install(hwnd: HWND) -> Result<Self, usize> {
         let target = hwnd as usize;
         let generation = getrandom::u64().map_err(|_| WIN_E_UNAVAILABLE)? as usize | 1;
         let (ready, rx) = mpsc::sync_channel(0);
@@ -178,21 +131,19 @@ impl Binding {
                 let exists = GetLastError() == ERROR_ALREADY_EXISTS;
                 let _owner = OwnedHandle::from_raw_handle(owner);
                 if exists {
-                    let _ = ready.send(Err(CONFLICT));
+                    let _ = ready.send(Err(WIN_E_UNAVAILABLE));
                     return;
                 }
                 let mut msg = MSG::default();
                 PeekMessageW(&mut msg, null_mut(), 0, 0, PM_NOREMOVE);
                 if RegisterHotKey(null_mut(), 1, MOD_WIN, MENU_MASK as u32) == 0 {
-                    let _ = ready.send(Err(CONFLICT));
+                    let _ = ready.send(Err(WIN_E_UNAVAILABLE));
                     return;
                 }
                 TARGET.with(|s| {
                     *s.borrow_mut() = Some(Target {
                         hwnd: target as HWND,
                         generation,
-                        marker,
-                        require_window: mode,
                         held: false,
                         pending: false,
                     })
@@ -204,6 +155,7 @@ impl Binding {
                     0,
                 );
                 if hook.is_null() {
+                    UnregisterHotKey(null_mut(), 1);
                     return;
                 }
                 if ready.send(Ok(GetCurrentThreadId())).is_ok() {
@@ -235,7 +187,6 @@ impl Binding {
             thread: Some(thread),
             tid,
             generation,
-            require_window,
         })
     }
 }
@@ -269,19 +220,5 @@ mod tests {
                 matches!(mods, 1..=3)
             );
         }
-    }
-    #[test]
-    fn marker_lives_only_as_long_as_at_least_one_gui() {
-        let name = wide(&format!(
-            r"Local\FileSkiff.Test.WinE.{}",
-            getrandom::u64().unwrap()
-        ));
-        assert!(!windows_open(&name));
-        let first = join(&name).unwrap();
-        let second = join(&name).unwrap();
-        drop(first);
-        assert!(windows_open(&name));
-        drop(second);
-        assert!(!windows_open(&name));
     }
 }

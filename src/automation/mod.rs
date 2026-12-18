@@ -1,7 +1,7 @@
 //! One-shot CLI clients, independent of the WebView and the optional
 //! third-party protocol. Acknowledgements always belong to one request.
 mod help;
-mod transport;
+pub(crate) mod transport;
 mod windows;
 use crate::{
     launch::{self, Missing, Target},
@@ -22,7 +22,7 @@ use std::{
     time::{Duration, Instant},
 };
 pub(crate) use transport::{Host, startup};
-pub(crate) use windows::{focused, summon, unregister};
+pub(crate) use windows::{close_windows, focused, summon, unregister};
 
 pub(crate) const LIMIT: usize = 8 * 1024 * 1024;
 const DEFAULT_TIMEOUT: u64 = 5000;

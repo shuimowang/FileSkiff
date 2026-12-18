@@ -1,0 +1,83 @@
+/* Recent items use the same tab workspace as the Recycle Bin. */
+.recent-view {
+  display: flex; flex-direction: column; container: recent / inline-size;
+}
+.recent-heading, .recent-tools, .recent-tabs, .recent-row, .recent-footer, .recent-confirm, .recent-search {
+  display: flex; align-items: center; gap: 6px; flex: none; min-width: 0;
+}
+.recent-heading { min-height: 42px; padding: 5px 12px 4px 9px; gap: 7px; }
+.recent-heading h2 { margin: 0; font-size: 15px; font-weight: 600; }
+.recent-total { color: var(--muted); font-size: 12px; margin-right: auto; font-variant-numeric: tabular-nums; }
+.recent-view .icon-button {
+  width: 29px; height: 29px; min-height: 29px; padding: 0; border: none;
+  border-radius: 6px; color: var(--muted);
+}
+.recent-clear, .recent-tabs button, .recent-confirm button {
+  padding: 0 10px; min-height: 29px; border-radius: 6px; color: var(--muted); white-space: nowrap;
+}
+.recent-view button:enabled:hover:not(.recent-open) { background: var(--row-over); color: var(--accent); }
+.recent-view :is(.recent-clear,.recent-remove):enabled:hover { color: var(--danger); }
+.recent-tools { padding: 2px 12px 8px; gap: 12px; border-bottom: 1px solid var(--divider); }
+.recent-search {
+  flex: 1; padding: 0 10px; height: 32px; color: var(--muted); border-radius: 7px;
+  border: 1px solid var(--border); background: var(--chrome);
+}
+.recent-search:focus-within { border-color: var(--accent-focus); box-shadow: 0 0 0 2px #16857618; }
+.recent-search input { flex: 1; height: 100%; background: transparent; color: var(--ink); padding: 0 2px; }
+.recent-search input:focus-visible { outline: none; }
+.recent-tabs { gap: 2px; }
+.recent-view .recent-tabs button[aria-pressed=true] {
+  background: var(--accent-soft); color: var(--accent); font-weight: 600;
+}
+.recent-list { min-height: 0; flex: 1; overflow: auto; overscroll-behavior: contain; }
+.recent-day {
+  position: sticky; top: 0; z-index: 1; background: var(--chrome); padding: 7px 16px;
+  font-weight: 600; font-size: 12px; color: var(--muted);
+  border-block: 1px solid var(--divider);
+}
+.recent-day:first-child { border-top: 0; }
+.recent-row { gap: 3px; padding: 0 12px 0 6px; border-bottom: 1px solid var(--divider); }
+.recent-row:is(:hover,:focus-within) { background: var(--row-over); }
+.recent-open {
+  flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px;
+  min-height: 43px; padding: 6px 10px; text-align: left; scroll-margin-block-start: 34px;
+}
+.recent-open:hover strong { color: var(--accent); }
+.recent-icon { flex: none; width: 18px; height: 18px; }
+.recent-caption {
+  display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 5fr);
+  align-items: center; flex: 1; min-width: 0; gap: 20px; line-height: 18px;
+}
+.recent-caption > * { text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
+.recent-caption strong { font-weight: 500; }
+.recent-caption span, .recent-row time { color: var(--muted); }
+.recent-row time { flex: none; font-size: 12px; font-variant-numeric: tabular-nums; }
+.recent-empty { display: grid; place-items: center; height: 100%; padding: 22px; color: var(--muted); overflow-wrap: anywhere; }
+.recent-footer, .recent-confirm {
+  justify-content: space-between; min-height: 32px; padding: 6px 14px; gap: 9px;
+  border-top: 1px solid var(--border); font-size: 12px; color: var(--muted); background: var(--chrome);
+}
+.recent-record { display: flex; align-items: center; gap: 8px; margin: 0; flex: none; color: var(--ink); cursor: pointer; }
+.recent-record input { margin: 0; }
+.recent-note { margin-left: auto; text-align: right; }
+.recent-confirm { border: 0; border-bottom: 1px solid var(--border); }
+.recent-confirm span { margin-right: auto; color: var(--ink); }
+.recent-confirm button { border: 1px solid var(--border); background: var(--white); }
+.recent-confirm button.primary { background: var(--accent-soft); color: var(--accent); }
+@container recent (max-width: 760px) {
+  .recent-caption { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .recent-caption span { font-size: 12px; }
+  .recent-tools { gap: 6px; }
+  .recent-tabs button { padding-inline: 7px; }
+}
+@container recent (max-width: 580px) {
+  .recent-tools { flex-wrap: wrap; }
+  .recent-search { flex-basis: 100%; }
+  .recent-footer { flex-wrap: wrap; }
+  .recent-row { padding-right: 6px; gap: 1px; }
+  .recent-open { gap: 7px; padding-inline: 6px; }
+}
+@container recent (max-width: 430px) {
+  .recent-row time { display: none; }
+  .recent-tabs { overflow-x: auto; }
+}

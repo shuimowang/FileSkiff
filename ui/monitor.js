@@ -1,7 +1,7 @@
 (() => {
   "use strict";
   const q = window.Qingyu;
-  const { t, locale, onChange } = window.FileSkiffI18n;
+  const { t, locale, onChange, quantity } = window.FileSkiffI18n;
   const dialog = document.createElement("dialog");
   dialog.id = "monitor-panel";
   dialog.className = "dialog";
@@ -145,18 +145,37 @@
     if (focus) body.querySelector(".chosen")?.focus({ preventScroll: true });
   }
 
+  function monitorSummary(data) {
+    if (!data) return t("正在读取规则…", "Loading rules…");
+    if (data.paused) return t("监控服务未运行，已启用的规则已暂停。", "The monitoring service is offline. Enabled rules are paused.");
+    if (!data.control) return t("监控由另一个青屿窗口管理。", "Another FileSkiff window is managing these rules.");
+    if (!data.rules.length) return t("关闭所有窗口后，青屿会留在托盘继续监控。无需开启 Win+E 或登录启动。",
+      "FileSkiff keeps monitoring from the tray after all windows close, even with Win+E and sign-in startup off.");
+    const enabled = data.rules.filter(rule => rule.enabled).length;
+    if (!enabled) return t("所有规则已暂停。选择一条规则，点击「启用」即可恢复监控。",
+      "All rules are paused. Select a rule and click Enable to resume monitoring.");
+    const parts = [t("正在监控 {folders}", "Monitoring {folders}", { folders: quantity(data.active, "folder") })];
+    if (data.active < enabled) parts.push(t("{n} 个正在连接或重试", "{n} connecting or retrying", { n: enabled - data.active }));
+    if (enabled < data.rules.length) parts.push(t("{n} 个已暂停", "{n} paused", { n: data.rules.length - enabled }));
+    if (data.active) parts.push(t("关闭窗口后继续监控，从托盘退出青屿时停止", "Monitoring continues until you quit FileSkiff from the tray"));
+    return parts.join(" · ");
+  }
+
+  function canEdit(current) {
+    const data = current.data;
+    return data?.control && !data.paused && !data.problem && !current.offline && !current.saving;
+  }
+
   function paint(current, focus = "", keepRows = false) {
     if (session !== current || current.editor) return;
     const data = current.data;
     const ui = current.ui;
-    ui.status.textContent = current.error || data?.problem || (data
-      ? data.control
-        ? t("正在监控 {n} 个文件夹 · 关闭此窗口后继续监控",
-            "Folders monitored: {n} · Monitoring continues after closing this window", {n:data.active})
-        : t("监控由另一个青屿窗口管理。", "Another FileSkiff window is managing these rules.")
-      : t("正在读取规则…", "Loading rules…"));
+    const summary = current.error || data?.problem || monitorSummary(data);
+    if (ui.status.textContent !== summary) ui.status.textContent = summary;
     ui.status.classList.toggle("error", Boolean(current.error || data?.problem));
-    const unlocked = Boolean(data?.control && !data.problem && !current.saving);
+    ui.resume.hidden = !data?.paused || current.offline;
+    ui.resume.disabled = current.saving || Boolean(data?.problem);
+    const unlocked = canEdit(current);
     const selected = name(current, current.selectedRule);
     const picked = data?.events.find(item => item.id === current.selectedEvent);
     ui.add.disabled = !unlocked;
@@ -164,7 +183,7 @@
     ui.toggle.textContent = selected?.enabled ? t("暂停", "Pause") : t("启用", "Enable");
     ui.locate.disabled = !picked?.folder;
     ui.copy.disabled = !picked?.path;
-    ui.clear.disabled = !data?.events.length || current.saving;
+    ui.clear.disabled = !data?.events.length || !unlocked;
     if (keepRows) {
       for (const [rows, key] of [[ui.rules.body.rows, selected?.key], [ui.log.body.rows, picked?.id]]) {
         for (const [index, row] of Array.from(rows).entries()) {
@@ -185,7 +204,9 @@
         const row = ui.rules.body.insertRow();
         const labels = events.filter(([flag]) => rule.events & flag)
           .map(([, kind, label]) => t(label, kind)).join(t("、", ", "));
-        fillRow(row, [[rule.folder, "path"], [labels], [rule.state, "state"]]);
+        const state = current.offline ? t("不可用", "Unavailable")
+          : data.paused ? t("已暂停", "Paused") : rule.state;
+        fillRow(row, [[rule.folder, "path"], [labels], [state, "state"]]);
         row.dataset.key = rule.key;
         const select = () => { current.selectedRule = rule.key; paint(current, "rule", true); };
         selectRow(row, rule.key === current.selectedRule, select, unlocked ? () => edit(current, rule) : null);
@@ -231,8 +252,10 @@
     const summary = node("p", "monitor-status");
     summary.setAttribute("role", "status");
     labels.append(title("monitor-title", t("文件夹监控", "Folder monitor")), summary);
+    const resume = command(t("恢复监控", "Resume monitoring"), () => save(current, "resume"), "primary");
+    resume.id = "monitor-resume";
     const done = command(t("关闭", "Close"), () => dialog.close());
-    header.append(labels, done);
+    header.append(labels, resume, done);
     const ruleTools = node("div", "monitor-controls");
     const ruleToolsLabel = node("h3", "", t("监控规则", "Rules"));
     const add = command(t("添加文件夹", "Add folder"), () => edit(current), "primary");
@@ -263,26 +286,34 @@
     dialog.setAttribute("aria-labelledby", "monitor-title");
     dialog.replaceChildren(shell);
     place();
-    current.ui = { status: summary, rules, log, add, edit: editRule, toggle, remove, locate: open, copy, clear };
+    current.ui = { status: summary, resume, rules, log, add, edit: editRule, toggle, remove, locate: open, copy, clear };
     paint(current);
   }
 
   async function poll(current) {
     if (session !== current || current.polling || current.saving || !dialog.open) return;
     current.polling = true;
+    // The standby process can restart with a lower version. Only discard
+    // stale replies when the user has saved or switched sessions/languages.
+    const language = locale();
+    const generation = current.generation;
+    const fresh = () => session === current && language === locale() && current.generation === generation;
     try {
-      const language = locale();
-      const version = current.language === language ? current.data?.version : undefined;
+      const version = current.language === language && !current.offline ? current.data?.version : undefined;
       const data = await request("status", { version });
-      if (session === current && language === locale() && Array.isArray(data.rules) &&
-          (!current.data || data.version >= current.data.version)) {
+      if (fresh() && Array.isArray(data.rules)) {
+        // Without a worker, snapshots share version 0 even if a different
+        // window has changed a paused rule. Skip only identical snapshots.
+        if (!current.offline && current.language === language && data.version === 0 &&
+            current.data?.version === 0 && JSON.stringify(current.data) === JSON.stringify(data)) return;
         current.language = language;
+        current.offline = false;
         current.data = data;
         current.error = "";
         paint(current);
       }
     } catch (error) {
-      if (session === current) { current.error = report(error); paint(current); }
+      if (fresh()) { current.offline = true; current.error = report(error); paint(current); }
     } finally {
       current.polling = false;
     }
@@ -290,6 +321,12 @@
 
   async function save(current, action, args = {}, errors) {
     if (current.saving || session !== current) return;
+    // A user may have exited standby while this editor was open.
+    if (action !== "resume" && !canEdit(current)) {
+      if (errors) errors.textContent = current.error || current.data?.problem || monitorSummary(current.data);
+      return;
+    }
+    current.generation++;
     current.saving = true;
     current.error = "";
     paint(current);
@@ -435,7 +472,7 @@
     await new Promise(resolve => setTimeout(resolve, 0));
     if (start !== opening) return;
     const focusBefore = document.activeElement;
-    const current = { folder, selectedRule: null, selectedEvent: null };
+    const current = { folder, selectedRule: null, selectedEvent: null, generation: 0 };
     session = current;
     dialog.classList.add("monitor-dialog");
     render(current);
@@ -452,7 +489,7 @@
     if (editRequested && folder && current.data) {
       const existing = current.data.rules.find(rule => folded(rule.folder) === folded(folder));
       if (existing) { current.selectedRule = existing.key; paint(current, "rule"); }
-      else if (current.data.control && !current.data.problem) edit(current);
+      else if (canEdit(current)) edit(current);
     }
     current.timer = setInterval(() => poll(current), 650);
   }

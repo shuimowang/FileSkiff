@@ -357,15 +357,15 @@ pub(crate) fn run() -> Result<(), String> {
     let standard = format!(
         "{choice}\n{} · {cache}",
         t(
-            "移除程序、索引和缓存。保留收藏、监控规则、复制恢复记录和密码。",
-            "Remove the app, index and cache. Keep favorites, rules, copy recovery records and passwords."
+            "移除程序、索引和缓存。保留收藏、最近访问记录、监控规则、复制恢复记录和密码。",
+            "Remove the app, index and cache. Keep favorites, recent history, rules, copy recovery records and passwords."
         )
     );
     let all = format!(
         "{full}\n{}",
         t(
-            "同时清除本用户的青屿设置、收藏、监控规则、复制恢复记录和压缩包密码，影响其他副本。",
-            "Also erase this user's FileSkiff preferences, favorites, monitor rules, copy recovery records and archive passwords for all copies."
+            "同时清除本用户的青屿设置、收藏、最近访问记录、监控规则、复制恢复记录和压缩包密码，影响其他副本。",
+            "Also erase this user's FileSkiff preferences, favorites, recent history, monitor rules, copy recovery records and archive passwords for all copies."
         )
     );
     let shortcut_option = (!shortcuts.is_empty())
