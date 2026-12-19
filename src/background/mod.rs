@@ -4,6 +4,7 @@ mod dialogs;
 pub(crate) mod login;
 mod monitor_pipe;
 mod resident;
+pub(crate) mod surface;
 mod win_e;
 
 use crate::user_registry::wide;
@@ -113,6 +114,8 @@ struct Options {
     win_e: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     dialogs: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    desktop: bool,
     #[serde(
         default = "enabled",
         rename = "dialogToolbar",
@@ -139,6 +142,7 @@ impl Default for Options {
             owner: PathBuf::new(),
             win_e: false,
             dialogs: false,
+            desktop: false,
             dialog_toolbar: true,
             dialog_keys: true,
             dialog_excluded: vec![],
@@ -178,6 +182,7 @@ impl Options {
         if let Some(fields) = raw.as_object_mut() {
             fields.remove("hotkey");
             fields.remove("tray");
+            fields.remove("desktopHotkey");
         }
         let mut options: Self = serde_json::from_value(raw).map_err(|_| unavailable())?;
         options.dialog_excluded = exclusions(&options.dialog_excluded)?;
@@ -219,6 +224,7 @@ impl Options {
     }
     fn stored(&self) -> Value {
         if self.win_e
+            || self.desktop
             || self.dialogs
             || !self.dialog_toolbar
             || !self.dialog_keys
@@ -256,6 +262,7 @@ impl Drop for Lock {
     }
 }
 
+#[derive(Clone)]
 pub(crate) struct Profile {
     storage: PathBuf,
     roots: Vec<String>,
@@ -459,6 +466,7 @@ impl Profile {
             "status" => (),
             "winE" => next.win_e = flag()?,
             "dialogs" => next.update_dialogs(a)?,
+            "desktop" => next.desktop = flag()?,
             "startup" if self.roots.is_empty() => {
                 login.as_ref().map_err(Clone::clone)?;
                 startup = flag()?;
@@ -474,7 +482,7 @@ impl Profile {
             if startup != before {
                 login::set(self.target()?, startup)?;
             }
-            let update_profile = matches!(action, "winE" | "dialogs") && updated != raw;
+            let update_profile = matches!(action, "winE" | "dialogs" | "desktop") && updated != raw;
             if update_profile {
                 preferences::replace_background(&self.storage, &raw, &updated)?;
             }
@@ -484,6 +492,7 @@ impl Profile {
                 let disabled = match action {
                     "winE" if !next.win_e => Some(WIN_E_ACTIVE),
                     "dialogs" if !next.dialogs => Some(DIALOG_ACTIVE),
+                    "desktop" if !next.desktop => Some(surface::STATE),
                     _ => None,
                 };
                 if let Some(message) = disabled {
@@ -513,12 +522,20 @@ impl Profile {
             state != STOPPED && !h.is_null() && self.message(h, WIN_E_ACTIVE) == Ok(1);
         let dialogs_active = state != STOPPED && self.message(h, DIALOG_ACTIVE) == Ok(1);
         let tray = state != STOPPED && self.message(h, TRAY_ACTIVE) == Ok(1);
+        let desktop_state = if state != STOPPED {
+            self.message(h, surface::STATE).unwrap_or_default()
+        } else {
+            0
+        };
+        let desktop_active = desktop_state == surface::ACTIVE;
         let warning = if state != READY {
             Some(status_error(state))
         } else {
             None
         };
         Ok(json!({"startup":startup,"tray":tray,"running":state==READY,
+            "desktop":next.desktop, "desktopActive":desktop_active,
+            "desktopState":surface::phase(next.desktop, desktop_state),
             "dialogs":next.dialogs,"dialogsActive":dialogs_active,
             "dialogToolbar":next.dialog_toolbar,"dialogKeys":next.dialog_keys,"dialogExcluded":next.dialog_excluded,
             "winE":next.win_e,"winEActive":win_e_active,"warning":warning,"startupError":login.err(),"scoped":!self.roots.is_empty()}))

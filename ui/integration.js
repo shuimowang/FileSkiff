@@ -284,7 +284,51 @@
     return {section, render, lock};
   }
 
-  // The two sets of switches share a single profile snapshot. A saved
+  function desktopTools(save, refresh) {
+    const section = node('section', 'integration-desktop');
+    const line = node('div', 'integration-line');
+    const title = t('青屿桌面', 'FileSkiff desktop');
+    const state = node('span', 'integration-state', t('正在读取状态…', 'Reading status…'));
+    state.id = 'desktopState';
+    const toggle = switchButton('desktopToggle', title, 'desktopHint desktopStatus',
+      () => save({ value: toggle.getAttribute('aria-checked') !== 'true' }));
+    line.append(node('strong', '', title), state, toggle);
+    const hint = node('p', 'integration-note', t(
+      '直接显示桌面文件和快捷方式。双击空白处可隐藏或显示所有图标和桌面窗口，右键可新建窗口并映射其他文件夹。',
+      'Show desktop files and shortcuts. Double-click a blank area to hide or show all icons and desktop windows. Right-click to create a window for another folder.'));
+    hint.id = 'desktopHint';
+    const message = node('p', 'integration-note');
+    message.id = 'desktopStatus';
+    message.setAttribute('role', 'status');
+    const retry = button('desktopRetry', t('重试', 'Retry'), () => save({ value: true }));
+    section.append(line, hint, message, retry);
+    let poll;
+    retry.hidden = true;
+    function lock(blocked) {
+      toggle.disabled = retry.disabled = blocked;
+      section.setAttribute('aria-busy', String(blocked));
+    }
+    function render(info, error) {
+      clearTimeout(poll);
+      const phase = info?.desktopState;
+      const on = !!info?.desktop;
+      const busy = phase === 'starting' || phase === 'stopping';
+      lock(!info);
+      toggle.setAttribute('aria-checked', String(on));
+      state.classList.toggle('active', !!info?.desktopActive);
+      state.textContent = !info ? t('读取失败', 'Unavailable') : busy ? t('正在应用更改…', 'Applying changes…') :
+        info.desktopActive ? t('已启用', 'On') : on ? t('已暂停', 'Paused') : t('已关闭', 'Off');
+      retry.hidden = !(on && phase === 'paused');
+      message.classList.toggle('error', !!error || !retry.hidden);
+      message.textContent = error || (!retry.hidden ? t('桌面尚未就绪，请重试或关闭青屿桌面。',
+        'Desktop is not ready. Retry or turn off FileSkiff desktop.') : '');
+      if (busy) poll = setTimeout(() => { if (section.isConnected) refresh(); }, 350);
+    }
+    lock(true);
+    return { section, lock, render };
+  }
+
+  // The switches share a single profile snapshot. A saved
   // preference may still be on after the user exits the background process.
   function standbyTools() {
     const section = node('section', 'integration-win-e');
@@ -305,6 +349,7 @@
     retry.hidden = true;
     section.append(line, hint, message, retry);
     const dialogs = dialogTools(patch => update('dialogs', undefined, patch), () => update('retry'));
+    const desktop = desktopTools(patch => update('desktop', undefined, patch), () => update());
 
     let live, writing = false, serial = 0;
     function render(error) {
@@ -346,6 +391,7 @@
       if (writing) {
         toggle.disabled = retry.disabled = true;
         dialogs.lock(true);
+        desktop.lock(true);
         section.setAttribute('aria-busy', 'true');
         message.classList.remove('error');
         message.textContent = patch ? '' : t('正在应用更改…', 'Applying changes…');
@@ -365,12 +411,13 @@
       section.setAttribute('aria-busy', 'false');
       live = next;
       render(patch ? '' : failure);
-      dialogs.render(live, patch ? failure : '');
+      dialogs.render(live, action==='dialogs' ? failure : '');
+      desktop.render(live, action==='desktop' ? failure : '');
       return !failure;
     }
     const refresh = () => update();
     section.addEventListener('refresh-standby', refresh);
-    return { section, dialogs: dialogs.section, refresh };
+    return { section, dialogs: dialogs.section, desktop:desktop.section, refresh };
   }
 
   // Re-check after a tray exit or another window changing the preference.
@@ -413,7 +460,7 @@
     const commands = node('section', 'integration-commands');
     commands.id = 'commandExamples';
     commands.hidden = true;
-    body.append(menu, standby.section, standby.dialogs, path.section, commands);
+    body.append(menu, standby.section, standby.desktop, standby.dialogs, path.section, commands);
     panel.append(body);
     host.append(panel);
 

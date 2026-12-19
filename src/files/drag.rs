@@ -35,6 +35,14 @@ pub(crate) fn prepare(args: &Value) -> Result<Prepared, String> {
     })
 }
 
+pub(crate) fn desktop(paths: &[String]) -> Result<Prepared, String> {
+    let paths = super::selection(paths)?;
+    Ok(Prepared {
+        bytes: drop_files(paths),
+        _sources: Default::default(),
+    })
+}
+
 // Wry can receive a drop back into this same window while SHDoDragDrop pumps
 // messages. Mark the source so a self-drop cannot enqueue the shelf again.
 thread_local! {
@@ -80,8 +88,15 @@ impl Prepared {
         } else {
             VK_RBUTTON
         };
+        let owner = unsafe {
+            windows_sys::Win32::UI::WindowsAndMessaging::GetAncestor(
+                hwnd,
+                windows_sys::Win32::UI::WindowsAndMessaging::GA_ROOT,
+            )
+        };
         if active()
-            || unsafe { GetForegroundWindow() } != hwnd
+            || owner.is_null()
+            || unsafe { GetForegroundWindow() } != owner
             || unsafe { GetAsyncKeyState(primary as i32) } >= 0
             || unsafe { GetAsyncKeyState(VK_ESCAPE as i32) } < 0
         {

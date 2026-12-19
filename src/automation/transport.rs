@@ -152,6 +152,21 @@ pub(super) fn send(
         drop(routing);
         return existing(target, &req, budget);
     }
+    if mode == Mode::Reuse
+        && hwnd.is_none()
+        && let Some(mut child) = prime::take(&req)
+    {
+        let mut input = child.stdin.take().ok_or_else(Failure::gone)?;
+        let output = child.stdout.take().ok_or_else(Failure::gone)?;
+        unsafe {
+            AllowSetForegroundWindow(child.id());
+        }
+        budget.commit()?;
+        write(&mut input, &req).map_err(Failure::failed)?;
+        drop(input);
+        // As with a cold launch, wait for registration while holding RouteLock.
+        return response(&mut BufReader::new(output), &req.token);
+    }
     let exe = env::current_exe().map_err(Failure::failed)?;
     let (pid, mut input, output) = spawn_host(&exe, budget)?;
     if !req.background {
@@ -272,30 +287,42 @@ impl Host {
         if !navigation {
             return service;
         }
+        service.register(roots, proxy);
+        service
+    }
+    fn register(self: &Arc<Self>, roots: &[String], proxy: EventLoopProxy<DesktopEvent>) {
+        let hwnd = self.hwnd;
         let w = Window {
             hwnd,
             pid: std::process::id(),
             nonce: getrandom::u64().unwrap_or(0) as usize | 1,
         };
-        let result = service.listen(w, roots, proxy);
-        if let Some(req) = service.initial.lock().unwrap().as_ref() {
+        let result = self.listen(w, roots, proxy);
+        if let Some(req) = self.initial.lock().unwrap().as_ref() {
             let mut value = accepted(hwnd, false);
             if result.is_err() {
                 value["reusable"] = false.into();
             }
             let _ = write(&mut io::stdout().lock(), &frame(&req.token, value));
         }
-        service
     }
-    pub fn boot(&self) -> Value {
+    pub fn claim(
+        self: &Arc<Self>,
+        req: Incoming,
+        roots: &[String],
+        proxy: EventLoopProxy<DesktopEvent>,
+    ) {
+        *self.initial.lock().unwrap() = Some(req);
+        self.register(roots, proxy);
+    }
+    pub fn boot(&self) -> (Value, Vec<Target>) {
         let mut state = self.initial.lock().unwrap();
         let Some(req) = state.as_mut() else {
-            return Value::Null;
+            return (Value::Null, vec![]);
         };
         let value = json!({"token":req.token,"requestId":req.request_id,"split":req.split,"background":req.background});
-        req.targets.clear();
         req.roots.clear();
-        value
+        (value, std::mem::take(&mut req.targets))
     }
     pub fn ready(&self) {
         *self.ready.lock().unwrap() = true;

@@ -1,6 +1,20 @@
 mod compatibility;
 mod media;
 mod native;
+pub(crate) fn linked_directory(path: &std::path::Path) -> Option<String> {
+    let link = native::shortcut(path).ok()?;
+    let props = link["properties"].as_array()?;
+    if props.iter().any(|p| p["kind"] == "arguments") {
+        return None;
+    }
+    let target = props
+        .iter()
+        .find(|p| p["kind"] == "target" && p["canLocate"] == true)?["text"]
+        .as_str()?;
+    std::path::Path::new(target)
+        .is_dir()
+        .then(|| target.to_owned())
+}
 mod office;
 mod pdf_find;
 mod picture;
@@ -531,7 +545,11 @@ pub fn icons(args: &Value) -> Result<Value, String> {
             format!("ext:{extension}")
         };
         let key = if tile { format!("tile:{key}") } else { key };
-        let cached = cache.lock().ok().and_then(|g| g.get(&key).cloned());
+        let cached = if tile && args["fresh"] == true {
+            None
+        } else {
+            cache.lock().ok().and_then(|g| g.get(&key).cloned())
+        };
         let image = cached.or_else(|| {
             let generic = format!("item.{extension}");
             let source = if exact {

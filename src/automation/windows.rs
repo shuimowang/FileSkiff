@@ -11,6 +11,7 @@ use windows_sys::core::w;
 const SERVER: *const u16 = w!("FileSkiff.Navigation.v1");
 const PROFILE: *const u16 = w!("FileSkiff.Profile.v1");
 const SCOPE: *const u16 = w!("FileSkiff.Scope.v1");
+const STARTING: *const u16 = w!("FileSkiff.Starting.v1");
 const ACTIVE: *const u16 = w!("FileSkiff.Active.v1");
 fn key(text: &str) -> usize {
     let mut hash = std::collections::hash_map::DefaultHasher::new();
@@ -29,15 +30,25 @@ pub(crate) fn focused(hwnd: isize) {
         SetPropW(hwnd as HWND, ACTIVE, GetTickCount64().max(1) as _);
     }
 }
+pub(crate) fn shown(hwnd: isize) {
+    unsafe {
+        RemovePropW(hwnd as HWND, STARTING);
+    }
+}
 pub(crate) fn unregister(hwnd: isize) {
-    for name in [SERVER, PROFILE, SCOPE, ACTIVE] {
+    for name in [SERVER, PROFILE, SCOPE, ACTIVE, STARTING] {
         unsafe {
             RemovePropW(hwnd as HWND, name);
         }
     }
 }
 pub(super) fn register(hwnd: isize, nonce: usize, roots: &[String]) -> Result<()> {
-    for (name, id) in [(PROFILE, profile()), (SCOPE, scope(roots)), (SERVER, nonce)] {
+    for (name, id) in [
+        (PROFILE, profile()),
+        (SCOPE, scope(roots)),
+        (STARTING, nonce),
+        (SERVER, nonce),
+    ] {
         if unsafe { SetPropW(hwnd as HWND, name, id as _) } == 0 {
             unregister(hwnd);
             return Err(Failure::failed(io::Error::last_os_error()));
@@ -154,6 +165,11 @@ unsafe extern "system" fn collect(hwnd: HWND, data: LPARAM) -> i32 {
     1
 }
 fn list(roots: &[String], routing: bool) -> Vec<Window> {
+    candidates(roots, routing, false)
+}
+// A CLI host acknowledges requests before the first frame. Only navigation
+// may reuse that hidden HWND, never selection queries or a hidden old window.
+fn candidates(roots: &[String], routing: bool, include_starting: bool) -> Vec<Window> {
     let mut handles = Vec::<isize>::new();
     unsafe {
         EnumWindows(Some(collect), (&raw mut handles) as LPARAM);
@@ -167,7 +183,9 @@ fn list(roots: &[String], routing: bool) -> Vec<Window> {
                 && (!routing && roots.is_empty() || prop(*h, SCOPE) == scope_key)
         })
         .filter_map(|h| Window::inspect(h).ok())
-        .filter(|w| !routing || w.visible())
+        .filter(|w| {
+            !routing || w.visible() || (include_starting && prop(w.hwnd, STARTING) == w.nonce)
+        })
         .collect();
     // Keep z-order for ties, with foreground and most recently used first.
     windows.sort_by_cached_key(|w| std::cmp::Reverse((w.foreground(), prop(w.hwnd, ACTIVE))));
@@ -231,9 +249,13 @@ pub(crate) fn summon(roots: &[String], monitor: bool) -> bool {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         GetLastActivePopup, SW_RESTORE, SetForegroundWindow, ShowWindowAsync,
     };
-    for w in list(roots, true) {
+    for w in candidates(roots, true, !monitor) {
         if !w.alive() {
             continue;
+        }
+        if !monitor && prop(w.hwnd, STARTING) == w.nonce {
+            // The requested window will present itself once its page is ready.
+            return true;
         }
         let hwnd = w.hwnd as HWND;
         unsafe {
@@ -261,6 +283,10 @@ pub(crate) fn summon(roots: &[String], monitor: bool) -> bool {
     false
 }
 
+pub(super) fn has_browser(roots: &[String]) -> bool {
+    !candidates(roots, true, true).is_empty()
+}
+
 fn has_folder(state: &Value, folder: &str) -> bool {
     let matches = |v: &Value| {
         v.as_str().is_some_and(|p| {
@@ -281,7 +307,7 @@ pub(super) fn choose(request: &Incoming, hwnd: Option<isize>) -> Result<Option<W
         }
         return Ok(Some(target));
     }
-    let windows = list(&request.roots, true);
+    let windows = candidates(&request.roots, true, true);
     if !request.new_tab
         && !request.split
         && let Some(first) = request.targets.first()

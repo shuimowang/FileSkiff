@@ -284,6 +284,7 @@ struct Pending {
 pub(crate) struct Preferences {
     path: PathBuf,
     preserve_tabs: bool,
+    first_read: Mutex<Option<(Value, Option<String>)>>,
     session: Mutex<Session>,
     // Independent of disk I/O. The UI can record an accepted save while
     // all request workers are busy, and shutdown can still commit it.
@@ -295,12 +296,25 @@ impl Preferences {
         Self {
             path: storage.join(SETTINGS_FILE),
             preserve_tabs,
+            first_read: Mutex::default(),
             session: Mutex::default(),
             pending: Mutex::default(),
         }
     }
 
+    // Use one validated snapshot for both the very first native paint and
+    // load_state. Keep read-error protection on the same Preferences instance.
+    pub(crate) fn initial_theme(&self) -> Option<tao::window::Theme> {
+        let snapshot = self.load();
+        let theme = crate::startup::preference(&snapshot.0);
+        *self.first_read.lock().unwrap() = Some(snapshot);
+        theme
+    }
+
     pub(crate) fn load(&self) -> (Value, Option<String>) {
+        if let Some(saved) = self.first_read.lock().unwrap().take() {
+            return saved;
+        }
         match read(&self.path) {
             Ok(state) => (state.unwrap_or(Value::Null), None),
             Err(error) => {
@@ -430,6 +444,20 @@ mod tests {
         p.note(1, &v);
         p.save(1, &v).unwrap();
         p
+    }
+
+    #[test]
+    fn initial_palette_and_first_load_share_one_snapshot() {
+        let dir = tempdir().unwrap();
+        let file = dir.path().join(SETTINGS_FILE);
+        let prefs = Preferences::new(dir.path().into(), false);
+        let mut state = snapshot();
+        state["prefs"]["theme"] = "dark".into();
+        publish(&file, &state).unwrap();
+        assert_eq!(prefs.initial_theme(), Some(tao::window::Theme::Dark));
+        publish(&file, &snapshot()).unwrap();
+        assert_eq!(prefs.load().0, state);
+        assert_eq!(prefs.load().0, snapshot());
     }
 
     #[test]

@@ -2,11 +2,22 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[Download for Windows x64 · 2.0.0-preview.55 · 11.59 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.55/FileSkiff.exe) · [Release notes and checksums](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.55)
+[Download for Windows x64 · 2.0.0-preview.62 · 12.36 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.62/FileSkiff.exe) · [Release notes and checksums](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.62)
 
 FileSkiff is a Windows file manager built with Rust. **Double-click `FileSkiff.exe` to get started.** Search local drives, preview files, work with archives, monitor folders and send files between Windows PCs from one app.
 
-**2.0.0-preview.55** lets you use a folder you already have open in FileSkiff when attaching a file. Turn on [File dialog tools](#pick-files-with-fileskiff) under **Settings → System integration**. This feature is off by default.
+**2.0.0-preview.62 · FileSkiff desktop**　Keep your wallpaper and put frequently used folders in tabs right on the desktop. Turn on **Settings → System integration → FileSkiff desktop**. It’s off by default. Files and shortcuts from your personal and public Desktop folders appear automatically.
+
+![Three folder tabs with live counts and eight shortcuts. The demo uses sample files and a simulated wallpaper.](docs/screenshots/desktop-mappings.png)
+
+- **Create a window.** Right-click an empty spot on the desktop and choose **Map folder**. Repeat to create a separate window, or use **+** to add a tab to the current one. With just one folder mapped, **… → Show subfolders as tabs** gives each immediate subfolder its own tab, up to 24.
+- **Find a file.** Drag tabs to reorder them. Counts update as folders change. Press **Ctrl+F** in a desktop window to search across its tabs. Use **Layout and appearance** to adjust icon size and background opacity. Closing a tab leaves the files in place. Renaming or deleting an item changes the original.
+- **Open a folder.** Double-click a folder icon on the desktop to open it in a maximized FileSkiff window. FileSkiff reuses an existing window when possible. When memory allows, it can prepare one empty window in the background to speed up the next open.
+- **See your wallpaper.** Double-click an empty spot to hide all icons and desktop windows. Double-click again to bring them back. Choose **Restore Windows desktop** from the tray menu to turn off the feature. Layouts stay on this PC in `%LOCALAPPDATA%\QingyuExplorer\Rust\desktop.json`.
+
+The separate quick panel and its global shortcut have been removed. The optional **Win+E** shortcut still opens FileSkiff.
+
+**File dialog tools**　When attaching a file, you can jump straight to a folder you already have open in FileSkiff. Turn on [File dialog tools](#pick-files-with-fileskiff) under **Settings → System integration**. This feature is off by default.
 
 - In a supported Windows dialog, press **Ctrl+G** to jump to the current FileSkiff folder. Press **Ctrl+Shift+O** to search, preview and pick a file in FileSkiff.
 - We tested both shortcuts in Chrome’s ZIP upload dialog. FileSkiff kept the `*.zip` filter and filled in the full path. Click **Open** in Chrome to confirm. Canceling the picker leaves the original file name intact.
@@ -83,14 +94,14 @@ In this order sheet, enter `G6` in the address box and press **Enter**. The form
 
 ## Get started
 
-1. Download `FileSkiff.exe` from [2.0.0-preview.55](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.55), save it in a folder you plan to keep, and run it as your regular Windows user. The preview build is unsigned. You can check its SHA-256 against `SHA256SUMS.txt` on the release page.
+1. Download `FileSkiff.exe` from [2.0.0-preview.62](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.62), save it in a folder you plan to keep, and run it as your regular Windows user. The preview build is unsigned. You can check its SHA-256 against `SHA256SUMS.txt` on the release page.
 2. Open **Settings → General → Language** to choose 简体中文, English, 繁體中文, 日本語 or 한국어. Select **Follow system** to use the Windows display language when supported. A manual selection takes effect immediately and is saved for future sessions.
 3. In the file list, press **Ctrl+F** to search by name. Try `report file:` for files or `report folder:` for folders. FileSkiff builds its own local index in the background and reuses it on subsequent launches. Results appear as indexing progresses. [See search in action](docs/screenshots/en-search.png)
 
 <details>
-<summary>Verify the Windows x64 download (11.59 MiB, 12,155,392 bytes)</summary>
+<summary>Verify the Windows x64 download (12.36 MiB, 12,960,768 bytes)</summary>
 
-From the download folder, run `Get-FileHash .\FileSkiff.exe -Algorithm SHA256` in PowerShell. The SHA-256 for `2.0.0-preview.55` is `BF4D9651259250E4471FF59642855FFC3C26E60F65C0A5B1E52BCDD15B449E69`.
+From the download folder, run `Get-FileHash .\FileSkiff.exe -Algorithm SHA256` in PowerShell. The SHA-256 for `2.0.0-preview.62` is `DB6904B5A39CCB96FFF5F8657DA34B1C7D27C8D952F2A8291C56C148DE0D2AEE`.
 
 </details>
 
@@ -559,7 +570,7 @@ cargo test --locked
 
 You can also run `cargo build --release --locked` directly. The default Cargo output is `target\release\fileskiff.exe`. The Rust host embeds the HTML, CSS and JavaScript from `ui/`. During the build, `build.rs` automatically compiles `tools/fileskiff_command.rs` and the app embeds the resulting command launcher. The portable download remains a single EXE.
 
-By default, `cargo test --locked` skips the archive test that requires external fixtures and the command launcher test that requires a release EXE specified by `FILESKIFF_COMMAND_TEST_EXE`.
+`cargo test --locked` skips seven tests by default. They require external archive samples, release binaries (including `FILESKIFF_COMMAND_TEST_EXE` for the command launcher), a Windows desktop session or existing desktop layout data. Check each `#[ignore]` annotation before running these tests.
 
 ## License
 

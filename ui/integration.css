@@ -11,6 +11,10 @@
 .integration-body .error { color: var(--danger); }
 .integration-note:empty { display: none; }
 .integration-win-e #winERetry, .integration-dialogs #dialogAssistRetry { margin-top:8px; color:var(--accent); }
+.dialog #desktopRetry {
+  min-height:27px; padding:2px 10px; font-size:12px; color:var(--accent);
+}
+.dialog #desktopRetry { margin-top:8px; }
 .dialog-options { margin-top:12px; padding-top:8px; border-top:1px solid var(--divider); }
 .dialog-options .integration-line { display:grid; grid-template-columns:minmax(0,1fr) auto; min-height:32px; }
 .dialog-options .integration-line > span { overflow-wrap:anywhere; }

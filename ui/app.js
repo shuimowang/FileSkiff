@@ -2,6 +2,7 @@
   "use strict";
 
   const { t, quantity, choices, locale, onChange, setLanguage } = window.FileSkiffI18n;
+  const desktopWarm = document.documentElement.hasAttribute("data-desktop-warm");
   const byId = id => document.getElementById(id);
   const el = (tag, cls, text) => {
     const node = document.createElement(tag);
@@ -265,6 +266,7 @@
   function applyAppearance() {
     const dark = state.prefs.theme === "dark" || (state.prefs.theme === "system" && systemDark.matches);
     document.documentElement.classList.toggle("dark", dark);
+    document.querySelector('meta[name="color-scheme"]').content = dark ? "dark" : "light";
     rpc("appearance", { dark }).catch(report);
     const theme = document.querySelector(".theme-button");
     theme.title = dark ? t("切换为浅色", "Use light theme") : t("切换为深色", "Use dark theme");
@@ -459,6 +461,9 @@
     state.activeTab = id;
     syncPage();
     renderPanes();
+    // The initial directory reply builds the tabs and sidebar. Do not
+    // lay out the empty variants first while this HWND is still hidden.
+    if (desktopWarm && !sessionReady && !changed && activePane()?.loading) return;
     if (changed) {
       focusDirectory(activePane());
       transition(dom.workspace, "translateY(3px)");
@@ -2224,11 +2229,22 @@
   }
 
   let searchComposing = false, lastSearchEdit = -Infinity, searchRead = null;
+  async function pollSearchIndex() {
+    if (!searchOpen() || searchPending || floating() || document.hidden) return;
+    const epoch = search.epoch;
+    try {
+      const data = await rpc("search", { action: "status", slot: "index-status" });
+      if (!data || epoch !== search.epoch || !searchOpen() || searchPending || floating()) return;
+      if (search.hasCriteria && (data.version !== search.version || data.building !== search.building)) requestSearch({ preserve: true });
+      else if (search.status !== data.status) { search.status = data.status; search.building = data.building; syncSearchTools(); }
+    } catch (_) { /* An explicit search surfaces any connection error. */ }
+  }
   function showSearch() {
     if (!leavePage(false)) return;
     if (!searchOpen()) {
       window.QingyuPreview.pausePlayback();
       dom.searchPanel.hidden = false;
+      indexTimer = setInterval(pollSearchIndex, 400);
       document.querySelector(".app").inert = true;
       dom.searchInput.value = search.text;
       rebuildLocations();
@@ -2244,6 +2260,7 @@
   }
   function closeSearch() {
     if (!searchOpen()) return;
+    clearInterval(indexTimer);
     cancelFuzzyWait?.();
     searchComposing = false;
     lastSearchEdit = -Infinity;
@@ -3092,6 +3109,7 @@
       const target=op.target || {folder:pane.path,selection:[],hidden:[]};
       pane.startup=null;
       const task=browse(pane,target.folder,{command:target,skipReveal:true,reset:true,refresh:true});
+      if (desktopWarm && !sessionReady) pane.loadTask=task;
       op.epoch=pane.epoch;
       return task;
     });
@@ -3208,22 +3226,25 @@
       sessionReady = !api.picker;
       contextDirty = sessionReady;
       if (sessionReady) publishContext();
-      if (!api.picker) rpc("search", { action: "status", slot: "index-status" }).then(data => {
+      // A status request starts the index service. Desktop opens leave it
+      // dormant until showSearch issues its first query or status request.
+      if (!api.picker && !desktopWarm) rpc("search", { action: "status", slot: "index-status" }).then(data => {
         if (!data || search.epoch) return;
         search.status = data.status; search.version = data.version; search.building = data.building;
       }).catch(() => {});
-      indexTimer = setInterval(async () => {
-        if (!searchOpen() || searchPending || floating() || document.hidden) return;
-        const epoch = search.epoch;
-        try {
-          const data = await rpc("search", { action: "status", slot: "index-status" });
-          if (!data || epoch !== search.epoch || !searchOpen() || searchPending || floating()) return;
-          if (search.hasCriteria && (data.version !== search.version || data.building !== search.building)) requestSearch({ preserve: true });
-          else if (search.status !== data.status) { search.status = data.status; search.building = data.building; syncSearchTools(); }
-        } catch (_) { /* An explicit search surfaces any connection error. */ }
-      }, 400);
-      // The Quicker copy has loaded the UI and restored the session.
+      if (desktopWarm) {
+        // A hidden WebView may suspend animation frames. Mount file names
+        // (or the empty/error view) before presenting, without waiting for
+        // thumbnails, other tabs or the command acknowledgement.
+        const pane = activePane();
+        await pane?.loadTask;
+        if (pane?.viewport?.isConnected && pane === activePane()) {
+          if (pane.error) {renderTabs();renderSidebar();renderChrome();}
+          renderRows(pane);
+        }
+      }
       rpc("ready").catch(() => {});
+      if (desktopWarm) document.dispatchEvent(new Event("fileskiff:desktop-activated"));
       requestAnimationFrame(() => {
         if (!api.picker && !launch.length && state.prefs.setupPending) window.FileSkiffWelcome.show();
       });
@@ -3233,5 +3254,19 @@
     }
   }
   // The native reply can arrive before the last inline module is parsed.
-  window.addEventListener("DOMContentLoaded", boot, { once:true });
+  window.addEventListener("DOMContentLoaded", () => {
+    if (!desktopWarm) return boot();
+    // Install the one-shot entry point before announcing readiness. Until
+    // claimed, the page must not open a directory or write a session.
+    window.fileSkiffActivate = function activate() {
+      if (window.fileSkiffActivate !== activate) return;
+      delete window.fileSkiffActivate;
+      document.documentElement.removeAttribute("data-desktop-warm");
+      return boot();
+    };
+    // Resolve the initial styles and font metrics before the first click.
+    // No session data or directory has been requested yet.
+    void document.body.offsetWidth;
+    rpc("desktop_prepared").catch(report);
+  }, { once:true });
 })();

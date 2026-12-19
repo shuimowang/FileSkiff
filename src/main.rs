@@ -6,6 +6,10 @@ mod background;
 mod batch_rename;
 mod browser;
 mod copy_log;
+mod desktop_canvas;
+mod desktop_data;
+mod desktop_host;
+mod desktop_surface;
 mod file_manager;
 mod files;
 mod i18n;
@@ -27,6 +31,7 @@ mod quicker;
 mod recent;
 mod shelf;
 mod shell_menu;
+mod startup;
 mod taskbar_shell;
 mod thumbnails;
 mod uninstall;
@@ -70,6 +75,9 @@ enum DesktopEvent {
     ShelfDrag(u64, files::drag::Prepared),
     Caption(String),
     Theme(tao::window::Theme),
+    Present,
+    DesktopPrepared,
+    DesktopClaim(Option<Box<automation::Incoming>>),
     PickFolder(u64, String),
     Picked(Option<Value>),
     Prepared(String, mpsc::Sender<bool>),
@@ -199,6 +207,7 @@ struct Model {
 impl Model {
     fn new(
         storage: PathBuf,
+        preferences: preferences::Preferences,
         standby: Arc<background::Profile>,
         initial: Vec<launch::Target>,
         automation: Arc<automation::Host>,
@@ -254,10 +263,7 @@ impl Model {
         Self {
             standby,
             storage: storage.clone(),
-            preferences: Arc::new(preferences::Preferences::new(
-                storage,
-                scopes.is_empty() && !initial.is_empty(),
-            )),
+            preferences: Arc::new(preferences),
             initial,
             automation,
             bin: Default::default(),
@@ -283,8 +289,13 @@ impl Model {
             .unwrap_or(i18n::FOLLOW_SYSTEM);
         i18n::select(language);
         let defaults = files::locations();
-        let path = self
-            .initial
+        let (boot, targets) = self.automation.boot();
+        let initial = if targets.is_empty() {
+            &self.initial
+        } else {
+            &targets
+        };
+        let path = initial
             .first()
             .map(|target| target.folder.clone())
             .or_else(|| {
@@ -296,7 +307,7 @@ impl Model {
             .or_else(|| defaults.first().map(|p| p.path.clone()))
             .unwrap_or_else(|| "C:\\".into());
         let imported = import_favorites(&defaults, &self.scopes);
-        json!({"path": path, "picker": self.picker.as_ref().map(|p| p.config()), "launch": self.initial,"automation":self.automation.boot(), "state": state, "stateError": state_error, "favorites": imported,
+        json!({"path": path, "picker": self.picker.as_ref().map(|p| p.config()), "launch": initial,"automation":boot, "state": state, "stateError": state_error, "favorites": imported,
             "language": language, "locale": i18n::ui(),
             "locations": defaults, "previewFormats": previews::formats(), "about": self.updater.about()})
     }
@@ -610,6 +621,13 @@ fn main() {
     i18n::select(i18n::FOLLOW_SYSTEM);
     let mut arguments = std::env::args().skip(1);
     let command = arguments.next();
+    if command.as_deref() == Some("--desktop-surface") {
+        if let Err(error) = desktop_surface::run(arguments.collect()) {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+        return;
+    }
     if command.as_deref() == Some("--standby") {
         if background::standby(arguments.collect()).is_err() {
             std::process::exit(1);
@@ -631,6 +649,7 @@ fn main() {
                 | "--index-worker"
                 | "--quicker-sha256"
                 | "--cli-host"
+                | "--desktop-prime"
                 | "--monitor-panel"
         )
     ) {
@@ -667,7 +686,7 @@ fn main() {
         if picking.is_some() {
             picker::fail("launch_failed", &error);
         }
-        if command.as_deref() == Some("--cli-host") {
+        if matches!(command.as_deref(), Some("--cli-host" | "--desktop-prime")) {
             std::process::exit(8)
         }
         #[link(name = "user32")]
@@ -742,8 +761,28 @@ fn desktop(picker: Option<Arc<picker::Picker>>) -> Result<(), String> {
     let picking = picker.is_some();
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::time::{Duration, Instant};
-    let _session = uninstall::Guard::desktop()?;
-    let mut arguments = std::env::args().skip(1).peekable();
+    let mut arguments = std::env::args()
+        .skip(1)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .peekable();
+    let prepared = arguments.next_if(|s| s == "--desktop-prime").is_some();
+    if prepared
+        && (!automation::prime::parent()
+            || picking
+            || arguments
+                .clone()
+                .collect::<Vec<_>>()
+                .chunks(2)
+                .any(|a| a.len() != 2 || a[0] != "--index-root"))
+    {
+        return Err("Invalid desktop channel".into());
+    }
+    let mut _session = if prepared {
+        None
+    } else {
+        Some(uninstall::Guard::desktop()?)
+    };
     let open_monitor = arguments.next_if(|arg| arg == "--monitor-panel").is_some();
     let managed_hash = if arguments.peek().map(String::as_str) == Some("--quicker-sha256") {
         arguments.next();
@@ -760,7 +799,7 @@ fn desktop(picker: Option<Arc<picker::Picker>>) -> Result<(), String> {
     };
     let background = incoming.as_ref().is_some_and(|r| r.background);
     let launch::Launch {
-        tabs: initial,
+        tabs: mut initial,
         roots,
         maximized,
     } = if let Some(p) = &picker {
@@ -776,7 +815,10 @@ fn desktop(picker: Option<Arc<picker::Picker>>) -> Result<(), String> {
     };
     // Only an already enrolled, newer build within the very same Quicker
     // action may advance the command. Index scopes do not affect that binding.
-    if !picking {
+    if prepared {
+        initial.clear();
+    }
+    if !picking && !prepared {
         path_entry::follow_quicker_update();
     }
     let mut storage = get_profile().join("Rust");
@@ -829,7 +871,17 @@ fn desktop(picker: Option<Arc<picker::Picker>>) -> Result<(), String> {
         )
         .ok()
     });
+    let preferences = preferences::Preferences::new(
+        storage.clone(),
+        roots.is_empty() && (prepared || !initial.is_empty()),
+    );
+    let preferred = if prepared {
+        startup::preference(&preferences.load().0)
+    } else {
+        preferences.initial_theme()
+    };
     let window = WindowBuilder::new()
+        .with_theme(preferred)
         .with_title(t("青屿", "FileSkiff"))
         .with_inner_size(if picking {
             LogicalSize::new(1060.0, 690.0)
@@ -838,7 +890,7 @@ fn desktop(picker: Option<Arc<picker::Picker>>) -> Result<(), String> {
         })
         .with_min_inner_size(LogicalSize::new(760.0, 500.0))
         .with_visible(false)
-        .with_maximized(maximized)
+        .with_maximized(maximized || prepared)
         .with_window_icon(ico)
         .build(&event_loop)
         .map_err(|e| i18n::fmt!("无法打开窗口：{e}", "Could not open window: {e}"; e))?;
@@ -849,20 +901,14 @@ fn desktop(picker: Option<Arc<picker::Picker>>) -> Result<(), String> {
     if let Some(path) = desktop_entry.as_deref() {
         let _ = taskbar_shell::configure_window(window.hwnd() as isize, path);
     }
-    if background {
-        use windows_sys::Win32::UI::WindowsAndMessaging::{SW_SHOWNOACTIVATE, ShowWindow};
-        unsafe {
-            ShowWindow(window.hwnd() as _, SW_SHOWNOACTIVATE);
-        }
-    } else {
-        window.set_visible(true);
-    }
+    let mut palette = preferred.unwrap_or_else(|| window.theme());
+    window.set_background_color(Some(startup::background(palette)));
     let automation = automation::Host::attach(
         window.hwnd() as isize,
         &roots,
         incoming,
         proxy.clone(),
-        !picking,
+        !picking && !prepared,
     );
     let standby = Arc::new(background::Profile::new(
         storage.clone(),
@@ -871,6 +917,7 @@ fn desktop(picker: Option<Arc<picker::Picker>>) -> Result<(), String> {
     ));
     let model = Arc::new(Model::new(
         storage.clone(),
+        preferences,
         Arc::clone(&standby),
         initial,
         Arc::clone(&automation),
@@ -976,7 +1023,11 @@ fn desktop(picker: Option<Arc<picker::Picker>>) -> Result<(), String> {
             }
         });
     }
-    let view_shell = include_str!("../ui/index.html")
+    let mut template = startup::document(palette);
+    if prepared {
+        template = template.replacen("<html ", "<html data-desktop-warm ", 1);
+    }
+    let view_shell = template
         .replace(
             "<!--QINGYU_STYLE-->",
             &format!(
@@ -1063,7 +1114,9 @@ fn desktop(picker: Option<Arc<picker::Picker>>) -> Result<(), String> {
     let thumbnails = thumbnails::ThumbnailService::new();
     let media = previews::MediaService::new(Arc::clone(&closing));
     let web=WebViewBuilder::new_with_web_context(&mut context)
-        .with_focused(!background)
+        .with_background_color(startup::background(palette))
+        .with_visible(!prepared)
+        .with_focused(!background && !prepared)
         .with_autoplay(true)
         .with_asynchronous_custom_protocol(BROWSER_SCHEME.into(),move |_, request, responder| {
             if request.uri().path().starts_with("/preview-media/") {
@@ -1117,7 +1170,13 @@ fn desktop(picker: Option<Arc<picker::Picker>>) -> Result<(), String> {
                 let _ = proxy.send_event(DesktopEvent::StartUninstall(req.id));
                 return;
             }
+            if prepared && req.command=="desktop_prepared" {
+                let _=proxy.send_event(DesktopEvent::Reply(response(req.id,Ok(Value::Null))));
+                let _=proxy.send_event(DesktopEvent::DesktopPrepared);
+                return;
+            }
             if req.command == "ready" {
+                let _=proxy.send_event(DesktopEvent::Present);
                 automation.ready();
                 if open_monitor {let _=proxy.send_event(DesktopEvent::MonitorOpen);}
                 if let Some((hash, launcher)) = maintenance.lock().ok().and_then(|mut value| value.take()) {
@@ -1211,6 +1270,16 @@ fn desktop(picker: Option<Arc<picker::Picker>>) -> Result<(), String> {
             true
         })
         .build(&window).map_err(|e| i18n::fmt!("无法初始化 Windows WebView2：{e}", "Could not initialize WebView2: {e}"; e))?;
+    // Do not show the empty native control during WebView2 initialization.
+    // The JS boot notification does not depend on animation frames. Give
+    // slow or failed page loads a visible window even without that message.
+    if prepared || maximized {
+        startup::size_for_maximize(&window, &web);
+    }
+    let mut idle = prepared;
+    let mut announced = false;
+    let prepare_by = Instant::now() + Duration::from_secs(15);
+    let mut reveal_by = (!prepared).then(|| Instant::now() + Duration::from_secs(2));
     let mut close_deadline = None;
     event_loop.run(move |event, _, flow| {
         // Keep pumping window messages during shutdown. No new file commands
@@ -1225,7 +1294,87 @@ fn desktop(picker: Option<Arc<picker::Picker>>) -> Result<(), String> {
             };
             return;
         }
-        *flow = ControlFlow::Wait;
+        if idle {
+            if !announced && Instant::now() >= prepare_by {
+                *flow = ControlFlow::Exit;
+                return;
+            }
+            match &event {
+                Event::UserEvent(DesktopEvent::DesktopPrepared) if !announced => {
+                    announced = true;
+                    // Keep the controller hidden until a real request. Painting
+                    // a blank maximized surface here retains extra GPU buffers.
+                    automation::prime::low_memory(&web, true);
+                    let tx = shutdown_proxy.clone();
+                    if std::thread::Builder::new()
+                        .name("fileskiff-claim".into())
+                        .spawn(move || {
+                            use std::io::Write;
+                            let mut stdout = std::io::stdout();
+                            let request = stdout
+                                .write_all(b"+")
+                                .and_then(|_| stdout.flush())
+                                .ok()
+                                .and_then(|_| automation::startup().ok())
+                                .map(Box::new);
+                            let _ = tx.send_event(DesktopEvent::DesktopClaim(request));
+                        })
+                        .is_err()
+                    {
+                        *flow = ControlFlow::Exit;
+                        return;
+                    }
+                }
+                Event::UserEvent(DesktopEvent::DesktopClaim(Some(req)))
+                    if announced
+                        && req.roots == model.scopes
+                        && automation::prime::eligible(req) =>
+                {
+                    let Ok(guard) = uninstall::Guard::desktop() else {
+                        *flow = ControlFlow::Exit;
+                        return;
+                    };
+                    _session = Some(guard);
+                    model
+                        .automation
+                        .claim((**req).clone(), &model.scopes, shutdown_proxy.clone());
+                    idle = false;
+                    reveal_by = Some(Instant::now() + Duration::from_secs(2));
+                    startup::size_for_maximize(&window, &web);
+                    automation::prime::low_memory(&web, false);
+                    let _ = web.set_visible(true);
+                    let _ = web.evaluate_script("window.fileSkiffActivate()");
+                }
+                Event::UserEvent(DesktopEvent::DesktopClaim(_))
+                | Event::WindowEvent {
+                    event: WindowEvent::CloseRequested,
+                    ..
+                } => {
+                    *flow = ControlFlow::Exit;
+                    return;
+                }
+                _ => (),
+            }
+        }
+        if let Some(deadline) = reveal_by
+            && (matches!(
+                &event,
+                Event::UserEvent(
+                    DesktopEvent::Present | DesktopEvent::MonitorOpen | DesktopEvent::Automation(_)
+                )
+            ) || Instant::now() >= deadline)
+        {
+            startup::show(&window, background);
+            if prepared {
+                let _ = web.focus();
+            }
+            reveal_by = None;
+        }
+        *flow = if idle && !announced {
+            ControlFlow::WaitUntil(prepare_by)
+        } else {
+            reveal_by.map_or(ControlFlow::Wait, ControlFlow::WaitUntil)
+        };
         if picking
             && matches!(
                 &event,
@@ -1379,7 +1528,13 @@ fn desktop(picker: Option<Arc<picker::Picker>>) -> Result<(), String> {
                 let _ = web.evaluate_script(&format!("window.qingyuReceive?.({reply})"));
             }
             Event::UserEvent(DesktopEvent::Caption(data)) => window.set_title(&data),
-            Event::UserEvent(DesktopEvent::Theme(theme)) => window.set_theme(Some(theme)),
+            Event::UserEvent(DesktopEvent::Theme(theme)) if theme != palette => {
+                palette = theme;
+                window.set_theme(Some(theme));
+                let color = startup::background(theme);
+                window.set_background_color(Some(color));
+                let _ = web.set_background_color(color);
+            }
             Event::UserEvent(DesktopEvent::PickFolder(id, initial)) => {
                 let reply = response(
                     id,

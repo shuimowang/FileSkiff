@@ -31,6 +31,7 @@ struct Host {
     quitting: Option<Instant>,
     win_e: Option<win_e::Binding>,
     dialogs: Option<dialogs::Binding>,
+    desktop: surface::Surface,
     monitor: Option<std::sync::Arc<crate::monitor::Monitor>>,
     pending: Option<(Instant, Child)>,
     state: usize,
@@ -108,6 +109,7 @@ impl Host {
                 Err(code) => result = code,
             }
         }
+        self.desktop.apply(self.window, &self.profile, &options);
         result
     }
     fn exit_app(&mut self) {
@@ -134,6 +136,7 @@ impl Host {
     fn stop(&mut self) {
         self.win_e.take();
         self.dialogs.take();
+        self.desktop.close();
         self.state = STOPPED;
         unsafe {
             PostMessageW(self.window, WM_CLOSE, 0, 0);
@@ -175,6 +178,16 @@ impl Host {
             SHOW_MONITOR => self.summon(true),
             WATCH_COUNT => return self.monitor.as_ref().map_or(0, |m| m.active() as LRESULT),
             TRAY_ACTIVE => return self.tray as LRESULT,
+            surface::STATE => return self.desktop.state() as LRESULT,
+            surface::CONNECT => return self.desktop.accepts(key) as LRESULT,
+            surface::ATTACHED => return self.desktop.ready(key, detail as HWND) as LRESULT,
+            surface::STOP => {
+                if self.desktop.accepts(key) {
+                    return self.desktop.disable(&self.profile) as LRESULT;
+                }
+                return 0;
+            }
+            WM_TIMER if key == surface::TIMER => self.desktop.tick(&self.profile),
             CANCEL_EXIT => self.cancel_exit(),
             WM_TIMER if key == CHECK_EXIT && self.quitting.is_some() => {
                 if !automation::close_windows(&self.profile.roots, false) {
@@ -216,6 +229,7 @@ impl Host {
             }
             LANGUAGE => {
                 set_language(key);
+                self.desktop.notify(surface::RELOAD);
                 if self.tray {
                     self.icon(NIM_MODIFY);
                 }
@@ -229,6 +243,7 @@ impl Host {
             _ if Some(&message) == RESTART.get() && message != 0 => {
                 // Also retry if the shell was not ready at sign-in.
                 self.tray = false;
+                self.desktop.shell_restarted();
                 self.state = self.reload();
                 if self.state == STOPPED {
                     self.stop();
@@ -241,6 +256,7 @@ impl Host {
 }
 impl Drop for Host {
     fn drop(&mut self) {
+        self.desktop.close();
         self.win_e.take();
         self.dialogs.take();
         if let Some(monitor) = self.monitor.take() {
@@ -272,6 +288,33 @@ fn menu(window: HWND) {
             3,
             wide(t("文件夹监控", "Folder monitor")).as_ptr(),
         );
+        let desktop = HOST.with(|slot| {
+            slot.try_borrow()
+                .ok()
+                .and_then(|h| h.as_ref().map(|h| h.desktop.state()))
+                .unwrap_or(0)
+        });
+        if desktop != 0 {
+            AppendMenuW(menu, MF_SEPARATOR, 0, null());
+            if desktop == surface::ACTIVE {
+                AppendMenuW(
+                    menu,
+                    MF_STRING,
+                    5,
+                    wide(t(
+                        "显示或隐藏图标和桌面窗口",
+                        "Show or hide icons and desktop windows",
+                    ))
+                    .as_ptr(),
+                );
+            }
+            AppendMenuW(
+                menu,
+                MF_STRING,
+                6,
+                wide(t("恢复 Windows 桌面", "Restore Windows desktop")).as_ptr(),
+            );
+        }
         AppendMenuW(menu, MF_SEPARATOR, 0, null());
         AppendMenuW(
             menu,
@@ -307,6 +350,20 @@ fn menu(window: HWND) {
             }
             3 => {
                 PostMessageW(window, SHOW_MONITOR, 0, 0);
+            }
+            5 | 6 => {
+                HOST.with(|slot| {
+                    if let Ok(mut host) = slot.try_borrow_mut()
+                        && let Some(host) = host.as_mut()
+                    {
+                        match picked {
+                            5 => host.desktop.notify(surface::TOGGLE),
+                            _ => {
+                                host.desktop.disable(&host.profile);
+                            }
+                        }
+                    }
+                });
             }
             _ => {
                 PostMessageW(window, WM_NULL, 0, 0);
@@ -349,6 +406,10 @@ unsafe extern "system" fn procedure(window: HWND, msg: u32, w: WPARAM, l: LPARAM
             | SHOW_MONITOR
             | WIN_E_ACTIVE
             | DIALOG_ACTIVE
+            | surface::STATE
+            | surface::CONNECT
+            | surface::ATTACHED
+            | surface::STOP
             | TRAY
             | LANGUAGE
             | win_e::SUMMON
@@ -369,6 +430,9 @@ pub(super) fn run(profile: Profile) -> Result<()> {
         r"Local\FileSkiff.Standby.Owner.{}",
         &profile.id[..32]
     ))?;
+    if profile.roots.is_empty() {
+        crate::desktop_host::recover_abandoned();
+    }
     let class = wide(&profile.class());
     unsafe {
         let instance = GetModuleHandleW(null());
@@ -404,6 +468,7 @@ pub(super) fn run(profile: Profile) -> Result<()> {
             profile,
             win_e: None,
             dialogs: None,
+            desktop: surface::Surface::default(),
             monitor: None,
             tray: false,
             quitting: None,

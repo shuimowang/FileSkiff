@@ -2,15 +2,26 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[下載 Windows x64 版 · 2.0.0-preview.55](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.55/FileSkiff.exe) · [版本說明與 SHA-256 雜湊值](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.55)
+[下載 Windows x64 版 · 2.0.0-preview.62](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.62/FileSkiff.exe) · [版本說明與 SHA-256 雜湊值](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.62)
 
-`FileSkiff.exe` · 12,155,392 位元組（11.59 MiB）
+`FileSkiff.exe` · 12,960,768 位元組（12.36 MiB）
 
-**SHA-256**　`BF4D9651259250E4471FF59642855FFC3C26E60F65C0A5B1E52BCDD15B449E69`
+**SHA-256**　`DB6904B5A39CCB96FFF5F8657DA34B1C7D27C8D952F2A8291C56C148DE0D2AEE`
 
 青嶼是以 Rust 開發的 Windows 檔案總管。**按兩下 `FileSkiff.exe` 就能獨立執行。** 搜尋本機檔案、預覽內容、壓縮與解壓縮、監看資料夾，以及在兩台 Windows 電腦之間互傳檔案，都能直接使用。
 
-**2.0.0-preview.55**　上傳檔案時，可以直接切換到青嶼已開啟的資料夾。先在「設定 → 系統整合」開啟[增強檔案選擇視窗](#用青嶼選擇檔案)，預設關閉。
+**2.0.0-preview.62 · 青嶼桌面**　保留原本的桌布，將常用資料夾放進桌面上的分頁。在「設定 → 系統整合」開啟「青嶼桌面」，個人桌面和公用桌面上的檔案與捷徑就會自動顯示。此功能預設關閉。
+
+![桌面視窗有三個標示項目數量的分頁，目前的分頁顯示八個捷徑。畫面使用範例檔案和模擬桌布。](docs/screenshots/desktop-mappings.png)
+
+- **對應資料夾**　在桌面空白處按右鍵，選擇「對應資料夾」。再次操作可另開視窗，按視窗右上角的 **＋** 則可新增分頁。視窗中只有一個對應資料夾時，選擇「… → 子資料夾分頁顯示」，即可將目前資料夾的下一層子資料夾分別開成分頁，一次最多 24 個。
+- **尋找檔案**　拖曳分頁可調整順序，各分頁的項目數量會自動更新。在桌面視窗按 **Ctrl+F** 可跨分頁搜尋。從「版面與外觀」調整圖示大小及背景不透明度。關閉分頁會保留原始檔案，重新命名或刪除則會變更原始檔案。
+- **快速開啟**　在桌面上按兩下資料夾圖示，青嶼會優先使用現有視窗並將它最大化。沒有可用視窗且記憶體充足時，青嶼會在背景預先準備一個空白視窗，加快下次開啟的速度。
+- **顯示桌布**　在桌面空白處按兩下，隱藏所有圖示和桌面視窗，再按兩下即可顯示。要停用此功能，請從通知區域的青嶼選單選擇「恢復 Windows 桌面」。版面配置儲存在本機的 `%LOCALAPPDATA%\QingyuExplorer\Rust\desktop.json`。
+
+獨立快捷面板和專用全域快捷鍵已移除。仍可另外啟用 **Win+E** 叫出青嶼。
+
+**增強檔案選擇視窗**　上傳檔案時，可以直接切換到青嶼已開啟的資料夾。先在「設定 → 系統整合」開啟[增強檔案選擇視窗](#用青嶼選擇檔案)，預設關閉。
 
 - 在支援的 Windows 檔案對話方塊中，按 **Ctrl+G** 切換到青嶼目前的資料夾，或按 **Ctrl+Shift+O** 開啟青嶼，搜尋、預覽並選取檔案。
 - 在 Chrome 上傳 ZIP 檔案的實測中，青嶼保留了 `*.zip` 篩選條件。選取後，完整路徑會填回原視窗，按一下原視窗的「開啟」才會送出選擇。取消選取會保留原有內容。
@@ -100,7 +111,7 @@
 
 ## 開始使用
 
-1. 從 [2.0.0-preview.55 發行頁面](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.55) 下載 `FileSkiff.exe`，放到打算長期使用的資料夾，再按兩下執行。預覽版 EXE 尚未經數位簽署，可用發行頁面的 `SHA256SUMS.txt` 核對檔案。
+1. 從 [2.0.0-preview.62 發行頁面](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.62) 下載 `FileSkiff.exe`，放到打算長期使用的資料夾，再按兩下執行。預覽版 EXE 尚未經數位簽署，可用發行頁面的 `SHA256SUMS.txt` 核對檔案。
 2. 在「設定 → 一般 → 語言」選擇繁體中文、简体中文、English、日本語或 한국어。選擇「跟隨系統」後，青嶼會採用支援的 Windows 顯示語言。手動切換後立即生效，下次啟動時會記住你的選擇。
 3. 按 **Ctrl+F** 搜尋檔名。輸入 `報告 file:` 尋找檔案，或輸入 `報告 folder:` 尋找資料夾。青嶼會在背景建立本機索引，搜尋結果會陸續出現。下次啟動時會沿用已儲存的索引。[查看搜尋範例](docs/screenshots/zh-search.png)
 
@@ -581,7 +592,7 @@ cargo test --locked
 
 也可直接執行 `cargo build --release --locked`，預設輸出為 `target\release\fileskiff.exe`。建置期間，`build.rs` 會自動編譯 `tools/fileskiff_command.rs`。產生的命令啟動器和 `ui/` 目錄下的 HTML、CSS、JavaScript 會一起嵌入主程式。使用可攜版時仍只需下載一個 EXE。
 
-`cargo test --locked` 預設會略過兩項測試。壓縮檔測試需要外部樣本，命令啟動器測試則需要透過 `FILESKIFF_COMMAND_TEST_EXE` 指定發行版 EXE 的實際路徑。
+`cargo test --locked` 預設略過 7 項測試。這些測試分別需要外部壓縮檔樣本、發行版 EXE（命令啟動器測試使用 `FILESKIFF_COMMAND_TEST_EXE`）、Windows 桌面環境或現有的桌面配置資料。個別執行前，請先閱讀各項測試的 `#[ignore]` 說明。
 
 ## 授權條款
 

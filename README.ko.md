@@ -2,15 +2,26 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[Windows x64용 FileSkiff.exe 다운로드](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.55/FileSkiff.exe) · [v2.0.0-preview.55 변경 사항 및 체크섬](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.55)
+[Windows x64용 FileSkiff.exe 다운로드](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.62/FileSkiff.exe) · [v2.0.0-preview.62 변경 사항 및 체크섬](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.62)
 
-`FileSkiff.exe` · 12,155,392바이트(11.59 MiB)
+`FileSkiff.exe` · 12,960,768바이트(12.36 MiB)
 
-**SHA-256**　`BF4D9651259250E4471FF59642855FFC3C26E60F65C0A5B1E52BCDD15B449E69`
+**SHA-256**　`DB6904B5A39CCB96FFF5F8657DA34B1C7D27C8D952F2A8291C56C148DE0D2AEE`
 
 FileSkiff는 Rust로 만든 Windows 파일 관리자입니다. **`FileSkiff.exe`를 더블 클릭하면 바로 시작할 수 있습니다.** 파일 검색, 미리 보기, 압축과 압축 풀기, 폴더 감시, Windows PC 간 파일 전송을 한 앱에서 처리할 수 있습니다.
 
-**2.0.0-preview.55**에서는 파일을 첨부할 때 FileSkiff에서 열어 둔 폴더로 바로 이동할 수 있습니다. **설정 → 시스템 통합**에서 [파일 대화 상자 도구](#fileskiff로-파일-선택하기)를 켜세요. 기본값은 꺼짐입니다.
+**2.0.0-preview.62 · FileSkiff 바탕 화면**　기존 배경 화면을 유지하면서 자주 쓰는 폴더를 바탕 화면에서 탭으로 관리할 수 있습니다. **설정 → 시스템 통합 → FileSkiff 바탕 화면**을 켜면 개인 바탕 화면과 공용 바탕 화면의 파일과 바로 가기가 함께 표시됩니다. 기본값은 꺼짐입니다.
+
+![바탕 화면 창의 세 탭에 각각 항목 수가 표시되고 선택한 탭에는 바로 가기 8개가 보입니다. 예제 파일과 데모용 배경 화면을 사용했습니다.](docs/screenshots/desktop-mappings.png)
+
+- **폴더 연결**　바탕 화면의 빈 곳을 마우스 오른쪽 버튼으로 클릭하고 **폴더 연결**을 선택하세요. 같은 작업을 반복하면 별도 창이 열립니다. 현재 창에 탭을 추가하려면 오른쪽 위의 **＋** 버튼을 누르세요. 폴더를 하나만 연결한 창에서 **… → 하위 폴더를 탭으로 표시**를 선택하면 바로 아래 단계의 폴더를 각각 탭으로 열 수 있습니다. 한 번에 최대 24개까지 가능합니다.
+- **파일 찾기**　탭을 끌어 순서를 바꿀 수 있으며 탭별 항목 수는 자동으로 갱신됩니다. 바탕 화면 창에서 **Ctrl+F**를 누르면 해당 창의 모든 탭을 검색합니다. **레이아웃 및 모양**에서 아이콘 크기와 배경 불투명도를 조절할 수 있습니다. 탭을 닫아도 원본 파일은 그대로 남습니다. 이름 변경과 삭제는 원본 파일에 적용됩니다.
+- **폴더 빠르게 열기**　바탕 화면의 폴더 아이콘을 두 번 클릭하면 FileSkiff가 최대화된 창으로 열립니다. 이미 열린 창이 있으면 해당 창을 우선 사용합니다. 사용할 창이 없고 메모리가 충분하면 다음에 더 빨리 열 수 있도록 백그라운드에서 빈 창 하나를 미리 준비합니다.
+- **배경 화면만 보기**　바탕 화면의 빈 곳을 두 번 클릭하면 모든 아이콘과 바탕 화면 창이 숨겨지고, 다시 두 번 클릭하면 나타납니다. 기능을 끄려면 알림 영역 메뉴에서 **Windows 바탕 화면 복원**을 선택하세요. 배치는 이 PC의 `%LOCALAPPDATA%\QingyuExplorer\Rust\desktop.json`에 저장됩니다.
+
+별도의 빠른 패널과 전용 전역 단축키는 제거했습니다. **Win+E**로 FileSkiff를 여는 설정은 계속 사용할 수 있습니다.
+
+**파일 대화 상자 도구**　파일을 첨부할 때 FileSkiff에서 열어 둔 폴더로 바로 이동할 수 있습니다. **설정 → 시스템 통합**에서 [파일 대화 상자 도구](#fileskiff로-파일-선택하기)를 켜세요. 기본값은 꺼짐입니다.
 
 - 지원되는 Windows 파일 대화 상자에서 **Ctrl+G**를 누르면 FileSkiff의 현재 폴더로 이동합니다. **Ctrl+Shift+O**를 누르면 FileSkiff에서 파일을 검색하고 내용을 미리 본 뒤 선택할 수 있습니다.
 - Chrome의 ZIP 업로드 창에서 두 단축키를 모두 테스트했습니다. `*.zip` 필터가 유지되고 선택한 파일의 전체 경로가 원래 창에 입력됩니다. Chrome에서 **열기**를 눌러 확정하세요. FileSkiff에서 취소하면 기존 파일 이름이 그대로 남습니다.
@@ -96,7 +107,7 @@ FileSkiff에서는 [Excel과 Word 파일을 읽기 전용으로 미리 볼 수 �
 
 ## 시작하기
 
-1. [v2.0.0-preview.55 릴리스 페이지](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.55)에서 `FileSkiff.exe`를 내려받아 계속 사용할 폴더에 저장한 뒤 일반 사용자 권한으로 실행하세요. 이 미리 보기 버전에는 디지털 서명이 없습니다. PowerShell에서 `Get-FileHash .\FileSkiff.exe -Algorithm SHA256`을 실행하면 릴리스에 있는 `SHA256SUMS.txt`와 결과를 대조할 수 있습니다.
+1. [v2.0.0-preview.62 릴리스 페이지](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.62)에서 `FileSkiff.exe`를 내려받아 계속 사용할 폴더에 저장한 뒤 일반 사용자 권한으로 실행하세요. 이 미리 보기 버전에는 디지털 서명이 없습니다. PowerShell에서 `Get-FileHash .\FileSkiff.exe -Algorithm SHA256`을 실행하면 릴리스에 있는 `SHA256SUMS.txt`와 결과를 대조할 수 있습니다.
 2. **시스템 설정 따르기**를 선택하면 지원되는 Windows 표시 언어가 적용됩니다. **설정 → 일반 → 언어**에서 **한국어**, 简体中文, 繁體中文, English, 日本語 중 하나를 선택하세요. 변경 사항은 바로 적용되며 다음에 실행할 때도 유지됩니다.
 3. **Ctrl+F**를 누르고 `보고서 file:` 또는 `보고서 folder:`를 입력해 보세요. 처음에는 백그라운드에서 로컬 인덱스를 만드는 동안 [검색 결과](docs/screenshots/en-search.png)가 차례로 나타납니다. 다음 실행부터는 저장해 둔 인덱스를 사용합니다.
 
@@ -569,7 +580,7 @@ FileSkiff.exe --quicker-fm call --request-file "C:\Users\Alice\AppData\Local\Tem
 
 [설정 → 정보](docs/screenshots/en-about.png)에서 현재 버전과 GitHub 저장소 주소를 확인하거나 복사할 수 있습니다. **업데이트 확인**을 누르면 미리 보기 버전은 안정 버전과 미리 보기 버전 모두에서 업데이트를 찾습니다.
 
-- **독립 실행형 EXE**에서는 **다운로드 및 업데이트**를 누르세요. GitHub 릴리스의 파일 크기와 SHA-256을 확인한 뒤 현재 EXE를 교체합니다. 앱을 닫고 다시 열면 업데이트가 완료되며, 검증된 이전 사본은 다음 실행 시 제거됩니다. 자체 업데이트 기능이 없는 구버전에서는 [새 EXE](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.55/FileSkiff.exe)를 한 번 직접 내려받으세요.
+- **독립 실행형 EXE**에서는 **다운로드 및 업데이트**를 누르세요. GitHub 릴리스의 파일 크기와 SHA-256을 확인한 뒤 현재 EXE를 교체합니다. 앱을 닫고 다시 열면 업데이트가 완료되며, 검증된 이전 사본은 다음 실행 시 제거됩니다. 자체 업데이트 기능이 없는 구버전에서는 [새 EXE](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.62/FileSkiff.exe)를 한 번 직접 내려받으세요.
 - **Quicker로 실행**하는 경우 안내에 따라 [FileSkiff 동작 페이지](https://getquicker.net/Sharedaction?code=8203df46-3205-4466-a393-944edd208461)에서 동작을 업데이트하세요. 처음 다운로드했을 때와 캐시에서 실행할 때 모두 최대화된 창이 열립니다.
 
 EXE를 직접 더블 클릭하면 일반 창으로 열립니다. 바로 가기에서 최대화하려면 실행 파일 경로 뒤에 `--maximized`를 추가하세요. 예를 들어 `FileSkiff.exe --maximized "D:\작업 자료"`로 지정할 수 있습니다.
@@ -625,7 +636,7 @@ cargo test --locked
 
 `cargo build --release --locked`를 직접 실행할 수도 있습니다. Cargo의 기본 출력 경로는 `target\release\fileskiff.exe`입니다. Rust 실행 파일에 `ui/` 폴더의 HTML, CSS, JavaScript를 포함합니다. 빌드할 때 `build.rs`가 `tools/fileskiff_command.rs`를 컴파일하고 생성된 명령 실행기도 포함하므로 배포용 파일은 EXE 하나입니다.
 
-`cargo test --locked`는 외부 압축 파일 샘플이 필요한 테스트와 `FILESKIFF_COMMAND_TEST_EXE`로 릴리스 EXE를 지정해야 하는 명령 실행기 테스트를 기본적으로 건너뜁니다.
+`cargo test --locked`는 기본적으로 테스트 7개를 건너뜁니다. 테스트에 따라 외부 압축 파일 샘플, 릴리스 EXE(명령 실행기는 `FILESKIFF_COMMAND_TEST_EXE`로 지정), Windows 데스크톱 환경 또는 기존 바탕 화면 배치 데이터가 필요합니다. 개별 테스트를 실행하기 전에 각 `#[ignore]` 설명을 확인하세요.
 
 번역을 수정했다면 저장소 루트에서 `python tools/check_locales.py`를 실행하세요. Python 표준 라이브러리만 사용하는 이 선택적 검사 도구는 중국어 번체, 일본어, 한국어 JSON 파일을 소스의 문구와 대조하고 자리 표시자와 압축 파일 오류 코드를 검사합니다. 번역은 빌드 시 EXE에 포함됩니다. Windows 대화 상자나 다른 앱의 메시지는 시스템 언어로 표시될 수 있습니다.
 

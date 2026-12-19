@@ -43,7 +43,8 @@
 
 * { box-sizing: border-box; scrollbar-width: thin; scrollbar-color: color-mix(in srgb,var(--muted) 34%,transparent) transparent; }
 html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; }
-body { background: var(--canvas); color: var(--ink); user-select: none; }
+html, body { background: var(--canvas); }
+body { color: var(--ink); user-select: none; }
 [hidden] { display: none !important; }
 button, input, select { font: inherit; color: inherit; accent-color: var(--accent); }
 button { border: 0; background: transparent; cursor: default; }

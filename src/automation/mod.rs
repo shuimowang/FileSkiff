@@ -1,6 +1,7 @@
 //! One-shot CLI clients, independent of the WebView and the optional
 //! third-party protocol. Acknowledgements always belong to one request.
 mod help;
+pub(crate) mod prime;
 pub(crate) mod transport;
 mod windows;
 use crate::{
@@ -23,7 +24,7 @@ use std::{
 };
 pub(crate) use transport::{Host, startup};
 pub(crate) use windows::{
-    close_windows, current_folder, focused, open_folders, summon, unregister,
+    close_windows, current_folder, focused, open_folders, shown, summon, unregister,
 };
 
 pub(crate) const LIMIT: usize = 8 * 1024 * 1024;
@@ -527,6 +528,41 @@ fn perform(mut opt: Options, id: String, budget: &Budget) -> Result<Value> {
     result["fallback"] = json!(plan.fallback);
     Ok(result)
 }
+// The desktop already runs in a trusted FileSkiff process. Route on its
+// file-operation worker, without starting a second, short-lived CLI process.
+// Keep the CLI's path validation, scope checks, reuse mutex and IPC.
+pub(crate) fn open_from_desktop(
+    path: &str,
+    select: bool,
+    roots: &[String],
+) -> std::result::Result<(), String> {
+    let mut options = Options {
+        mode: Mode::Reuse,
+        ..Default::default()
+    };
+    options
+        .launch
+        .push(if select { "--select" } else { "--open" }.into());
+    options.launch.push(path.to_owned());
+    options.launch.push("--maximized".into());
+    for root in roots {
+        options.launch.extend(["--index-root".into(), root.clone()]);
+    }
+    let budget = Budget {
+        start: Instant::now(),
+        limit: Duration::from_millis(DEFAULT_TIMEOUT),
+        state: AtomicU8::new(0),
+    };
+    let reply = perform(options, unique(), &budget).map_err(|failure| failure.message)?;
+    if reply["ok"] == true {
+        return Ok(());
+    }
+    Err(reply["message"]
+        .as_str()
+        .unwrap_or_else(|| crate::i18n::t("找不到文件夹。", "Folder not found."))
+        .to_owned())
+}
+
 fn select_help_language(roots: &[String]) {
     let mut storage = crate::get_profile().join("Rust");
     if !roots.is_empty() {

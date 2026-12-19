@@ -639,7 +639,12 @@
   // No automatic retries, dialogs or file checks. Opening History always
   // requests a fresh snapshot in case another window claimed a batch.
   const startup = () => { if (!checked && !dialog.open && !changing) load(true); };
-  if (window.requestIdleCallback) window.requestIdleCallback(startup, { timeout: 1200 });
-  else setTimeout(startup, 180);
+  function scheduleStartup() {
+    if (window.requestIdleCallback) window.requestIdleCallback(startup, { timeout: 1200 });
+    else setTimeout(startup, 180);
+  }
+  if (document.documentElement.hasAttribute("data-desktop-warm")) {
+    document.addEventListener("fileskiff:desktop-activated", scheduleStartup, { once: true });
+  } else scheduleStartup();
   window.FileSkiffOperations = { track, show: open };
 })();

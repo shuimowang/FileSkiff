@@ -2,15 +2,26 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[Windows x64 版をダウンロード](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.55/FileSkiff.exe) · [v2.0.0-preview.55 のリリースノートとチェックサム](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.55)
+[Windows x64 版をダウンロード](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.62/FileSkiff.exe) · [v2.0.0-preview.62 のリリースノートとチェックサム](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.62)
 
-`FileSkiff.exe` · 12,155,392 バイト（11.59 MiB）
+`FileSkiff.exe` · 12,960,768 バイト（12.36 MiB）
 
-**SHA-256**　`BF4D9651259250E4471FF59642855FFC3C26E60F65C0A5B1E52BCDD15B449E69`
+**SHA-256**　`DB6904B5A39CCB96FFF5F8657DA34B1C7D27C8D952F2A8291C56C148DE0D2AEE`
 
 FileSkiff は Rust で開発した Windows 用ファイルマネージャーです。**`FileSkiff.exe` をダブルクリックするだけで使えます。** ファイルの検索、プレビュー、圧縮・展開、フォルダーの監視、Windows PC 同士のファイル転送をこのアプリだけで行えます。
 
-**2.0.0-preview.55** では、ファイルをアップロードするときに、FileSkiff で開いているフォルダーにすぐ移動できます。「設定 → システム連携」で[ファイル選択ダイアログの補助機能](#fileskiff-でファイルを選ぶ)をオンにしてください。初期設定ではオフです。
+**2.0.0-preview.62 · FileSkiff デスクトップ**　今の壁紙をそのままに、よく使うフォルダーをデスクトップ上でタブにまとめられます。「設定 → システム連携」で「FileSkiff デスクトップ」をオンにすると、個人用とパブリックの両方のデスクトップにあるファイルやショートカットが表示されます。初期設定ではオフです。
+
+![3 つのタブにそれぞれの項目数が表示され、選択中のタブには 8 個のショートカットが並んでいます。デモ用のファイルと壁紙を使用しています。](docs/screenshots/desktop-mappings.png)
+
+- **フォルダーを追加する**　デスクトップの何もないところを右クリックして「フォルダーを割り当てる」を選びます。もう一度同じ操作をすると別のウィンドウが開きます。今のウィンドウにタブを追加するには右上の **＋** を押します。割り当てたフォルダーが 1 つだけなら、「… → サブフォルダーをタブで表示」で直下のサブフォルダーをまとめてタブにできます。一度に最大 24 個までです。
+- **ファイルを探す**　タブはドラッグで並べ替えられ、項目数は自動的に更新されます。デスクトップウィンドウで **Ctrl+F** を押すと、そのウィンドウの全タブを検索できます。「配置と外観」ではアイコンのサイズと背景の不透明度を調整できます。タブを閉じてもファイルは残ります。名前の変更や削除は元のファイルに反映されます。
+- **フォルダーをすばやく開く**　デスクトップのフォルダーアイコンをダブルクリックすると、FileSkiff が最大化して開きます。すでに開いているウィンドウがあれば優先して使います。使えるウィンドウがなく、メモリに余裕があるときは、次の操作に備えて空のウィンドウを 1 つだけバックグラウンドで準備します。
+- **壁紙だけを表示する**　デスクトップの何もないところをダブルクリックすると、アイコンとデスクトップウィンドウがすべて隠れます。もう一度ダブルクリックすると元に戻ります。機能をオフにするには、通知領域のメニューで「Windows デスクトップに戻す」を選びます。配置は PC 内の `%LOCALAPPDATA%\QingyuExplorer\Rust\desktop.json` に保存されます。
+
+独立したクイックパネルと専用のグローバルショートカットは廃止しました。**Win+E** で FileSkiff を開く設定は引き続き使えます。
+
+**ファイル選択ダイアログの補助機能**　ファイルをアップロードするときに、FileSkiff で開いているフォルダーにすぐ移動できます。「設定 → システム連携」で[ファイル選択ダイアログの補助機能](#fileskiff-でファイルを選ぶ)をオンにしてください。初期設定ではオフです。
 
 - 対応する Windows のダイアログで **Ctrl+G** を押すと、FileSkiff の現在のフォルダーに移動します。**Ctrl+Shift+O** を押すと、FileSkiff で検索やプレビューを使ってファイルを選べます。
 - Chrome で ZIP ファイルをアップロードする際の動作を確認しました。`*.zip` の絞り込みは維持され、選んだファイルのフルパスが元の画面に入ります。Chrome の「開く」で確定します。FileSkiff でキャンセルすると、元のファイル名が残ります。
@@ -98,7 +109,7 @@ FileSkiff では、[Excel と Word のファイルを読み取り専用でプレ
 
 ## 使い始める
 
-1. [v2.0.0-preview.55](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.55) から `FileSkiff.exe` をダウンロードし、今後も使うフォルダーに保存します。通常のユーザー権限で起動してください。このプレビュー版にはデジタル署名がありません。ダウンロードしたファイルの SHA-256 は、リリースページの `SHA256SUMS.txt` と照合できます。
+1. [v2.0.0-preview.62](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.62) から `FileSkiff.exe` をダウンロードし、今後も使うフォルダーに保存します。通常のユーザー権限で起動してください。このプレビュー版にはデジタル署名がありません。ダウンロードしたファイルの SHA-256 は、リリースページの `SHA256SUMS.txt` と照合できます。
 2. 初回起動時に言語と外観を選びます。「システムに従う」を選ぶと、対応する Windows の表示言語が使われます。後から「設定 → 全般 → 言語」で簡体字中国語、英語、繁体字中国語、日本語、韓国語に切り替えられます。変更はすぐに反映され、次回以降も有効です。
 3. **Ctrl+F** を押して名前の一部を入力します。初回はバックグラウンドでローカルインデックスを作成し、登録できたものから検索結果に表示します。次回からは保存済みのインデックスを使います。[検索画面](docs/screenshots/en-search.png)
 
@@ -563,7 +574,7 @@ FileSkiff.exe --quicker-fm call --request-file "C:\Users\Alice\AppData\Local\Tem
 
 「設定 → バージョン情報」で実行中のバージョンを確認し、GitHub のページを開いたり、アドレスをコピーしたりできます。「更新を確認」を選ぶと、プレビュー版では正式版とプレビュー版の両方を確認します。[バージョン情報の画面](docs/screenshots/en-about.png)
 
-- **単体版**　「ダウンロードして更新」を選ぶと、GitHub リリースのファイルサイズと SHA-256 を照合してから現在の EXE を置き換えます。いったん閉じて開き直すと更新が完了します。古いバージョンで更新機能がない場合は、[リリースページ](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.55)から新しい EXE をダウンロードしてください。
+- **単体版**　「ダウンロードして更新」を選ぶと、GitHub リリースのファイルサイズと SHA-256 を照合してから現在の EXE を置き換えます。いったん閉じて開き直すと更新が完了します。古いバージョンで更新機能がない場合は、[リリースページ](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.62)から新しい EXE をダウンロードしてください。
 - **Quicker 版**　案内が表示されたら [FileSkiff アクションの共有ページ](https://getquicker.net/Sharedaction?code=8203df46-3205-4466-a393-944edd208461)で更新します。アクションから起動すると、初回も次回以降も最大化して開きます。
 
 EXE をダブルクリックすると通常サイズで開きます。ショートカットから最大化して開くには、EXE のパスの後ろに `--maximized` を追加します。開くフォルダーも指定できます。例として `FileSkiff.exe --maximized "D:\Work files"` を使うと、指定した作業フォルダーが最大化して開きます。
@@ -617,7 +628,7 @@ cargo test --locked
 
 `cargo build --release --locked` で直接ビルドすることもできます。Cargo の既定の出力先は `target\release\fileskiff.exe` です。Rust 側に `ui/` の HTML、CSS、JavaScript を組み込みます。ビルド時に `build.rs` が `tools/fileskiff_command.rs` をコンパイルし、コマンド用のランチャーも EXE に組み込みます。配布用のファイルは EXE 1 つです。
 
-通常の `cargo test --locked` では、外部のサンプルが必要な圧縮ファイルのテストと、`FILESKIFF_COMMAND_TEST_EXE` にリリース版 EXE を指定する必要があるランチャーのテストをスキップします。
+通常の `cargo test --locked` では 7 件のテストをスキップします。テストによっては外部の圧縮ファイルのサンプル、リリース版 EXE（ランチャーのテストでは `FILESKIFF_COMMAND_TEST_EXE` で指定）、Windows デスクトップ環境、既存のデスクトップの配置データが必要です。個別に実行する前に、各テストの `#[ignore]` の説明を確認してください。
 
 翻訳を変更した場合は、リポジトリのルートで `python tools/check_locales.py` を実行すると、繁体字中国語、日本語、韓国語の各 JSON とソース中の文言、プレースホルダー、圧縮ファイル関連のエラーコードの対応を確認できます。任意のチェックで、Python の標準ライブラリだけを使います。言語ファイルはビルド時に圧縮して EXE に組み込みます。Windows のダイアログやほかのアプリが返すメッセージは、システムの表示言語に従う場合があります。
 
