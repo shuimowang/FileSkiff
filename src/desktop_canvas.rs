@@ -1,6 +1,7 @@
 //! The wallpaper belongs to Windows or a live wallpaper provider. Clip the
 //! WebView to the union of its UI elements; desktop gaps have no WebView
 //! pixels. The layered input child composites icons, mapped windows and selection.
+mod drop_target;
 mod pixels;
 use crate::i18n::t;
 use pixels::{Box2, Cache, Frame};
@@ -41,7 +42,6 @@ const ALT: usize = 4;
 const LEFT: usize = 8;
 const REPEAT: usize = 16;
 thread_local! {
-    static ON_FILES:RefCell<Option<Box<dyn Fn(Value)>>> = const { RefCell::new(None) };
     static HELD:Cell<bool>=const{ Cell::new(false) };
     static TRACKING:Cell<bool>=const{ Cell::new(false) };
 }
@@ -105,34 +105,12 @@ unsafe extern "system" fn receive(h: HWND, msg: u32, key: WPARAM, point: LPARAM)
                 0
             }
             WM_DROPFILES => {
-                use windows_sys::Win32::UI::Shell::{DragFinish, DragQueryFileW, DragQueryPoint};
-                let drop = key as *mut std::ffi::c_void;
-                let mut pos = POINT::default();
-                let mut items = Vec::new();
-                if DragQueryPoint(drop, &mut pos) != 0 {
-                    let total = DragQueryFileW(drop, u32::MAX, null_mut(), 0);
-                    for i in 0..total.min(500) {
-                        let len = DragQueryFileW(drop, i, null_mut(), 0);
-                        if len == 0 || len > 32767 {
-                            continue;
-                        }
-                        let mut path = vec![0u16; len as usize + 1];
-                        if DragQueryFileW(drop, i, path.as_mut_ptr(), len + 1) == len
-                            && let Ok(path) = String::from_utf16(&path[..len as usize])
-                        {
-                            items.push(serde_json::json!({"path":path}));
-                        }
-                    }
-                }
-                DragFinish(drop);
-                if !items.is_empty() {
-                    ON_FILES.with(|cb| {
-                        if let Some(send) = cb.borrow().as_ref() {
-                            send(serde_json::json!({"x":pos.x,"y":pos.y,"items":items}));
-                        }
-                    });
-                }
+                drop_target::legacy(key, modifiers());
                 0
+            }
+            WM_DESTROY => {
+                drop_target::detach(h);
+                DefWindowProcW(h, msg, key, point)
             }
             WM_MBUTTONUP => {
                 forward(h, msg, point, modifiers());
@@ -379,8 +357,7 @@ impl Canvas {
                 return Err(unavailable());
             }
             SetWindowLongPtrW(h, GWLP_USERDATA, content as isize);
-            ON_FILES.with(|slot| *slot.borrow_mut() = Some(Box::new(on_files)));
-            windows_sys::Win32::UI::Shell::DragAcceptFiles(h, 1);
+            drop_target::attach(h, on_files);
             let layer = Self {
                 input: h,
                 content,
@@ -524,7 +501,7 @@ impl Drop for Canvas {
     fn drop(&mut self) {
         unsafe {
             if IsWindow(self.input) != 0 {
-                ON_FILES.with(|slot| slot.borrow_mut().take());
+                drop_target::detach(self.input);
                 DestroyWindow(self.input);
             }
         }

@@ -9,6 +9,7 @@ mod copy_log;
 mod desktop_canvas;
 mod desktop_data;
 mod desktop_host;
+mod desktop_look;
 mod desktop_surface;
 mod file_manager;
 mod files;
@@ -76,6 +77,7 @@ enum DesktopEvent {
     Caption(String),
     Theme(tao::window::Theme),
     Present,
+    LookEnd,
     DesktopPrepared,
     DesktopClaim(Option<Box<automation::Incoming>>),
     PickFolder(u64, String),
@@ -333,6 +335,17 @@ impl Model {
         let path = || text(a, "path");
         let result = match req.command.as_str() {
             "load_state" => Ok(self.load_state()),
+            "desktop_look_open" => {
+                let path = path()?;
+                if !Path::new(path).is_absolute() {
+                    return Err(t("请求格式无效。", "Invalid request.").into());
+                }
+                if a["select"] == true || Path::new(path).is_dir() {
+                    automation::open_from_desktop(path, a["select"] == true, &self.scopes).map(unit)
+                } else {
+                    files::open(path).map(unit)
+                }
+            }
             "packages_list" => packages::list().map(|items| json!(items)),
             "packages_remove" => packages::remove(&strings(a, "ids")?).map(|report| json!(report)),
             "integration" => launch::integration(a, self.hwnd),
@@ -650,6 +663,7 @@ fn main() {
                 | "--quicker-sha256"
                 | "--cli-host"
                 | "--desktop-prime"
+                | "--desktop-look"
                 | "--monitor-panel"
         )
     ) {
@@ -686,7 +700,10 @@ fn main() {
         if picking.is_some() {
             picker::fail("launch_failed", &error);
         }
-        if matches!(command.as_deref(), Some("--cli-host" | "--desktop-prime")) {
+        if matches!(
+            command.as_deref(),
+            Some("--cli-host" | "--desktop-prime" | "--desktop-look")
+        ) {
             std::process::exit(8)
         }
         #[link(name = "user32")]
@@ -766,6 +783,20 @@ fn desktop(picker: Option<Arc<picker::Picker>>) -> Result<(), String> {
         .collect::<Vec<_>>()
         .into_iter()
         .peekable();
+    let look = arguments.next_if(|s| s == "--desktop-look").is_some();
+    let look_data = if look {
+        let args = arguments.clone().collect::<Vec<_>>();
+        if picking
+            || args
+                .chunks(2)
+                .any(|a| a.len() != 2 || a[0] != "--index-root")
+        {
+            return Err("Invalid preview request".into());
+        }
+        Some(desktop_look::read()?)
+    } else {
+        None
+    };
     let prepared = arguments.next_if(|s| s == "--desktop-prime").is_some();
     if prepared
         && (!automation::prime::parent()
@@ -815,10 +846,10 @@ fn desktop(picker: Option<Arc<picker::Picker>>) -> Result<(), String> {
     };
     // Only an already enrolled, newer build within the very same Quicker
     // action may advance the command. Index scopes do not affect that binding.
-    if prepared {
+    if prepared || look {
         initial.clear();
     }
-    if !picking && !prepared {
+    if !picking && !prepared && !look {
         path_entry::follow_quicker_update();
     }
     let mut storage = get_profile().join("Rust");
@@ -828,7 +859,7 @@ fn desktop(picker: Option<Arc<picker::Picker>>) -> Result<(), String> {
     fs::create_dir_all(&storage).map_err(|e| e.to_string())?;
     files::set_copy_storage(&storage);
     shelf::set_storage(&storage);
-    let desktop_entry = if picking {
+    let desktop_entry = if picking || look {
         None
     } else {
         packages::desktop::launcher(managed_hash.as_deref())
@@ -883,18 +914,24 @@ fn desktop(picker: Option<Arc<picker::Picker>>) -> Result<(), String> {
     let window = WindowBuilder::new()
         .with_theme(preferred)
         .with_title(t("青屿", "FileSkiff"))
-        .with_inner_size(if picking {
+        .with_inner_size(if look {
+            LogicalSize::new(940., 660.)
+        } else if picking {
             LogicalSize::new(1060.0, 690.0)
         } else {
             LogicalSize::new(1240.0, 780.0)
         })
-        .with_min_inner_size(LogicalSize::new(760.0, 500.0))
+        .with_min_inner_size(if look {
+            LogicalSize::new(480., 320.)
+        } else {
+            LogicalSize::new(760.0, 500.0)
+        })
         .with_visible(false)
         .with_maximized(maximized || prepared)
         .with_window_icon(ico)
         .build(&event_loop)
         .map_err(|e| i18n::fmt!("无法打开窗口：{e}", "Could not open window: {e}"; e))?;
-    if picking {
+    if picking || look {
         picker::position_window(window.hwnd() as _);
     }
     // Explorer must see the relaunch contract on the very first visible frame.
@@ -908,7 +945,7 @@ fn desktop(picker: Option<Arc<picker::Picker>>) -> Result<(), String> {
         &roots,
         incoming,
         proxy.clone(),
-        !picking && !prepared,
+        !picking && !prepared && !look,
     );
     let standby = Arc::new(background::Profile::new(
         storage.clone(),
@@ -1024,6 +1061,9 @@ fn desktop(picker: Option<Arc<picker::Picker>>) -> Result<(), String> {
         });
     }
     let mut template = startup::document(palette);
+    if look {
+        template = template.replacen("<html ", "<html data-desktop-look ", 1);
+    }
     if prepared {
         template = template.replacen("<html ", "<html data-desktop-warm ", 1);
     }
@@ -1082,6 +1122,7 @@ fn desktop(picker: Option<Arc<picker::Picker>>) -> Result<(), String> {
                 include_str!("../ui/sheet.js"),
                 include_str!("../ui/word.js"),
                 include_str!("../ui/preview.js"),
+                include_str!("../ui/desktop_preview.js"),
                 include_str!("../ui/archive.js"),
                 include_str!("../ui/batch_rename.js"),
                 include_str!("../ui/monitor.js"),
@@ -1110,7 +1151,7 @@ fn desktop(picker: Option<Arc<picker::Picker>>) -> Result<(), String> {
     let ipc_closing = closing.clone();
     let ipc_preferences = Arc::clone(&model.preferences);
     let queued = Arc::clone(&writing);
-    let maintenance = Mutex::new((!picking).then_some((managed_hash, desktop_entry)));
+    let maintenance = Mutex::new((!picking && !look).then_some((managed_hash, desktop_entry)));
     let thumbnails = thumbnails::ThumbnailService::new();
     let media = previews::MediaService::new(Arc::clone(&closing));
     let web=WebViewBuilder::new_with_web_context(&mut context)
@@ -1147,6 +1188,17 @@ fn desktop(picker: Option<Arc<picker::Picker>>) -> Result<(), String> {
                     return;
                 }
             };
+            if let Some(data)=&look_data {
+                match req.command.as_str(){
+                    "desktop_look_data"=>{let _=proxy.send_event(DesktopEvent::Reply(response(req.id,Ok(data.clone()))));return;}
+                    "desktop_look_close"=>{let _=proxy.send_event(DesktopEvent::LookEnd);return;}
+                    "save_state"|"window_context"|"recent"|"search"|"background"|"monitor"|"integration"|"operations"=>{
+                        let _=proxy.send_event(DesktopEvent::Reply(response(req.id,Ok(Value::Null))));
+                        return;
+                    }
+                    _=>()
+                }
+            }
             if picking {
                 if req.command == "picker_cancel" {
                     let _=proxy.send_event(DesktopEvent::Picked(None));
@@ -1375,6 +1427,21 @@ fn desktop(picker: Option<Arc<picker::Picker>>) -> Result<(), String> {
         } else {
             reveal_by.map_or(ControlFlow::Wait, ControlFlow::WaitUntil)
         };
+        if look
+            && matches!(
+                &event,
+                Event::WindowEvent {
+                    event: WindowEvent::CloseRequested,
+                    ..
+                } | Event::UserEvent(DesktopEvent::LookEnd)
+            )
+        {
+            closing.store(true, Ordering::Release);
+            previews::worker::stop_player();
+            window.set_visible(false);
+            *flow = ControlFlow::Exit;
+            return;
+        }
         if picking
             && matches!(
                 &event,

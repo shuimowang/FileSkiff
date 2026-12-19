@@ -72,20 +72,17 @@ window.DesktopIcons=(()=>{
       ctx.fillStyle=on?(hot?'#77baff66':'#78bcff4f'):'#e6f1ff29';
       ctx.fill();ctx.strokeStyle=on?'#b2ddff99':'#ffffff47';ctx.stroke();
     }
+    if(node.classList.contains('drop-target')){
+      ctx.beginPath();ctx.roundRect(1,1,w-2,h-2,4);
+      ctx.lineWidth=2;ctx.strokeStyle=node.item.kind==='bin'?'#ffb5a9':'#92f6dc';ctx.stroke();
+    }
     const left=Math.round((w-icon)/2),top=2;
     ctx.imageSmoothingQuality='high';
     if(image)ctx.drawImage(image,left,top,icon,icon);
     else{
       ctx.font=(icon*.82)+'px "Segoe Fluent Icons","Segoe MDL2 Assets"';
       ctx.textAlign='center';ctx.fillStyle=node.item.isDir?'#ffd461':'#eef6ff';
-      ctx.fillText(String.fromCharCode(node.item.isDir?0xe8b7:0xe7c3),w/2,icon*.88);
-    }
-    if(node.querySelector('.shortcut')){
-      const d=Math.round(icon*.30),y=top+icon-d;
-      ctx.fillStyle='#f5fbff';ctx.fillRect(left,y,d,d);
-      ctx.strokeStyle='#155096';ctx.lineWidth=Math.max(1,d*.13);
-      ctx.beginPath();ctx.moveTo(left+.2*d,y+.8*d);ctx.lineTo(left+.77*d,y+.23*d);
-      ctx.lineTo(left+.27*d,y+.23*d);ctx.moveTo(left+.77*d,y+.23*d);ctx.lineTo(left+.77*d,y+.73*d);ctx.stroke();
+      ctx.fillText(String.fromCharCode(node.item.kind==='bin'?0xe74d:node.item.isDir?0xe8b7:0xe7c3),w/2,icon*.88);
     }
     ctx.font='12px "Segoe UI","Microsoft YaHei UI",sans-serif';ctx.textAlign='center';
     ctx.shadowColor='#000';ctx.shadowOffsetY=scale;ctx.shadowBlur=2*scale;ctx.fillStyle='white';
@@ -93,6 +90,16 @@ window.DesktopIcons=(()=>{
     for(let line=0;line<2&&chars.length;line++){
       let label='';
       while(chars.length&&ctx.measureText(label+chars[0]).width<=w-6)label+=chars.shift();
+      if(line===0&&chars.length){
+        // Keep a short extension intact, including its dot. Avoid leaving
+        // a single orphan letter on a separate line.
+        const dot=label.lastIndexOf('.');
+        if(dot>0&&ctx.measureText(label.slice(dot)+chars.join('')).width<=w-6){
+          chars.unshift(...Array.from(label.slice(dot)));label=label.slice(0,dot);
+        }else if(chars.length===1&&label.length>1){
+          const split=Array.from(label);chars.unshift(split.pop());label=split.join('');
+        }
+      }
       if(line===1&&chars.length){
         const tail=Array.from(label);
         while(tail.length&&ctx.measureText(tail.join('')+'…').width>w-6)tail.pop();

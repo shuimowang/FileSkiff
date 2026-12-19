@@ -1749,7 +1749,6 @@
   "Cannot attach to the Windows desktop. Try again later.": "Windows デスクトップに接続できません。しばらくしてから再試行してください。",
   "Comfortable": "広め",
   "Compact": "狭め",
-  "Copy to folder": "フォルダーへコピー",
   "Folder path": "フォルダーのパス",
   "Hide desktop icons": "デスクトップ アイコンを非表示",
   "Icons": "アイコン",
@@ -1782,5 +1781,16 @@
   "Close window": "ウィンドウを閉じる",
   "There are no subfolders to map here.": "このフォルダーにマッピングできるサブフォルダーはありません。",
   "You can map up to 24 subfolders at once.": "一度にマッピングできるサブフォルダーは 24 個までです。",
-  "Some items could not be read. Refresh and try again.": "一部の項目を読み取れませんでした。更新してからやり直してください。"
+  "Some items could not be read. Refresh and try again.": "一部の項目を読み取れませんでした。更新してからやり直してください。",
+  "Cannot drop here": "ここにはドロップできません",
+  "Move to {folder}": "{folder} に移動",
+  "Copy to {folder}": "{folder} にコピー",
+  "Moved to {folder}": "{folder} に移動しました",
+  "Copied to {folder}": "{folder} にコピーしました",
+  "Could not open the preview.": "プレビューを開けませんでした。",
+  "Moved to Recycle Bin": "ごみ箱に移動しました",
+  "Reading the Recycle Bin…": "ごみ箱を読み取り中…",
+  "The Recycle Bin has changed. Try again.": "ごみ箱の内容が変わりました。もう一度お試しください。",
+  "Deleted {n} items. Open the Recycle Bin to check the remaining items.": "{n} 件を削除しました。残っている項目をごみ箱で確認してください。",
+  "Permanently deleted {n} items": "{n} 件を完全に削除しました"
 }

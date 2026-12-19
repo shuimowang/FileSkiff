@@ -1,5 +1,6 @@
 //! The resident owns a single desktop surface. Only mapped windows and menus
 //! occupy the WebView region. Icons are alpha-composited on the native layer.
+mod empty;
 use crate::{
     background::surface,
     desktop_data, desktop_host, files,
@@ -29,6 +30,7 @@ type Proxy = EventLoopProxy<Signal>;
 
 enum Signal {
     Request(Value),
+    BinProgress(files::bin::Progress),
     Reply(Value),
     Toggle,
     Background(usize, isize),
@@ -109,12 +111,19 @@ fn create_view(
             }
         })
         .with_drag_drop_handler(move |event|{
-            if let DragDropEvent::Drop{paths,position}=event{
-                if !files::drag::active() {
-                    let entries=paths.iter().take(500).map(|path|json!({"path":crate::clean_path(path),"isDir":path.is_dir()})).collect::<Vec<_>>();
-                    let _=drops.send_event(Signal::Drop(json!({"x":position.0,"y":position.1,"items":entries})));
+            use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_SHIFT};
+            if files::drag::active(){return true;}
+            let (phase,position,items)=match event{
+                DragDropEvent::Enter{position,..}|DragDropEvent::Over{position}=>("over",position,vec![]),
+                DragDropEvent::Drop{paths,position} if (1..=500).contains(&paths.len())=>{
+                    let items=paths.iter().map(|p|json!({"path":crate::clean_path(p)})).collect();
+                    ("drop",position,items)
                 }
-            }
+                _=>("leave",(0,0),vec![])
+            };
+            let ctrl=unsafe {GetKeyState(VK_CONTROL as i32)}<0;
+            let shift=unsafe {GetKeyState(VK_SHIFT as i32)}<0;
+            let _=drops.send_event(Signal::Drop(json!({"phase":phase,"x":position.0,"y":position.1,"items":items,"ctrlKey":ctrl,"shiftKey":shift})));
             true
         })
         .build(&window).map_err(|e|e.to_string())?;
@@ -134,6 +143,48 @@ fn start_folder(path: &str, select: bool, roots: &[String]) -> Result<()> {
     }
     crate::automation::open_from_desktop(path, select, roots)
 }
+fn drop_files(args: &Value) -> Result<Value> {
+    let paths = crate::strings(args, "paths")?;
+    let destination = crate::text(args, "path")?;
+    if paths.is_empty() || paths.len() > 20000 || !Path::new(destination).is_absolute() {
+        return Err(invalid());
+    }
+    let moving = match crate::text(args, "mode")? {
+        "copy" => false,
+        "move" => true,
+        "auto" => {
+            // A directory junction can cross a volume without a change of drive letter.
+            // If any volume identity is unavailable, keep the source files.
+            let target = std::fs::canonicalize(destination)
+                .ok()
+                .and_then(|p| files::identity::inspect(&p));
+            target.is_some_and(|v| {
+                paths.iter().all(|p| {
+                    files::identity::inspect(Path::new(p))
+                        .is_some_and(|source| v.volume == source.volume)
+                })
+            })
+        }
+        _ => return Err(invalid()),
+    };
+    let result = files::transfer(&paths, destination, moving)?;
+    Ok(json!({"moved":moving,"targets":result}))
+}
+fn bin_status() -> Result<Value> {
+    use windows_sys::Win32::UI::Shell::{SHQUERYRBINFO, SHQueryRecycleBinW};
+    let _apt = crate::thumbnails::Apartment::new().map_err(|e| e.to_string())?;
+    let mut info = SHQUERYRBINFO {
+        cbSize: size_of::<SHQUERYRBINFO>() as u32,
+        ..Default::default()
+    };
+    let count = if unsafe { SHQueryRecycleBinW(std::ptr::null(), &mut info) } >= 0 {
+        Some(info.i64NumItems)
+    } else {
+        None
+    };
+    Ok(json!({"count":count,"image":previews::recycle_bin_icon(count.unwrap_or(0)>0)}))
+}
+
 fn invoke(a: &Value, roots: &[String]) -> Result<Value> {
     let kind = crate::text(a, "kind")?;
     let data = crate::text(a, "data")?;
@@ -234,6 +285,7 @@ fn queue(root: PathBuf, roots: Vec<String>, proxy: Proxy) -> mpsc::SyncSender<Va
     let (tx, rx) = mpsc::sync_channel::<Value>(48);
     thread::spawn(move || {
         let mut watch = Watches::new(&root, proxy.clone());
+        let recycle = Arc::new(empty::EmptyBin::default());
         for args in rx {
             let id = args["id_"].as_u64().unwrap_or(0);
             let reply = |data| Signal::Reply(crate::response(id, data));
@@ -249,7 +301,9 @@ fn queue(root: PathBuf, roots: Vec<String>, proxy: Proxy) -> mpsc::SyncSender<Va
                     reply(result)
                 }
                 "run" | "icons" | "copy" | "drag" | "folder" | "transfer" | "rename"
-                | "newFolder" | "paste" | "recycle" => {
+                | "newFolder" | "paste" | "recycle" | "binStatus" | "openBin" | "preview"
+                | "binPrepare" | "binCommit" | "binDiscard" => {
+                    let recycle = Arc::clone(&recycle);
                     let proxy = proxy.clone();
                     let roots = roots.clone();
                     let _ = thread::Builder::new()
@@ -257,11 +311,21 @@ fn queue(root: PathBuf, roots: Vec<String>, proxy: Proxy) -> mpsc::SyncSender<Va
                         .spawn(move || {
                             let response = match cmd.as_str() {
                                 "run" => invoke(&args, &roots),
-                                "transfer" => crate::strings(&args, "paths")
-                                    .and_then(|paths| {
-                                        files::transfer(&paths, crate::text(&args, "path")?, false)
-                                    })
-                                    .map(|v| json!(v)),
+                                "transfer" => drop_files(&args),
+                                "openBin" => {
+                                    crate::automation::open_recycle_bin_from_desktop(&roots)
+                                        .map(|_| Value::Null)
+                                }
+                                "binStatus" => bin_status(),
+                                "binPrepare" | "binCommit" | "binDiscard" => {
+                                    // Scoped previews should never clear the real system bin.
+                                    if !roots.is_empty() {
+                                        Err(invalid())
+                                    } else {
+                                        recycle.request(&args, &proxy)
+                                    }
+                                }
+                                "preview" => crate::desktop_look::open(&args, &roots),
                                 "icons" => previews::icons(&args),
                                 "rename" | "newFolder" => (|| {
                                     let path = crate::text(&args, "path")?;
@@ -469,6 +533,7 @@ pub(crate) fn run(args: Vec<String>) -> Result<()> {
                     *flow = ControlFlow::WaitUntil(next_check.min(deadline));
                 }
                 Signal::Reply(msg) => desktop.send("reply", msg),
+                Signal::BinProgress(update)=>desktop.send("binProgress",json!(update)),
                 Signal::Drop(data) => desktop.send("drop", data),
                 Signal::Drag(drag) => {
                     if let Err(e) = drag.start(desktop.window.hwnd() as _) {
@@ -544,7 +609,7 @@ pub(crate) fn run(args: Vec<String>) -> Result<()> {
                             Ok(outside.into())
                         }
                         _ => {
-                            if command == "folder" {
+                            if command == "folder" || command == "binCommit" {
                                 args["owner"] = json!(desktop.window.hwnd());
                             }
                             if tx.try_send(args).is_ok() {

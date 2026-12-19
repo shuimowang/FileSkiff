@@ -1749,7 +1749,6 @@
   "Cannot attach to the Windows desktop. Try again later.": "Windows 바탕 화면에 연결할 수 없습니다. 잠시 후 다시 시도하세요.",
   "Comfortable": "넓게",
   "Compact": "좁게",
-  "Copy to folder": "폴더로 복사",
   "Folder path": "폴더 경로",
   "Hide desktop icons": "바탕 화면 아이콘 숨기기",
   "Icons": "아이콘",
@@ -1782,5 +1781,16 @@
   "Close window": "창 닫기",
   "There are no subfolders to map here.": "이 폴더에는 매핑할 하위 폴더가 없습니다.",
   "You can map up to 24 subfolders at once.": "한 번에 최대 24개의 하위 폴더를 매핑할 수 있습니다.",
-  "Some items could not be read. Refresh and try again.": "일부 항목을 읽을 수 없습니다. 새로 고침 후 다시 시도하세요."
+  "Some items could not be read. Refresh and try again.": "일부 항목을 읽을 수 없습니다. 새로 고침 후 다시 시도하세요.",
+  "Cannot drop here": "여기에 놓을 수 없습니다",
+  "Move to {folder}": "{folder}(으)로 이동",
+  "Copy to {folder}": "{folder}(으)로 복사",
+  "Moved to {folder}": "{folder}(으)로 이동했습니다",
+  "Copied to {folder}": "{folder}(으)로 복사했습니다",
+  "Could not open the preview.": "미리 보기를 열지 못했습니다.",
+  "Moved to Recycle Bin": "휴지통으로 이동했습니다",
+  "Reading the Recycle Bin…": "휴지통 읽는 중…",
+  "The Recycle Bin has changed. Try again.": "휴지통 내용이 변경되었습니다. 다시 시도하세요.",
+  "Deleted {n} items. Open the Recycle Bin to check the remaining items.": "{n}개를 삭제했습니다. 휴지통을 열어 남은 항목을 확인하세요.",
+  "Permanently deleted {n} items": "{n}개 항목을 영구 삭제했습니다"
 }

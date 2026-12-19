@@ -645,7 +645,6 @@ unsafe extern "system" {
     ) -> i32;
 }
 fn render_icon(path: &str, folder: bool, exact: bool) -> Option<String> {
-    const SIDE: i32 = 24;
     let wide: Vec<u16> = OsStr::new(path).encode_wide().chain(Some(0)).collect();
     let mut info: ShellFileInfo = unsafe { std::mem::zeroed() };
     let flags = 0x100 | 0x1 | if exact { 0 } else { 0x10 };
@@ -661,6 +660,46 @@ fn render_icon(path: &str, folder: bool, exact: bool) -> Option<String> {
     if found == 0 || info.icon == 0 {
         return None;
     }
+    render_owned_icon::<24>(info.icon)
+}
+
+// Shell namespace items do not necessarily implement IShellItemImageFactory.
+// Use the actual stock icon resource at large size, falling back to HICON.
+pub(crate) fn recycle_bin_icon(full: bool) -> Option<String> {
+    use windows_sys::Win32::UI::Shell::*;
+    let kind = if full {
+        SIID_RECYCLERFULL
+    } else {
+        SIID_RECYCLER
+    };
+    let mut stock = SHSTOCKICONINFO {
+        cbSize: size_of::<SHSTOCKICONINFO>() as u32,
+        ..Default::default()
+    };
+    let mut icon = std::ptr::null_mut();
+    unsafe {
+        if SHGetStockIconInfo(kind, SHGSI_ICONLOCATION, &mut stock) >= 0 && stock.szPath[0] != 0 {
+            let _ = SHDefExtractIconW(
+                stock.szPath.as_ptr(),
+                stock.iIcon,
+                0,
+                &mut icon,
+                std::ptr::null_mut(),
+                128,
+            );
+        }
+        if icon.is_null() && SHGetStockIconInfo(kind, SHGSI_ICON | SHGSI_LARGEICON, &mut stock) >= 0
+        {
+            icon = stock.hIcon;
+        }
+    }
+    if icon.is_null() {
+        return None;
+    }
+    render_owned_icon::<128>(icon as isize)
+}
+
+fn render_owned_icon<const SIDE: i32>(handle: isize) -> Option<String> {
     let mut raw = std::ptr::null_mut();
     let bitmap_info = BitmapInfo {
         size: 40,
@@ -687,7 +726,7 @@ fn render_icon(path: &str, folder: bool, exact: bool) -> Option<String> {
             let previous = SelectObject(dc, dib);
             let buf = std::slice::from_raw_parts_mut(raw as *mut u8, (SIDE * SIDE * 4) as usize);
             buf.fill(0);
-            let shown = DrawIconEx(dc, 0, 0, info.icon, SIDE, SIDE, 0, 0, 3) != 0;
+            let shown = DrawIconEx(dc, 0, 0, handle, SIDE, SIDE, 0, 0, 3) != 0;
             SelectObject(dc, previous);
             shown.then(|| buf.to_vec())
         } else {
@@ -699,7 +738,7 @@ fn render_icon(path: &str, folder: bool, exact: bool) -> Option<String> {
         if dc != 0 {
             DeleteDC(dc);
         }
-        DestroyIcon(info.icon);
+        DestroyIcon(handle);
         result
     }?;
     let alpha = color.chunks_exact(4).any(|p| p[3] != 0);

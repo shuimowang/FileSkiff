@@ -2,16 +2,20 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[Download for Windows x64 · 2.0.0-preview.62 · 12.36 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.62/FileSkiff.exe) · [Release notes and checksums](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.62)
+[Download for Windows x64 · 2.0.0-preview.64 · 12.47 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.64/FileSkiff.exe) · [Release notes and checksums](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.64)
 
 FileSkiff is a Windows file manager built with Rust. **Double-click `FileSkiff.exe` to get started.** Search local drives, preview files, work with archives, monitor folders and send files between Windows PCs from one app.
 
-**2.0.0-preview.62 · FileSkiff desktop**　Keep your wallpaper and put frequently used folders in tabs right on the desktop. Turn on **Settings → System integration → FileSkiff desktop**. It’s off by default. Files and shortcuts from your personal and public Desktop folders appear automatically.
+**2.0.0-preview.64 · FileSkiff desktop**　Turn on **Settings → System integration → FileSkiff desktop** to organize folders in tabs over your existing wallpaper. It’s off by default. Your personal and public Desktop files appear together. Shortcuts on the desktop and in mapped folders now show the app icon without the arrow overlay.
 
 ![Three folder tabs with live counts and eight shortcuts. The demo uses sample files and a simulated wallpaper.](docs/screenshots/desktop-mappings.png)
 
-- **Create a window.** Right-click an empty spot on the desktop and choose **Map folder**. Repeat to create a separate window, or use **+** to add a tab to the current one. With just one folder mapped, **… → Show subfolders as tabs** gives each immediate subfolder its own tab, up to 24.
-- **Find a file.** Drag tabs to reorder them. Counts update as folders change. Press **Ctrl+F** in a desktop window to search across its tabs. Use **Layout and appearance** to adjust icon size and background opacity. Closing a tab leaves the files in place. Renaming or deleting an item changes the original.
+- **Map a folder.** Right-click an empty spot on the desktop and choose **Map folder**. Repeat to create a separate window, or use **+** to add a tab. With one folder mapped, **… → Show subfolders as tabs** opens each immediate subfolder in its own tab, up to 24.
+- **Drag between tabs.** Drag one or more files between the desktop and a mapped folder in either direction. Drop directly on a tab to use its folder. To reach a subfolder, hover over the tab for about half a second until it opens, then keep dragging. Press **Esc** to cancel.
+- **Move or copy.** When dragging between folders on the FileSkiff desktop, files move within a volume and copy across volumes by default. Files dragged in from other apps are copied by default. Hold **Ctrl** when you drop to copy, or **Shift** to move.
+- **Find and preview.** Press **Ctrl+F** in a mapped window to search across its tabs. Select a file on the desktop or in a mapped folder and press **Space** to preview it. Use **← / →** to browse, then press **Space** or **Esc** to close the preview and keep your selection.
+- **Recycle Bin.** Drag files to the desktop bin. Double-click it to view or restore files in FileSkiff. Right-click and choose **Empty Recycle Bin** to see the item count before you confirm. **Confirming permanently deletes those items from the Windows Recycle Bin, including files discarded by other apps.**
+- **Adjust the layout.** Drag tabs to reorder them. Counts update as folders change. Use **Layout and appearance** to adjust icon size and background opacity. Closing a tab leaves your files in place. Renaming or deleting an item affects the original.
 - **Open a folder.** Double-click a folder icon on the desktop to open it in a maximized FileSkiff window. FileSkiff reuses an existing window when possible. When memory allows, it can prepare one empty window in the background to speed up the next open.
 - **See your wallpaper.** Double-click an empty spot to hide all icons and desktop windows. Double-click again to bring them back. Choose **Restore Windows desktop** from the tray menu to turn off the feature. Layouts stay on this PC in `%LOCALAPPDATA%\QingyuExplorer\Rust\desktop.json`.
 
@@ -94,14 +98,14 @@ In this order sheet, enter `G6` in the address box and press **Enter**. The form
 
 ## Get started
 
-1. Download `FileSkiff.exe` from [2.0.0-preview.62](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.62), save it in a folder you plan to keep, and run it as your regular Windows user. The preview build is unsigned. You can check its SHA-256 against `SHA256SUMS.txt` on the release page.
+1. Download `FileSkiff.exe` from [2.0.0-preview.64](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.64), save it in a folder you plan to keep, and run it as your regular Windows user. The preview build is unsigned. You can check its SHA-256 against `SHA256SUMS.txt` on the release page.
 2. Open **Settings → General → Language** to choose 简体中文, English, 繁體中文, 日本語 or 한국어. Select **Follow system** to use the Windows display language when supported. A manual selection takes effect immediately and is saved for future sessions.
 3. In the file list, press **Ctrl+F** to search by name. Try `report file:` for files or `report folder:` for folders. FileSkiff builds its own local index in the background and reuses it on subsequent launches. Results appear as indexing progresses. [See search in action](docs/screenshots/en-search.png)
 
 <details>
-<summary>Verify the Windows x64 download (12.36 MiB, 12,960,768 bytes)</summary>
+<summary>Verify the Windows x64 download (12.47 MiB, 13,080,064 bytes)</summary>
 
-From the download folder, run `Get-FileHash .\FileSkiff.exe -Algorithm SHA256` in PowerShell. The SHA-256 for `2.0.0-preview.62` is `DB6904B5A39CCB96FFF5F8657DA34B1C7D27C8D952F2A8291C56C148DE0D2AEE`.
+From the download folder, run `Get-FileHash .\FileSkiff.exe -Algorithm SHA256` in PowerShell. The SHA-256 for `2.0.0-preview.64` is `810C5A9B868DA33E1270965119B2F1AF74C62584A20F475E05AEA1C07AE6E172`.
 
 </details>
 
@@ -570,7 +574,7 @@ cargo test --locked
 
 You can also run `cargo build --release --locked` directly. The default Cargo output is `target\release\fileskiff.exe`. The Rust host embeds the HTML, CSS and JavaScript from `ui/`. During the build, `build.rs` automatically compiles `tools/fileskiff_command.rs` and the app embeds the resulting command launcher. The portable download remains a single EXE.
 
-`cargo test --locked` skips seven tests by default. They require external archive samples, release binaries (including `FILESKIFF_COMMAND_TEST_EXE` for the command launcher), a Windows desktop session or existing desktop layout data. Check each `#[ignore]` annotation before running these tests.
+`cargo test --locked` skips some tests by default. These tests require external archive samples, release binaries (including `FILESKIFF_COMMAND_TEST_EXE` for the command launcher), a Windows desktop session or existing desktop layout data. Check each `#[ignore]` annotation before running these tests.
 
 ## License
 

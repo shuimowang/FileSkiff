@@ -123,6 +123,8 @@ enum Mode {
 #[derive(Debug, Default)]
 struct Options {
     mode: Mode,
+    // Set only by our desktop, never by the CLI parser.
+    recycle_bin: bool,
     wait: bool,
     window: Option<isize>,
     tab: Option<String>,
@@ -388,6 +390,8 @@ pub(crate) struct Incoming {
     pub background: bool,
     pub maximized: bool,
     pub wait: bool,
+    #[serde(default)]
+    pub recycle_bin: bool,
 }
 pub(crate) fn unique() -> String {
     {
@@ -518,6 +522,7 @@ fn perform(mut opt: Options, id: String, budget: &Budget) -> Result<Value> {
         background: opt.background,
         maximized: launch.maximized,
         wait: opt.wait,
+        recycle_bin: opt.recycle_bin,
     };
     if serde_json::to_vec(&msg).map_err(Failure::failed)?.len() > LIMIT {
         return Err(Failure::new("too_large", "Resolved request exceeds 8 MiB."));
@@ -536,8 +541,25 @@ pub(crate) fn open_from_desktop(
     select: bool,
     roots: &[String],
 ) -> std::result::Result<(), String> {
+    desktop_navigation(path, select, roots, false)
+}
+
+/// Give the virtual page a real directory to return to on Back. For an
+/// isolated profile the backing tab stays inside the requested index scope.
+pub(crate) fn open_recycle_bin_from_desktop(roots: &[String]) -> std::result::Result<(), String> {
+    let path = roots.first().map_or("shell:desktop", String::as_str);
+    desktop_navigation(path, false, roots, true)
+}
+
+fn desktop_navigation(
+    path: &str,
+    select: bool,
+    roots: &[String],
+    recycle_bin: bool,
+) -> std::result::Result<(), String> {
     let mut options = Options {
         mode: Mode::Reuse,
+        recycle_bin,
         ..Default::default()
     };
     options

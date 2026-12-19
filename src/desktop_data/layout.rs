@@ -100,7 +100,8 @@ fn valid_spot(id: &str, pos: &Value) -> bool {
     let file = id
         .strip_prefix("fs-")
         .is_some_and(|v| v.len() == 64 && v.bytes().all(|b| b.is_ascii_hexdigit()));
-    file && pos.as_object().is_some_and(|obj| obj.len() == 3)
+    (file || id == "recycle-bin")
+        && pos.as_object().is_some_and(|obj| obj.len() == 3)
         && ["screen", "col", "row"]
             .iter()
             .all(|k| pos[*k].as_u64().is_some_and(|n| n <= u32::MAX as u64))

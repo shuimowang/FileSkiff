@@ -125,7 +125,8 @@ window.DesktopGlass=(()=>{
           const t=box(button);
           if(!t||t.x>=r.x+r.w||t.x+t.w<=r.x)continue;
           const on=button.getAttribute('aria-pressed')==='true',hot=matches(button,hover);
-          if(on||hot)rounded(t,8,on?'#d8fff226':'#ffffff15',on?'#ecfff81a':null);
+          if(button.classList.contains('drop-target'))rounded(t,8,'#44b59477',mint,1.5);
+        else if(on||hot)rounded(t,8,on?'#d8fff226':'#ffffff15',on?'#ecfff81a':null);
           symbol(button,mint);
           label(button.querySelector('.tab-title'),on?white:'#e1e9f2','center');
           label(button.querySelector('small'),on?'#ccf0e6':sub,'center');
@@ -158,15 +159,6 @@ window.DesktopGlass=(()=>{
         }
         ctx.restore();
       }
-      if(node.classList.contains('shortcut')){
-        const d=Math.max(8,Math.round(r.w*.26));
-        ctx.save();
-        ctx.translate(r.x,r.y+r.h-d);ctx.scale(d/12,d/12);
-        rounded({x:0,y:0,w:12,h:12},2,'#f5faff');
-        ctx.lineWidth=1.6;ctx.strokeStyle='#1560a7';
-        ctx.stroke(new Path2D('M3 9L9 3M4 3H9V8'));
-        ctx.restore();
-      }
     }
     function paintGrid(grid,viewport){
       const list=grid.classList.contains('list');
@@ -185,7 +177,7 @@ window.DesktopGlass=(()=>{
         if(tile.classList.contains('empty')){label(tile,sub,'center');continue;}
         if(!tile.classList.contains('tile'))continue;
         const on=tile.getAttribute('aria-pressed')==='true',hot=matches(tile,hover);
-        const over=tile.classList.contains('over');
+        const over=tile.classList.contains('drop-target');
         if(on||hot||over)rounded(r,9,on||over?'#74e8c838':'#eef8ff21',over?mint:on?'#8bead3a6':'#ffffff36');
         if(matches(tile,focus)&&!on)rounded(r,9,null,'#bae9dc88');
         face(tile.querySelector('.face'));
@@ -247,7 +239,8 @@ window.DesktopGlass=(()=>{
       }
     }
     ctx.restore();
-    rounded({x:0,y:0,w:width,h:height},radius,null,'#ffffff33');
+    const drop=board.classList.contains('drop-target');
+    rounded({x:0,y:0,w:width,h:height},radius,drop?'#43dbaf10':null,drop?mint:'#ffffff33',drop?2:px);
     return canvas;
   }
   return {render};

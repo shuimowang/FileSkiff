@@ -645,6 +645,6 @@
   }
   if (document.documentElement.hasAttribute("data-desktop-warm")) {
     document.addEventListener("fileskiff:desktop-activated", scheduleStartup, { once: true });
-  } else scheduleStartup();
+  } else if(!document.documentElement.hasAttribute("data-desktop-look")) scheduleStartup();
   window.FileSkiffOperations = { track, show: open };
 })();

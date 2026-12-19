@@ -234,6 +234,7 @@
     if (!page) return true;
     if (page.mutating()) return false;
     pages.delete(page.tab);
+    delete page.tab.binOrigin;
     page.dispose();
     syncPage();
     api.renderLocation();
@@ -2698,8 +2699,14 @@
 
   let sessionReady = false, settingsError = "";
   function sessionSnapshot() {
+    // A desktop Bin tab has a backing folder for Back. Do not save an
+    // extra Desktop directory into an existing window's startup session.
+    const current = currentTab();
+    const transient = tab => tab?.binOrigin && pageFor(tab)?.kind === 'recycleBin';
+    const tabs = state.tabs.filter(tab => !transient(tab));
+    const active = transient(current) ? current.binOrigin : state.activeTab;
     return { prefs: state.prefs, favorites: state.favorites,
-      tabs: state.tabs.map(tabSnapshot), active: state.tabs.findIndex(tab => tab.id === state.activeTab) };
+      tabs: tabs.map(tabSnapshot), active: Math.max(0, tabs.findIndex(tab => tab.id === active)) };
   }
   function save() {
     if (!sessionReady || settingsError || !state.tabs.length) return;
@@ -3047,6 +3054,13 @@
     return Object.assign(new Error(message), {code, safe});
   }
   function navigationPlan(req) {
+    if (req.recycleBin) {
+      const existing = pageOfKind('recycleBin')?.tab;
+      if (existing && state.tabs.includes(existing)) return [{tab:existing,side:visibleSide(existing)}];
+      const tab = tabObject(req.targets[0].folder);
+      tab.binOrigin = state.activeTab;
+      return [{tab,side:'left'}];
+    }
     const named = req.tab ? state.tabs.find(t => t.id === req.tab) : null;
     if (req.tab && !named) throw commandError('tab_not_found', 'Tab no longer exists.', true);
     const preferred = named || currentTab();
@@ -3101,6 +3115,7 @@
     const jobs=plan.map(op=>{
       const pane=op.tab[op.side];
       op.pane=pane;
+      if (req.recycleBin) return true;
       if (!op.target) {
         if (pageFor(op.tab)) return true;
         if (pane.key!=null && !pane.loading) return true;
@@ -3116,6 +3131,10 @@
     if (foreground) {
       if (!shelfOpen()) first.tab.active=first.side;
       switchTab(first.tab.id);
+      if (req.recycleBin) {
+        window.FileSkiffBin.show();
+        if (!extra.length) pageFor(first.tab)?.refresh();
+      }
     } else { renderTabs(); save(); }
     const loaded=await Promise.all(jobs);
     const results=plan.map(({tab,pane,target,side,epoch},i)=>{
@@ -3191,6 +3210,10 @@
       if (old.prefs?.phone && typeof old.prefs.phone === "object") state.prefs.phone = old.prefs.phone;
       document.documentElement.classList.toggle("reduce-motion", state.prefs.reduceMotion);
       if (["light", "dark", "system"].includes(old.prefs?.theme)) state.prefs.theme = old.prefs.theme;
+      if (document.documentElement.hasAttribute("data-desktop-look")) {
+        applyAppearance();
+        return window.startDesktopLook();
+      }
       applyAppearance();
       installResizeHandles(old.prefs);
       setupViewShortcuts();

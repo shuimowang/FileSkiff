@@ -308,6 +308,25 @@ pub(super) fn choose(request: &Incoming, hwnd: Option<isize>) -> Result<Option<W
         return Ok(Some(target));
     }
     let windows = candidates(&request.roots, true, true);
+    if request.recycle_bin {
+        // A bin page is a virtual location. Matching the ordinary directory
+        // underneath it could select an unrelated Desktop tab or window.
+        let mut available = None;
+        for w in windows {
+            if let Ok(info) = w.snapshot()
+                && let Some(tabs) = info["tabs"].as_array()
+            {
+                if tabs.iter().any(|tab| tab["view"] == "recycleBin") {
+                    return Ok(Some(w));
+                }
+                if tabs.len() >= 24 {
+                    continue;
+                }
+            }
+            available.get_or_insert(w);
+        }
+        return Ok(available);
+    }
     if !request.new_tab
         && !request.split
         && let Some(first) = request.targets.first()

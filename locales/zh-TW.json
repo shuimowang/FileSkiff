@@ -1749,7 +1749,6 @@
   "Cannot attach to the Windows desktop. Try again later.": "無法連接 Windows 桌面，請稍後重試。",
   "Comfortable": "寬鬆",
   "Compact": "緊湊",
-  "Copy to folder": "複製到資料夾",
   "Folder path": "資料夾路徑",
   "Hide desktop icons": "隱藏桌面圖示",
   "Icons": "圖示",
@@ -1782,5 +1781,16 @@
   "Close window": "關閉視窗",
   "There are no subfolders to map here.": "目前的資料夾沒有可映射的子資料夾。",
   "You can map up to 24 subfolders at once.": "一次最多可映射 24 個子資料夾。",
-  "Some items could not be read. Refresh and try again.": "無法讀取所有項目，請重新整理後再試。"
+  "Some items could not be read. Refresh and try again.": "無法讀取所有項目，請重新整理後再試。",
+  "Cannot drop here": "無法放在這裡",
+  "Move to {folder}": "移至 {folder}",
+  "Copy to {folder}": "複製到 {folder}",
+  "Moved to {folder}": "已移至 {folder}",
+  "Copied to {folder}": "已複製到 {folder}",
+  "Could not open the preview.": "無法開啟預覽。",
+  "Moved to Recycle Bin": "已移至資源回收筒",
+  "Reading the Recycle Bin…": "正在讀取資源回收筒…",
+  "The Recycle Bin has changed. Try again.": "資源回收筒內容已變更，請重試。",
+  "Deleted {n} items. Open the Recycle Bin to check the remaining items.": "已刪除 {n} 項。請開啟資源回收筒確認剩餘項目。",
+  "Permanently deleted {n} items": "已永久刪除 {n} 項"
 }

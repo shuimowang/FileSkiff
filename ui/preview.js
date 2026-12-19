@@ -475,7 +475,7 @@
 
   function drawArchive(container, data, entry, options) {
     const files = data.items || [];
-    const browse = entry?.path && window.QingyuArchive?.isArchive(entry.path);
+    const browse = entry?.path && !document.documentElement.hasAttribute("data-desktop-look") && window.QingyuArchive?.isArchive(entry.path);
     if (browse) {
       const launch = button(t("浏览压缩包", "Browse archive"), () => {
         if (!close()) return;
@@ -1171,7 +1171,7 @@
       }
       if (!data) { info(body, item); return; }
       lastData = data;
-      render(body, data, item, { expanded: true, edit: true, reload: () => load(), onPage: load,
+      render(body, data, item, { expanded: true, edit: !document.documentElement.hasAttribute("data-desktop-look"), reload: () => load(), onPage: load,
         onItem: entry => {
           const folderFilter = body.querySelector(".preview-folder-filter")?.value;
           trail.push({ item, options: {...modalOptions, folderFilter}, scroll: body.scrollTop });
@@ -1240,7 +1240,7 @@
 
   async function show(entry, options = {}, rapid = false) {
     if (!entry?.path || !canNavigate()) return;
-    if (!dialog.open && !options.nested && !supports(entry)) {
+    if (!dialog.open && !options.nested && !supports(entry) && !document.documentElement.hasAttribute("data-desktop-look")) {
       const size = Number.isFinite(entry.size) ? q.formatSize(entry.size) + " · " : "";
       notify(size + t("无内容预览，按 Alt+Enter 查看属性。", "No content preview. Press Alt+Enter for properties."));
       return;

@@ -21,6 +21,10 @@
 .shortcut-look .quick-look-body { flex: 1 1 auto; padding: 10px 18px 16px; }
 .shortcut-look .shortcut-logo { width: 20px; height: 20px; object-fit: contain; flex:none; }
 .shortcut-look .quick-look-feedback { position: static; max-width: none; translate: none; margin:0 18px 12px; }
+html[data-desktop-look] .app {display:none}
+html[data-desktop-look] .quick-look {width:100vw;height:100vh;max-height:none;margin:0;border:none;border-radius:0;box-shadow:none;animation:none}
+html[data-desktop-look] .quick-look-close {display:none}
+@media(max-width:690px){html[data-desktop-look] .copy-preview-path span:not(.icon){display:none}}
 .quick-look::backdrop { background: #101b2566; animation: fade-in var(--quick) var(--ease) both; }
 .quick-look-navigation { display: flex; align-items: center; gap: 4px; border-right: 1px solid var(--border); padding-right: 10px; }
 .quick-look-navigation .preview-counter { max-width: 13ch; overflow: hidden; text-overflow: ellipsis; }

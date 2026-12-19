@@ -2,16 +2,20 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[下载 Windows x64 版 · 2.0.0-preview.62 · 12.36 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.62/FileSkiff.exe) · [版本说明与校验值](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.62)
+[下载 Windows x64 版 · 2.0.0-preview.64 · 12.47 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.64/FileSkiff.exe) · [版本说明与校验值](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.64)
 
 青屿是一款用 Rust 开发的 Windows 文件管理器。**双击 `FileSkiff.exe` 即可独立运行。** 本机搜索、文件预览、压缩解压、文件夹监控和两台 Windows 电脑之间的互传都能直接使用。
 
-**2.0.0-preview.62 · 青屿桌面**　保留原来的壁纸，把常用文件夹放进桌面上的标签页。在「设置 → 系统集成」打开「青屿桌面」，个人桌面和公共桌面上的文件与快捷方式就会自动显示。此功能默认关闭。
+**2.0.0-preview.64 · 青屿桌面**　在「设置 → 系统集成」开启「青屿桌面」，就能在原来的壁纸上用标签页整理常用文件夹。此功能默认关闭。开启后会显示个人桌面和公共桌面上的文件与快捷方式。桌面和映射窗口里的快捷方式保留应用图标，隐藏左下角的小箭头。
 
 ![一个桌面窗口里有三个带数量的标签页，当前标签显示八个快捷方式。演示使用示例文件和模拟壁纸。](docs/screenshots/desktop-mappings.png)
 
-- **映射文件夹**　在桌面空白处右键选择「映射文件夹」。再次操作可以新建独立窗口，点窗口右上角的 **＋** 则添加标签页。窗口只有一个映射时，点「… → 子文件夹分标签显示」，就能把当前目录下的一级子文件夹分别放进标签页，一次最多 24 个。
-- **查找文件**　标签可拖动排序，项目数量会随目录变化更新。在桌面窗口按 **Ctrl+F** 可以跨标签搜索。点「布局与外观」调整图标大小和背景不透明度。关闭标签页保留原文件，重命名和删除会作用于原文件。
+- **映射文件夹**　在桌面空白处右键选择「映射文件夹」。再次操作可新建独立窗口，点窗口右上角的 **＋** 则添加标签页。窗口只有一个映射时，点「… → 子文件夹分标签显示」可将当前目录的一级子文件夹分别放进标签页，一次最多 24 个。
+- **跨标签拖放**　在桌面与映射窗口之间拖动一个或多个文件，直接放到标签上就能送入对应目录。要放进子文件夹，可在标签上停留约半秒，等标签切换后再继续拖动。按 **Esc** 取消。
+- **移动或复制**　在青屿桌面内跨目录拖放时，同一卷默认移动，跨卷默认复制。从其他应用拖入默认复制。松手时按住 **Ctrl** 复制，按住 **Shift** 移动。
+- **查找与预览**　在映射窗口按 **Ctrl+F** 跨标签搜索。在桌面或映射窗口选中文件，按 **空格** 预览，用 **← / →** 切换项目，再按空格或 **Esc** 关闭。原来的选区会保留。
+- **回收站**　把文件拖到桌面的回收站图标上，双击图标可在青屿中查看和还原。右键选择「清空回收站」后，先核对确认框中的项目数。**确认后会永久删除 Windows 回收站中的这些项目，包括从其他应用删除的文件。**
+- **调整布局**　拖动标签可排序，项目数量会随目录变化更新。点「布局与外观」调整图标大小和背景不透明度。关闭标签页保留原文件，在映射窗口重命名或删除会操作原文件。
 - **快速打开**　双击桌面上的文件夹图标，青屿会优先复用已有窗口并最大化。没有可复用窗口时，青屿会在内存充足时预先准备一个空窗口，加快下次打开的速度。
 - **显示壁纸**　双击桌面空白处，隐藏全部图标和桌面窗口，再次双击即可显示。要停用此功能，在托盘菜单选择「恢复 Windows 桌面」。布局保存在本机的 `%LOCALAPPDATA%\QingyuExplorer\Rust\desktop.json`。
 
@@ -94,14 +98,14 @@
 
 ## 开始使用
 
-1. 从 [2.0.0-preview.62 发布页](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.62) 下载 `FileSkiff.exe`，放到准备长期使用的目录，双击运行即可。预览版 EXE 未签名，发布页提供 `SHA256SUMS.txt` 供校验。
+1. 从 [2.0.0-preview.64 发布页](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.64) 下载 `FileSkiff.exe`，放到准备长期使用的目录，双击运行即可。预览版 EXE 未签名，发布页提供 `SHA256SUMS.txt` 供校验。
 2. 在「设置 → 常规 → 语言」选择简体中文、English、繁體中文、日本語或 한국어。选择「跟随系统」后，青屿会匹配支持的 Windows 显示语言。手动切换立即生效，下次启动会记住你的选择。
 3. 在文件列表中按 **Ctrl+F** 搜索文件名。试试输入 `报告 file:` 找文件，或输入 `报告 folder:` 找文件夹。首次运行时，青屿会在后台建立本机索引，结果会逐步出现。下次启动直接使用已保存的索引。[查看搜索示例](docs/screenshots/zh-search.png)
 
 <details>
-<summary>核对 Windows x64 版下载文件（12.36 MiB，12,960,768 字节）</summary>
+<summary>核对 Windows x64 版下载文件（12.47 MiB，13,080,064 字节）</summary>
 
-在下载目录中打开 PowerShell，运行 `Get-FileHash .\FileSkiff.exe -Algorithm SHA256`。`2.0.0-preview.62` 的 SHA-256 为 `DB6904B5A39CCB96FFF5F8657DA34B1C7D27C8D952F2A8291C56C148DE0D2AEE`。
+在下载目录中打开 PowerShell，运行 `Get-FileHash .\FileSkiff.exe -Algorithm SHA256`。`2.0.0-preview.64` 的 SHA-256 为 `810C5A9B868DA33E1270965119B2F1AF74C62584A20F475E05AEA1C07AE6E172`。
 
 </details>
 
@@ -578,7 +582,7 @@ cargo test --locked
 
 也可以直接运行 `cargo build --release --locked`，默认输出为 `target\release\fileskiff.exe`。构建时，`build.rs` 会自动编译 `tools/fileskiff_command.rs`。生成的命令启动器和 `ui/` 目录下的 HTML、CSS、JavaScript 一起嵌入主程序，便携版仍只需下载一个 EXE。
 
-`cargo test --locked` 默认跳过 7 项测试。这些测试分别需要外部压缩包样本、发布版 EXE（命令启动器测试使用 `FILESKIFF_COMMAND_TEST_EXE`）、Windows 桌面环境或已有的桌面布局数据。单独运行前请查看各项测试的 `#[ignore]` 说明。
+`cargo test --locked` 默认跳过部分专项测试。这些测试分别需要外部压缩包样本、发布版 EXE（命令启动器测试使用 `FILESKIFF_COMMAND_TEST_EXE`）、Windows 桌面环境或已有的桌面布局数据。单独运行前请查看各项测试的 `#[ignore]` 说明。
 
 ## 许可证
 

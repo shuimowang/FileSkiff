@@ -82,7 +82,7 @@ const request=(action,args={})=>rpc('data',{action,...args});
 function adopt(result){
   model=result;
   panelHover(null);
-  const ids=new Set(model.groups.flatMap(g=>g.items.map(i=>i.id)));
+  const ids=new Set([binId,...model.groups.flatMap(g=>g.items.map(i=>i.id))]);
   selected=new Set([...selected].filter(id=>ids.has(id)));
   render();
 }
@@ -109,11 +109,11 @@ let delayed, reloading=false;
 function refresh(){
   dirty=true;clearTimeout(delayed);
   delayed=setTimeout(async()=>{
-    if(!model||edit.open||dragging||!pop.hidden||syncing||reloading)return;
+    if(!model||edit.open||dragging||incomingDrop||!pop.hidden||syncing||reloading)return;
     reloading=true;dirty=false;
     try{await queued(async()=>{
       const fresh=await request('list');
-      if(edit.open||dragging||!pop.hidden){dirty=true;return;}
+      if(edit.open||dragging||incomingDrop||!pop.hidden){dirty=true;return;}
       if(JSON.stringify(model.groups)!==JSON.stringify(fresh.groups)||fresh.revision!==model.revision)adopt(fresh);
     });}catch(e){fail(e);}finally{reloading=false;if(dirty)refresh();}
   },110);
@@ -219,6 +219,43 @@ async function resolveIcons(){
 }
 let desktopGrid,desktopTiles=[],hovered,band,paintTimer,previousFrame=new Set(),paintRetries=0;
 let generation=0,desktopPage=0;
+let binIcon=null,binCount=null,binGeneration=0,readingBin=false;
+async function binStatus(){
+  if(readingBin)return;
+  readingBin=true;
+  try{
+    const status=await rpc('binStatus');
+    const next=status?.image||null;
+    if(binCount===status?.count&&next===binIcon)return;
+    binCount=status?.count;binIcon=next;binGeneration++;
+    const tile=desktopTiles.find(isBin);
+    if(tile){
+      tile.title=binTitle();
+      if(binIcon)imageIcon(tile.querySelector('.face'),binIcon);
+      schedulePaint();
+    }
+  }catch{}finally{readingBin=false;}
+}
+const binTitle=()=>t('回收站','Recycle Bin')+(Number.isFinite(binCount)?' · '+quantity(binCount):'');
+const openBin=()=>rpc('openBin').catch(fail);
+let looking=false;
+async function quickLook(){
+  if(looking||dragging||edit.open||model.hidden||!pop.hidden)return;
+  const choices=selection().filter(n=>n.item.path);
+  const src=choices.includes(focused)?focused:choices[0];
+  if(!src)return;
+  const neighbors=choices.length>1?choices:[...src.parentElement.querySelectorAll(':scope > .tile')].filter(n=>n.item.path);
+  const index=neighbors.indexOf(src),start=Math.max(0,Math.min(index-250,neighbors.length-512));
+  const items=neighbors.slice(start,start+512).map(n=>{
+    const {name,path,isDir,extension,size,modified}=n.item;
+    return {name,path,isDir,extension,size,modified};
+  });
+  looking=true;panelHover(null);
+  try{
+    await rpc('preview',{index:index-start,items});
+    if(!screens&&src.isConnected)src.focus({preventScroll:true});
+  }catch(e){fail(e);}finally{looking=false;}
+}
 function pageDesktop(delta){
   if(model.hidden||!desktopGrid||desktopGrid.pages===1)return;
   selected.clear();focused=anchor=null;
@@ -226,14 +263,15 @@ function pageDesktop(delta){
   drawDesktop();
 }
 function refreshIcons(){
-  generation++;cache.clear();render();refresh();
+  generation++;cache.clear();render();refresh();binStatus();
 }
 function drawDesktop(){
   for(const n of desktopTiles)n.remove();
   desktopTiles=[];hovered=null;
   const g=home();
   if(!g||model.hidden){paintDesktop();return;}
-  desktopGrid=DesktopIcons.grid(monitors(),g.items,model.layout.spots||{},model.layout.desktopSize,desktopPage);
+  const bin={id:binId,kind:'bin',name:t('回收站','Recycle Bin'),title:t('回收站','Recycle Bin')};
+  desktopGrid=DesktopIcons.grid(monitors(),[...g.items,bin],model.layout.spots||{},model.layout.desktopSize,desktopPage);
   desktopPage=desktopGrid.page;
   const frag=document.createDocumentFragment();
   surface.style.setProperty('--size',desktopGrid.icon+'px');
@@ -262,10 +300,10 @@ function paintDesktop(){
   for(const n of hidden?[]:desktopTiles){
     const {x:left,y:top,w:width,h:height}=n.cell;
     const rect={left,top,width,height};
-    const hot=n===hovered,on=selected.has(n.item.id);
+    const hot=n===hovered||n.classList.contains('drop-target'),on=selected.has(n.item.id)||n.classList.contains('drop-target');
     const img=n.querySelector('img');
     const image=img?.naturalWidth?img:null;
-    const id=[n.item.id,n.item.modified,generation,scale,desktopGrid.icon,+hot,+on,+!!image].join(':');
+    const id=[n.item.id,isBin(n)?binGeneration:n.item.modified,generation,scale,desktopGrid.icon,+hot,+on,+!!image,+n.classList.contains("drop-target")].join(':');
     const tile={id,x:Math.round(rect.left*scale),y:Math.round(rect.top*scale),icon:!!image};
     if(!previousFrame.has(id))tile.url=DesktopIcons.raster(n,scale,rect,desktopGrid.icon,hot,on,image);
     tiles.push(tile);
@@ -339,7 +377,7 @@ function redrawHover(element){
   schedulePaint();
 }
 function panelHover(node){
-  const next=node?.closest('.bare,.tile,[data-tab],.resize')||null;
+  const next=(dragging||incomingDrop)?null:node?.closest('.bare,.tile,[data-tab],.resize')||null;
   if(next===glassHover)return;
   clearTimeout(tipTimer);tip.hidden=true;
   redrawHover(glassHover);
@@ -429,6 +467,10 @@ function createTile(item,g,floating){
   tile.title=[item.title,item.path].filter(Boolean).join('\n');
   const face=make('span','face');
   face.append(icon(item.isDir?0xe8b7:0xe7c3));
+  if(item.id===binId){
+    face.replaceChildren(icon(0xe74d));tile.title=binTitle();
+    if(binIcon)imageIcon(face,binIcon);
+  }
   const path=item.path;
   if(path){
     face.path=path;face.isDir=item.isDir;
@@ -438,7 +480,6 @@ function createTile(item,g,floating){
   }
   const text=make('bdi','label',item.title);
   tile.append(face,text);
-  if(/\.(lnk|url)$/i.test(item.name))face.classList.add('shortcut');
   if(floating)tile.classList.add('free');
   return tile;
 }
@@ -781,10 +822,20 @@ function groupMenu(g,e){
 }
 function itemMenu(tile,e){
   const i=tile.item;
+  if(i.id===binId){
+    pick(tile,{});
+    menu(e,[
+      [t('打开回收站','Open Recycle Bin'),0xe74d,openBin],
+      [t('清空回收站','Empty Recycle Bin'),0xe74d,emptyBin],
+      null,[t('刷新','Refresh'),0xe72c,binStatus]
+    ]);
+    return;
+  }
   if(!selected.has(i.id))pick(tile,{});
   else focused=tile;
   menu(e,[
     [t('打开','Open'),0xe8a7,()=>launch(tile)],
+    [t('快速预览','Quick Look'),0xe890,quickLook],
     [t('打开所在位置','Open file location'),0xe8b7,()=>invoke({kind:'locate',data:i.path})],
     null,
     [t('剪切','Cut'),0xe8c6,()=>copy(true)],
@@ -858,15 +909,105 @@ function nameFile(item,g){
   form.open();
   if(item&&!item.isDir&&field.value.lastIndexOf('.')>0)field.setSelectionRange(0,field.value.lastIndexOf('.'));
 }
-function recycle(){
-  const paths=selectedPaths();
+let emptyJob=null;
+function binProgress([job,phase,done,total]){
+  const state=emptyJob;
+  if(!state||state.job!==job||total!==state.count||!edit.open)return;
+  if(phase==='processing'){
+    state.progress.value=done;
+    state.detail.textContent=t('已处理 {done} / {total} 项','Processed {done} of {total}',{done,total});
+  }else{
+    state.progress.removeAttribute('value');
+    state.detail.textContent=phase==='checking'?t('正在核对 {n} 个项目…','Checking {n} items…',{n:total})
+      :t('正在核实操作结果…','Verifying the result…');
+  }
+}
+async function emptyBin(){
+  if(edit.open||emptyJob||dragging||incomingDrop)return;
+  const job=++seq;
+  const head=make('header'),badge=icon(0xe74d);
+  const title=make('h2','',t('清空回收站','Empty Recycle Bin'));
+  title.id='bin-question';
+  head.append(badge,title);
+  const detail=make('p','bin-detail',t('正在读取回收站…','Reading the Recycle Bin…'));
+  const progress=make('progress'),footer=make('footer');
+  progress.setAttribute('aria-label',title.textContent);
+  const cancel=btn(t('取消','Cancel'),0,()=>{if(!state.busy)edit.close();});
+  cancel.dataset.binAction='cancel';cancel.autofocus=true;
+  footer.append(cancel);
+  const state=emptyJob={job,progress,detail,count:0,busy:false,token:null};
+  const center=()=>{
+    const m=primary();
+    edit.style.left=m.x+(m.w-edit.offsetWidth)/2+'px';
+    edit.style.top=m.y+(m.h-edit.offsetHeight)/2+'px';
+    clip();
+  };
+  function result(message,error){
+    state.busy=false;
+    progress.hidden=true;detail.textContent=message;
+    detail.classList.toggle('form-error',!!error);
+    const ok=btn(t('关闭','Close'),0,()=>edit.close());
+    footer.replaceChildren(ok);center();ok.focus();
+  }
+  const guard=e=>{if(state.busy)e.preventDefault();};
+  edit.addEventListener('cancel',guard);
+  edit.addEventListener('close',()=>{
+    edit.removeEventListener('cancel',guard);
+    edit.removeAttribute('aria-labelledby');edit.removeAttribute('role');
+    edit.classList.remove('empty-bin');
+    emptyJob=null;
+    if(state.token)rpc('binDiscard',{token:state.token}).catch(()=>{});
+  },{once:true});
+  edit.classList.add('empty-bin');
+  edit.setAttribute('role','alertdialog');edit.setAttribute('aria-labelledby',title.id);
+  edit.replaceChildren(head,detail,progress,footer);
+  edit.showModal();center();cancel.focus();
+  if(screens)rpc('focus').catch(fail);
+  try{
+    const plan=await rpc('binPrepare');
+    if(state!==emptyJob||!edit.open){
+      if(plan.token)rpc('binDiscard',{token:plan.token}).catch(()=>{});
+      return;
+    }
+    const count=plan.count;
+    if(!count){result(t('回收站是空的','The Recycle Bin is empty'));binStatus();return;}
+    if(!plan.token||!Number.isSafeInteger(count)||count<1)throw Error(t('无法确认操作结果','Could not verify the result'));
+    state.count=count;state.token=plan.token;
+    progress.hidden=true;progress.max=count;
+    title.textContent=t('永久删除回收站中的全部 {n} 项？','Permanently delete all {n} items in the Recycle Bin?',{n:count});
+    detail.textContent=t('此操作无法撤销。','This cannot be undone.');
+    const confirm=btn(t('永久删除','Delete permanently'),0,async()=>{
+      if(!edit.open||state!==emptyJob||state.busy||!state.token)return;
+      const token=state.token;
+      state.token=null;state.busy=true;
+      footer.replaceChildren();progress.hidden=false;
+      title.textContent=t('正在清空回收站…','Emptying the Recycle Bin…');
+      binProgress([job,'checking',0,count]);center();
+      try{
+        const reply=await rpc('binCommit',{token,job,acknowledged:true});
+        const n=reply.succeeded;
+        title.textContent=t('清空回收站','Empty Recycle Bin');
+        if(reply.failed||n!==count){
+          result(t('已删除 {n} 项。请打开回收站核对剩余项目。','Deleted {n} items. Open the Recycle Bin to check the remaining items.',{n}),true);
+        }else{
+          state.busy=false;
+          edit.close();
+          say(t('已永久删除 {n} 项','Permanently deleted {n} items',{n}));
+        }
+      }catch(ex){
+        title.textContent=t('清空回收站','Empty Recycle Bin');
+        result(ex.message,true);
+      }finally{binStatus();}
+    });
+    confirm.dataset.binAction='confirm';
+    footer.append(confirm);center();cancel.focus();
+  }catch(ex){if(state===emptyJob&&edit.open)result(ex.message,true);}
+}
+function recycle(){return confirmRecycle(selectedPaths());}
+function confirmRecycle(paths){
   if(!paths.length||edit.open)return;
   const title=t('移到回收站','Move to Recycle Bin');
-  const form=dialog(title,title,async()=>{
-    const result=await rpc('recycle',{paths});
-    refresh();
-    if(result.failures?.length)throw Error(result.failures[0].reason);
-  });
+  const form=dialog(title,title,()=>sendToBin(paths));
   form.note(paths.length===1?paths[0]:quantity(paths.length));
   form.open();
 }
@@ -926,6 +1067,7 @@ async function invoke(item){
   }catch(e){fail(e);}
 }
 function launch(n,external=false){
+  if(isBin(n))return openBin();
   if(n.item.isDir&&n.group.kind==='mapped'&&!external)return browse(n.group,n.item.path);
   return invoke(n.item);
 }
@@ -962,46 +1104,168 @@ function droppedGroup(hit){
   return groupOf(hit?.closest('[data-tab]')?.dataset.tab||hit?.closest('[data-section]')?.dataset.section)
     ||(target ? groupOf(target.selectedGroupId)||groupOf(target.ids?.[0])||current():home());
 }
-async function addFiles(target,data){
-  if(!data.length)return;
-  if(!target)return;
-  const items=data.map(i=>({data:i.path}));
-  if(target.path){
-    const form=dialog(t('复制到目录','Copy to folder'),t('复制','Copy'),async()=>{
-      await rpc('transfer',{paths:items.map(i=>i.data),path:target.path});
-      refresh();say(t('已复制 ','Copied ')+quantity(items.length));
-    });
-    form.note(quantity(items.length)+' → '+target.path);
-    form.open();
-  }
+// A drag owns a snapshot of its sources. Hovering another tab can replace
+// every tile in the source grid without changing what the user picked up.
+let incomingDrop=null;
+const binId='recycle-bin';
+const isBin=n=>n?.item?.id===binId;
+const keyPath=p=>(p||'').replaceAll('/','\\').replace(/\\+$/,'').toLowerCase();
+const volume=p=>keyPath(p).match(/^(?:[a-z]:|\\\\[^\\]+\\[^\\]+)/)?.[0];
+function destination(s,hit,mods){
+  if(!hit||!hit.isConnected||edit.open||model.hidden||hit.closest('.menu,.editor,.find,.resize'))return null;
+  const tile=hit.closest('.tile');
+  const tab=hit.closest('[data-tab]'),host=hit.closest('.board');
+  const group=droppedGroup(hit);
+  if(!group)return null;
+  const same=group.id===s.group?.id;
+  if(s.binOnly)return group===home()?{kind:'sort',group,hit}:null;
+  if(isBin(tile))return {kind:'bin',group,element:tile};
+  const folder=tile?.item.isDir&&!s.ids?.includes(tile.item.id)?tile:null;
+  if(same&&!folder&&!mods.ctrlKey&&!s.external)return {kind:'sort',group,hit,element:tile};
+  const path=folder?.item.path||group.path;
+  if(!path||s.paths.some(source=>keyPath(source)===keyPath(path)||keyPath(path).startsWith(keyPath(source)+'\\')))return null;
+  const mode=mods.ctrlKey?'copy':mods.shiftKey?'move':s.external?'copy':'auto';
+  const moving=mode==='move'||mode==='auto'&&volume(path)&&s.paths.every(p=>volume(p)===volume(path));
+  const name=folder?.item.title||(group===home()?t('桌面','Desktop'):group.path===group.root?group.title:base(group.path));
+  return {kind:'folder',group,path,name,mode,moving,element:folder||tab||host};
 }
-function moveIcons(g,hit,x,y,start){
-  const items=g.items.filter(i=>selected.has(i.id));
-  if(!items.length||g!==home()&&layout().itemOrderLocked)return;
-  const dest=droppedGroup(hit);
-  if(!dest)return;
-  if(dest.id!==g.id){
-    addFiles(dest,items.filter(i=>i.path)).catch(fail);
-    return;
+function signalDrop(s,target){
+  const element=target?.element;
+  if(s.hover===element)return;
+  for(const n of [s.hover,element]){
+    if(!n)continue;
+    n.classList.toggle('drop-target',n===element);
+    if(n.matches('.board'))markDirty(n);
+    else if(n.closest('.board'))redrawHover(n);
+    else schedulePaint();
   }
+  s.hover=element;
+}
+function watchTab(s,tab){
+  const host=tab?.closest('.board');
+  const id=tab?.dataset.tab;
+  if(!host||host.spec.selectedGroupId===id||s.binOnly){
+    clearTimeout(s.timer);s.waiting=null;return;
+  }
+  if(s.waiting===tab)return;
+  clearTimeout(s.timer);
+  s.waiting=tab;
+  s.timer=setTimeout(()=>{
+    if((dragging!==s&&incomingDrop!==s)||!tab.isConnected||s.waiting!==tab||edit.open||model.hidden)return;
+    const under=document.elementFromPoint(s.xNow,s.yNow)?.closest('[data-tab]');
+    if(under!==tab)return;
+    s.waiting=null;
+    s.switched??=new Map();
+    if(!s.switched.has(host))s.switched.set(host,host.spec.selectedGroupId);
+    activate(host,true);host.spec.selectedGroupId=id;
+    drawGroups();markDirty(host);
+    feedback(s,s.xNow,s.yNow,s.modifiers);
+  },520);
+}
+function feedback(s,x,y,mods){
+  s.xNow=x;s.yNow=y;s.modifiers={ctrlKey:!!mods.ctrlKey,shiftKey:!!mods.shiftKey};
+  const node=document.elementFromPoint(x,y);
+  const target=destination(s,node,mods);
+  watchTab(s,node?.closest('[data-tab]'));
+  signalDrop(s,target);
+  if(!s.ghost){s.ghost=make('div','ghost');document.body.append(s.ghost);}
+  const caption=!target?t('不能放到这里','Cannot drop here'):
+    target.kind==='bin'?t('移到回收站','Move to Recycle Bin'):
+    target.kind==='sort'?(s.ids.length>1?quantity(s.ids.length):s.tile.item.title):
+    (target.moving?t('移动到 {folder}','Move to {folder}',{folder:target.name}):t('复制到 {folder}','Copy to {folder}',{folder:target.name}));
+  if(s.ghost.textContent!==caption)s.ghost.textContent=caption;
+  s.ghost.classList.toggle('unavailable',!target);
+  s.ghost.classList.toggle('to-bin',target?.kind==='bin');
+  s.ghost.style.left=cap(x+16,4,innerWidth-s.ghost.offsetWidth-4)+'px';
+  s.ghost.style.top=cap(y+16,4,innerHeight-s.ghost.offsetHeight-4)+'px';
+}
+function stopFeedback(s,accepted){
+  clearTimeout(s.timer);s.waiting=null;
+  s.ghost?.remove();signalDrop(s,null);
+  if(!s.switched)return;
+  let changed=false;
+  for(const [host,previous] of s.switched){
+    if(!host.isConnected)continue;
+    if(accepted&&host.spec.ids.includes(accepted.id)&&host.spec.selectedGroupId===accepted.id){
+      if(previous!==accepted.id)changed=true;
+      continue;
+    }
+    host.spec.selectedGroupId=previous;
+    const old=board;
+    activate(host);drawGroups();activate(old);
+  }
+  if(changed)saveWindows(windowList()).catch(()=>{});
+}
+function arrange(s,target,x,y){
+  const g=target.group,items=s.ids;
+  if(!items.length||g!==home()&&s.locked)return;
   if(g===home()){
-    const spots=desktopGrid.move(items.map(i=>i.id),start,x,y);
+    const spots=desktopGrid.move(items,s.tile.item.id,x,y);
     if(spots){
-      const alive=new Set(home().items.map(i=>i.id));
+      const alive=new Set([...g.items.map(i=>i.id),binId]);
       const prior=Object.entries(model.layout.spots||{}).filter(([id])=>alive.has(id));
       patch({spots:{...Object.fromEntries(prior),...spots}});
     }
     return;
   }
-  const destItem=hit?.closest('.tile');
-  const order=g.items.map(i=>i.id).filter(id=>!selected.has(id));
+  const destItem=target.hit?.closest('.tile');
+  const order=g.items.map(i=>i.id).filter(id=>!items.includes(id));
   const idx=order.indexOf(destItem?.item.id);
   if(destItem&&idx<0)return;
-  order.splice(idx<0?order.length:idx,0,...items.map(i=>i.id));
-  if(g.kind==='mapped'&&g.path!==g.root){
-    const state=layout().directoryOrders||{};
+  order.splice(idx<0?order.length:idx,0,...items);
+  if(g.path!==g.root){
+    const state=model.layout.directoryOrders||{};
     patch({directoryOrders:{...state,[g.id]:{...state[g.id],[g.path]:order}}});
-  }else patch({itemOrders:{...layout().itemOrders,[g.id]:order}});
+  }else patch({itemOrders:{...model.layout.itemOrders,[g.id]:order}});
+}
+async function sendToBin(paths){
+  if(!paths.length)return;
+  try{
+    const result=await rpc('recycle',{paths});
+    if(result.failures?.length)throw Error(result.failures[0].reason);
+    say(t('已移到回收站','Moved to Recycle Bin')+' · '+quantity(paths.length));
+    selected.clear();paintSelection();
+  }finally{refresh();binStatus();}
+}
+async function finishDrop(s,event){
+  const x=event?.clientX,y=event?.clientY;
+  const target=event&&destination(s,document.elementFromPoint(x,y),event);
+  stopFeedback(s,target?.group);
+  if(!target)return;
+  if(target.kind==='sort'){arrange(s,target,x,y);return;}
+  if(!s.paths.length)return;
+  if(target.kind==='bin'){
+    if(s.external)confirmRecycle(s.paths);
+    else await sendToBin(s.paths);
+    return;
+  }
+  const {path,mode}=target;
+  say((target.moving?t('正在移动…','Moving…'):t('正在复制…','Copying…'))+' '+quantity(s.paths.length));
+  try{
+    const result=await rpc('transfer',{paths:s.paths,path,mode});
+    if(!result.targets?.length){notice.hidden=true;return;}
+    const message=result.moved?t('已移动到 {folder}','Moved to {folder}',{folder:target.name}):t('已复制到 {folder}','Copied to {folder}',{folder:target.name});
+    say(message+' · '+quantity(result.targets.length));
+    for(const id of s.ids||[])selected.delete(id);
+    paintSelection();
+  }finally{refresh();}
+}
+function externalDrop(data){
+  if(data.phase==='leave'||model?.hidden||edit.open||!model||dragging){
+    if(incomingDrop){stopFeedback(incomingDrop,null);incomingDrop=null;if(dirty)refresh();}
+    return;
+  }
+  const x=data.x/devicePixelRatio,y=data.y/devicePixelRatio;
+  const s=incomingDrop??={external:true,paths:[],ids:[]};
+  if(data.phase==='over'){
+    feedback(s,x,y,data);
+    return;
+  }
+  incomingDrop=null;
+  s.paths=[...new Set((data.items||[]).map(i=>i.path).filter(Boolean))];
+  if(!s.paths.length||s.paths.length>500){stopFeedback(s,null);return;}
+  finishDrop(s,{...data,clientX:x,clientY:y}).catch(fail);
+  if(dirty)refresh();
 }
 function begin(e){
   if(e.button!==0||!e.isPrimary||edit.open)return;
@@ -1044,9 +1308,13 @@ function move(e){
     if(s.type==='band'&&!s.native){s.box=make('div','marquee');document.body.append(s.box);}
     if(s.type==='items'){
       if(!selected.has(s.tile.item.id))pick(s.tile,{ctrlKey:s.ctrl});
-      s.ghost=make('div','ghost',selected.size>1?quantity(selected.size):s.tile.item.title);
-      document.body.append(s.ghost);
-      s.paths=s.tile.group.items.filter(i=>selected.has(i.id)&&i.path).map(i=>i.path);
+      s.group=s.tile.group;
+      s.locked=!!s.tile.closest('.board')?.spec.itemOrderLocked;
+      const picked=s.group.items.filter(i=>selected.has(i.id)&&i.path);
+      s.paths=picked.map(i=>i.path);
+      s.binOnly=isBin(s.tile);
+      s.ids=s.binOnly?[binId]:picked.map(i=>i.id);
+      panelHover(null);
     }
   }
   if(s.type==='scroll'){body.scrollTop=s.scroll+dy*s.ratio;markDirty(board);return;}
@@ -1078,14 +1346,8 @@ function move(e){
     }
     paintSelection();
   }else if(s.type==='items'){
-    s.ghost.style.left=cap(x+14,4,innerWidth-s.ghost.offsetWidth-4)+'px';
-    s.ghost.style.top=cap(y+14,4,innerHeight-38)+'px';
-    const hover=document.elementFromPoint(x,y)?.closest('.tile,[data-tab],[data-section]');
-    if(s.hover!==hover){
-      s.hover?.classList.remove('over');redrawHover(s.hover);
-      s.hover=hover;s.hover?.classList.add('over');redrawHover(s.hover);
-    }
-    if(screens && s.paths.length && !probing && performance.now()-(s.last||0)>48){
+    feedback(s,x,y,e);
+    if(screens && !s.binOnly && s.paths.length && !probing && performance.now()-(s.last||0)>48){
       probing=true;s.last=performance.now();
       rpc('autoDrag').then(outside=>{
         if(outside && dragging===s){end(null);rpc('drag',{paths:s.paths}).catch(fail);}
@@ -1103,10 +1365,10 @@ function end(e){
   if(!s||e&&s.id!==e.pointerId)return;
   if(s.active){
     suppress=true;setTimeout(()=>suppress=false,0);
-    s.ghost?.remove();s.hover?.classList.remove('over');
     if(!s.native&&document.body.hasPointerCapture(s.id))document.body.releasePointerCapture(s.id);
-    redrawHover(s.hover);
-    if(s.type==='scroll'){
+    if(s.type==='items'){
+      finishDrop(s,e).catch(fail);
+    }else if(s.type==='scroll'){
       markDirty(board);
     }else if(s.type==='tab'){
       s.dest?.classList.remove('drop-before','drop-after');
@@ -1117,7 +1379,6 @@ function end(e){
       if(!e)selected=s.original;
       focused=desktopTiles.find(n=>selected.has(n.item.id));paintSelection();
     }else if(!e){frame();markDirty(board);}
-    else if(s.type==='items')moveIcons(s.tile.group,document.elementFromPoint(e.clientX,e.clientY),e.clientX,e.clientY,s.tile.item.id);
     else{
       const b=board.getBoundingClientRect(),areas=monitors();
       const screen=Math.max(0,areas.findIndex(m=>b.left+b.width/2>=m.x&&b.left+b.width/2<m.x+m.w&&b.top+b.height/2>=m.y&&b.top+b.height/2<m.y+m.h));
@@ -1163,6 +1424,7 @@ function keyDown(e){
   if(e.key==='Escape'){
     e.preventDefault();
     if(dragging)end(null);
+    else if(incomingDrop)externalDrop({phase:'leave'});
     else if(!pop.hidden)dismiss();
     else if(board?.classList.contains('searching'))toggleSearch(board,false);
     else{selected.clear();paintSelection();search?.blur();}
@@ -1179,7 +1441,11 @@ function keyDown(e){
     if(e.key==='ArrowDown'){e.preventDefault();body.querySelector('.tile')?.focus();}
     return;
   }
-  if(!pop.hidden)return;
+  if(!pop.hidden||dragging||incomingDrop)return;
+  if(e.key===' '&&!e.ctrlKey&&!e.altKey&&!e.shiftKey&&!e.metaKey){
+    if(e.target.closest('input,textarea,select,button:not(.tile),[contenteditable]'))return;
+    e.preventDefault();if(!e.repeat)quickLook();return;
+  }
   if(!wallKey&&e.ctrlKey&&e.key==='Tab'){
     e.preventDefault();const ids=board.spec.ids;
     chooseGroup(ids[(ids.indexOf(current().id)+(e.shiftKey?-1:1)+ids.length)%ids.length]);return;
@@ -1210,7 +1476,7 @@ function keyDown(e){
   }
   if(!n)return;
   if(e.key==='Enter'){e.preventDefault();if(!e.repeat)launch(n,e.shiftKey);}
-  if(e.key==='F2'&&!e.repeat)nameFile(n.item,n.group);
+  if(e.key==='F2'&&!e.repeat&&!isBin(n))nameFile(n.item,n.group);
   if(e.key===' '){e.preventDefault();pick(n,e);return;}
   if(e.key.startsWith('Arrow')){
     e.preventDefault();
@@ -1247,10 +1513,9 @@ window.desktopEvent=(kind,data)=>{
   }
   else if(kind==='language'){setLanguage(data);render();refresh();}
   else if(kind==='toggle')toggle();
-  else if(kind==='drop'&&model&&!model.hidden&&!edit.open){
-    const hit=document.elementFromPoint(data.x/devicePixelRatio,data.y/devicePixelRatio);
-    addFiles(droppedGroup(hit),data.items).catch(fail);
-  }else if(kind==='changed')refresh();
+  else if(kind==='binProgress')binProgress(data);
+  else if(kind==='drop'&&model)externalDrop(data);
+  else if(kind==='changed')refresh();
   else if(kind==='error')say(data,true);
 };
 window.addEventListener('unhandledrejection',e=>{fail(e.reason);});
@@ -1260,6 +1525,8 @@ window.addEventListener('unhandledrejection',e=>{fail(e.reason);});
   screens=config.environment;
   if(!config.scoped)wall.remove();
   adopt(await request('list'));
+  binStatus();
+  setInterval(()=>{if(!model.hidden&&!dragging&&!incomingDrop)binStatus();},45000);
   clip();
   window.ipc.postMessage(JSON.stringify({id_:++seq,op:'ready'}));
 })().catch(fail);

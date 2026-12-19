@@ -75,6 +75,13 @@ pub(crate) fn startup() -> Result<Incoming> {
     Ok(req)
 }
 fn valid(req: &Incoming) -> bool {
+    if req.recycle_bin
+        && (!prime::eligible(req)
+            || !req.targets[0].selection.is_empty()
+            || !req.targets[0].hidden.is_empty())
+    {
+        return false;
+    }
     id_valid(&req.request_id)
         && req.token.len() == 32
         && req.token.bytes().all(|b| b.is_ascii_hexdigit())
@@ -85,6 +92,36 @@ fn valid(req: &Incoming) -> bool {
             .all(|t| Path::new(&t.folder).is_absolute() && t.selection.len() <= 20000)
         && (!req.split || req.targets.len() == 2)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn desktop_recycle_bin_has_one_unselected_backing_folder() {
+        let legacy = json!({
+            "token": "0123456789abcdef0123456789abcdef", "requestId": "open",
+            "targets": [Target { folder:r"C:\Desktop".into(), ..Default::default() }],
+            "roots": [], "newTab": false, "split": false,
+            "background": false, "maximized": true, "wait": false
+        });
+        let mut req: Incoming = serde_json::from_value(legacy).unwrap();
+        assert!(valid(&req) && !req.recycle_bin);
+        req.recycle_bin = true;
+        assert!(valid(&req));
+        assert_eq!(serde_json::to_value(&req).unwrap()["recycleBin"], true);
+        req.background = true;
+        assert!(!valid(&req));
+        req.background = false;
+        req.targets[0]
+            .selection
+            .push(r"C:\Desktop\sample.txt".into());
+        assert!(!valid(&req));
+        req.targets.clear();
+        assert!(!valid(&req));
+    }
+}
+
 fn frame(token: &str, mut result: Value) -> Value {
     result["token"] = json!(token);
     result
@@ -320,7 +357,7 @@ impl Host {
         let Some(req) = state.as_mut() else {
             return (Value::Null, vec![]);
         };
-        let value = json!({"token":req.token,"requestId":req.request_id,"split":req.split,"background":req.background});
+        let value = json!({"token":req.token,"requestId":req.request_id,"split":req.split,"background":req.background,"recycleBin":req.recycle_bin});
         req.roots.clear();
         (value, std::mem::take(&mut req.targets))
     }

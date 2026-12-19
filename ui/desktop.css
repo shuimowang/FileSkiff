@@ -24,7 +24,7 @@ button:active{background:#09141945}
 .free:enabled:hover{background:#e6f1ff29;box-shadow:inset 0 0 0 1px #ffffff47}
 .free.tile[aria-pressed=true]{background:#78bcff4f;box-shadow:inset 0 0 0 1px #b2ddff99}
 .free:focus-visible{outline:1px solid #e4f4ff80}
-.free.tile .label{width:100%;word-break:break-all;font-weight:400;line-height:15px}
+.free.tile .label{width:100%;word-break:normal;overflow-wrap:anywhere;text-wrap:balance;font-weight:400;line-height:15px}
 
 .tile{display:flex;flex-direction:column;align-items:center;justify-content:flex-start;padding:7px 3px;gap:6px;min-width:0;white-space:normal;touch-action:none}
 .tile .face{position:relative;display:grid;place-items:center;height:var(--size);width:var(--size);border-radius:24%;color:#99bad7;flex:none}
@@ -32,7 +32,6 @@ button:active{background:#09141945}
 .face .glyph{font-size:calc(var(--size)*.65)}
 .tile .face:not(:has(img)){background:color-mix(in srgb,currentColor 13%,#203644)}
 .tile.folder .face{color:#f6c660}
-.face.shortcut:after{content:"↗";position:absolute;bottom:-1px;left:-1px;display:grid;place-items:center;width:12px;height:12px;border-radius:3px;background:#eef7ff;color:#1256a5;font:bold 10px/1 "Segoe UI";text-shadow:none;box-shadow:0 0 1px #0b1c33}
 .tile .label{font-size:12px;line-height:16px;text-align:center;max-width:100%;overflow:hidden;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
 
 
@@ -96,7 +95,6 @@ button:active{background:#09141945}
 .items.list{--size:22px;display:flex;flex-direction:column;gap:2px}
 .items.list .tile{width:100%;flex-direction:row;height:var(--row);gap:11px;padding:5px 10px}
 .items.list .tile .label{font-size:13px;text-align:left}
-.items.list .face:after{width:8px;height:8px;font-size:8px}
 .board-tip{pointer-events:none;position:fixed;max-width:380px;padding:6px 10px;white-space:pre-line;overflow-wrap:anywhere;font-size:12px;color:#f6faff;background:#1b2734;box-shadow:inset 0 0 0 1px #ffffff24;border-radius:7px;z-index:7}
 @container (width < 460px){.bar{padding-inline:8px;gap:1px}.bar .bare{width:27px}.tabs .command{flex-basis:94px;padding:0 5px}}
 .empty{grid-column:1/-1;text-align:center;margin:35px auto;padding-inline:12px;word-break:break-word;color:var(--sub)}
@@ -113,6 +111,14 @@ hr{height:1px;border:0;background:var(--stroke);margin:5px}
 .editor{position:fixed;width:min(406px,95vw);padding:18px;margin:0;overflow:auto}
 .editor::backdrop{background:#060e1938}
 .editor header{justify-content:space-between;margin-bottom:17px}
+.editor.empty-bin{width:min(420px,96vw);padding:22px}
+.empty-bin header{justify-content:flex-start;gap:12px;margin-bottom:12px}
+.empty-bin header .glyph{font-size:21px;color:#ffa89a}
+.empty-bin .bin-detail{color:var(--sub);margin:0;white-space:normal;overflow-wrap:anywhere}
+.empty-bin [data-bin-action=confirm]{color:#fff;background:#b73535}
+.empty-bin [data-bin-action=confirm]:hover{background:#d34242}
+.empty-bin progress{width:100%;height:8px;margin-top:14px;accent-color:var(--mint)}
+.empty-bin footer:empty{display:none}
 .editor h2{font-size:17px;font-weight:600;margin:0}
 .fields{display:flex;flex-direction:column;gap:13px}
 .line{display:grid;grid-template-columns:100px minmax(0,1fr);align-items:center;gap:9px;color:var(--sub)}
@@ -128,7 +134,12 @@ hr{height:1px;border:0;background:var(--stroke);margin:5px}
 .toast{bottom:52px;left:50%;transform:translateX(-50%);padding:10px 15px;max-width:75vw;overflow-wrap:anywhere}
 .toast.bad{color:#ffa7a7}
 .over{outline:2px solid var(--mint);outline-offset:-2px}
-.ghost{pointer-events:none;max-width:280px;padding:7px 12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;background:#142534ed}
+.tile.bin .face{color:#a2e5df}
+.board.drop-target,.tile.drop-target,.tabs .command.drop-target{box-shadow:inset 0 0 0 2px var(--mint);background-color:#44b59433}
+.tile.bin.drop-target{box-shadow:inset 0 0 0 2px #ffada3;background-color:#c1655e55}
+.ghost.unavailable{color:#ffbcb4}
+.ghost.to-bin{background:#552726;border-color:#ffc6c36b}
+.ghost{pointer-events:none;max-width:340px;overflow-wrap:anywhere;padding:7px 12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;background:#142534ed}
 .marquee{pointer-events:none;position:fixed;z-index:5;background:#70d2f833;border:1px solid #a3ebff}
 @media (prefers-reduced-motion:no-preference){.menu,.editor[open],.toast{animation:appear .11s ease-out both}.group{animation:appear .14s ease-out both}}
 @keyframes appear{from{opacity:.3}to{opacity:1}}
