@@ -173,6 +173,38 @@ fn list(roots: &[String], routing: bool) -> Vec<Window> {
     windows.sort_by_cached_key(|w| std::cmp::Reverse((w.foreground(), prop(w.hwnd, ACTIVE))));
     windows
 }
+// Picker windows never register as navigation targets. Restrict this list
+// to visible windows sharing both the profile and the same index scope.
+pub(crate) fn current_folder(roots: &[String]) -> Option<String> {
+    list(roots, true).into_iter().find_map(|w| {
+        let info = w.snapshot().ok()?;
+        (info["ready"] == true)
+            .then(|| info["path"].as_str().map(str::to_owned))
+            .flatten()
+    })
+}
+
+pub(crate) fn open_folders(roots: &[String]) -> Vec<String> {
+    let mut folders = Vec::new();
+    let mut keys = std::collections::HashSet::new();
+    let mut push = |item: &Value| {
+        if let Some(path) = item.as_str().filter(|p| !p.is_empty()) {
+            if keys.insert(crate::files::path_key(Path::new(path))) {
+                folders.push(path.to_owned());
+            }
+        }
+    };
+    for w in list(roots, true) {
+        let Ok(snapshot) = w.snapshot() else { continue };
+        push(&snapshot["path"]);
+        for tab in snapshot["tabs"].as_array().into_iter().flatten() {
+            push(&tab["left"]);
+            push(&tab["right"]);
+        }
+    }
+    folders
+}
+
 // Close only verified windows belonging to this installation and scope.
 // Each window retains its normal checks for active file and transfer jobs.
 pub(crate) fn close_windows(roots: &[String], request_close: bool) -> bool {

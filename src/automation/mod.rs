@@ -22,7 +22,9 @@ use std::{
     time::{Duration, Instant},
 };
 pub(crate) use transport::{Host, startup};
-pub(crate) use windows::{close_windows, focused, summon, unregister};
+pub(crate) use windows::{
+    close_windows, current_folder, focused, open_folders, summon, unregister,
+};
 
 pub(crate) const LIMIT: usize = 8 * 1024 * 1024;
 const DEFAULT_TIMEOUT: u64 = 5000;
@@ -432,10 +434,14 @@ fn perform(mut opt: Options, id: String, budget: &Budget) -> Result<Value> {
                 "ok":true,"version":VERSION,"apiVersion":1,
                 "executable":std::env::current_exe().map_err(Failure::failed)?,
                 "commands":["open","select","preview","query","list-windows","active-window",
-                    "current-dir","selection","activate","capabilities","help","version"],
+                    "current-dir","selection","activate","capabilities","help","version",
+                    "pick-file","pick-folder","save-file"],
                 "options":["wait-ready","timeout-ms","request-id","json","no-dialog","reuse",
                     "new-tab","new-window","window","tab","pane","background","skip-missing",
-                    "if-missing","split","paths-file","index-root","maximized"],
+                    "if-missing","split","paths-file","index-root","maximized",
+                    "initial-dir","multiple","filter","source","name"],
+                "picker":{"sources":["shelf","search","recent","favorites","tabs","downloads"],
+                    "cancelExitCode":1,"maxPaths":20000,"returnsPathsOnly":true},
                 "limits":{"tabs":24,"paths":20000,"timeoutMs":120000,
                     "manifestBytes":LIMIT,"snapshotBytes":window_context::LIMIT}
             })),

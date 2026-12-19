@@ -95,14 +95,18 @@ struct Snapshot {
 }
 
 impl Snapshot {
-    fn new(listing: Arc<Listing>, args: &Value) -> Self {
+    fn new(listing: Arc<Listing>, args: &Value, picker: Option<&crate::picker::Picker>) -> Self {
         let mut order = listing.order(text(args, "sort").unwrap_or("name"));
         let filter = text(args, "filter").unwrap_or("").trim().to_lowercase();
         let data = &listing.data;
-        if !filter.is_empty() {
+        if !filter.is_empty() || picker.is_some() {
             let filtered: Vec<_> = (0..data.entries.len())
                 .map(|position| order.as_ref().map_or(position, |indices| indices[position]))
-                .filter(|&i| data.folded_names[i].contains(&filter))
+                .filter(|&i| {
+                    let entry = &data.entries[i];
+                    (filter.is_empty() || data.folded_names[i].contains(&filter))
+                        && (entry.is_dir || picker.is_none_or(|p| p.matches(&entry.name)))
+                })
                 .collect();
             order = Some(filtered.into());
         }
@@ -318,7 +322,15 @@ impl Browser {
         }
     }
 
+    #[cfg(test)]
     pub fn browse(&self, request: &Request) -> Result<Value, String> {
+        self.browse_filtered(request, None)
+    }
+    pub fn browse_filtered(
+        &self,
+        request: &Request,
+        picker: Option<&crate::picker::Picker>,
+    ) -> Result<Value, String> {
         let args = &request.args;
         let since = Instant::now();
         let path = text(args, "path")?;
@@ -356,7 +368,11 @@ impl Browser {
         if flag(args, "recentDownloads") {
             // Only used when the user opens Downloads in Recent. Reuse the
             // existing directory scan, without evicting a pane's paged view.
-            let snapshot = Snapshot::new(listing, &json!({"sort":"modified","descending":true}));
+            let snapshot = Snapshot::new(
+                listing,
+                &json!({"sort":"modified","descending":true}),
+                picker,
+            );
             let start = snapshot.reverse_at.unwrap_or(0);
             let files: Vec<_> = (start..snapshot.len())
                 .map(|i| snapshot.entry(i))
@@ -374,7 +390,7 @@ impl Browser {
                 .collect();
             return Ok(json!({"files":files}));
         }
-        let snapshot = Snapshot::new(listing, args);
+        let snapshot = Snapshot::new(listing, args, picker);
         let data = &snapshot.listing.data;
         let retained = snapshot.retained(args);
         let (offset, first) = snapshot.initial_page(&args["frame"], &retained);
@@ -663,10 +679,11 @@ mod tests {
             orders: Default::default(),
         });
         for sort in ["name", "size", "modified", "type"] {
-            let ascending = Snapshot::new(Arc::clone(&listing), &json!({"sort":sort}));
+            let ascending = Snapshot::new(Arc::clone(&listing), &json!({"sort":sort}), None);
             let descending = Snapshot::new(
                 Arc::clone(&listing),
                 &json!({"sort":sort, "descending":true}),
+                None,
             );
             if sort != "name" {
                 assert!(Arc::ptr_eq(

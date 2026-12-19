@@ -30,6 +30,7 @@ struct Host {
     tray: bool,
     quitting: Option<Instant>,
     win_e: Option<win_e::Binding>,
+    dialogs: Option<dialogs::Binding>,
     monitor: Option<std::sync::Arc<crate::monitor::Monitor>>,
     pending: Option<(Instant, Child)>,
     state: usize,
@@ -78,7 +79,11 @@ impl Host {
             self.win_e.take();
         }
         let watches = self.profile.watches();
-        let mut result = READY;
+        let mut result = if dialogs::Binding::apply(&mut self.dialogs, &options, &self.profile) {
+            READY
+        } else {
+            DIALOG_UNAVAILABLE
+        };
         if watches && self.monitor.is_none() {
             match monitor_pipe::listen(&self.profile, self.window) {
                 Ok(service) => self.monitor = Some(service),
@@ -128,6 +133,7 @@ impl Host {
     }
     fn stop(&mut self) {
         self.win_e.take();
+        self.dialogs.take();
         self.state = STOPPED;
         unsafe {
             PostMessageW(self.window, WM_CLOSE, 0, 0);
@@ -195,6 +201,9 @@ impl Host {
             TRAY if self.tray && key == 1 && detail as u32 == NIN_BALLOONUSERCLICK => {
                 self.summon(true)
             }
+            DIALOG_ACTIVE => {
+                return self.dialogs.as_ref().is_some_and(dialogs::Binding::active) as LRESULT;
+            }
             WIN_E_ACTIVE => {
                 return self.win_e.as_ref().is_some_and(win_e::Binding::active) as LRESULT;
             }
@@ -233,6 +242,7 @@ impl Host {
 impl Drop for Host {
     fn drop(&mut self) {
         self.win_e.take();
+        self.dialogs.take();
         if let Some(monitor) = self.monitor.take() {
             monitor.shutdown();
         }
@@ -338,6 +348,7 @@ unsafe extern "system" fn procedure(window: HWND, msg: u32, w: WPARAM, l: LPARAM
             | WM_TIMER
             | SHOW_MONITOR
             | WIN_E_ACTIVE
+            | DIALOG_ACTIVE
             | TRAY
             | LANGUAGE
             | win_e::SUMMON
@@ -392,6 +403,7 @@ pub(super) fn run(profile: Profile) -> Result<()> {
             window,
             profile,
             win_e: None,
+            dialogs: None,
             monitor: None,
             tray: false,
             quitting: None,

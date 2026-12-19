@@ -540,6 +540,17 @@
     const items=q.selection();
     const single=items.length===1;
     const hit=single ? items[0] : null;
+    if(q.picker){
+      if (hit) {
+        add(t('打开','Open'),'folder',shortcuts.first('open'),()=>q.open(hit));
+        if (window.QingyuPreview.supports(hit))
+          add(t('完整预览', 'Quick Look'),'preview',shortcuts.first('quickLook'),()=>preview(hit));
+      }
+      if (items.length) add(t('复制路径', 'Copy path'),'copy',shortcuts.first('copyPath'),()=>copyPath(items));
+      if (!q.searchOpen()) add(t('新建文件夹','New folder'),'new-folder',shortcuts.first('newFolder'),()=>commands('newFolder'));
+      endMenu(event.clientX,event.clientY);
+      return;
+    }
     if (item) {
       const quick = e('div','menu-quick');
       const quickAction = (label, glyph, key, fn) => {
@@ -603,13 +614,25 @@
     endMenu(event.clientX,event.clientY);
   };
 
+  q.shelfMenu=(event, anchor, entries)=>{
+    beginMenu(event);
+    menuAnchor = anchor;
+    for(const row of entries) {
+      if (!row) sep();
+      else add(row[0], row[1], row[2], () => {
+        anchor.focus({preventScroll:true});
+        return row[3]();
+      }, row[4]);
+    }
+    endMenu(event.clientX,event.clientY);
+  };
   q.tabContext=(event,tab)=>{
     beginMenu(event);
-    const path=tab[tab.active].path;
+    const path=tab.path;
     if (!q.pageFor(tab)) {
       add(t('复制标签页', 'Duplicate tab'),'add',shortcuts.first('duplicateTab'),()=>q.addTab(path));
       add(t('复制文件夹路径', 'Copy folder path'),'copy',shortcuts.first('copyAddress'),()=>copyPath([{path}]));
-      add(t('在此打开终端', 'Open terminal here'),'terminal',shortcuts.first('terminal'),()=>perform('terminal',{path,kind:'default'}));
+      if (!q.picker) add(t('在此打开终端', 'Open terminal here'),'terminal',shortcuts.first('terminal'),()=>perform('terminal',{path,kind:'default'}));
       sep();
     }
     add(t('重新打开关闭的标签页', 'Reopen closed tab'),'refresh',shortcuts.first('reopenTab'),()=>q.reopenTab());
@@ -626,6 +649,7 @@
     add(t('打开', 'Open'),'forward','',()=>q.navigate(place.path));
     add(t('在新标签页中打开', 'Open in new tab'),'add','',()=>q.addTab(place.path));
     add(t('复制路径', 'Copy path'),'copy',shortcuts.first('copyPath'),()=>copyPath([{path:place.path}]));
+    if(q.picker){endMenu(event.clientX,event.clientY);return;}
     if (!/drive/i.test(place.kind)) add(t('监控文件夹…', 'Monitor folder…'),'monitor','',()=>monitor(place.path,true));
     else add(t('磁盘属性', 'Drive properties'),'settings','',()=>perform('properties',{path:place.path}));
     const index=event.currentTarget?.dataset.favorite ? q.state.favorites.indexOf(place) : -1;
@@ -642,6 +666,7 @@
   };
 
   q.drop=(paths,event,pane,item)=>{
+    if (q.picker) return;
     const destination=item?.isDir ? item.path : pane?.path;
     if (!destination || !paths.length || paths.some(path=>q.same(path,destination))) return;
     // Returning to the same folder after a slight movement is a no-op.
@@ -681,6 +706,8 @@
     const typing = keyTarget.isContentEditable || keyTarget.closest?.('input,textarea,select,[role="textbox"]');
     const search = q.searchOpen();
     const page = q.pageFor();
+    if (q.picker?.key(event,cmd)) return;
+    if (!search && !page && window.FileSkiffShelf?.routeKey(event, cmd)) return;
     if (!search && page) {
       // Never let an action reach a selection in the concealed directory.
       const tabNumber = event.ctrlKey && !event.shiftKey && !event.altKey && /^[1-9]$/.test(key);

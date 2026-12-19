@@ -88,6 +88,9 @@
     }
     const more = node('details', 'integration-more');
     more.append(node('summary', '', t('更多命令', 'More commands')),
+      command('pickFileCommand', t('选择文件', 'Select a file'), 'fileskiff --pick-file --filter "*.zip;*.7z" --json', 'pick-file'),
+      command('pickFolderCommand', t('选择文件夹', 'Choose folder'), 'fileskiff --pick-folder --json', 'pick-folder'),
+      command('saveFileCommand', t('另存为', 'Save as'), 'fileskiff --save-file --name "Report" --filter "*.pdf" --json', 'save-file'),
       command('queryCommand', t('查询活动窗口', 'Query active window'), info.queryCommand, 'query'),
       command('selectionCommand', t('获取选中项', 'Get selection'), 'fileskiff --selection --json', 'selection'),
       command('windowsCommand', t('列出窗口', 'List windows'), 'fileskiff --list-windows --json', 'list-windows'),
@@ -171,9 +174,119 @@
     return { section, message, update, lock };
   }
 
-  // Standby is independent of the shell menu and PATH. A saved preference
-  // may still be on after the user explicitly exits the background process.
-  function winETools() {
+  function dialogTools(save, retryStandby) {
+    const section = node('section', 'integration-dialogs');
+    const title = t('增强文件选择窗口', 'File dialog tools');
+    const line = node('div', 'integration-line');
+    const state = node('span', 'integration-state', t('正在读取状态…', 'Reading status…'));
+    state.id = 'dialogAssistState';
+    const toggle = switchButton('dialogAssistToggle', title, 'dialogAssistState dialogAssistHint dialogAssistStatus',
+      () => save({ dialogs: toggle.getAttribute('aria-checked') !== 'true' }));
+    toggle.disabled = true;
+    line.append(node('strong', '', title), state, toggle);
+    const hint = node('p', 'integration-note', t(
+      '在支持的 Windows 打开和另存为窗口中查找文件或切换目录。仍由你在原窗口确认。',
+      'Find files or switch folders in supported Windows Open and Save As dialogs. Confirm in the original dialog.'));
+    hint.id = 'dialogAssistHint';
+    const message = node('p', 'integration-note');
+    message.id = 'dialogAssistStatus';
+    message.setAttribute('role', 'status');
+    const retry = button('dialogAssistRetry', t('重试', 'Retry'), retryStandby);
+    const options = node('div', 'dialog-options');
+    options.hidden = retry.hidden = true;
+    section.append(line, hint, message, retry, options);
+
+    function choice(id, title, field) {
+      const row = node('div', 'integration-line');
+      const control = switchButton(id, title, 'dialogAssistStatus', () => {
+        const enabled = control.getAttribute('aria-checked') !== 'true';
+        save({ [field]: enabled });
+      });
+      row.append(node('span', '', title), control);
+      options.append(row);
+      return control;
+    }
+    const toolbar = choice('dialogToolbarToggle', t('显示快捷工具栏', 'Show the quick access bar'), 'dialogToolbar');
+    const keys = choice('dialogKeysToggle', t('在文件窗口中使用快捷键', 'Use shortcuts in file dialogs'), 'dialogKeys');
+    const shortcuts = node('div', 'dialog-keys');
+    shortcuts.append(node('kbd', '', 'Ctrl+G'), node('span', '', t('切换到青屿当前目录', 'Go to the active FileSkiff folder')),
+      node('kbd', '', 'Ctrl+Shift+O'), node('span', '', t('用青屿选择文件', 'Choose with FileSkiff')));
+    options.append(shortcuts);
+
+    const exclusions = node('details', 'integration-more');
+    const summary = node('summary');
+    const list = node('div', 'dialog-excluded-apps');
+    const label = t('排除的应用', 'Excluded apps');
+    const editor = node('div', 'dialog-exclude-editor');
+    const name = node('input');
+    name.id = 'dialogExcludeName';
+    name.type = 'text';
+    name.placeholder = 'chrome.exe';
+    name.autocomplete = 'off';
+    name.spellcheck = false;
+    name.maxLength = 255;
+    name.setAttribute('aria-label', t('应用文件名', 'Executable name'));
+    name.setAttribute('aria-describedby', message.id);
+    const add = button('dialogExcludeAdd', t('添加', 'Add'), addName);
+    editor.append(name, add);
+    exclusions.append(summary, editor, list);
+    options.append(exclusions);
+    let names = [];
+    function addName() {
+      const value = name.value.trim();
+      if (!value || add.disabled) return;
+      save({ dialogExcluded: [...names, value], previousExcluded: names }).then(ok => {
+        if (!ok || !section.isConnected) return;
+        name.value = '';
+        add.disabled = true;
+        name.focus({preventScroll:true});
+      });
+    }
+    name.addEventListener('input', () => { add.disabled = !name.value.trim(); });
+    name.addEventListener('keydown', event => {
+      if (event.key !== 'Enter' || event.isComposing) return;
+      event.preventDefault();
+      if (!event.repeat) addName();
+    });
+    function lock(pending) {
+      toggle.disabled = retry.disabled = options.inert = pending;
+      section.setAttribute('aria-busy', String(pending));
+    }
+    function render(live, error) {
+      const active = !!live?.dialogsActive;
+      const paused = !!live?.dialogs && !active;
+      const enabled = active || paused;
+      lock(!live);
+      state.textContent = !live ? t('读取失败', 'Unavailable') : paused ? t('已暂停', 'Paused')
+        : active ? t('已启用', 'On') : t('已关闭', 'Off');
+      state.classList.toggle('active', active);
+      toggle.setAttribute('aria-checked', String(enabled));
+      message.textContent = error || (paused && live.warning) || '';
+      message.classList.toggle('error', !!message.textContent);
+      retry.hidden = !paused;
+      options.hidden = !enabled;
+      if (!live) return;
+      toolbar.setAttribute('aria-checked', String(live.dialogToolbar));
+      keys.setAttribute('aria-checked', String(live.dialogKeys));
+      shortcuts.hidden = !live.dialogKeys;
+      names = live.dialogExcluded || [];
+      summary.textContent = label + (names.length ? ' · ' + names.length : '');
+      add.disabled = !name.value.trim();
+      list.replaceChildren(...names.map((app, index) => {
+        const chip = node('span', 'dialog-excluded-app');
+        const caption = node('bdi', '', app);
+        caption.title = app;
+        chip.append(caption, button('dialogExcludeRemove' + index, t('移除', 'Remove') + ' ' + app,
+          () => save({ dialogExcluded: names.filter(value => value !== app), previousExcluded: names }), 'close'));
+        return chip;
+      }));
+    }
+    return {section, render, lock};
+  }
+
+  // The two sets of switches share a single profile snapshot. A saved
+  // preference may still be on after the user exits the background process.
+  function standbyTools() {
     const section = node('section', 'integration-win-e');
     const line = node('div', 'integration-line');
     const title = t('使用 Win+E 打开青屿', 'Use Win+E to open FileSkiff');
@@ -191,6 +304,7 @@
     const retry = button('winERetry', '', () => update(live?.winE ? 'retry' : 'status'));
     retry.hidden = true;
     section.append(line, hint, message, retry);
+    const dialogs = dialogTools(patch => update('dialogs', undefined, patch), () => update('retry'));
 
     let live, writing = false, serial = 0;
     function render(error) {
@@ -225,19 +339,20 @@
       retry.textContent = paused ? t('恢复 Win+E', 'Resume Win+E') : t('重试', 'Retry');
     }
 
-    async function update(action = 'status', value) {
+    async function update(action = 'status', value, patch) {
       if (writing) return;
       const ticket = ++serial;
       writing = action !== 'status';
       if (writing) {
         toggle.disabled = retry.disabled = true;
+        dialogs.lock(true);
         section.setAttribute('aria-busy', 'true');
         message.classList.remove('error');
-        message.textContent = t('正在应用更改…', 'Applying changes…');
+        message.textContent = patch ? '' : t('正在应用更改…', 'Applying changes…');
       }
       let next, failure;
       try {
-        next = await q.rpc('background', { action, value });
+        next = await q.rpc('background', { action, value, ...patch });
       } catch (error) {
         failure = error.message;
         if (writing) {
@@ -249,11 +364,13 @@
       writing = false;
       section.setAttribute('aria-busy', 'false');
       live = next;
-      render(failure);
+      render(patch ? '' : failure);
+      dialogs.render(live, patch ? failure : '');
+      return !failure;
     }
     const refresh = () => update();
     section.addEventListener('refresh-standby', refresh);
-    return { section, refresh };
+    return { section, dialogs: dialogs.section, refresh };
   }
 
   // Re-check after a tray exit or another window changing the preference.
@@ -264,9 +381,9 @@
   function mount(host, tools, context) {
     const panel = node('section', 'integration-panel');
     panel.id = 'integrationPanel';
-    const winE = winETools();
+    const standby = standbyTools();
     const refresh = button('integrationRefresh', t('刷新状态', 'Refresh status'), () => {
-      winE.refresh();
+      standby.refresh();
       request();
     }, 'refresh');
     const help = button('commandHelpButton', t('命令帮助', 'Command help'),
@@ -296,7 +413,7 @@
     const commands = node('section', 'integration-commands');
     commands.id = 'commandExamples';
     commands.hidden = true;
-    body.append(menu, winE.section, path.section, commands);
+    body.append(menu, standby.section, standby.dialogs, path.section, commands);
     panel.append(body);
     host.append(panel);
 
@@ -371,7 +488,7 @@
         path.lock(status?.pathEntry);
       }
     }
-    winE.refresh();
+    standby.refresh();
     request();
   }
 

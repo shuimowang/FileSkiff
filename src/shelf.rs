@@ -1,5 +1,8 @@
-//! A session-only list of references. The UI selects IDs, never replacement
+//! Per-profile list of references. The UI selects IDs, never replacement
 //! paths. Only an explicit refresh may adopt a different item at an old path.
+mod storage;
+pub(crate) use storage::{FILE_NAME, owns, set_storage};
+
 use crate::{
     files::{
         self, Entry,
@@ -7,6 +10,7 @@ use crate::{
     },
     i18n::t,
 };
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     collections::HashSet,
@@ -14,7 +18,6 @@ use std::{
     io,
     os::windows::fs::MetadataExt,
     path::{Component, Path},
-    sync::{Mutex, MutexGuard},
 };
 use windows_sys::Win32::Storage::FileSystem::{
     FILE_READ_DATA, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_TRAVERSE,
@@ -22,15 +25,6 @@ use windows_sys::Win32::Storage::FileSystem::{
 
 const LIMIT: usize = 500;
 type Result<T> = std::result::Result<T, String>;
-static SHELF: Mutex<Shelf> = Mutex::new(Shelf {
-    revision: 0,
-    next: 1,
-    items: Vec::new(),
-});
-
-fn lock() -> MutexGuard<'static, Shelf> {
-    SHELF.lock().unwrap_or_else(|p| p.into_inner())
-}
 
 fn stale() -> String {
     t(
@@ -93,6 +87,8 @@ fn message(path: &str, issue: Issue) -> String {
     format!("“{name}” · {}", issue.text())
 }
 
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Item {
     id: u64,
     entry: Entry,
@@ -100,6 +96,7 @@ struct Item {
     source: Identity,
     change_time: i64,
     write_time: u64,
+    #[serde(skip)]
     issue: Option<Issue>,
 }
 
@@ -126,10 +123,12 @@ impl Item {
         )
         .map_err(|_| Issue::Parent)?;
         let parent = identity::identify(&directory).ok_or(Issue::Parent)?;
-        let (access, sharing) = if guard.is_some() {
-            (FILE_READ_DATA, FILE_SHARE_READ)
-        } else {
-            (0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+        let (access, sharing) = match &guard {
+            // A move must allow the Shell to rename/delete the source. Still
+            // deny writers and keep its parent pinned throughout the transfer.
+            Some(g) if g.moving => (0, FILE_SHARE_READ | FILE_SHARE_DELETE),
+            Some(_) => (FILE_READ_DATA, FILE_SHARE_READ),
+            None => (0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE),
         };
         let file = identity::open(path, access, sharing).map_err(|e| match e.kind() {
             io::ErrorKind::NotFound => Issue::Missing,
@@ -202,7 +201,10 @@ impl Item {
     }
 }
 
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Shelf {
+    format: String,
     revision: u64,
     next: u64,
     items: Vec<Item>,
@@ -309,8 +311,11 @@ impl Shelf {
         Ok(result)
     }
 
-    fn guard(&mut self, indices: &[usize]) -> Result<Guard> {
-        let mut guard = Guard::default();
+    fn guard(&mut self, indices: &[usize], moving: bool) -> Result<Guard> {
+        let mut guard = Guard {
+            moving,
+            handles: Vec::new(),
+        };
         let mut first = None;
         for &i in indices {
             let item = &mut self.items[i];
@@ -333,125 +338,189 @@ impl Shelf {
 #[derive(Debug, Default)]
 pub(crate) struct Guard {
     handles: Vec<File>,
+    moving: bool,
 }
 
 pub(crate) fn hold(args: &Value, paths: &[String]) -> Result<Guard> {
     let Some(ticket) = args.get("shelf") else {
         return Ok(Guard::default());
     };
-    let mut shelf = lock();
-    let selected = shelf.selected(ticket)?;
-    if selected.len() != paths.len()
-        || selected
-            .iter()
-            .zip(paths)
-            .any(|(&index, path)| shelf.items[index].entry.path != *path)
+    storage::access(false, |shelf| {
+        let selected = shelf.selected(ticket)?;
+        if selected.len() != paths.len()
+            || selected
+                .iter()
+                .zip(paths)
+                .any(|(&index, path)| shelf.items[index].entry.path != *path)
+        {
+            return Err(stale());
+        }
+        shelf.guard(&selected, false)
+    })
+}
+
+fn transfer(args: &Value, action: &str) -> Result<Value> {
+    let moving = action == "move";
+    let target = if action == "clipboard" {
+        None
+    } else {
+        Some(crate::text(args, "path")?)
+    };
+    let folder = |p: &Path| files::path_key(Path::new(&crate::clean_path(p)));
+    let requested = target.map(|p| folder(Path::new(p)));
+    let resolved = target
+        .and_then(|p| fs::canonicalize(p).ok())
+        .as_deref()
+        .map(folder);
+    let in_target = |path: &str| {
+        Path::new(path).parent().is_some_and(|parent| {
+            let key = folder(parent);
+            requested.as_ref() == Some(&key) || resolved.as_ref() == Some(&key)
+        })
+    };
+    let (guard, paths, moved) = storage::access(false, |shelf| {
+        let mut selected = shelf.selected(args)?;
+        if moving {
+            // Dropping a mixed selection into one of its source directories
+            // leaves those already there checked, available and untouched.
+            selected.retain(|&i| !in_target(&shelf.items[i].entry.path));
+        }
+        let guard = shelf.guard(&selected, moving)?;
+        let mut paths = Vec::with_capacity(selected.len());
+        let mut moved = std::collections::HashMap::new();
+        for i in selected {
+            let item = &shelf.items[i];
+            paths.push(item.entry.path.clone());
+            if moving {
+                moved.insert(item.id, item.source);
+            }
+        }
+        Ok((guard, paths, moved))
+    })?;
+    let Some(target) = target else {
+        files::copy_file_paths(&paths, false)?;
+        return Ok(json!({"copied":paths.len()}));
+    };
+    // Shell may report descendants as well as the selected roots. Only pass
+    // actual top-level results (including collision names) back to the UI.
+    let mut outputs = if paths.is_empty() {
+        vec![]
+    } else {
+        files::transfer(&paths, target, moving)?
+    };
+    drop(guard);
+    let mut seen = HashSet::new();
+    outputs.retain(|p| in_target(p) && seen.insert(folder(Path::new(p))));
+    let missing = |p: &String| matches!(fs::symlink_metadata(p), Err(e) if e.kind() == io::ErrorKind::NotFound);
+    if outputs.len() != paths.len()
+        || (moving
+            && (!paths.iter().all(missing) || outputs.iter().any(|p| !Path::new(p).exists())))
     {
-        return Err(stale());
+        return Err(if moving {
+            t("操作已取消或未全部完成。", "The operation was cancelled or only partially completed.")
+        } else {
+            t(
+                "未收到全部复制结果，请先核对目标文件夹。暂存项已保留。",
+                "Some copies could not be confirmed. Check the destination before retrying. The shelf was kept.",
+            )
+        }.into());
     }
-    shelf.guard(&selected)
+    // Another window may have edited the list during the Shell operation.
+    // Retire only the successfully moved references with the same identity.
+    let mut view = storage::access(!moved.is_empty(), |shelf| {
+        let before = shelf.items.len();
+        shelf
+            .items
+            .retain(|item| moved.get(&item.id) != Some(&item.source));
+        if before != shelf.items.len() {
+            shelf.revision += 1;
+        }
+        Ok(shelf.view())
+    })
+    .unwrap_or_else(|warning| json!({"warning":warning}));
+    view["outputs"] = json!(outputs);
+    view["moved"] = moved.len().into();
+    Ok(view)
 }
 
 pub(crate) fn request(args: &Value) -> Result<Value> {
-    let mut shelf = lock();
-    match crate::text(args, "action")? {
-        "status" => {}
-        "add" => {
-            if args.get("revision").is_some() {
-                shelf.validate(args)?;
+    let action = crate::text(args, "action")?;
+    if matches!(action, "copy" | "move" | "clipboard") {
+        return transfer(args, action);
+    }
+    let write = matches!(action, "add" | "clear" | "remove" | "refresh");
+    storage::access(write, |shelf| {
+        match action {
+            "status" if args["revision"].as_u64() == Some(shelf.revision) => {
+                return Ok(json!({"unchanged":true,"revision":shelf.revision}));
             }
-            return shelf.add(crate::strings(args, "paths")?);
-        }
-        "check" => {
-            if args.get("revision").is_some() {
-                shelf.validate(args)?;
+            "status" => {}
+            "add" => {
+                if args.get("revision").is_some() {
+                    shelf.validate(args)?;
+                }
+                return shelf.add(crate::strings(args, "paths")?);
             }
-            for item in &mut shelf.items {
-                item.issue = item.verify(None);
-            }
-        }
-        "clear" => {
-            shelf.validate(args)?;
-            shelf.items.clear();
-            shelf.revision += 1;
-        }
-        "remove" => {
-            let indices = shelf.selected(args)?;
-            let ids = indices
-                .into_iter()
-                .map(|i| shelf.items[i].id)
-                .collect::<HashSet<_>>();
-            shelf.items.retain(|r| !ids.contains(&r.id));
-            shelf.revision += 1;
-        }
-        "refresh" => {
-            let selected = shelf.selected(args)?;
-            for i in selected {
-                let item = &mut shelf.items[i];
-                match Item::capture(&item.entry.path, item.id, None) {
-                    Ok(fresh) => *item = fresh,
-                    Err(issue) => item.issue = Some(issue),
+            "check" => {
+                if args.get("revision").is_some() {
+                    shelf.validate(args)?;
+                }
+                for item in &mut shelf.items {
+                    item.issue = item.verify(None);
                 }
             }
-            shelf.revision += 1;
-        }
-        "copy" => {
-            let selected = shelf.selected(args)?;
-            let target = crate::text(args, "path")?;
-            let _guard = shelf.guard(&selected)?;
-            let paths = selected
-                .iter()
-                .map(|&i| shelf.items[i].entry.path.clone())
-                .collect::<Vec<_>>();
-            drop(shelf);
-            // Shell reports descendants as well as the selected roots. Only
-            // expose the actual top-level copies (including collision names).
-            let folder = |p: &Path| files::path_key(Path::new(&crate::clean_path(p)));
-            let requested = folder(Path::new(target));
-            let resolved = fs::canonicalize(target).ok().as_deref().map(folder);
-            let mut outputs = files::transfer(&paths, target, false)?;
-            let mut seen = HashSet::new();
-            outputs.retain(|output| {
-                let path = Path::new(output);
-                path.parent().is_some_and(|parent| {
-                    let key = folder(parent);
-                    key == requested || resolved.as_ref() == Some(&key)
-                }) && seen.insert(folder(path))
-            });
-            if outputs.len() != paths.len() {
-                return Err(t(
-                    "未收到全部复制结果，请先核对目标文件夹。暂存项已保留。",
-                    "Some copies could not be confirmed. Check the destination before retrying. The shelf was kept.",
-                ).into());
+            "clear" => {
+                shelf.validate(args)?;
+                shelf.items.clear();
+                shelf.revision += 1;
             }
-            let mut view = lock().view();
-            view["outputs"] = json!(outputs);
-            return Ok(view);
+            "remove" => {
+                let indices = shelf.selected(args)?;
+                let ids = indices
+                    .into_iter()
+                    .map(|i| shelf.items[i].id)
+                    .collect::<HashSet<_>>();
+                shelf.items.retain(|r| !ids.contains(&r.id));
+                shelf.revision += 1;
+            }
+            "refresh" => {
+                let selected = shelf.selected(args)?;
+                for i in selected {
+                    let item = &mut shelf.items[i];
+                    match Item::capture(&item.entry.path, item.id, None) {
+                        Ok(fresh) => *item = fresh,
+                        Err(issue) => item.issue = Some(issue),
+                    }
+                }
+                shelf.revision += 1;
+            }
+            _ => return Err(t("未知暂存操作。", "Unknown shelf action.").into()),
         }
-        _ => return Err(t("未知暂存操作。", "Unknown shelf action.").into()),
-    }
-    Ok(shelf.view())
+        Ok(shelf.view())
+    })
 }
 
 #[cfg(test)]
 pub(crate) struct TestGuard {
     _guard: std::sync::MutexGuard<'static, ()>,
+    root: tempfile::TempDir,
 }
 #[cfg(test)]
 pub(crate) fn fixture() -> TestGuard {
+    use std::sync::Mutex;
     static TEST: Mutex<()> = Mutex::new(());
     let guard = TEST.lock().unwrap_or_else(|p| p.into_inner());
-    *lock() = Shelf {
-        revision: 0,
-        next: 1,
-        items: Vec::new(),
-    };
-    TestGuard { _guard: guard }
+    let root = tempfile::tempdir().unwrap();
+    set_storage(root.path());
+    TestGuard {
+        _guard: guard,
+        root,
+    }
 }
 #[cfg(test)]
 impl Drop for TestGuard {
     fn drop(&mut self) {
-        lock().items.clear();
+        storage::reset();
     }
 }
 
@@ -481,6 +550,214 @@ mod tests {
             .iter()
             .map(|r| r["path"].as_str().unwrap().to_owned())
             .collect()
+    }
+
+    #[test]
+    fn persists_original_identity_across_restarts_and_isolates_profiles() {
+        let session = fixture();
+        let profile = session.root.path();
+        let files = tempdir().unwrap();
+        let document = files.path().join("示例 文档 🏝.txt");
+        fs::write(&document, b"origin").unwrap();
+        let initial = request(&json!({"action":"add","paths":[document]})).unwrap();
+        assert_eq!(
+            request(&json!({"action":"status","revision":initial["revision"]})).unwrap(),
+            json!({"unchanged":true,"revision":initial["revision"]})
+        );
+        assert!(owns(&File::open(profile.join(FILE_NAME)).unwrap()));
+        let alternate = tempdir().unwrap();
+        set_storage(alternate.path());
+        assert_eq!(call("status")["items"], json!([]));
+        assert!(!alternate.path().join(FILE_NAME).exists());
+        fs::rename(&document, files.path().join("retained")).unwrap();
+        fs::write(&document, b"newer!").unwrap();
+        set_storage(profile);
+        assert_eq!(
+            call("status"),
+            json!({"revision":initial["revision"],"items":initial["items"]})
+        );
+        assert_eq!(call("check")["items"][0]["issue"], Issue::Replaced.text());
+        assert!(hold(&json!({"shelf":ticket(&initial)}), &paths(&initial)).is_err());
+        request(&json!({"action":"clear", "revision":initial["revision"]})).unwrap();
+        set_storage(profile);
+        assert_eq!(call("status")["items"], json!([]));
+        assert_eq!(fs::read(&document).unwrap(), b"newer!");
+        assert_eq!(fs::read(files.path().join("retained")).unwrap(), b"origin");
+        let after = request(&json!({"action":"add","paths":[document]})).unwrap();
+        assert_ne!(after["items"][0]["id"], initial["items"][0]["id"]);
+        assert!(request(&json!({"action":"clear","revision":initial["revision"]})).is_err());
+        assert_eq!(call("status")["items"], after["items"]);
+    }
+
+    #[test]
+    fn stale_windows_reject_destructive_commands_and_merge_additions() {
+        let session = fixture();
+        let dir = tempdir().unwrap();
+        let first = dir.path().join("one");
+        fs::write(&first, b"a").unwrap();
+        let original = request(&json!({"action":"add","paths":[first]})).unwrap();
+        let before = fs::read(session.root.path().join(FILE_NAME)).unwrap();
+        let mut jobs = vec![];
+        for i in 0..8 {
+            let p = dir.path().join(format!("file-{i}"));
+            fs::write(&p, b"b").unwrap();
+            jobs.push(std::thread::spawn(move || {
+                request(&json!({"action":"add","paths":[p]}))
+            }));
+        }
+        for job in jobs {
+            job.join().unwrap().unwrap();
+        }
+        let latest = request(&json!({"action":"status","revision": original["revision"]})).unwrap();
+        assert_eq!(latest["items"].as_array().unwrap().len(), 9);
+        assert!(request(&json!({"action":"remove","revision":original["revision"],"ids":[original["items"][0]["id"]]})).is_err());
+        let path = session.root.path().join(FILE_NAME);
+        let after = fs::read(&path).unwrap();
+        // Stand in for an atomic replacement by another window.
+        set_storage(session.root.path());
+        fs::write(&path, before).unwrap();
+        assert_eq!(call("status")["items"], original["items"]);
+        let pending = tempfile::NamedTempFile::new_in(session.root.path()).unwrap();
+        fs::write(pending.path(), after).unwrap();
+        pending.persist(path).unwrap();
+        assert_eq!(call("status"), latest);
+    }
+
+    #[test]
+    fn failed_publication_rolls_back_the_in_memory_mutation() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let session = fixture();
+        let input = tempdir().unwrap();
+        let file = input.path().join("retain");
+        fs::write(&file, b"unchanged").unwrap();
+        let before = request(&json!({"action":"add","paths":[file]})).unwrap();
+        let snapshot = session.root.path().join(FILE_NAME);
+        let lock = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+            .open(&snapshot)
+            .unwrap();
+        let clear = json!({"action":"clear","revision":before["revision"]});
+        assert!(request(&clear).is_err());
+        drop(lock);
+        assert_eq!(fs::read_dir(session.root.path()).unwrap().count(), 1);
+        assert_eq!(call("status")["items"], before["items"]);
+        assert_eq!(request(&clear).unwrap()["items"], json!([]));
+        assert_eq!(fs::read(file).unwrap(), b"unchanged");
+    }
+
+    #[test]
+    fn malformed_shelf_cannot_replace_sources_or_be_claimed_as_ours() {
+        let session = fixture();
+        let path = session.root.path().join(FILE_NAME);
+        let input = tempdir().unwrap();
+        let file = input.path().join("other");
+        fs::write(&file, b"protected").unwrap();
+        let initial = request(&json!({"action":"add","paths":[file]})).unwrap();
+        let mut document: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        document["items"][0]["entry"]["path"] = json!(r"\\server.invalid\share\other");
+        for bytes in [serde_json::to_vec(&document).unwrap(), b"broken".to_vec()] {
+            fs::write(&path, &bytes).unwrap();
+            assert!(!owns(&File::open(&path).unwrap()));
+            assert!(request(&json!({"action":"status"})).is_err());
+            assert!(request(&json!({"action":"clear","revision":initial["revision"]})).is_err());
+            assert!(request(&json!({"action":"add","paths":[file]})).is_err());
+            assert_eq!(fs::read(&path).unwrap(), bytes);
+            assert_eq!(fs::read(&file).unwrap(), b"protected");
+        }
+    }
+
+    #[test]
+    fn moving_skips_same_directory_retains_collisions_and_uses_history() {
+        let session = fixture();
+        let _history = files::HISTORY_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        let root = tempdir().unwrap();
+        let out = root.path().join("dest");
+        fs::create_dir(&out).unwrap();
+        let file = root.path().join("keep.txt");
+        let existing = out.join("keep.txt");
+        fs::write(&file, b"source").unwrap();
+        fs::write(&existing, b"destination").unwrap();
+        let view = request(&json!({"action":"add","paths":[existing,file]})).unwrap();
+        let mut batch = ticket(&view);
+        batch["action"] = json!("move");
+        batch["path"] = json!(out);
+        let result = request(&batch).unwrap();
+        assert_eq!(result["moved"], 1);
+        assert_eq!(
+            fs::read(result["outputs"][0].as_str().unwrap()).unwrap(),
+            b"source"
+        );
+        assert_eq!(fs::read(&existing).unwrap(), b"destination");
+        assert!(!file.exists());
+        assert_eq!(result["items"], json!([view["items"][0]]));
+        set_storage(session.root.path());
+        assert_eq!(call("status")["items"], result["items"]);
+        let history = files::operations(&json!({"action":"status"})).unwrap();
+        assert_eq!(history["items"][0]["kind"], "move");
+        assert_eq!(history["items"][0]["completed"], 1);
+        assert!(request(&batch).is_err());
+        let mut same = ticket(&result);
+        same["action"] = json!("move");
+        same["path"] = json!(out);
+        let unchanged = request(&same).unwrap();
+        assert_eq!(unchanged["moved"], 0);
+        assert_eq!(unchanged["revision"], result["revision"]);
+        assert_eq!(fs::read(&existing).unwrap(), b"destination");
+    }
+
+    #[test]
+    fn folder_move_rejects_a_descendant_and_preserves_the_tree() {
+        let _session = fixture();
+        let _history = files::HISTORY_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        let root = tempdir().unwrap();
+        let folder = root.path().join("tree");
+        let child = folder.join("nested");
+        let out = root.path().join("out");
+        fs::create_dir_all(&child).unwrap();
+        fs::create_dir(&out).unwrap();
+        fs::write(child.join("payload.txt"), b"payload").unwrap();
+        let view = request(&json!({"action":"add","paths":[folder]})).unwrap();
+        let mut batch = ticket(&view);
+        batch["action"] = json!("move");
+        batch["path"] = json!(child);
+        assert!(request(&batch).is_err());
+        assert_eq!(call("status")["items"], view["items"]);
+        batch["path"] = json!(out);
+        let result = request(&batch).unwrap();
+        assert_eq!(result["moved"], 1);
+        assert_eq!(result["items"], json!([]));
+        assert!(!folder.exists());
+        assert_eq!(
+            fs::read(out.join("tree/nested/payload.txt")).unwrap(),
+            b"payload"
+        );
+    }
+
+    #[test]
+    fn move_rejects_changed_source_without_partial_effects() {
+        let _session = fixture();
+        let root = tempdir().unwrap();
+        let out = root.path().join("out");
+        fs::create_dir(&out).unwrap();
+        let a = root.path().join("a");
+        let b = root.path().join("b");
+        fs::write(&a, b"a").unwrap();
+        fs::write(&b, b"b").unwrap();
+        let view = request(&json!({"action":"add","paths":[a,b]})).unwrap();
+        let mut batch = ticket(&view);
+        batch["action"] = json!("move");
+        batch["path"] = json!(out);
+        fs::write(&b, b"edited").unwrap();
+        assert!(request(&batch).is_err());
+        assert_eq!(fs::read_dir(&out).unwrap().count(), 0);
+        assert_eq!(fs::read(a).unwrap(), b"a");
+        assert_eq!(fs::read(b).unwrap(), b"edited");
+        assert_eq!(call("status")["revision"], view["revision"]);
     }
 
     #[test]

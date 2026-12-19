@@ -54,7 +54,7 @@
     const task = new Promise((resolve, reject) => {
       const id = ++nextRequest;
       const waitsForUserOrDisk = (command === "bin" && args.action !== "list") || (command === "compare" && ["scan","sync"].includes(args.action)) ||
-        command === "packages_list" || command === "packages_remove" || command === "shelf" || ["update_install", "update_check", "transfer", "copy_retry", "paste", "recycle", "pick_folder", "picture_export", "archive_create", "archive_extract", "archive_list", "archive_unlock", "batch_rename_apply", "dissolve"].includes(command)
+        command === "packages_list" || command === "packages_remove" || command === "shelf" || command === "shelf_drag" || ["update_install", "update_check", "transfer", "copy_retry", "paste", "recycle", "pick_folder", "picture_export", "archive_create", "archive_extract", "archive_list", "archive_unlock", "batch_rename_apply", "dissolve"].includes(command)
         || (command === "monitor" && args.action === "choose");
       const timer = waitsForUserOrDisk ? undefined : setTimeout(() => {
         clearTimeout(waiters.get(id)?.progressTimer);
@@ -80,8 +80,8 @@
         reject(error);
       }
     });
-    if (command === "shelf" && args.action === "copy")
-      window.FileSkiffOperations?.track("transfer", { paths: window.FileSkiffShelf?.pathNames(args.ids) || [], path: args.path, move: false }, task);
+    if (command === "shelf" && ["copy", "move"].includes(args.action))
+      window.FileSkiffOperations?.track("transfer", { paths: window.FileSkiffShelf?.pathNames(args.ids) || [], path: args.path, move: args.action === "move" }, task);
     if (["transfer", "paste", "recycle", "rename"].includes(command))
       window.FileSkiffOperations?.track(command, args, task);
     if ((command === "transfer" && !args.move) || command === "copy_retry" || command === "paste" ||
@@ -246,10 +246,15 @@
     if (focus) activePane()?.viewport?.focus({preventScroll:true});
     return true;
   }
-  const activePane = () => currentTab()?.[currentTab().active];
+  // The shelf temporarily occupies the right slot across tabs. Keep the
+  // original tab's split, active side and right pane intact for restoration.
+  const shelfOpen = () => !byId("shelfDialog").hidden;
+  const visibleSide = tab => shelfOpen() ? "left" : tab?.active;
+  const splitVisible = tab => !!tab?.split && !shelfOpen();
+  const activePane = () => currentTab()?.[visibleSide(currentTab())];
   const viewMode = () => activePane()?.viewMode ?? state.prefs.viewMode;
   const validViewMode = mode => typeof mode === "string" && Object.hasOwn(viewLabels, mode);
-  const otherPane = () => currentTab()?.split ? currentTab()[currentTab().active === "left" ? "right" : "left"] : null;
+  const otherPane = () => splitVisible(currentTab()) ? currentTab()[currentTab().active === "left" ? "right" : "left"] : null;
   const searchOpen = () => !dom.searchPanel.hidden;
   const selection = (pane = searchOpen() ? search : activePane()) => [...(pane?.selected?.values() ?? [])];
   const editTarget = node => !!node?.closest("input, textarea, select, [contenteditable=true]");
@@ -306,11 +311,14 @@
     for (const [key, target, min, max, direction] of [
       ["railWidth", byId("rail"), 158, 340, 1],
       ["previewWidth", dom.preview, 216, 620, -1],
+      ["shelfWidth", byId("shelfDialog"), 290, 900, -1],
     ]) {
       const grip = byId(key);
       const cssKey = "--" + key;
       const resize = width => {
-        const value = Math.round(Math.min(max, innerWidth * (direction === 1 ? .29 : .45), Math.max(min, width)));
+        const limit = key === "shelfWidth" ? (start ? Math.max(min, target.parentElement.clientWidth * .55) : max)
+          : innerWidth * (direction === 1 ? .29 : .45);
+        const value = Math.round(Math.min(max, limit, Math.max(min, width)));
         state.prefs[key] = value;
         grip.setAttribute("aria-valuenow", String(value));
         document.documentElement.style.setProperty(cssKey, value + "px");
@@ -318,8 +326,8 @@
       grip.setAttribute("aria-valuemin", String(min));
       grip.setAttribute("aria-valuemax", String(max));
       grip.title = t("拖动调整宽度，双击恢复默认", "Drag to resize. Double-click to reset.");
-      if (Number.isFinite(prefs?.[key])) resize(prefs[key]);
       let start;
+      if (Number.isFinite(prefs?.[key])) resize(prefs[key]);
       grip.addEventListener("pointerdown", event => {
         if (event.button !== 0 || !event.isPrimary) return;
         start = { x: event.clientX, width: target.getBoundingClientRect().width };
@@ -537,7 +545,7 @@
         dom.tabs.insertBefore(node, dom.tabs.children[state.tabs.indexOf(tab)] || null);
         tabNodes.set(tab.id, node);
       }
-      tab.path = tab[tab.active].path;
+      tab.path = tab[visibleSide(tab)].path;
       const page = pageFor(tab), title = page?.title || tab.path;
       if (node.title !== title) {
         node.firstElementChild.replaceWith(page ? glyph(page.glyph) : fileIcon({ path: tab.path, isDir: true }, "tab-icon", true));
@@ -554,6 +562,7 @@
   function activate(pane) {
     const tab = currentTab();
     if (!pane || !tab || pane.kind !== "directory") return;
+    if (shelfOpen()) return;
     const side = pane === tab.right && tab.split ? "right" : "left";
     if (tab.active === side) return;
     tab.active = side;
@@ -567,6 +576,10 @@
   function toggleSplit() {
     const tab = currentTab();
     if (!tab) return;
+    if (shelfOpen()) {
+      window.FileSkiffShelf.close();
+      if (tab.split) return;
+    }
     const old = activePane();
     tab.split = !tab.split;
     if (!tab.split) {
@@ -694,7 +707,8 @@
         : name === "forward" ? pane.historyAt >= pane.history.length - 1 : !(pane.parent || parentOf(pane.path));
     }
     window.FileSkiffCompare?.update();
-    for (const [name, checked] of [["split", currentTab().split], ["preview", state.prefs.preview]]) {
+    window.FileSkiffShelf?.syncFolder();
+    for (const [name, checked] of [["split", splitVisible(currentTab())], ["preview", !shelfOpen() && state.prefs.preview]]) {
       document.querySelector('[data-action="' + name + '"]')?.setAttribute("aria-pressed", String(!!checked));
     }
     for (const control of byId("viewShortcuts").children)
@@ -703,7 +717,7 @@
     byId("sortButton").title = t("排序 · ", "Sort · ") + currentSort[1] + (pane.descending ? t("降序", " descending") : t("升序", " ascending"));
     const viewButton = document.querySelector('[data-action="view"]');
     if (viewButton) viewButton.title = t("视图 · ", "View · ") + viewLabels[pane.viewMode];
-    const caption = pageFor()?.title || basename(pane.path);
+    const caption = api.picker?.title || pageFor()?.title || basename(pane.path);
     if (caption !== lastCaption) { lastCaption = caption; rpc("caption", { text: caption }).catch(() => {}); }
     updateStatus();
   }
@@ -783,13 +797,9 @@
       const kind = spec[0], [label, hint, run] = commands[kind];
       const item = button("", "quick-place");
       append(item, spec, label, hint);
-      if (kind === "shelf") item.setAttribute("aria-haspopup", "dialog");
-      else item.setAttribute("aria-current", String(pageFor()?.kind === (kind === "recent" ? "recent" : "recycleBin")));
+      if (kind !== "shelf") item.setAttribute("aria-current", String(pageFor()?.kind === (kind === "recent" ? "recent" : "recycleBin")));
       if (kind === "shelf") window.FileSkiffShelf?.updateQuickButton(item);
-      item.addEventListener("click", () => {
-        if (kind === "shelf" && !leavePage(false)) return;
-        run();
-      });
+      item.addEventListener("click", () => run());
     }
     content.append(group);
   }
@@ -1254,7 +1264,7 @@
   }
   function paneTitle(pane) {
     const title = pane.ui.title;
-    title.hidden = !currentTab()?.split;
+    title.hidden = !splitVisible(currentTab());
     if (title.hidden) return;
     title.title = pane.path;
     title.replaceChildren(glyph("folder"), el("strong", "", basename(pane.path)));
@@ -1263,7 +1273,7 @@
   function renderPanes() {
     const tab = currentTab();
     if (!tab) return;
-    const panes = tab.split ? [tab.left, tab.right] : [tab.left];
+    const panes = splitVisible(tab) ? [tab.left, tab.right] : [tab.left];
     const nodes = panes.map(paneView);
     // Keep live panes attached when splitting. WebView2 can discard the scroll
     // offsets of a viewport when its tab is detached.
@@ -1764,6 +1774,7 @@
   function select(pane, item, mods = {}, position = -1) {
     if (!pane || !item) return;
     if (pane !== search) activate(pane);
+    if (api.picker && !api.picker.multiple) mods = {};
     const serial = ++pane.selectionSerial;
     const additive = !!(mods.ctrlKey || mods.metaKey);
     if (position < 0 && pane === search) position = search.items.indexOf(item);
@@ -1806,6 +1817,7 @@
     }
   }
   function selectAll() {
+    if (api.picker && !api.picker.multiple) return;
     const pane = searchOpen() ? search : activePane();
     if (!pane) return;
     if (pane === search) {
@@ -1880,6 +1892,8 @@
       }
     }
     api.onSelection?.(selection());
+    window.FileSkiffShelf?.syncSelection();
+    api.picker?.sync();
   }
   function open(item, pane = activePane()) {
     if (!item?.path) return;
@@ -1887,6 +1901,7 @@
       if (searchOpen()) closeSearch();
       return navigate(item.path, pane?.kind === "directory" ? pane : activePane());
     }
+    if (api.picker) return api.picker.open(item);
     if (window.QingyuArchive.isArchive(item.path)) return window.QingyuArchive.show(item.path, otherPane()?.path);
     return rpc("open", { path: item.path }).then(() => window.FileSkiffRecent.record(item.path, false)).catch(report);
   }
@@ -1904,7 +1919,10 @@
     if (!Array.isArray(data?.paths) || !data.paths.length) return;
     const scale = devicePixelRatio || 1;
     const target = dropTarget(document.elementFromPoint(Number(data.x) / scale, Number(data.y) / scale));
-    if (target?.shelf) window.FileSkiffShelf.add(data.paths);
+    if (api.picker) return;
+    if (target?.shelf) {
+      if (!data.shelfSource) window.FileSkiffShelf.add(data.paths);
+    }
     else if (target) api.drop?.(data.paths, data, target.pane, target.item);
   };
 
@@ -2099,6 +2117,7 @@
     const item = row && at(pane, +row.dataset.position);
     // The left gutter remains available for a marquee even in a full directory.
     const gutter = pane.viewMode === "details" && event.clientX < viewport.getBoundingClientRect().left + 9;
+    if (api.picker && (!api.picker.multiple || item)) return;
     if (item && !gutter) gesture = { ...seed, kind: "files", pane, item, itemIndex: +row.dataset.position };
     else {
       const rect = viewport.getBoundingClientRect();
@@ -2117,6 +2136,10 @@
   }, true);
 
   function togglePreview() {
+    if (shelfOpen()) {
+      window.FileSkiffShelf.close();
+      if (state.prefs.preview) return;
+    }
     state.prefs.preview = !state.prefs.preview;
     paintPreview(); renderChrome(); save();
   }
@@ -2126,20 +2149,20 @@
     const item = items.length === 1 ? items[0] : null;
     const key = item ? JSON.stringify([item.path, item.size, item.modified, state.prefs.autoPlay]) : "";
     const previous = dom.preview.querySelector(".preview-content");
-    dom.preview.hidden = !state.prefs.preview;
+    dom.preview.hidden = shelfOpen() || !state.prefs.preview;
     byId("previewWidth").hidden = dom.preview.hidden;
     // Repeated directory notifications should not restart the debounce for
     // the same selected file. A new key, a failed load or a forced repaint can retry.
     // Keep the reader's page, scroll and focus during unrelated folder changes.
     // Manual refresh still reads text again, even when its metadata matches.
-    if (!force && state.prefs.preview && item && !item.isDir && previous?.dataset.entry === key &&
+    if (!force && !dom.preview.hidden && item && !item.isDir && previous?.dataset.entry === key &&
         (previous.dataset.pending || previous.querySelector(".preview-player, .picture-viewer.ready") ||
          (fromWatch && previous.querySelector(".preview-source, .pdf-reader, .office-reader")))) return;
     clearTimeout(previewTimer);
     const epoch = ++previewEpoch;
     const preview = window.QingyuPreview;
     if (previous) preview.clear(previous);
-    if (!state.prefs.preview) return;
+    if (dom.preview.hidden) return;
     const heading = el("div", "preview-header", t("文件预览", "Preview"));
     const copy = button(t("复制路径", "Copy path"), "tool-button");
     copy.dataset.action = "copyPath";
@@ -2444,6 +2467,7 @@
     byId("searchNext").disabled = !search.more;
     byId("searchPrev").parentElement.style.visibility = search.offset || search.more ? "" : "hidden";
     byId("searchLocate").disabled = byId("searchOpen").disabled = count !== 1;
+    api.picker?.searchUpdated();
   }
   function requestSearch(options) {
     if (!searchOpen() || searchComposing) return;
@@ -2457,6 +2481,7 @@
     const query = dom.searchInput.value.trim();
     if (!preserve) matchHint.hidden = true;
     const filters = searchFilters.payload();
+    api.picker?.constrain(filters);
     const hasCriteria = !!query || Object.keys(filters).length > 0;
     search.hasCriteria = hasCriteria;
     search.showModified = filters.modifiedFrom != null || filters.modifiedBefore != null;
@@ -2516,7 +2541,7 @@
       showMatchHint(result);
       const items = Array.isArray(result.items) ? result.items.map((item,index) => ({ ...item,
         matchKind: result.matchKinds?.[index] || "name",
-        extension: item.isDir || !item.name.includes(".") ? "" : item.name.split(".").pop(), modified: item.modifiedUnixMs })) : [];
+        extension: item.isDir || !item.name.includes(".") ? "" : item.name.split(".").pop(), modified: item.modifiedUnixMs })).filter(item=>!api.picker||api.picker.matches(item)) : [];
       const cursor = search.items[search.cursor]?.path, anchor = search.items[search.anchor]?.path;
       const unchanged = preserve && items.length && items.length === search.items.length &&
         items.every((item, index) => item.matchKind === search.items[index].matchKind && item.path === search.items[index].path && item.isDir === search.items[index].isDir
@@ -2701,23 +2726,23 @@
       selection:[...pane.selected.keys()],selectionCount:pane.selected.size,truncated:false
     });
     const tabs=state.tabs.map(tab=>{
-      const pane=tab[tab.active];
+      const pane=tab[visibleSide(tab)];
       const page = pageFor(tab);
       if (page) return {id:tab.id, title:page.title, path:null, active:tab===current,
         activePane:"left", left:null, right:null, split:false, view:page.kind,
         panes:{left:{path:null,ready:false,selection:[],selectionCount:0,truncated:false},right:null}};
-      return {id:tab.id,title:basename(pane.path),path:pane.path,active:tab===current,activePane:tab.active,
+      return {id:tab.id,title:basename(pane.path),path:pane.path,active:tab===current,activePane:visibleSide(tab),
         left:tab.left.path,right:tab.split?tab.right.path:null,split:tab.split,
         panes:{left:describe(tab.left),right:tab.split?describe(tab.right):null}};
     });
     const page = !searchOpen() && pageFor();
     const picked=page?[]:selection().map(item=>item.path);
     const snapshot={schema:2,path:page?null:(active?.path??null),view:page?page.kind:searchOpen()?"search":"directory",
-      activeTab:state.tabs.indexOf(current),activeTabId:current?.id??null,activePane:page?"left":current?.active??null,
+      activeTab:state.tabs.indexOf(current),activeTabId:current?.id??null,activePane:page?"left":visibleSide(current)??null,
       ready:!page && !!active && active.key!==null && !active.loading && !active.error,
       tabs,selection:picked,selectionCount:picked.length,truncated:false};
     // The active pane's selection is already stored at the top level.
-    if(current && !page && !searchOpen()) delete tabs[snapshot.activeTab].panes[current.active].selection;
+    if(current && !page && !searchOpen()) delete tabs[snapshot.activeTab].panes[visibleSide(current)].selection;
     if(new TextEncoder().encode(JSON.stringify(snapshot)).length>1000000) {
       const groups=[snapshot,...tabs.flatMap(t=>[t.panes.left,t.panes.right])].filter(p=>p?.selection?.length)
         .map(p=>({p,n:new TextEncoder().encode(JSON.stringify(p.selection)).length})).sort((a,b)=>b.n-a.n);
@@ -2726,7 +2751,7 @@
         if(excess<=0) break;
         p.selection=[];p.truncated=true;excess-=n-2;
       }
-      if(current && !page && !searchOpen()) tabs[snapshot.activeTab].panes[current.active].truncated=snapshot.truncated;
+      if(current && !page && !searchOpen()) tabs[snapshot.activeTab].panes[visibleSide(current)].truncated=snapshot.truncated;
     }
     return snapshot;
   }
@@ -2762,7 +2787,17 @@
   window.addEventListener("blur", publishContext);
   const api = window.Qingyu = { rpc, toast, state, fileIcon, scheduleIcons, searchPane: search, locateSearchItem, setTheme, toggleSidebar, activePane, otherPane, selection, navigate, refresh, open, addTab, closeTab,
     currentTab, switchTab, cycleTab, reopenTab, sortBy, get headerColumns() { return headerColumns(); }, changeLanguage, revealPath, isPinned, same, toggleSplit, togglePreview, viewMode, setViewMode, showSearch, closeSearch, searchOpen, save, saveNow, renderSidebar, select, selectAll,
-    pageFor, pageOfKind, showPage, leavePage,
+    pageFor, pageOfKind, showPage, leavePage, dropTarget,
+    layoutShelf(visible) {
+      const panel = byId("shelfDialog");
+      panel.hidden = byId("shelfWidth").hidden = !visible;
+      if (visible) dom.preview.hidden = byId("previewWidth").hidden = true;
+      renderPanes();
+      api.renderLocation();
+      if (visible) transition(panel, "translateX(6px)");
+      else focusDirectory(activePane());
+      queueContext();
+    },
     renderLocation() {
       renderTabs(); renderSidebar(); renderChrome();
       if (!pageFor()) paintPreview();
@@ -2913,7 +2948,7 @@
   byId("searchPrev").addEventListener("click", () => turnSearchPage(-1));
   byId("searchNext").addEventListener("click", () => turnSearchPage(1));
   byId("searchLocate").addEventListener("click", event => locateSearchItem(selection(search)[0], event.shiftKey).catch(report));
-  byId("searchOpen").addEventListener("click", () => open(selection(search)[0]));
+  byId("searchOpen").addEventListener("click", () => api.picker ? api.picker.fromSearch() : open(selection(search)[0]));
   dom.searchResults.addEventListener("click", e => {
     const row = e.target.closest("[data-position]");
     if (row) select(search, search.items[+row.dataset.position], e, +row.dataset.position);
@@ -3003,7 +3038,7 @@
     const tabs = preferred ? [preferred, ...state.tabs.filter(t => t !== preferred)] : [];
     if (!req.targets.length) {
       if (!preferred) throw commandError('not_ready','No active tab.',true);
-      return [{tab:preferred,side:req.pane || preferred.active}];
+      return [{tab:preferred,side:req.pane || visibleSide(preferred)}];
     }
     if (req.split) {
       const tab = tabObject(req.targets[0].folder);
@@ -3014,11 +3049,11 @@
     const used = new Set();
     return req.targets.map(target => {
       let tab = (named || req.pane) ? preferred : null;
-      let side = req.pane || tab?.active;
+      let side = req.pane || visibleSide(tab);
       if (!tab && !req.newTab) {
         for (const existing of tabs) {
           if (used.has(existing) || pageFor(existing)) continue;
-          const match = (existing.split ? [existing.active, existing.active==='left'?'right':'left'] : ['left'])
+          const match = (splitVisible(existing) ? [existing.active, existing.active==='left'?'right':'left'] : ['left'])
             .find(s => same(existing[s].path,target.folder));
           if (match) { tab=existing; side=match; break; }
         }
@@ -3040,7 +3075,10 @@
     const virtualTarget = plan.find(op => op.target && pageFor(op.tab));
     if (virtualTarget && (!foreground || virtualTarget.tab !== currentTab() || !leavePage(false)))
       throw commandError('busy', 'This tab is showing a virtual location.', true);
-    if(foreground) closeSearch();
+    if(foreground) {
+      closeSearch();
+      if (shelfOpen() && (req.split || req.pane === 'right')) window.FileSkiffShelf.close();
+    }
     clearTimeout(filterTimer);
     state.tabs.push(...extra);
     const jobs=plan.map(op=>{
@@ -3058,7 +3096,7 @@
       return task;
     });
     if (foreground) {
-      first.tab.active=first.side;
+      if (!shelfOpen()) first.tab.active=first.side;
       switchTab(first.tab.id);
     } else { renderTabs(); save(); }
     const loaded=await Promise.all(jobs);
@@ -3118,6 +3156,7 @@
       window.QingyuPreview.configure(result.previewFormats);
       state.defaultPath = result.path;
       const old = result.state || {};
+      if (result.picker) api.picker = window.FileSkiffPicker(result.picker);
       // Older profiles have no onboarding flag and should open as usual.
       // An explicit launch target defers setup to the next ordinary window.
       state.prefs.setupPending = !result.stateError && result.state == null;
@@ -3137,7 +3176,9 @@
       applyAppearance();
       installResizeHandles(old.prefs);
       setupViewShortcuts();
+      window.FileSkiffShelf?.init();
       const launch = result.launch || [];
+      if (api.picker) { state.prefs.restoreTabs = false; state.prefs.showExtensions = true; state.prefs.sidebarHidden = false; applyAppearance(); }
       if (result.automation) {
         // Start all requested panes before taking the session baseline.
         commandChain=handleCommand({...result.automation,targets:launch,newTab:true}).catch(report);
@@ -3157,15 +3198,17 @@
       }
       // Startup normalization is a baseline, never an edit to a different window.
       // IPC serializes the first snapshot synchronously before any later edits.
-      if (result.stateError) {
+      if (api.picker) {
+        api.picker.start();
+      } else if (result.stateError) {
         protectSettings(result.stateError);
       } else {
         rpc("save_state", { ...sessionSnapshot(), initial: true }).catch(report);
       }
-      sessionReady = true;
-      contextDirty = true;
-      publishContext();
-      rpc("search", { action: "status", slot: "index-status" }).then(data => {
+      sessionReady = !api.picker;
+      contextDirty = sessionReady;
+      if (sessionReady) publishContext();
+      if (!api.picker) rpc("search", { action: "status", slot: "index-status" }).then(data => {
         if (!data || search.epoch) return;
         search.status = data.status; search.version = data.version; search.building = data.building;
       }).catch(() => {});
@@ -3182,12 +3225,13 @@
       // The Quicker copy has loaded the UI and restored the session.
       rpc("ready").catch(() => {});
       requestAnimationFrame(() => {
-        if (!launch.length && state.prefs.setupPending) window.FileSkiffWelcome.show();
+        if (!api.picker && !launch.length && state.prefs.setupPending) window.FileSkiffWelcome.show();
       });
     } catch (error) {
       dom.workspace.replaceChildren(el("p", "empty", error.message));
       report(error);
     }
   }
-  boot();
+  // The native reply can arrive before the last inline module is parsed.
+  window.addEventListener("DOMContentLoaded", boot, { once:true });
 })();

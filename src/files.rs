@@ -5,6 +5,7 @@ pub(crate) mod bin;
 pub(crate) mod compare;
 mod copying;
 mod dissolve;
+pub(crate) mod drag;
 mod history;
 pub(crate) mod identity;
 pub(crate) mod recycling;
@@ -38,8 +39,8 @@ const ATTR_DIRECTORY: u32 = 0x10;
 const ATTR_HIDDEN: u32 = 0x02;
 const ATTR_SYSTEM: u32 = 0x04;
 
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Entry {
     pub name: String,
     pub path: String,
@@ -875,8 +876,7 @@ pub(crate) fn copy_picture(
     })
 }
 
-pub fn copy_file_paths(paths: &[String], cut: bool) -> Result<(), String> {
-    let paths = selection(paths)?;
+fn drop_files<'a>(paths: impl IntoIterator<Item = &'a Path>) -> Vec<u8> {
     let mut drop_data = vec![0u8; 20];
     drop_data[0] = 20; // DROPFILES.pFiles
     drop_data[16] = 1; // DROPFILES.fWide
@@ -888,6 +888,11 @@ pub fn copy_file_paths(paths: &[String], cut: bool) -> Result<(), String> {
         );
     }
     drop_data.extend([0, 0]);
+    drop_data
+}
+
+pub fn copy_file_paths(paths: &[String], cut: bool) -> Result<(), String> {
+    let drop_data = drop_files(selection(paths)?);
     let preferred = wide("Preferred DropEffect");
     let format = unsafe { RegisterClipboardFormatW(preferred.as_ptr()) };
     if format == 0 {

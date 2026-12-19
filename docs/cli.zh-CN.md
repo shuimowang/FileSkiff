@@ -1,6 +1,6 @@
 # FileSkiff 命令行与第三方接入
 
-**适用版本**　2.0.0-preview.52，命令能力版本 `apiVersion=1`。桌面程序内置这套接口，调用端不需要安装 Quicker、插件、常驻服务或 SDK。本文中的 HWND 和标签 ID 是示例值。
+**适用版本**　2.0.0-preview.54 开发版，命令能力版本 `apiVersion=1`。桌面程序内置这套接口，调用端不需要安装 Quicker、插件、常驻服务或 SDK。本文中的 HWND 和标签 ID 是示例值。
 
 ## 最短接入路径
 
@@ -18,7 +18,7 @@ fileskiff --query active --json
 2. 用 `--capabilities --json` 检查入口。要求退出码 0、`ok=true`、`apiVersion=1`，并检查实际需要的 `commands` 和 `options`。`version` 表示程序版本，`executable` 是此次解析出的主程序路径，`limits` 给出批量、快照和超时上限。安装或更新后重新探测。缺少程序和缺少某一项能力应分别记录。
 3. 传入独立的 argv 参数。路径使用绝对路径，保留空格、逗号、百分号、中文及 Emoji。避免经过 cmd 或拼接脚本。相对路径以客户端的工作目录为基准，`--` 之后的所有参数均作字面路径。JSON 清单中的反斜杠遵循 JSON 转义。
 4. 同时读取 stdout 和 stderr，等待**命令进程**结束。`--json` 在重定向的 stdout 上写一行 UTF-8 JSON，无 BOM，诊断走 stderr。`--wait-ready` 等待真实目录数据、选区和指定的预览视图。程序无需关闭。直接运行主程序且只传普通图形参数时，进程就是窗口本身。自动化调用请显式使用 `--json --no-dialog`。
-5. 以退出码、`requestId`、`ok` 和 `status` 联合判断。解析时允许出现新字段。完整回执里每个标签都可能包含大量路径，请勿把 stdout 直接记录到公共日志。
+5. 导航命令以退出码、`requestId`、`ok` 和 `status` 联合判断。要让用户亲自选择文件，请使用[交互式文件选择器](#交互式文件选择器)，检查 `cancelled` 和 `paths`。请允许回执出现新字段，避免把包含私人路径的 stdout 直接记录到公共日志。
 
 ## 在青屿中查看帮助
 
@@ -35,6 +35,7 @@ fileskiff --query active --json
 | 全部命令和选项 | `fileskiff --help` |
 | 对照退出码和 JSON 错误名 | `fileskiff --help errors` |
 | 怎样定位一个或多个文件 | `fileskiff --help select` |
+| 如何让用户选择文件或保存路径 | `fileskiff --help pick-file`、`fileskiff --help save-file` |
 | 如何选择复用的窗口和标签 | `fileskiff --help reuse` |
 | 如何读取标签和选区 | `fileskiff --help query` |
 | 如何只查询真正处于前台的青屿窗口 | `fileskiff --help active-window` |
@@ -54,12 +55,63 @@ $reply.help
 
 命令行与 `Win+E` 相互独立。按 `Ctrl+Shift+P` 可修改应用内快捷键。若要从其他应用唤出青屿，可在「设置 → 系统集成」开启「使用 Win+E 打开青屿」。窗口全部关闭后，青屿仍在托盘运行。选择「退出青屿」才会停止后台服务。
 
+## 交互式文件选择器
+
+从 `2.0.0-preview.54` 起，调用程序可以打开青屿的独立选择窗口。先运行 `fileskiff --capabilities --json`，确认 `commands` 包含所需命令。程序已经知道目标路径时用 `--select` 定位，需要用户决定选哪些文件时用 `--pick-file`。这组命令需要调用方主动发起，不会改变其他程序的默认对话框。
+
+```powershell
+fileskiff --pick-file --filter "*.zip;*.7z" --source downloads --json
+fileskiff --pick-file --multiple --source shelf --json
+fileskiff --pick-folder --initial-dir "C:\Windows" --json
+fileskiff --save-file --name "项目资料" --filter "*.zip" --json
+```
+
+| 参数 | 作用 |
+| --- | --- |
+| `--pick-file` | 选择一个已有文件。加 `--multiple` 可多选，重复路径只返回一次。可以从暂存清单中选取不同目录的文件。 |
+| `--pick-folder` | 选择一个已有文件夹，或直接确认当前目录。 |
+| `--save-file` | 选择保存位置和文件名。加 `--name "项目资料.zip"` 可预填文件名，目录用 `--initial-dir` 指定。 |
+| `--filter "*.png;*.jpg"` | 用于选文件和另存。按分号分隔扩展名模式，支持 `*.tar.gz`，忽略大小写。省略参数或单独用 `*.*` 可接受所有文件。请在命令行中给整个模式加引号。 |
+| `--initial-dir DIR` | 设置起始目录，目录必须已存在。 |
+| `--source NAME` | 指定起始视图。可选 `shelf` 暂存、`search` 搜索、`recent` 最近、`favorites` 常用位置、`tabs` 已打开的目录、`downloads` 下载。 |
+| `--index-root DIR` | 可重复指定，限定索引范围并使用对应的配置范围。用户仍可浏览其他目录。 |
+
+**返回时机。** 三个模式互斥，每次调用独立等待用户确认或取消。请在后台任务中等待进程结束。默认输出一行 UTF-8 JSON，兼容 `--json` 和 `--no-dialog`，后者仍会显示选择器。请勿混用导航与窗口路由选项，选择器也不接受 `--wait-ready`、`--timeout-ms` 或 `--request-id`。
+
+**确认时**退出码为 0，`paths` 包含一个或多个绝对路径。添加 `--filter "*.zip"` 后，另存文件名若没有扩展名，青屿会补上 `.zip`。多个扩展名时使用第一项。已有同名文件时，青屿会请求确认。**青屿只返回路径，不创建或覆盖文件。** 调用程序应在实际读写前再检查目标，处理权限、文件变化和同名冲突。
+
+```json
+{"ok":true,"cancelled":false,"paths":["D:\\资料\\项目资料.zip","E:\\归档\\演示.7z"]}
+```
+
+**取消或关闭窗口时**退出码为 1。此时应停止操作，保留原有选择，避免重复弹窗。参数错误返回 2，窗口启动失败返回 8。失败时检查 `error` 和 `message`，不要把空输出或损坏的 JSON 当成用户确认。
+
+```json
+{"ok":false,"cancelled":true,"error":"cancelled","paths":[]}
+```
+
+PowerShell 7 调用示例。只有用户确认后才把文件路径传给后续步骤。
+
+```powershell
+$exe = Join-Path $env:LOCALAPPDATA 'QingyuExplorer\Commands\fileskiff.exe'
+$raw = & $exe --pick-file --multiple --filter '*.zip;*.7z' --json
+$code = $LASTEXITCODE
+if (-not $raw) { throw '青屿未返回选择结果' }
+$result = $raw | ConvertFrom-Json -ErrorAction Stop
+if ($code -eq 1 -and $result.cancelled -eq $true) { return }
+if ($code -ne 0 -or $result.ok -ne $true -or -not $result.paths.Count) {
+    throw "未能选择文件 $($result.error) $($result.message)"
+}
+$result.paths
+```
+
 ## 命令与组合
 
 | 命令 | 行为 |
 | --- | --- |
 | `--open DIR...` | 在目标目录浏览。直接传目录也可以。传文件时在上一级定位，不执行该文件。 |
 | `--select PATH...`、`--locate PATH...` | 在各自的父目录中选中文件或文件夹，包括 EXE、快捷方式和隐藏项。直接传文件路径行为相同。 |
+| `--pick-file`、`--pick-folder`、`--save-file` | [等待用户确认路径或取消](#交互式文件选择器)，独立于下面的导航路由、超时和重试规则。 |
 | `--preview PATH` | 在目录中定位单个文件或文件夹，并打开快速预览。要求等待时确认预览界面已打开，检查 `previewed`。不保证视频首帧解码或全部内容读取完成。 |
 | `--activate --window HWND [--tab ID] [--pane left/right]` | 激活指定窗口、标签或栏，保留已有选区。无路径时指定标签或栏也可激活。 |
 | `--query HWND`、`--query active` | 读取完整窗口快照。`active` 优先选前台青屿，其次取最近使用且可见的青屿窗口，包含最小化窗口。 |
@@ -193,7 +245,7 @@ fileskiff --select --paths-file "D:\请求\files.json" --reuse --wait-ready --ti
 | 退出码 | `error` | 建议处理 |
 | ---: | --- | --- |
 | 0 | 无 | 检查 `status`、`partial` 和实际结果。 |
-| 1 | 旧查询失败或未分类 | 新接入使用 `--json`。无有效回执时保持谨慎。 |
+| 1 | `cancelled`、旧查询失败或未分类 | 选择器返回 `cancelled=true` 时停止操作。新接入使用 `--json`，不要依靠退出码单独判断取消。 |
 | 2 | `invalid_argument` | 修正参数、范围、清单、参数组合或 HWND 格式。 |
 | 3 | `not_found` | 确认路径，按需求使用跳过或上溯策略。 |
 | 4 | `access_denied` | 检查目录读取权限、会话、程序路径及权限级别。 |

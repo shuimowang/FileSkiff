@@ -18,6 +18,7 @@ mod lock_info;
 mod monitor;
 mod packages;
 mod path_entry;
+mod picker;
 mod preferences;
 mod preview_reply;
 mod previews;
@@ -64,10 +65,13 @@ enum DesktopEvent {
     UpdateProgress(u64, u64),
     BinProgress(files::bin::Progress),
     FilesChanged,
+    ShelfChanged,
     ExternalDrop(Value),
+    ShelfDrag(u64, files::drag::Prepared),
     Caption(String),
     Theme(tao::window::Theme),
     PickFolder(u64, String),
+    Picked(Option<Value>),
     Prepared(String, mpsc::Sender<bool>),
     MonitorOpen,
     StartUninstall(u64),
@@ -102,6 +106,7 @@ fn parse_request(raw: &str) -> Result<Request, (u64, &'static str)> {
                 header.command.as_str(),
                 "browse"
                     | "shelf"
+                    | "shelf_drag"
                     | "copy_files"
                     | "copy_text"
                     | "recycle"
@@ -110,6 +115,7 @@ fn parse_request(raw: &str) -> Result<Request, (u64, &'static str)> {
                     | "batch_rename_preview"
                     | "batch_rename_apply"
                     | "cli_result"
+                    | "picker_submit"
             )
         {
             return Err((
@@ -141,10 +147,18 @@ fn parse_request(raw: &str) -> Result<Request, (u64, &'static str)> {
 struct ActiveWatches {
     watcher: RecommendedWatcher,
     paths: HashSet<PathBuf>,
+    profile: PathBuf,
+    browsing_profile: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl ActiveWatches {
-    fn update(&mut self, targets: HashSet<PathBuf>) {
+    fn update(&mut self, mut targets: HashSet<PathBuf>) {
+        // Keep the shelf subscription across folder and tab changes.
+        self.browsing_profile.store(
+            targets.contains(&self.profile),
+            std::sync::atomic::Ordering::Relaxed,
+        );
+        targets.insert(self.profile.clone());
         for removed in self.paths.difference(&targets) {
             let _ = self.watcher.unwatch(removed);
         }
@@ -173,7 +187,8 @@ struct Model {
     storage: PathBuf,
     bin: files::bin::Bin,
     archive_home: PathBuf,
-    index: index::IndexService,
+    index: std::sync::OnceLock<index::IndexService>,
+    picker: Option<Arc<picker::Picker>>,
     updater: update::Updater,
     lan: lan::Service,
     hwnd: isize,
@@ -190,24 +205,46 @@ impl Model {
         scopes: Vec<String>,
         hwnd: isize,
         proxy: EventLoopProxy<DesktopEvent>,
+        picker: Option<Arc<picker::Picker>>,
     ) -> Self {
         let home = get_profile();
         let browser = Arc::new(Browser::default());
         let changed_browser = Arc::clone(&browser);
         let updater = update::Updater::new(proxy.clone());
+        let profile = storage.clone();
+        let browsing_profile = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let profile_open = browsing_profile.clone();
         let watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
-            let relevant = event.as_ref().map_or(true, |event| {
-                !matches!(event.kind, notify::EventKind::Access(_))
-            });
-            if relevant {
-                changed_browser.invalidate();
-                let _ = proxy.send_event(DesktopEvent::FilesChanged);
+            if let Ok(event) = &event {
+                if matches!(event.kind, notify::EventKind::Access(_)) {
+                    return;
+                }
+                // Reuse the directory watcher. Profile writes such as session saves
+                // must not trigger reloads of the user's other folders.
+                if !event.paths.is_empty()
+                    && event.paths.iter().all(|p| p.parent() == Some(&profile))
+                {
+                    if event
+                        .paths
+                        .iter()
+                        .any(|p| p.file_name() == Some(OsStr::new(shelf::FILE_NAME)))
+                    {
+                        let _ = proxy.send_event(DesktopEvent::ShelfChanged);
+                    }
+                    if !profile_open.load(std::sync::atomic::Ordering::Relaxed) {
+                        return;
+                    }
+                }
             }
+            changed_browser.invalidate();
+            let _ = proxy.send_event(DesktopEvent::FilesChanged);
         })
         .ok()
         .map(|watcher| ActiveWatches {
             watcher,
             paths: HashSet::new(),
+            profile: storage.clone(),
+            browsing_profile,
         });
         let archive_home = if scopes.is_empty() {
             home.clone()
@@ -230,11 +267,8 @@ impl Model {
             hwnd,
             context: window_context::Context::new(hwnd),
             context_order: Mutex::new(0),
-            index: index::IndexService::new(
-                index_database(&scopes),
-                scopes.iter().map(PathBuf::from).collect(),
-                home,
-            ),
+            index: Default::default(),
+            picker,
             scopes,
             browser,
             active_watches: Mutex::new(watcher),
@@ -262,7 +296,7 @@ impl Model {
             .or_else(|| defaults.first().map(|p| p.path.clone()))
             .unwrap_or_else(|| "C:\\".into());
         let imported = import_favorites(&defaults, &self.scopes);
-        json!({"path": path, "launch": self.initial,"automation":self.automation.boot(), "state": state, "stateError": state_error, "favorites": imported,
+        json!({"path": path, "picker": self.picker.as_ref().map(|p| p.config()), "launch": self.initial,"automation":self.automation.boot(), "state": state, "stateError": state_error, "favorites": imported,
             "language": language, "locale": i18n::ui(),
             "locations": defaults, "previewFormats": previews::formats(), "about": self.updater.about()})
     }
@@ -327,7 +361,18 @@ impl Model {
             "update_cancel" => Ok(unit(self.updater.cancel())),
             "project_page" => update::open_page(text(a, "page")?).map(unit),
             "save_state" => self.preferences.save(req.id, a),
-            "browse" => self.browser.browse(req),
+            "picker_tabs" if self.picker.is_some() => {
+                Ok(json!(automation::open_folders(&self.scopes)))
+            }
+            "picker_submit" if let Some(picker) = &self.picker => {
+                let result = picker.submit(a)?;
+                if result["paths"].is_array() {
+                    let _ = events.send_event(DesktopEvent::Picked(Some(result)));
+                    return Ok(Value::Null);
+                }
+                Ok(result)
+            }
+            "browse" => self.browser.browse_filtered(req, self.picker.as_deref()),
             "page" | "locate_item" => self.browser.snapshot_query(a, req.command == "locate_item"),
             "preview" | "shortcut_location" | "preview_transcode" | "preview_compat"
             | "preview_assets" | "picture_detail" | "picture_copy" | "picture_export"
@@ -351,7 +396,16 @@ impl Model {
                 flag(a, "showHidden"),
                 flag(a, "showProtected"),
             )),
-            "search" => self.index.request(a),
+            "search" => self
+                .index
+                .get_or_init(|| {
+                    index::IndexService::new(
+                        index_database(&self.scopes),
+                        self.scopes.iter().map(PathBuf::from).collect(),
+                        get_profile(),
+                    )
+                })
+                .request(a),
             "monitor" if matches!(a["action"].as_str(), Some("choose" | "locate")) => {
                 monitor::local(self.hwnd, a)
             }
@@ -421,7 +475,7 @@ impl Model {
                 | "preview_save_text"
                 | "picture_export"
         ) || (req.command == "bin" && a["action"] == "restore")
-            || (req.command == "shelf" && a["action"] == "copy")
+            || (req.command == "shelf" && matches!(a["action"].as_str(), Some("copy" | "move")))
             || (req.command == "compare" && a["action"] == "sync")
             || (req.command == "operations"
                 && matches!(a["action"].as_str(), Some("undo" | "redo")))
@@ -569,6 +623,7 @@ fn main() {
         }
         return;
     }
+    let mut picking = None;
     if !matches!(
         command.as_deref(),
         Some(
@@ -580,7 +635,9 @@ fn main() {
         )
     ) {
         let cli_args = std::env::args().skip(1).collect::<Vec<_>>();
-        if automation::handles(&cli_args) {
+        picking = picker::parse(&cli_args)
+            .unwrap_or_else(|message| picker::fail("invalid_argument", &message));
+        if picking.is_none() && automation::handles(&cli_args) {
             std::process::exit(automation::run(cli_args));
         }
     }
@@ -604,9 +661,12 @@ fn main() {
     let result = if command.as_deref() == Some("--uninstall") && arguments.next().is_none() {
         uninstall::run()
     } else {
-        desktop()
+        desktop(picking.clone())
     };
     if let Err(error) = result {
+        if picking.is_some() {
+            picker::fail("launch_failed", &error);
+        }
         if command.as_deref() == Some("--cli-host") {
             std::process::exit(8)
         }
@@ -662,7 +722,7 @@ fn writes_files(req: &Request) -> bool {
     ) || (req.command == "background" && req.args["action"] != "status")
         || (req.command == "bin"
             && matches!(req.args["action"].as_str(), Some("restore" | "delete")))
-        || (req.command == "shelf" && req.args["action"] == "copy")
+        || (req.command == "shelf" && matches!(req.args["action"].as_str(), Some("copy" | "move")))
         || (req.command == "compare" && req.args["action"] == "sync")
         || (req.command == "operations"
             && matches!(
@@ -678,7 +738,8 @@ fn writes_files(req: &Request) -> bool {
             ))
 }
 
-fn desktop() -> Result<(), String> {
+fn desktop(picker: Option<Arc<picker::Picker>>) -> Result<(), String> {
+    let picking = picker.is_some();
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::time::{Duration, Instant};
     let _session = uninstall::Guard::desktop()?;
@@ -702,7 +763,9 @@ fn desktop() -> Result<(), String> {
         tabs: initial,
         roots,
         maximized,
-    } = if let Some(request) = incoming.as_ref() {
+    } = if let Some(p) = &picker {
+        p.launch()
+    } else if let Some(request) = incoming.as_ref() {
         launch::Launch {
             tabs: request.targets.clone(),
             roots: request.roots.clone(),
@@ -713,14 +776,21 @@ fn desktop() -> Result<(), String> {
     };
     // Only an already enrolled, newer build within the very same Quicker
     // action may advance the command. Index scopes do not affect that binding.
-    path_entry::follow_quicker_update();
+    if !picking {
+        path_entry::follow_quicker_update();
+    }
     let mut storage = get_profile().join("Rust");
     if !roots.is_empty() {
         storage = storage.join("Scopes").join(scope_key(&roots));
     }
     fs::create_dir_all(&storage).map_err(|e| e.to_string())?;
     files::set_copy_storage(&storage);
-    let desktop_entry = packages::desktop::launcher(managed_hash.as_deref());
+    shelf::set_storage(&storage);
+    let desktop_entry = if picking {
+        None
+    } else {
+        packages::desktop::launcher(managed_hash.as_deref())
+    };
     if desktop_entry.is_some() {
         let _ = taskbar_shell::set_process_id();
     }
@@ -761,13 +831,20 @@ fn desktop() -> Result<(), String> {
     });
     let window = WindowBuilder::new()
         .with_title(t("青屿", "FileSkiff"))
-        .with_inner_size(LogicalSize::new(1240.0, 780.0))
+        .with_inner_size(if picking {
+            LogicalSize::new(1060.0, 690.0)
+        } else {
+            LogicalSize::new(1240.0, 780.0)
+        })
         .with_min_inner_size(LogicalSize::new(760.0, 500.0))
         .with_visible(false)
         .with_maximized(maximized)
         .with_window_icon(ico)
         .build(&event_loop)
         .map_err(|e| i18n::fmt!("无法打开窗口：{e}", "Could not open window: {e}"; e))?;
+    if picking {
+        picker::position_window(window.hwnd() as _);
+    }
     // Explorer must see the relaunch contract on the very first visible frame.
     if let Some(path) = desktop_entry.as_deref() {
         let _ = taskbar_shell::configure_window(window.hwnd() as isize, path);
@@ -780,8 +857,13 @@ fn desktop() -> Result<(), String> {
     } else {
         window.set_visible(true);
     }
-    let automation =
-        automation::Host::attach(window.hwnd() as isize, &roots, incoming, proxy.clone());
+    let automation = automation::Host::attach(
+        window.hwnd() as isize,
+        &roots,
+        incoming,
+        proxy.clone(),
+        !picking,
+    );
     let standby = Arc::new(background::Profile::new(
         storage.clone(),
         roots.clone(),
@@ -795,6 +877,7 @@ fn desktop() -> Result<(), String> {
         roots,
         window.hwnd(),
         proxy.clone(),
+        picker,
     ));
     let closing = Arc::new(AtomicBool::new(false));
     let (jobs, pending) = mpsc::sync_channel::<Request>(80);
@@ -822,6 +905,15 @@ fn desktop() -> Result<(), String> {
                 let Ok(req) = req else {
                     break;
                 };
+                if req.command == "shelf_drag" {
+                    // Validate on a worker. Only the OLE drag loop belongs on the window's STA.
+                    let event = match files::drag::prepare(&req.args) {
+                        Ok(drag) => DesktopEvent::ShelfDrag(req.id, drag),
+                        Err(error) => DesktopEvent::Reply(response(req.id, Err(error))),
+                    };
+                    let _ = events.send_event(event);
+                    continue;
+                }
                 let stale = || {
                     if closing.load(Ordering::Acquire) && (preview_lane || writes_files(&req)) {
                         return true;
@@ -916,6 +1008,7 @@ fn desktop() -> Result<(), String> {
                     include_str!("../ui/command_help.css"),
                     include_str!("../ui/welcome.css"),
                     include_str!("../ui/shelf.css"),
+                    include_str!("../ui/picker.css"),
                     include_str!("../ui/recent.css"),
                 ]
                 .join("\n")
@@ -952,6 +1045,7 @@ fn desktop() -> Result<(), String> {
                 include_str!("../ui/shelf.js"),
                 include_str!("../ui/recent.js"),
                 include_str!("../ui/compare.js"),
+                include_str!("../ui/picker.js"),
                 include_str!("../ui/actions.js"),
                 include_str!("../ui/infotip.js"),
             ]
@@ -965,7 +1059,7 @@ fn desktop() -> Result<(), String> {
     let ipc_closing = closing.clone();
     let ipc_preferences = Arc::clone(&model.preferences);
     let queued = Arc::clone(&writing);
-    let maintenance = Mutex::new(Some((managed_hash, desktop_entry)));
+    let maintenance = Mutex::new((!picking).then_some((managed_hash, desktop_entry)));
     let thumbnails = thumbnails::ThumbnailService::new();
     let media = previews::MediaService::new(Arc::clone(&closing));
     let web=WebViewBuilder::new_with_web_context(&mut context)
@@ -1000,6 +1094,24 @@ fn desktop() -> Result<(), String> {
                     return;
                 }
             };
+            if picking {
+                if req.command == "picker_cancel" {
+                    let _=proxy.send_event(DesktopEvent::Picked(None));
+                    return;
+                }
+                if matches!(req.command.as_str(),"save_state"|"window_context")
+                    || (req.command=="recent" && req.args["action"]=="record") {
+                    let _=proxy.send_event(DesktopEvent::Reply(response(req.id,Ok(Value::Null))));
+                    return;
+                }
+                // A picker must not install itself or change the file manager's session.
+                if (writes_files(&req) && req.command!="new_folder")
+                    || matches!(req.command.as_str(),"uninstall"|"open"|"new_window"|"terminal"|"shelf_drag"|"background"|"monitor"|"integration"|"packages_remove"|"lan"|"update_install"|"cli_result")
+                    || (req.command=="shelf" && !matches!(req.args["action"].as_str(),Some("status"|"check"|"add"))) {
+                    let _=proxy.send_event(DesktopEvent::Reply(response(req.id,Err(t("选择文件时无法执行该操作。","This command is unavailable while picking files.").into()))));
+                    return;
+                }
+            }
             if req.command == "save_state" { ipc_preferences.note(req.id, &req.args); }
             if req.command == "uninstall" {
                 let _ = proxy.send_event(DesktopEvent::StartUninstall(req.id));
@@ -1092,8 +1204,9 @@ fn desktop() -> Result<(), String> {
                 let paths:Vec<String>=paths.iter().map(|p| clean_path(p)).collect();
                 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL};
                 // Read the modifier while processing the drop, before the WebView callback.
+                let from_shelf=files::drag::active();
                 let copy_here=unsafe { GetKeyState(VK_CONTROL as i32) } < 0;
-                let _=drop_proxy.send_event(DesktopEvent::ExternalDrop(json!({"paths":paths,"x":position.0,"y":position.1,"ctrlKey":copy_here})));
+                let _=drop_proxy.send_event(DesktopEvent::ExternalDrop(json!({"paths":paths,"x":position.0,"y":position.1,"ctrlKey":copy_here,"shelfSource":from_shelf})));
             }
             true
         })
@@ -1113,6 +1226,26 @@ fn desktop() -> Result<(), String> {
             return;
         }
         *flow = ControlFlow::Wait;
+        if picking
+            && matches!(
+                &event,
+                Event::WindowEvent {
+                    event: WindowEvent::CloseRequested,
+                    ..
+                } | Event::UserEvent(DesktopEvent::Picked(_))
+            )
+        {
+            closing.store(true, Ordering::Release);
+            if let Some(index) = model.index.get() {
+                index.request_stop();
+            }
+            previews::worker::stop_player();
+            window.set_visible(false);
+            if let Event::UserEvent(DesktopEvent::Picked(Some(result))) = event {
+                picker::finish(&result["paths"]);
+            }
+            picker::cancel();
+        }
         match event {
             Event::WindowEvent {
                 event: WindowEvent::CloseRequested,
@@ -1152,7 +1285,9 @@ fn desktop() -> Result<(), String> {
                         let _ = snapshot.send(value);
                     },
                 );
-                model.index.request_stop();
+                if let Some(index) = model.index.get() {
+                    index.request_stop();
+                }
                 previews::worker::stop_player();
                 // Let an update already committing its verified file finish.
                 model.updater.cancel();
@@ -1204,7 +1339,7 @@ fn desktop() -> Result<(), String> {
             Event::WindowEvent {
                 event: WindowEvent::Focused(true),
                 ..
-            } => automation::focused(window.hwnd() as isize),
+            } if !picking => automation::focused(window.hwnd() as isize),
             Event::UserEvent(DesktopEvent::Automation(request)) => {
                 if !request.background {
                     // A third-party window manager may have hidden/minimized the
@@ -1233,8 +1368,15 @@ fn desktop() -> Result<(), String> {
             Event::UserEvent(DesktopEvent::FilesChanged) => {
                 let _ = web.evaluate_script("window.qingyuChanged?.()");
             }
+            Event::UserEvent(DesktopEvent::ShelfChanged) => {
+                let _ = web.evaluate_script("window.FileSkiffShelf?.changed()");
+            }
             Event::UserEvent(DesktopEvent::ExternalDrop(data)) => {
                 let _ = web.evaluate_script(&format!("window.qingyuDrop?.({data})"));
+            }
+            Event::UserEvent(DesktopEvent::ShelfDrag(id, drag)) => {
+                let reply = response(id, drag.start(window.hwnd() as _));
+                let _ = web.evaluate_script(&format!("window.qingyuReceive?.({reply})"));
             }
             Event::UserEvent(DesktopEvent::Caption(data)) => window.set_title(&data),
             Event::UserEvent(DesktopEvent::Theme(theme)) => window.set_theme(Some(theme)),
@@ -1307,6 +1449,7 @@ mod activity_tests {
             ("compare", "sync"),
             ("lan", "receive"),
             ("shelf", "copy"),
+            ("shelf", "move"),
             ("preview_save_text", ""),
             ("picture_export", ""),
         ] {

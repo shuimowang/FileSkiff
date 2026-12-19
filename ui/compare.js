@@ -32,13 +32,13 @@
     glyph(trigger,"compare");
     node(trigger,"span","",t("比较","Compare"));
   }
-  function update(){trigger.hidden=!q.currentTab()?.split;}
+  function update(){trigger.hidden=!q.otherPane();}
   window.FileSkiffCompare={update};
   label();update();onChange(label);
 
   function open(){
     const tab=q.currentTab();
-    if(!tab?.split || q.searchOpen() || document.querySelector("dialog:modal"))return;
+    if(!q.otherPane() || q.searchOpen() || document.querySelector("dialog:modal"))return;
     const roots=[tab.left.path,tab.right.path];
     const rpc=(action,args={})=>q.rpc("compare",{action,...args});
     let session=null,job="",poll=0,sequence=0,queryTimer=0,verifying=false,stopping=false;

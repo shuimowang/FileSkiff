@@ -1,5 +1,6 @@
-//! One resident per profile serves Win+E, the tray and configured folder
-//! monitors. No browser, disk index or file-operation UI is required.
+//! One resident per profile serves Win+E, dialog assistance, the tray and
+//! configured folder monitors without keeping a browser or disk index open.
+mod dialogs;
 pub(crate) mod login;
 mod monitor_pipe;
 mod resident;
@@ -38,12 +39,14 @@ const READY: usize = 1;
 const NO_ICON: usize = 3;
 const STOPPED: usize = 4;
 const WIN_E_UNAVAILABLE: usize = 5;
+const DIALOG_UNAVAILABLE: usize = 6;
 const WIN_E_ACTIVE: u32 = WM_APP + 174;
 const MONITOR_READY: u32 = WM_APP + 175;
 pub(crate) const SHOW_MONITOR: u32 = WM_APP + 176;
 const TRAY_ACTIVE: u32 = WM_APP + 177;
 const WATCH_COUNT: u32 = WM_APP + 178;
 const CANCEL_EXIT: u32 = WM_APP + 179;
+const DIALOG_ACTIVE: u32 = WM_APP + 180;
 
 fn unavailable() -> String {
     t(
@@ -61,6 +64,11 @@ fn other_copy() -> String {
 }
 fn status_error(code: usize) -> String {
     match code {
+        DIALOG_UNAVAILABLE => t(
+            "未能启用文件选择窗口增强，请重试。",
+            "Could not enable file dialog tools. Try again.",
+        )
+        .into(),
         WIN_E_UNAVAILABLE => t(
             "未能启用 Win+E，仍由系统资源管理器处理。",
             "Could not enable Win+E. File Explorer still handles it.",
@@ -89,12 +97,80 @@ fn set_language(id: usize) {
     }
 }
 
-#[derive(Default, Debug, Clone, Serialize, Deserialize, PartialEq)]
+fn enabled() -> bool {
+    true
+}
+
+fn is_enabled(value: &bool) -> bool {
+    *value
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 struct Options {
     owner: PathBuf,
     #[serde(default, rename = "winE", skip_serializing_if = "std::ops::Not::not")]
     win_e: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    dialogs: bool,
+    #[serde(
+        default = "enabled",
+        rename = "dialogToolbar",
+        skip_serializing_if = "is_enabled"
+    )]
+    dialog_toolbar: bool,
+    #[serde(
+        default = "enabled",
+        rename = "dialogKeys",
+        skip_serializing_if = "is_enabled"
+    )]
+    dialog_keys: bool,
+    #[serde(
+        default,
+        rename = "dialogExcluded",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    dialog_excluded: Vec<String>,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            owner: PathBuf::new(),
+            win_e: false,
+            dialogs: false,
+            dialog_toolbar: true,
+            dialog_keys: true,
+            dialog_excluded: vec![],
+        }
+    }
+}
+
+// Exclusions match executable base names only. Never interpret user input
+// as a path, a pattern, or a command to launch.
+fn exclusions(values: &[String]) -> Result<Vec<String>> {
+    if values.len() > 64 {
+        return Err(t("最多排除 64 个应用。", "You can exclude up to 64 apps.").into());
+    }
+    let mut names = Vec::new();
+    for value in values {
+        let name = value.trim().to_lowercase();
+        if name
+            .strip_suffix(".exe")
+            .is_none_or(|stem| stem.trim().is_empty())
+            || crate::files::child_path(Path::new(""), &name).is_err()
+        {
+            return Err(t(
+                "请输入应用的文件名，例如 chrome.exe。",
+                "Enter an executable name such as chrome.exe.",
+            )
+            .into());
+        }
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    Ok(names)
 }
 impl Options {
     fn from_saved(mut raw: Value) -> Result<Self> {
@@ -103,10 +179,55 @@ impl Options {
             fields.remove("hotkey");
             fields.remove("tray");
         }
-        serde_json::from_value(raw).map_err(|_| unavailable())
+        let mut options: Self = serde_json::from_value(raw).map_err(|_| unavailable())?;
+        options.dialog_excluded = exclusions(&options.dialog_excluded)?;
+        Ok(options)
+    }
+    fn update_dialogs(&mut self, args: &Value) -> Result<()> {
+        // Apply only fields explicitly changed by this window. In particular
+        // switching off the toolbar must not undo another window's exclusions.
+        for (key, field) in [
+            ("dialogs", &mut self.dialogs),
+            ("dialogToolbar", &mut self.dialog_toolbar),
+            ("dialogKeys", &mut self.dialog_keys),
+        ] {
+            if let Some(value) = args.get(key) {
+                *field = value.as_bool().ok_or_else(unavailable)?;
+            }
+        }
+        if let Some(value) = args.get("value") {
+            self.dialogs = value.as_bool().ok_or_else(unavailable)?;
+        }
+        if !self.dialog_toolbar && !self.dialog_keys {
+            return Err(t(
+                "请至少保留工具栏或快捷键，也可以关闭整个增强功能。",
+                "Keep the toolbar or shortcuts enabled, or turn off file dialog tools.",
+            )
+            .into());
+        }
+        if let Some(value) = args.get("dialogExcluded") {
+            if let Some(previous) = args.get("previousExcluded")
+                && *previous != json!(self.dialog_excluded)
+            {
+                return Err(t("设置正忙。", "Settings are busy.").into());
+            }
+            let list: Vec<String> =
+                serde_json::from_value(value.clone()).map_err(|_| unavailable())?;
+            self.dialog_excluded = exclusions(&list)?;
+        }
+        Ok(())
     }
     fn stored(&self) -> Value {
-        if self.win_e { json!(self) } else { Value::Null }
+        if self.win_e
+            || self.dialogs
+            || !self.dialog_toolbar
+            || !self.dialog_keys
+            || !self.dialog_excluded.is_empty()
+        {
+            json!(self)
+        } else {
+            Value::Null
+        }
     }
 }
 
@@ -337,6 +458,7 @@ impl Profile {
         match action {
             "status" => (),
             "winE" => next.win_e = flag()?,
+            "dialogs" => next.update_dialogs(a)?,
             "startup" if self.roots.is_empty() => {
                 login.as_ref().map_err(Clone::clone)?;
                 startup = flag()?;
@@ -352,16 +474,21 @@ impl Profile {
             if startup != before {
                 login::set(self.target()?, startup)?;
             }
-            let update_profile = action == "winE" && updated != raw;
+            let update_profile = matches!(action, "winE" | "dialogs") && updated != raw;
             if update_profile {
                 preferences::replace_background(&self.storage, &raw, &updated)?;
             }
             if let Err(error) = self.synchronize() {
                 // A conflict in some other setting must never reverse an
                 // explicit opt-out. Keep the switch off even on an IPC timeout.
-                if action == "winE" && !next.win_e {
+                let disabled = match action {
+                    "winE" if !next.win_e => Some(WIN_E_ACTIVE),
+                    "dialogs" if !next.dialogs => Some(DIALOG_ACTIVE),
+                    _ => None,
+                };
+                if let Some(message) = disabled {
                     let h = self.window();
-                    if !h.is_null() && Self::owner(h) && self.message(h, WIN_E_ACTIVE) != Ok(0) {
+                    if !h.is_null() && Self::owner(h) && self.message(h, message) != Ok(0) {
                         return Err(error);
                     }
                 } else {
@@ -384,6 +511,7 @@ impl Profile {
         };
         let win_e_active =
             state != STOPPED && !h.is_null() && self.message(h, WIN_E_ACTIVE) == Ok(1);
+        let dialogs_active = state != STOPPED && self.message(h, DIALOG_ACTIVE) == Ok(1);
         let tray = state != STOPPED && self.message(h, TRAY_ACTIVE) == Ok(1);
         let warning = if state != READY {
             Some(status_error(state))
@@ -391,6 +519,8 @@ impl Profile {
             None
         };
         Ok(json!({"startup":startup,"tray":tray,"running":state==READY,
+            "dialogs":next.dialogs,"dialogsActive":dialogs_active,
+            "dialogToolbar":next.dialog_toolbar,"dialogKeys":next.dialog_keys,"dialogExcluded":next.dialog_excluded,
             "winE":next.win_e,"winEActive":win_e_active,"warning":warning,"startupError":login.err(),"scoped":!self.roots.is_empty()}))
     }
 }
@@ -459,6 +589,70 @@ pub(crate) fn standby(args: Vec<String>) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn file_dialog_tools_are_opt_in_and_independent_of_win_e() {
+        let old = json!({"owner":"C:\\Apps\\FileSkiff.exe","winE":true});
+        let mut options = Options::from_saved(old.clone()).unwrap();
+        assert!(!options.dialogs && options.dialog_toolbar && options.dialog_keys);
+        assert!(options.dialog_excluded.is_empty());
+        assert_eq!(options.stored(), old);
+        options.update_dialogs(&json!({"dialogs":true})).unwrap();
+        assert_eq!(options.stored()["dialogs"], true);
+        options
+            .update_dialogs(&json!({"dialogKeys":false}))
+            .unwrap();
+        options.update_dialogs(&json!({"value":false})).unwrap();
+        assert!(options.win_e && !options.dialogs && !options.dialog_keys);
+        let mut restored = Options::from_saved(options.stored()).unwrap();
+        assert_eq!(options, restored);
+        restored.update_dialogs(&json!({"value":true})).unwrap();
+        assert!(restored.dialogs && !restored.dialog_keys);
+        restored.win_e = false;
+        assert_eq!(restored.stored()["dialogs"], true);
+        assert!(
+            restored
+                .update_dialogs(&json!({"dialogToolbar":false}))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn file_dialog_exclusions_cannot_redirect_or_clobber_other_windows() {
+        let mut options = Options::default();
+        options
+            .update_dialogs(&json!({
+                "dialogExcluded":[" chrome.EXE ", "Chrome.exe", "测试 应用.Exe"],
+                "previousExcluded":[]
+            }))
+            .unwrap();
+        assert_eq!(options.dialog_excluded, vec!["chrome.exe", "测试 应用.exe"]);
+        assert_eq!(Options::from_saved(options.stored()).unwrap(), options);
+        assert!(
+            options
+                .update_dialogs(&json!({"dialogExcluded":[],"previousExcluded":[]}))
+                .is_err()
+        );
+        options.update_dialogs(&json!({"dialogs":true})).unwrap();
+        assert_eq!(options.dialog_excluded.len(), 2);
+        for name in [
+            "*",
+            "*.exe",
+            ".exe",
+            "..\\chrome.exe",
+            "app.exe:stream.exe",
+            "a",
+            "bad\n.exe",
+            "NUL.exe",
+        ] {
+            assert!(exclusions(&[name.to_owned()]).is_err(), "{name}");
+        }
+        assert!(exclusions(&vec!["a.exe".to_string(); 65]).is_err());
+        options
+            .update_dialogs(&json!({"dialogExcluded":[], "dialogs":false}))
+            .unwrap();
+        assert!(options.stored().is_null());
+    }
+
     #[test]
     fn win_e_is_independent_of_the_tray() {
         let mut options = Options::default();

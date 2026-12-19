@@ -260,6 +260,7 @@ impl Host {
         roots: &[String],
         initial: Option<Incoming>,
         proxy: EventLoopProxy<DesktopEvent>,
+        navigation: bool,
     ) -> Arc<Self> {
         let service = Arc::new(Self {
             hwnd,
@@ -268,6 +269,9 @@ impl Host {
             ready: Mutex::new(false),
             wake: Condvar::new(),
         });
+        if !navigation {
+            return service;
+        }
         let w = Window {
             hwnd,
             pid: std::process::id(),

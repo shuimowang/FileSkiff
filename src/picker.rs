@@ -1,0 +1,698 @@
+//! A picker runs in its own GUI process and returns exactly one result to its caller.
+//! Validation never executes an item or creates, truncates or replaces a chosen file.
+use crate::{clean_path, files, i18n::t, launch};
+use serde_json::{Value, json};
+use std::{
+    collections::HashSet,
+    fs,
+    io::{self, Write},
+    os::windows::fs::MetadataExt,
+    path::{Component, Path, PathBuf, Prefix},
+    sync::{Arc, Mutex},
+};
+
+type Result<T> = std::result::Result<T, String>;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Mode {
+    File,
+    Folder,
+    Save,
+}
+
+impl Mode {
+    fn from_arg(name: &str) -> Option<Self> {
+        match name {
+            "--pick-file" => Some(Self::File),
+            "--pick-folder" => Some(Self::Folder),
+            "--save-file" => Some(Self::Save),
+            _ => None,
+        }
+    }
+    fn key(self) -> &'static str {
+        match self {
+            Self::File => "file",
+            Self::Folder => "folder",
+            Self::Save => "save",
+        }
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct Picker {
+    mode: Mode,
+    multiple: bool,
+    name: String,
+    source: String,
+    initial: launch::Launch,
+    // Leading dots anchor the match at an extension boundary, including .tar.gz.
+    suffixes: Vec<String>,
+    pending: Mutex<Option<Existing>>,
+}
+
+#[derive(Debug, PartialEq)]
+struct Existing {
+    path: PathBuf,
+    created: u64,
+    modified: u64,
+    size: u64,
+    identity: Option<[u8; 32]>,
+}
+
+fn filter(value: &str) -> Result<Vec<String>> {
+    if matches!(value.trim(), "*" | "*.*") {
+        return Ok(Vec::new());
+    }
+    let invalid = || "Use extension filters such as *.zip;*.7z or *.*".to_string();
+    let mut result = Vec::new();
+    for part in value.split(';') {
+        let ext = part.trim().strip_prefix("*.").ok_or_else(invalid)?;
+        if ext.split('.').any(|p| p.trim().is_empty() || p != p.trim())
+            || files::child_path(Path::new(""), &format!("x.{ext}")).is_err()
+        {
+            return Err(invalid());
+        }
+        let suffix = format!(".{}", ext.to_lowercase());
+        if !result.contains(&suffix) {
+            result.push(suffix);
+        }
+    }
+    Ok(result)
+}
+
+// Accept only absolute filesystem paths. Device namespaces, alternate data
+// streams and ambiguous spellings cannot be represented by the picker UI.
+fn absolute(text: &str) -> Result<PathBuf> {
+    let path = Path::new(text);
+    let invalid = || t("文件路径无效。", "Invalid file path.").to_string();
+    if !path.is_absolute() || text.contains('\0') || text.encode_utf16().count() > 32767 {
+        return Err(invalid());
+    }
+    let mut parts = path.components();
+    match parts.next() {
+        Some(Component::Prefix(prefix)) => match prefix.kind() {
+            Prefix::Disk(_) | Prefix::VerbatimDisk(_) => {}
+            Prefix::UNC(server, share) | Prefix::VerbatimUNC(server, share)
+                if !server.is_empty() && !share.is_empty() => {}
+            _ => return Err(invalid()),
+        },
+        _ => return Err(invalid()),
+    }
+    if parts.next() != Some(Component::RootDir) {
+        return Err(invalid());
+    }
+    for part in parts {
+        let Component::Normal(name) = part else {
+            return Err(invalid());
+        };
+        files::child_path(Path::new(""), name.to_str().ok_or_else(invalid)?)?;
+    }
+    Ok(Path::new(&clean_path(path)).components().collect())
+}
+
+fn directory(path: &Path) -> Result<()> {
+    if fs::metadata(path)
+        .map_err(|e| format!("{} · {e}", path.display()))?
+        .is_dir()
+    {
+        Ok(())
+    } else {
+        Err(t("请选择有效的文件夹。", "Choose an existing folder.").into())
+    }
+}
+
+pub(crate) fn parse(args: &[String]) -> Result<Option<Arc<Picker>>> {
+    // Help before a mode names a topic. After the picker command even a
+    // missing option value followed by --help must return a picker error.
+    let command = args
+        .iter()
+        .map(String::as_str)
+        .take_while(|s| *s != "--")
+        .map(|s| s.split('=').next().unwrap_or_default())
+        .find(|flag| matches!(*flag, "--help" | "-h" | "/?") || Mode::from_arg(flag).is_some());
+    if command.and_then(Mode::from_arg).is_none() {
+        return Ok(None);
+    }
+    let mut it = args.iter().map(String::as_str).peekable();
+    // The fixed console launcher prepends --cli to non-navigation operations.
+    it.next_if_eq(&"--cli");
+    let mut mode = None;
+    let mut multiple = false;
+    let mut source = "default".to_owned();
+    let mut name = String::new();
+    let mut suffixes = Vec::new();
+    let mut roots = Vec::new();
+    let mut initial_dir = None;
+    let mut seen = HashSet::new();
+    while let Some(token) = it.next() {
+        let (key, inline) = token
+            .split_once('=')
+            .map_or((token, None), |(k, v)| (k, Some(v)));
+        if key != "--index-root" && !seen.insert(key) {
+            return Err(format!("Duplicate picker option {key}"));
+        }
+        let mut arg = || {
+            inline
+                .or_else(|| it.next().filter(|s| !s.starts_with("--")))
+                .filter(|s| !s.is_empty() && !s.contains('\0'))
+                .ok_or_else(|| format!("Missing value for {key}"))
+        };
+        match key {
+            "--pick-file" | "--pick-folder" | "--save-file" if inline.is_none() => {
+                if mode.is_some() {
+                    return Err("Choose exactly one picker mode.".into());
+                }
+                mode = Mode::from_arg(key);
+            }
+            "--multiple" if inline.is_none() => multiple = true,
+            "--index-root" => roots.extend([key.to_owned(), arg()?.to_owned()]),
+            "--initial-dir" => initial_dir = Some(arg()?.to_owned()),
+            "--name" => {
+                name = arg()?.to_owned();
+                files::child_path(Path::new(""), &name)?;
+            }
+            "--filter" => suffixes = filter(arg()?)?,
+            "--source" => {
+                source = arg()?.to_owned();
+                if !matches!(
+                    source.as_str(),
+                    "shelf" | "search" | "recent" | "favorites" | "tabs" | "downloads"
+                ) {
+                    return Err("Choose a picker source: shelf, search, recent, favorites, tabs, downloads.".into());
+                }
+            }
+            "--json" | "--no-dialog" if inline.is_none() => {}
+            _ => return Err(format!("Invalid picker option {key}")),
+        }
+    }
+    let mode = mode.ok_or("Expected --pick-file, --pick-folder or --save-file.")?;
+    if multiple && mode != Mode::File {
+        return Err("--multiple requires --pick-file.".into());
+    }
+    if mode == Mode::Folder && seen.contains("--filter") {
+        return Err("--filter cannot be used with --pick-folder.".into());
+    }
+    if mode != Mode::Save && !name.is_empty() {
+        return Err("--name requires --save-file.".into());
+    }
+    if let Some(dir) = initial_dir {
+        roots.push(format!("--open={dir}"));
+    }
+    let initial = launch::parse(roots)?;
+    if let Some(first) = initial.tabs.first() {
+        if !first.selection.is_empty() {
+            return Err("--initial-dir requires an existing folder.".into());
+        }
+        directory(Path::new(&first.folder))?;
+    }
+    #[cfg(not(test))]
+    prevent_inheritance();
+    Ok(Some(Arc::new(Picker {
+        mode,
+        multiple,
+        name,
+        source,
+        initial,
+        suffixes,
+        pending: Mutex::new(None),
+    })))
+}
+
+impl Picker {
+    pub(crate) fn launch(&self) -> launch::Launch {
+        launch::Launch {
+            roots: self.initial.roots.clone(),
+            tabs: self.initial.tabs.clone(),
+            maximized: false,
+        }
+    }
+
+    pub(crate) fn config(&self) -> Value {
+        let filter = if self.suffixes.is_empty() {
+            "*.*".into()
+        } else {
+            self.suffixes
+                .iter()
+                .map(|ext| format!("*{ext}"))
+                .collect::<Vec<_>>()
+                .join(";")
+        };
+        json!({
+            "mode":self.mode.key(), "multiple":self.multiple, "name":self.name,
+            "source":self.source,"filter":filter,
+            "initialDir":self.initial.tabs.first().map_or("",|first| first.folder.as_str())
+        })
+    }
+
+    // The browser passes files only. Leave directories visible for navigation.
+    pub(crate) fn matches(&self, name: &str) -> bool {
+        if self.mode == Mode::Folder {
+            return false;
+        }
+        if self.suffixes.is_empty() {
+            return true;
+        }
+        let folded = name.to_lowercase();
+        self.suffixes
+            .iter()
+            .any(|suffix| folded.ends_with(suffix.as_str()))
+    }
+
+    fn validate_type(&self, path: &Path) -> Result<()> {
+        if !path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .is_some_and(|name| self.matches(name))
+        {
+            return Err(t(
+                "文件类型不符合当前筛选条件。",
+                "The file type does not match the current filter.",
+            )
+            .into());
+        }
+        Ok(())
+    }
+
+    fn save(&self, args: &Value) -> Result<Value> {
+        let path = if args.get("name").is_some() || args.get("directory").is_some() {
+            if args.get("paths").is_some() {
+                return Err(t("文件路径无效。", "Invalid file path.").into());
+            }
+            let parent = absolute(crate::text(args, "directory")?)?;
+            files::child_path(&parent, crate::text(args, "name")?)?
+        } else {
+            let paths = crate::strings(args, "paths")?;
+            if paths.len() != 1 {
+                return Err(single());
+            }
+            absolute(&paths[0])?
+        };
+        let parent = path.parent().ok_or_else(single)?;
+        let name = path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .ok_or_else(single)?;
+        let path = if let Some(ext) = self.suffixes.first()
+            && path.extension().is_none()
+            && !self.matches(name)
+        {
+            files::child_path(parent, &format!("{name}{ext}"))?
+        } else {
+            path
+        };
+        self.validate_type(&path)?;
+        directory(path.parent().ok_or_else(single)?)?;
+
+        // A true boolean alone is not an overwrite confirmation. It must be a
+        // second request for the same, unchanged file the user just reviewed.
+        let mut pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+        let previous = pending.take();
+        match fs::symlink_metadata(&path) {
+            Ok(meta)
+                if !meta.is_file()
+                    || meta.file_attributes()
+                        & windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT
+                        != 0 =>
+            {
+                return Err(t(
+                    "此名称已被文件夹或链接占用，请更换文件名。",
+                    "A folder or link already uses this name. Choose another name.",
+                )
+                .into());
+            }
+            Ok(meta) => {
+                let now = Existing {
+                    path: path.clone(),
+                    created: meta.creation_time(),
+                    modified: meta.last_write_time(),
+                    size: meta.len(),
+                    identity: files::identity::inspect(&path).map(|id| id.fingerprint()),
+                };
+                if args["overwrite"] != true || previous.as_ref() != Some(&now) {
+                    *pending = Some(now);
+                    return Ok(json!({"confirmOverwrite":path}));
+                }
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(format!("{} · {e}", path.display())),
+        }
+        Ok(json!({"paths":[path]}))
+    }
+
+    pub(crate) fn submit(&self, args: &Value) -> Result<Value> {
+        if self.mode == Mode::Save {
+            return self.save(args);
+        }
+        let requested = crate::strings(args, "paths")?;
+        if requested.is_empty() || (!self.multiple && requested.len() != 1) {
+            return Err(single());
+        }
+        let _sources = crate::shelf::hold(args, &requested)?;
+        let mut paths = Vec::with_capacity(requested.len());
+        let mut seen = HashSet::new();
+        for raw in requested {
+            let path = absolute(&raw)?;
+            if !seen.insert(files::path_key(&path)) {
+                continue;
+            }
+            if self.mode == Mode::Folder {
+                directory(&path)?;
+            } else {
+                self.validate_type(&path)?;
+                let m = fs::metadata(&path).map_err(|e| format!("{} · {e}", path.display()))?;
+                if !m.is_file() {
+                    return Err(t(
+                        "请选择文件，或双击进入文件夹。",
+                        "Select a file or double-click a folder to browse.",
+                    )
+                    .into());
+                }
+            }
+            paths.push(path);
+        }
+        Ok(json!({"paths":paths}))
+    }
+}
+
+// Use the work area of the caller's monitor, in physical pixels. Cascaded
+// default positions can otherwise put the confirmation buttons under the taskbar.
+pub(crate) fn position_window(hwnd: windows_sys::Win32::Foundation::HWND) {
+    use windows_sys::Win32::{
+        Foundation::RECT,
+        Graphics::Gdi::{
+            GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
+        },
+        UI::WindowsAndMessaging::{
+            GetForegroundWindow, GetWindowRect, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos,
+        },
+    };
+    unsafe {
+        let front = GetForegroundWindow();
+        let monitor = MonitorFromWindow(
+            if front.is_null() { hwnd } else { front },
+            MONITOR_DEFAULTTONEAREST,
+        );
+        let mut info = MONITORINFO {
+            cbSize: size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        let mut r = RECT::default();
+        if GetMonitorInfoW(monitor, &mut info) == 0 || GetWindowRect(hwnd, &mut r) == 0 {
+            return;
+        }
+        let a = info.rcWork;
+        let width = (r.right - r.left).min(a.right - a.left);
+        let height = (r.bottom - r.top).min(a.bottom - a.top);
+        if width > 0 && height > 0 {
+            SetWindowPos(
+                hwnd,
+                std::ptr::null_mut(),
+                a.left + (a.right - a.left - width) / 2,
+                a.top + (a.bottom - a.top - height) / 2,
+                width,
+                height,
+                SWP_NOACTIVATE | SWP_NOZORDER,
+            );
+        }
+    }
+}
+
+fn single() -> String {
+    t("请选择一个项目。", "Select exactly one item.").into()
+}
+
+#[cfg(not(test))]
+fn prevent_inheritance() {
+    use windows_sys::Win32::{
+        Foundation::{HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE, SetHandleInformation},
+        System::Console::{GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE},
+    };
+    // WebView and preview workers must not keep the caller's pipes open.
+    for which in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+        let handle = unsafe { GetStdHandle(which) };
+        if !handle.is_null() && handle != INVALID_HANDLE_VALUE {
+            unsafe {
+                SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0);
+            }
+        }
+    }
+}
+
+fn exit(body: Value, code: i32) -> ! {
+    let mut out = io::stdout().lock();
+    if writeln!(out, "{body}").and_then(|_| out.flush()).is_err() {
+        std::process::exit(8);
+    }
+    drop(out);
+    std::process::exit(code);
+}
+pub(crate) fn finish(paths: &Value) -> ! {
+    exit(json!({"ok":true,"cancelled":false,"paths":paths}), 0)
+}
+pub(crate) fn cancel() -> ! {
+    exit(
+        json!({"ok":false,"cancelled":true,"error":"cancelled","paths":[]}),
+        1,
+    )
+}
+pub(crate) fn fail(code: &str, message: &str) -> ! {
+    exit(
+        json!({"ok":false,"cancelled":false,"error":code,"message":message,"paths":[]}),
+        if code == "invalid_argument" { 2 } else { 8 },
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parsed(args: &[&str]) -> Result<Option<Arc<Picker>>> {
+        parse(&args.iter().map(|s| s.to_string()).collect::<Vec<_>>())
+    }
+
+    fn picker(args: &[&str]) -> Arc<Picker> {
+        parsed(args).unwrap().unwrap()
+    }
+
+    #[test]
+    fn keeps_navigation_and_help_separate_from_the_picker() {
+        for args in [
+            &["--open", "--", "--pick-file"][..],
+            &["--help", "--pick-folder"],
+            &["--cli", "--version", "--json"],
+            &["--select", "foo.txt", "--json"],
+        ] {
+            assert!(parsed(args).unwrap().is_none());
+        }
+        for bad in [
+            &["--pick-file", "--save-file"][..],
+            &["--pick-folder", "--multiple"],
+            &["--save-file", "--multiple"],
+            &["--pick-file", "--name", "notepad.exe"],
+            &["--save-file", "--name", "--help"],
+            &["--save-file", "--index-root", "--help"],
+            &["--save-file", "--name", r"..\escape.txt"],
+            &["--save-file", "--name", "CON.txt"],
+            &["--pick-file", "--reuse"],
+            &["--pick-file", "--filter", "--json"],
+            &["--pick-file", "--filter", "*.zip;"],
+            &["--pick-file", "--filter", "*.txt;..\\*"],
+            &["--pick-file", "--filter", "?.zip"],
+            &["--pick-file", "--filter", "*.pdf;*.*"],
+            &["--pick-folder", "--filter=*.zip"],
+            &["--pick-file", "--source", "other"],
+            &["--pick-file=", "--json"],
+            &["--pick-file", "--json=false"],
+            &["--pick-file", "--source=shelf", "--source=tabs"],
+        ] {
+            assert!(parsed(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn fixed_entry_and_initial_directory_are_scoped() {
+        let temp = tempfile::tempdir().unwrap();
+        let folder = temp.path().join("素材, 中文 🖼");
+        fs::create_dir(&folder).unwrap();
+        let root = temp.path().to_str().unwrap();
+        let dir = folder.to_str().unwrap();
+        let file = folder.join("Example.pdf");
+        fs::write(&file, []).unwrap();
+        let file = file.to_str().unwrap();
+        let p = picker(&[
+            "--cli",
+            "--multiple",
+            "--pick-file",
+            "--filter=*.PDF;*.pdf",
+            "--source",
+            "shelf",
+            "--index-root",
+            root,
+            "--initial-dir",
+            dir,
+            "--json",
+            "--no-dialog",
+        ]);
+        assert_eq!(p.config()["filter"], "*.pdf");
+        assert_eq!(p.config()["mode"], "file");
+        assert_eq!(p.config()["source"], "shelf");
+        assert_eq!(p.config()["multiple"], true);
+        assert!(Path::new(&p.launch().tabs[0].folder).is_dir());
+        assert_eq!(
+            files::path_key(Path::new(&p.launch().tabs[0].folder)),
+            files::path_key(&folder)
+        );
+        assert_eq!(p.launch().roots.len(), 1);
+        assert!(parsed(&["--pick-file", "--initial-dir", file]).is_err());
+        for source in [
+            "search",
+            "shelf",
+            "recent",
+            "downloads",
+            "favorites",
+            "tabs",
+        ] {
+            let p = picker(&["--pick-file", "--source", source]);
+            assert_eq!(p.config()["source"], source);
+        }
+    }
+
+    #[test]
+    fn filtered_multi_selection_checks_each_path_before_returning() {
+        let temp = tempfile::tempdir().unwrap();
+        let a = temp.path().join("中文 报告 😀.ZIP");
+        let dir = temp.path().join("other");
+        fs::create_dir(&dir).unwrap();
+        let b = dir.join("résumé.tar.gz");
+        let c = dir.join("bad.zip.exe");
+        for f in [&a, &b, &c] {
+            fs::write(f, b"sample").unwrap();
+        }
+        let p = picker(&["--pick-file", "--filter", "*.zip; *.TAR.GZ", "--multiple"]);
+        assert!(p.matches("a.Tar.GZ"));
+        assert!(!p.matches("a.gz"));
+        assert!(!p.matches("notzip"));
+        let input = json!({"paths":[a,b,a]});
+        assert_eq!(p.submit(&input).unwrap()["paths"], json!([a, b]));
+        assert!(p.submit(&json!({"paths":[a,c]})).is_err());
+        assert!(picker(&["--pick-file"]).submit(&input).is_err());
+        assert!(
+            picker(&["--pick-file"])
+                .submit(&json!({"paths":[dir]}))
+                .is_err()
+        );
+        assert_eq!(
+            picker(&["--pick-file", "--filter", "*.*"])
+                .submit(&json!({"paths":[c]}))
+                .unwrap()["paths"],
+            json!([c])
+        );
+        fs::remove_file(&b).unwrap();
+        assert!(p.submit(&input).is_err());
+        let p = picker(&["--pick-folder"]);
+        assert!(!p.matches("a.txt"));
+        assert_eq!(
+            p.submit(&json!({"paths":[dir]})).unwrap()["paths"],
+            json!([dir])
+        );
+        assert!(p.submit(&json!({"paths":[a]})).is_err());
+    }
+
+    #[test]
+    fn shelf_selection_is_bound_to_the_paths_and_revision_shown() {
+        let _store = crate::shelf::fixture();
+        let temp = tempfile::tempdir().unwrap();
+        let original = temp.path().join("original.txt");
+        let another = temp.path().join("another.txt");
+        fs::write(&original, b"first").unwrap();
+        fs::write(&another, b"second").unwrap();
+        let snapshot = crate::shelf::request(&json!({"action":"add","paths":[original]})).unwrap();
+        let row = &snapshot["items"][0];
+        let p = picker(&["--pick-file", "--source", "shelf"]);
+        let mut selection = json!({"paths":[row["path"]],"shelf":{"revision":snapshot["revision"],"ids":[row["id"]]}});
+        assert_eq!(p.submit(&selection).unwrap()["paths"], selection["paths"]);
+        selection["paths"] = json!([another]);
+        assert!(p.submit(&selection).is_err());
+        selection["paths"] = json!([row["path"]]);
+        fs::write(&original, b"new content").unwrap();
+        assert!(p.submit(&selection).is_err());
+        crate::shelf::request(&json!({"action":"add","paths":[another]})).unwrap();
+        assert!(p.submit(&selection).is_err());
+    }
+
+    #[test]
+    fn save_returns_a_path_only_and_overwrite_is_specific_to_the_file() {
+        let temp = tempfile::tempdir().unwrap();
+        let p = picker(&["--save-file", "--filter", "*.zip;*.7z", "--name", "档案"]);
+        let target = temp.path().join("档案.zip");
+        let second = temp.path().join("Other.7z");
+        let input = json!({"directory":temp.path(),"name":"档案"});
+        let confirm = json!({"paths":[target],"overwrite":true});
+        assert_eq!(p.submit(&input).unwrap()["paths"], json!([target]));
+        assert!(!target.exists());
+        fs::write(&target, "original").unwrap();
+        fs::write(&second, "second").unwrap();
+        // A fresh request cannot skip the prompt, even with overwrite=true.
+        assert_eq!(
+            p.submit(&confirm).unwrap()["confirmOverwrite"],
+            json!(target)
+        );
+        assert_eq!(
+            p.submit(&json!({"paths":[second],"overwrite":true}))
+                .unwrap()["confirmOverwrite"],
+            json!(second)
+        );
+        assert_eq!(p.submit(&input).unwrap()["confirmOverwrite"], json!(target));
+        fs::write(&target, "updated since prompt").unwrap();
+        assert_eq!(
+            p.submit(&confirm).unwrap()["confirmOverwrite"],
+            json!(target)
+        );
+        assert_eq!(p.submit(&confirm).unwrap()["paths"], json!([target]));
+        assert_eq!(fs::read_to_string(&target).unwrap(), "updated since prompt");
+        assert_eq!(fs::read_to_string(&second).unwrap(), "second");
+        for name in [
+            "sample.exe",
+            "COM1.zip",
+            "../a.zip",
+            r"other\a.zip",
+            "a.zip:bad",
+            "..",
+            "",
+        ] {
+            assert!(
+                p.submit(&json!({"directory":temp.path(),"name":name}))
+                    .is_err()
+            );
+        }
+        assert!(
+            p.submit(&json!({"directory":temp.path().join("missing"),"name":"test"}))
+                .is_err()
+        );
+        assert_eq!(fs::read_dir(temp.path()).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn rejects_non_filesystem_targets_without_opening_or_writing_them() {
+        for name in [
+            r"sample.zip",
+            r"\\.\pipe\bad",
+            r"C:\..\temp",
+            r"C:\aux.txt",
+            r"C:\file.txt:ads",
+            r"C:\bad?.txt",
+            r"C:\bad.",
+        ] {
+            assert!(absolute(name).is_err(), "{name:?}");
+        }
+        assert_eq!(absolute(r"D:\").unwrap(), PathBuf::from(r"D:\"));
+        assert_eq!(
+            absolute(r"\\?\D:\folder\file.txt").unwrap(),
+            PathBuf::from(r"D:\folder\file.txt")
+        );
+        assert_eq!(
+            absolute(r"\\file-server\share\file.txt").unwrap(),
+            PathBuf::from(r"\\file-server\share\file.txt")
+        );
+    }
+}

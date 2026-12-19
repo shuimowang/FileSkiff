@@ -163,6 +163,161 @@ pub(super) fn groups() -> Vec<Group> {
             ],
         },
         Group {
+            title: t("文件选择器", "File picker"),
+            topics: vec![
+                Topic {
+                    name: "pick-file",
+                    args: "",
+                    summary: t(
+                        "让用户选择已有文件，返回路径",
+                        "Let the user pick existing files",
+                    ),
+                    aliases: &[],
+                    pairs: &[
+                        "--multiple",
+                        "--filter",
+                        "--initial-dir",
+                        "--source",
+                        "--index-root",
+                        "--json",
+                        "--no-dialog",
+                    ],
+                    conflicts: &["--pick-folder", "--save-file", "--name", "--select"],
+                    examples: &[
+                        "fileskiff --pick-file --filter \"*.zip;*.7z\" --json",
+                        "fileskiff --pick-file --multiple --source shelf --json",
+                    ],
+                    result: t(
+                        "确认后返回 paths 中的绝对路径。默认选一个文件，多选需加 --multiple。",
+                        "Returns absolute paths in paths. Use --multiple to select more than one file.",
+                    ),
+                },
+                Topic {
+                    name: "pick-folder",
+                    args: "",
+                    summary: t("选择一个已有文件夹", "Pick one existing folder"),
+                    aliases: &[],
+                    pairs: &[
+                        "--initial-dir",
+                        "--source",
+                        "--index-root",
+                        "--json",
+                        "--no-dialog",
+                    ],
+                    conflicts: &[
+                        "--pick-file",
+                        "--save-file",
+                        "--multiple",
+                        "--filter",
+                        "--name",
+                    ],
+                    examples: &["fileskiff --pick-folder --initial-dir \"C:\\Windows\" --json"],
+                    result: t(
+                        "选择文件夹后确认，或直接确认当前目录。paths 返回一个目录路径。",
+                        "Select a folder or confirm the current directory. The paths array contains one folder.",
+                    ),
+                },
+                Topic {
+                    name: "save-file",
+                    args: "",
+                    summary: t(
+                        "选择保存位置和文件名",
+                        "Choose a save location and file name",
+                    ),
+                    aliases: &[],
+                    pairs: &[
+                        "--name",
+                        "--filter",
+                        "--initial-dir",
+                        "--source",
+                        "--index-root",
+                        "--json",
+                        "--no-dialog",
+                    ],
+                    conflicts: &["--pick-file", "--pick-folder", "--multiple"],
+                    examples: &[
+                        "fileskiff --save-file --name \"Report\" --filter \"*.pdf\" --json",
+                    ],
+                    result: t(
+                        "已有同名文件时会提示确认。青屿只返回目标路径，文件由调用程序写入。",
+                        "An existing file requires confirmation. FileSkiff returns the path. The caller writes the file.",
+                    ),
+                },
+                Topic {
+                    name: "initial-dir",
+                    args: t("<目录>", "<folder>"),
+                    summary: t("设置选择器的起始目录", "Set the picker's starting folder"),
+                    aliases: &[],
+                    pairs: &["--pick-file", "--pick-folder", "--save-file"],
+                    conflicts: &[],
+                    examples: &["fileskiff --pick-file --initial-dir . --json"],
+                    result: t(
+                        "目录必须存在。此选项不会限制可浏览的范围。",
+                        "The folder must exist. The user can still browse elsewhere.",
+                    ),
+                },
+                Topic {
+                    name: "multiple",
+                    args: "",
+                    summary: t("允许选择多个文件", "Allow multiple files"),
+                    aliases: &[],
+                    pairs: &["--pick-file", "--source", "--filter"],
+                    conflicts: &["--pick-folder", "--save-file"],
+                    examples: &["fileskiff --pick-file --multiple --source search --json"],
+                    result: t(
+                        "按住 Ctrl 逐个选择。paths 会列出确认的文件，重复路径只保留一次。",
+                        "Hold Ctrl to pick individual files. Each selected path appears once in paths.",
+                    ),
+                },
+                Topic {
+                    name: "filter",
+                    args: t("<筛选条件>", "<patterns>"),
+                    summary: t("按扩展名限制文件类型", "Limit files by extension"),
+                    aliases: &[],
+                    pairs: &["--pick-file", "--save-file", "--multiple"],
+                    conflicts: &["--pick-folder"],
+                    examples: &[
+                        "fileskiff --pick-file --filter \"*.png;*.jpg;*.jpeg\" --multiple --json",
+                    ],
+                    result: t(
+                        "用分号分隔 *.扩展名，忽略大小写。另存时省略扩展名会补上第一项。*.* 允许所有文件。",
+                        "Separate extension patterns with semicolons. Matching ignores case. Saving without an extension adds the first one. *.* allows all files.",
+                    ),
+                },
+                Topic {
+                    name: "name",
+                    args: t("<文件名>", "<filename>"),
+                    summary: t("预填另存为文件名", "Suggest a file name when saving"),
+                    aliases: &[],
+                    pairs: &["--save-file", "--filter", "--initial-dir"],
+                    conflicts: &["--pick-file", "--pick-folder"],
+                    examples: &[
+                        "fileskiff --save-file --name \"Report.zip\" --initial-dir . --json",
+                    ],
+                    result: t(
+                        "仅传入文件名。用 --initial-dir 设置目录，用户仍可修改名称。",
+                        "Provide a name only. Use --initial-dir for the folder. The user may edit the name.",
+                    ),
+                },
+                Topic {
+                    name: "source",
+                    args: t("<来源>", "<source>"),
+                    summary: t("指定选择器首先显示的内容", "Choose the initial picker view"),
+                    aliases: &[],
+                    pairs: &["--pick-file", "--pick-folder", "--save-file"],
+                    conflicts: &[],
+                    examples: &[
+                        "fileskiff --pick-file --source tabs --json",
+                        "fileskiff --pick-file --source recent --json",
+                    ],
+                    result: t(
+                        "可选 shelf 暂存、search 搜索、recent 最近、favorites 常用位置、tabs 已打开目录、downloads 下载。",
+                        "Choose shelf, search, recent, favorites, tabs (open folders) or downloads.",
+                    ),
+                },
+            ],
+        },
+        Group {
             title: t("窗口控制", "Window controls"),
             topics: vec![
                 Topic {
@@ -610,7 +765,15 @@ pub(super) fn groups() -> Vec<Group> {
                         "Limit indexing and window reuse to a scope",
                     ),
                     aliases: &[],
-                    pairs: &["--open", "--select", "--reuse", "--list-windows"],
+                    pairs: &[
+                        "--open",
+                        "--select",
+                        "--reuse",
+                        "--list-windows",
+                        "--pick-file",
+                        "--pick-folder",
+                        "--save-file",
+                    ],
                     conflicts: &[],
                     examples: &["fileskiff --open . --index-root ."],
                     result: t(

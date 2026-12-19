@@ -69,6 +69,9 @@ impl Topic {
 
     fn sample(&self) -> &'static str {
         match self.name {
+            "pick-file" => r#"{"ok":true,"cancelled":false,"paths":["D:\\Photo.jpg"]}"#,
+            "pick-folder" => r#"{"ok":true,"cancelled":false,"paths":["C:\\Windows"]}"#,
+            "save-file" => r#"{"ok":true,"cancelled":false,"paths":["D:\\Report.pdf"]}"#,
             "select" => r#"{"ok":true,"status":"ready","selection":["C:\\Windows\\notepad.exe"]}"#,
             "query" => r#"{"ok":true,"hwnd":"123456","path":"C:\\Windows","selection":[]}"#,
             "active-window" => r#"{"ok":false,"error":"window_not_found","safeToRetry":true}"#,
@@ -80,6 +83,10 @@ impl Topic {
 
     fn notes(&self) -> Vec<&'static str> {
         let note = match self.name {
+            "pick-file" | "pick-folder" | "save-file" => t(
+                "等待用户确认，默认返回一行 JSON。取消时 cancelled=true，退出码为 1。",
+                "Waits for confirmation and prints one JSON line by default. Cancel returns cancelled=true and exit code 1.",
+            ),
             "open" | "preview" => t(
                 "路径含空格时请加双引号。使用 -- 后，剩余参数均按路径处理。",
                 "Quote paths containing spaces. After -- all remaining arguments are paths.",
@@ -317,6 +324,7 @@ fn overview(groups: &[Group]) -> String {
     );
     line(&mut text, "fileskiff --help reuse");
     line(&mut text, "fileskiff --help query");
+    line(&mut text, "fileskiff --help pick-file");
     line(&mut text, ERRORS_EXAMPLE);
     text
 }
@@ -383,8 +391,12 @@ fn exit_codes() -> Vec<ExitCode> {
     rows
 }
 
-fn exit_notes() -> [&'static str; 2] {
+fn exit_notes() -> [&'static str; 3] {
     [
+        t(
+            "选择器取消时返回 1 和 cancelled=true，请停止操作。",
+            "Picker cancellation returns 1 and cancelled=true. Stop the operation.",
+        ),
         t(
             "未加 --json 的旧式 --query 查询失败时返回 1。",
             "Legacy --query without --json returns 1 on failure.",
@@ -564,7 +576,7 @@ mod tests {
         assert_eq!(catalog["version"], VERSION);
         assert_eq!(catalog["language"], i18n::tag());
         let groups = catalog["groups"].as_array().unwrap();
-        assert_eq!(groups.len(), 5);
+        assert_eq!(groups.len(), 6);
         let mut names = HashSet::new();
         for group in groups {
             assert!(!group["title"].as_str().unwrap().is_empty());
@@ -617,12 +629,30 @@ mod tests {
                 }
             }
         }
-        assert_eq!(names.len(), 33);
+        assert_eq!(names.len(), 41);
         assert!(names.contains("errors"));
     }
 
     #[test]
     fn topics_are_never_dispatched_as_commands() {
+        for name in [
+            "pick-file",
+            "pick-folder",
+            "save-file",
+            "initial-dir",
+            "multiple",
+            "filter",
+            "name",
+            "source",
+        ] {
+            let page = help_for(&format!("--help --{name} --json")).unwrap();
+            assert_eq!(page["topic"], name);
+            if matches!(name, "pick-file" | "pick-folder" | "save-file") {
+                let detail = page["help"].as_str().unwrap();
+                assert!(detail.contains("cancelled=true"));
+                assert!(detail.contains("\"paths\""));
+            }
+        }
         let expected = help_for("--help select").unwrap();
         for arg in [
             "-h select",

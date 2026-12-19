@@ -30,16 +30,21 @@
   const name = () => t('暂存清单', 'File shelf');
   const checked = new Set();
   let state = {revision: 0, items: []};
-  let busy = false, destination = '', confirm = null, anchorId = null;
+  let busy = false, destination = '', pinned = false, confirm = null, anchorId = null;
   const selected = () => state.items.filter(item => checked.has(item.id));
   const pathNames = ids => {
     const keys = new Set(ids);
     return state.items.filter(item => keys.has(item.id)).map(item => item.path);
   };
-  const dialog = el('dialog', 'dialog shelf');
-  dialog.id = 'shelfDialog';
-  dialog.setAttribute('aria-labelledby', 'shelfTitle');
-  document.body.append(dialog);
+  const panel = document.getElementById('shelfDialog');
+  const grip = document.getElementById('shelfWidth');
+  const visible = () => !panel.hidden;
+  let drag, savedScroll = 0, syncEpoch = 0;
+  const shortcuts = window.FileSkiffShortcuts;
+  function expanded(b) {
+    b.setAttribute('aria-controls', panel.id);
+    b.setAttribute('aria-expanded', String(visible() && !q.pageFor()));
+  }
   const entry = button('shelfButton', 'shelf', '', show);
   const searchEntry = button('shelfSearchButton', 'shelf', '', show);
   const searchAdd = button('shelfSearchAdd', 'add', '', () => add(q.selection().map(i => i.path)), true);
@@ -47,6 +52,7 @@
   document.getElementById('searchLocate').before(searchAdd, searchEntry);
   function updateQuickButton(b) {
     if (!b) return;
+    expanded(b);
     const count = state.items.length;
     let badge = b.querySelector('.quick-count');
     if (!count) badge?.remove();
@@ -74,12 +80,12 @@
       if (b === entry && sizeLabel) b.append(el('span','shelf-bytes',sizeLabel));
       b.title = window.FileSkiffShortcuts.title('shelf', [name(),quantity(n),sizeLabel].filter(Boolean).join(' · '));
       b.setAttribute('aria-label', b.title);
-      b.setAttribute('aria-haspopup','dialog');
+      expanded(b);
     }
     searchAdd.title = window.FileSkiffShortcuts.title('shelfAdd', t('加入暂存清单','Add to file shelf'));
     searchAdd.setAttribute('aria-label',searchAdd.title);
   }
-  onChange(badges);
+
   window.FileSkiffShortcuts.onChange(badges);
   badges();
 
@@ -94,6 +100,13 @@
   all.type = 'checkbox';
   all.id = 'shelfAll';
   const controls = {};
+  const addSelected=button('shelfAddSelected','add','',()=>add(q.selection().map(i=>i.path)));
+  function syncSelection() {
+    if(!addSelected.isConnected) return;
+    const count=q.activePane()?.selected.size || 0;
+    addSelected.hidden=!count;
+    if(count) addSelected.replaceChildren(icon('add'),el('span','',t('加入选中的 {items}','Add {items}',{items:quantity(count)})));
+  }
   const path = el('span','shelf-path');
   const notice = el('div','shelf-notice');
   const footer = el('div','shelf-actions');
@@ -101,19 +114,26 @@
   const itemsBar = el('div','shelf-tools');
   const targetBar = el('div','shelf-destination');
   const area = el('div', 'shelf-body');
-  const info = el('p','shelf-info');
+  const info = el('div','shelf-info');
   const header = el('header','shelf-header');
-  const exit = button('shelfClose','close','',()=>dialog.close(),true);
-  dialog.append(header, area, exit);
-  area.append(info,itemsBar,list,notice,targetBar,footer,prompt,message);
+  const exit = button('shelfClose','close','',close,true);
+  panel.append(header, area);
+  area.append(footer,itemsBar,list,notice,targetBar,info,message,prompt);
+  list.tabIndex = 0;
 
   function say(text, failure = false) {
-    if (!dialog.open) { if (text) q.toast(text, failure); return; }
+    if (!visible()) { if (text) q.toast(text, failure); return; }
     message.textContent = text;
+    info.hidden = !!text || !state.items.length;
+    clearTimeout(message.timer);
+    if (text && !failure) message.timer = setTimeout(() => say(''), 4500);
     message.classList.toggle('error',failure);
   }
   function confirmAction(text, caption, action) {
+    if (confirm || busy) return;
     confirm = action;
+    prompt.setAttribute('role','alertdialog');
+    prompt.setAttribute('aria-label',text);
     const no = button('shelfCancel','',t('取消','Cancel'),cancelConfirm);
     const yes = button('shelfConfirm','',caption,() => {
       const task = confirm;
@@ -123,59 +143,89 @@
     yes.classList.add('primary');
     prompt.replaceChildren(el('span','',text), no, yes);
     prompt.hidden = false;
-    footer.hidden = true;
-    list.inert = targetBar.inert = itemsBar.inert = true;
+    controls.clear.disabled = true;
+    footer.inert = list.inert = targetBar.inert = itemsBar.inert = true;
+    controls.refresh.disabled = true;
     no.focus();
   }
   function cancelConfirm() {
+    const restore = prompt.contains(document.activeElement);
     confirm = null;
     prompt.hidden = true;
+    controls.refresh.disabled = false;
+    controls.clear.disabled = !state.items.length;
     footer.hidden = !state.items.length;
-    list.inert = targetBar.inert = itemsBar.inert = false;
+    footer.inert = list.inert = targetBar.inert = itemsBar.inert = false;
+    if (restore) focusList();
+    if (dirty) queueMicrotask(() => sync());
   }
   function update(next) {
+    if (!next.items) return;
     const previous = new Set(state.items.map(i=>i.id));
     const present = new Set(next.items.map(i=>i.id));
     for (const id of checked) if (!present.has(id)) checked.delete(id);
     for (const item of next.items) if (!previous.has(item.id)) checked.add(item.id);
     state = next;
     badges();
-    if (dialog.open) renderList();
+    if (visible()) {
+      const focused = panel.contains(document.activeElement);
+      renderList();
+      if (focused && (!panel.contains(document.activeElement) || document.activeElement.disabled)) focusList();
+    }
   }
 
+  // Only a shelf action can lock the shelf. Navigation and tab changes on
+  // the left stay live. A delayed response never takes their focus back.
   async function run(task) {
     if (busy || confirm) return;
+    ++syncEpoch;
     busy = true;
-    area.inert = true;
-    dialog.setAttribute('aria-busy','true');
-    const focus = dialog.open ? document.activeElement : null;
-    const focusedRow = focus?.closest('[data-shelf-id]');
-    const index = focusedRow ? [...list.children].indexOf(focusedRow) : -1;
+    panel.setAttribute('aria-busy','true');
     try {
       await task();
     } catch(err) {
-      if (dialog.open) {
-        try { update(await rpc('check')); } catch (_) {}
-      }
+      try { update(await rpc('check')); } catch (_) {}
       say(err.message || String(err),true);
     } finally {
       busy = false;
-      area.inert = false;
-      dialog.setAttribute('aria-busy','false');
-      if (dialog.open && !document.querySelector('dialog[open]:not(#shelfDialog)')) {
-        const target = index >= 0 ? list.children[Math.min(index, list.children.length-1)]?.querySelector('input') : null;
-        if (target) target.focus({preventScroll:true});
-        else if (focus?.isConnected && !focus.disabled) focus.focus({preventScroll:true});
-      }
+      panel.setAttribute('aria-busy','false');
+      if (dirty) sync();
     }
+  }
+
+  let dirty=false;
+  function changed() {
+    dirty=true;
+    if (!busy && !confirm && !drag) sync();
+  }
+  async function sync(check = false) {
+    if (busy || confirm || drag) return;
+    dirty=false;
+    const turn = ++syncEpoch;
+    try {
+      const result = check ? await rpc('check') : await rpc('status', {revision:state.revision});
+      if (turn !== syncEpoch || busy || drag || confirm || result.unchanged) return;
+      if (check && JSON.stringify(result.items) === JSON.stringify(state.items) && result.revision === state.revision) return;
+      update(result);
+    } catch (err) {
+      if (turn === syncEpoch && visible()) say(err.message,true);
+    }
+  }
+  function init() {
+    sync();
+    window.addEventListener('focus', () => sync(visible()));
+    document.addEventListener('visibilitychange', () => sync(visible()));
+    // Native folder notifications keep even a collapsed badge in sync.
+    // No interval that polls the disk while the shelf is idle.
   }
 
   async function add(paths) {
     if (!paths?.length) return say(t('请先选择文件或文件夹。','Select files or folders first.'),true);
     if (busy || confirm) return say(t('请先完成当前操作。','Finish the current action first.'),true);
     return run(async () => {
-      const next = await rpc('add', {paths,revision:state.revision});
+      const next = await rpc('add', {paths});
       update(next);
+      if (next.added && visible()) list.lastElementChild?.scrollIntoView({block:'nearest'});
       const parts = [];
       if (next.added) parts.push(t('已暂存 {items}', 'Added {items} to the shelf', {items:quantity(next.added)}));
       if (next.duplicates) parts.push(t('{items} 已收录或已包含在文件夹中', '{items} already included', {items:quantity(next.duplicates)}));
@@ -184,15 +234,20 @@
     });
   }
 
-  function setDestination(value) {
-    if (!value) return;
-    destination=value;
-    path.textContent = path.title = value;
-    for (const key of ['here','other']) {
-      const data = key==='here'?q.activePane():q.otherPane();
-      controls[key].setAttribute('aria-pressed',String(!!data && q.same(data.path,value)));
-    }
-    controls.copy.title = t('复制到 ','Copy to ') + destination;
+  function folderLabel(node, value) {
+    if (node.title===value && node.childElementCount) return;
+    const leaf=q.basename(value);
+    const start=value.endsWith(leaf)?value.length-leaf.length:0;
+    node.replaceChildren(el('bdi','shelf-prefix',value.slice(0,start)),el('bdi','shelf-leaf',value.slice(start)));
+    node.title=value;
+  }
+  function syncFolder() {
+    if (!visible() || !controls.copy) return;
+    if (!pinned) destination = q.activePane()?.path || '';
+    folderLabel(path,destination);
+    controls.here.hidden = !pinned;
+    controls.copy.title = t('复制到 ', 'Copy to ') + destination;
+    controls.move.title = t('移动到 ', 'Move to ') + destination;
   }
 
   function updateSelection() {
@@ -208,13 +263,14 @@
     summary.textContent = t('已选 {n} / {total}', '{n} of {total} selected', {n,total})
       + (n>folders?'  ·  '+q.formatSize(bytes):'')
       + (folders?'  ·  '+quantity(folders,'folder'):'');
+    controls.copyPath.disabled = !n;
     for (const row of list.querySelectorAll('[data-shelf-id]')) {
       const active=checked.has(+row.dataset.shelfId);
       row.querySelector('input').checked=active;
       row.classList.toggle('chosen',active);
     }
     controls.remove.disabled = !n;
-    controls.copy.disabled = controls.archive.disabled = !n || problems>0;
+    controls.move.disabled = controls.copy.disabled = controls.archive.disabled = !n || problems>0;
     controls.send.disabled = !n || !!folders || problems>0;
     controls.phone.hidden = !window.FileSkiffLan.canSendToPhone();
     controls.phone.disabled = controls.phone.hidden || !n || !!folders || problems>0;
@@ -270,7 +326,7 @@
     if (scope.length!==ids.length || scope.some(i=>i.issue) || revision!==fresh.revision) {
       update(fresh);
       list.querySelector('.invalid')?.scrollIntoView({block:'nearest'});
-      say('',true);
+      say(t('暂存清单已变化，请重新选择。', 'The shelf changed. Select the files again.'),true);
       return null;
     }
     return scope;
@@ -283,67 +339,114 @@
     }
     return run(async()=>{
       const fresh=await validate([item.id]);
-      if(!fresh || !dialog.open) return;
+      if(!fresh || !visible()) return;
       const quick=document.getElementById('quickLook');
       const shown = window.QingyuPreview.show(fresh[0],{nested:true,edit:false});
-      if(quick.open)quick.addEventListener('close',()=>{if(dialog.open)check();},{once:true});
+      if(quick.open)quick.addEventListener('close',()=>{if(visible())check();},{once:true});
       await shown;
     });
   }
 
-  function locate(item) {
-    if (busy) return;
-    dialog.close();
-    q.locateSearchItem(item, true).catch(error=>q.toast(error.message,true));
+  function locate(item, newTab=false) {
+    if (busy || confirm) return;
+    q.locateSearchItem(item,newTab).catch(error=>say(error.message,true));
   }
-
+  function open(item) {
+    if (!item || item.issue) return;
+    run(async()=>{
+      const fresh=await validate([item.id]);
+      if (fresh && visible()) await q.open(fresh[0]);
+    });
+  }
+  const ids = () => selected().map(i=>i.id);
+  const idOf = row => +row.dataset.shelfId;
+  function pick(item, extend, toggle) {
+    const start=state.items.findIndex(i=>i.id===anchorId);
+    const end=state.items.indexOf(item);
+    if (end < 0) return;
+    if (!toggle) checked.clear();
+    if (extend && start >= 0) {
+      for (const it of state.items.slice(Math.min(start,end),Math.max(start,end)+1)) checked.add(it.id);
+    } else {
+      if (checked.has(item.id)) checked.delete(item.id); else checked.add(item.id);
+      anchorId=item.id;
+    }
+    updateSelection();
+  }
+  function menu(event, row, item) {
+    event.preventDefault();
+    if (busy || confirm) return;
+    if (!checked.has(item.id)) pick(item,false,false);
+    const disabled=selected().some(i=>i.issue);
+    const batch=ids();
+    q.shelfMenu(event,row,[
+      [t('打开','Open'),'folder',shortcuts.first('open'),()=>open(item),!!item.issue],
+      [t('定位到来源','Show in folder'),'folder',shortcuts.first('locate'),()=>locate(item)],
+      [t('预览','Preview'),'preview',shortcuts.first('quickLook'),()=>preview(item),!!item.issue||!window.QingyuPreview.supports(item)],
+      null,
+      [t('复制','Copy'),'copy',shortcuts.first('copy'),()=>process('clipboard',batch),disabled],
+      [t('复制路径','Copy path'),'copy',shortcuts.first('copyPath'),()=>process('paths',batch)],
+      [t('压缩…','Archive…'),'archive','',()=>process('archive',batch),disabled],
+      null,
+      [t('移出清单','Remove from shelf'),'close','Del',()=>remove(batch)],
+    ]);
+  }
   function renderList() {
-    if (!dialog.open) return;
+    if (!visible()) return;
     const offset = list.scrollTop;
+    const focused = document.activeElement?.closest('[data-shelf-id]');
+    const index = focused ? [...list.children].indexOf(focused) : -1;
     const hasItems=state.items.length>0;
     list.replaceChildren();
     footer.hidden=itemsBar.hidden=targetBar.hidden=!hasItems;
+    info.hidden=!hasItems || !!message.textContent;
     controls.clear.disabled=!hasItems;
     if (!hasItems) {
-      const empty = el('div','shelf-empty');
-      empty.append(icon('shelf'),el('strong','',t('把散落的文件放到一起','Collect files from different folders')),
-        el('p','',t('在文件夹或搜索结果中右键添加，也可以拖到状态栏的「暂存」。',
-          'Right-click items in a folder or search results to add them, or drag them to Shelf in the status bar.')));
-      const picked=q.selection().map(i=>i.path);
-      if(picked.length)empty.append(button('shelfAddSelected','add',t('加入选中的 {items}','Add {items}', {items:quantity(picked.length)}),()=>add(picked)));
+      const empty=el('div','shelf-empty');
+      empty.append(icon('shelf'),el('strong','',t('拖动文件或文件夹到这里','Drop files or folders here')),
+        el('p','',shortcuts.title('shelfAdd',t('在左侧选择文件后加入暂存','Add selected files from the left'))),
+        el('span','',t('仅保存位置，原文件留在原处。','Only references are saved. Originals stay in place.')));
+      empty.append(addSelected);
       list.append(empty);
+      syncSelection();
     }
     const rows = document.createDocumentFragment();
     for (const item of state.items) {
       const row=el('div','shelf-row');
+      row.tabIndex=-1;
       row.dataset.shelfId=item.id;
       row.classList.toggle('invalid',!!item.issue);
-      const label=el('label','shelf-pick');
+      const label=el('div','shelf-pick');
       const box=el('input');
       box.type='checkbox';
       box.setAttribute('aria-label',item.name);
       box.addEventListener('click',event=>{
-        const items=state.items;
-        const previous=items.findIndex(i=>i.id===anchorId);
-        const current=items.indexOf(item);
-        if(event.shiftKey && previous>=0 && current>=0){
-          for (const between of items.slice(Math.min(previous,current),Math.max(previous,current)+1)){
+        const previous=state.items.findIndex(i=>i.id===anchorId);
+        const current=state.items.indexOf(item);
+        if(event.shiftKey && previous>=0){
+          for (const between of state.items.slice(Math.min(previous,current),Math.max(previous,current)+1)){
             if(box.checked) checked.add(between.id); else checked.delete(between.id);
           }
         }else anchorId=item.id;
-      });
-      box.addEventListener('change',()=>{
         if (box.checked) checked.add(item.id); else checked.delete(item.id);
         updateSelection();
+      });
+      row.addEventListener('contextmenu', e=>menu(e,row,item));
+      row.addEventListener('pointerdown', e=>startDrag(e,row,item));
+      row.addEventListener('click',e=>{
+        if (!e.target.closest('button,input') && !confirm && !busy && e.detail<2) pick(item,e.shiftKey,e.ctrlKey || e.metaKey);
+      });
+      row.addEventListener('dblclick',e=>{
+        if (!e.target.closest('button,input')) open(item);
       });
       const copy=el('span','shelf-source');
       const display=el('bdi','shelf-name',item.name);
       display.title=item.path;
       const folder=q.parentOf(item.path) || '';
-      const source=el('bdi','shelf-parent',folder);
-      source.title=folder;
+      const source=el('span','shelf-parent');
+      folderLabel(source,folder);
       copy.append(display,source);
-      label.append(box,q.fileIcon(item,'file-icon',false,true),copy);
+      label.append(box,q.fileIcon(item),copy);
       const size=el('span','shelf-size',item.issue || (item.isDir?t('文件夹','Folder'):q.formatSize(item.size)));
       size.title=size.textContent;
       const tools=el('div','shelf-row-tools');
@@ -361,35 +464,119 @@
     }
     list.append(rows);
     list.scrollTop=offset;
+    if (focused) (list.querySelector('[data-shelf-id="'+idOf(focused)+'"]') ||
+      list.children[Math.min(index,list.children.length-1)]?.closest('[data-shelf-id]') || list).focus({preventScroll:true});
     if(hasItems)q.scheduleIcons();
     updateSelection();
   }
 
-  function process(action) {
-    if (action==='phone' && !window.FileSkiffLan.canSendToPhone()) return;
-    const ids=selected().map(item=>item.id);
-    if(!ids.length)return;
-    return run(async()=>{
-      const items=await validate(ids);
-      if(!items || !dialog.open)return;
-      const shelf={ revision:state.revision, ids };
-      if(action==='copy'){
-        const dest=destination;
-        say(t('正在复制…','Copying…'));
-        const result=await rpc('copy',{...shelf,path:dest});
+  function process(action, targets=ids(), dest=destination) {
+    if (!targets.length || busy || confirm) return;
+    const revision=state.revision;
+    const execute = () => run(async()=>{
+      if (revision!==state.revision) throw Error(t('暂存清单已变化，请重新选择。','The shelf changed. Select the files again.'));
+      if (action==='paths') {
+        const paths=pathNames(targets);
+        await q.rpc('copy_text',{text:paths.join('\r\n')});
+        return say(t('已复制 {n} 个路径',paths.length===1?'Copied 1 path':'Copied {n} paths',{n:paths.length}));
+      }
+      const items=await validate(targets);
+      if(!items || !visible()) return;
+      const shelf={revision, ids:targets};
+      if (action==='clipboard') {
+        await rpc('clipboard',shelf);
+        return say(t('已复制 ','Copied ')+quantity(targets.length));
+      }
+      if(action==='copy' || action==='move'){
+        const moving=action==='move';
+        say(moving?t('正在移动…','Moving…'):t('正在复制…','Copying…'));
+        const result=await rpc(action,{...shelf,path:dest});
         update(result);
         q.refresh(true).catch(()=>{});
-        const done=result.outputs?.length||0;
-        const partial=done!==ids.length;
-        say(t('已复制 {n} / {total} 项到 {path}', 'Copied {n} of {total} to {path}', {n:done,total:ids.length,path:dest}),partial);
+        const n=moving?result.moved:result.outputs?.length||0;
+        const args={n,total:targets.length,path:dest};
+        const text=moving?t('已移动 {n} / {total} 项到 {path}','Moved {n} of {total} to {path}',args):
+          t('已复制 {n} / {total} 项到 {path}', 'Copied {n} of {total} to {path}',args);
+        say([text,result.warning].filter(Boolean).join(' · '),!!result.warning || n!==targets.length);
         return;
       }
-      dialog.close();
-      if(action==='archive') return window.QingyuArchive.create(items,destination,{shelf});
+      if(action==='archive') return window.QingyuArchive.create(items,dest,{shelf});
+      if(action==='phone' && !window.FileSkiffLan.canSendToPhone()) return;
       await window.FileSkiffLan.show(items,action==='phone'?'phone':'send',{shelf});
     });
+    if (action==='move') return confirmAction(
+      t('将 {items} 的原件移动到 {path}？','Move the originals of {items} to {path}?',{items:quantity(targets.length),path:dest}),
+      t('移动','Move'),execute);
+    return execute();
   }
 
+  // Stay inside the WebView while crossing the divider. Hand the pointer
+  // to Windows exactly once when it leaves the window with the button down.
+  function startDrag(event,row,item) {
+    if (event.button!==0 || !event.isPrimary || event.target.closest('button,input') || item.issue || busy || confirm) return;
+    drag={id:event.pointerId,x:event.clientX,y:event.clientY,row,item};
+  }
+  function finishDrag() {
+    const g=drag;
+    drag=null;
+    if(!g) return;
+    if (dirty) queueMicrotask(() => sync());
+    g.overlay?.remove();
+    g.target?.classList.remove('qingyu-drop-target');
+    if(panel.hasPointerCapture(g.id)) panel.releasePointerCapture(g.id);
+    return g;
+  }
+  function dragTarget(e) {
+    const drop=q.dropTarget(document.elementFromPoint(e.clientX,e.clientY));
+    if(!drop || drop.shelf) return;
+    const dest=drop.item?.isDir ? drop.item.path : drop.pane?.path;
+    if(!dest || drag.paths.some(path=>q.same(path,dest))) return;
+    const move=e.shiftKey && !e.ctrlKey;
+    const targets=drag.ids.filter((id,i)=>e.ctrlKey || !q.same(q.parentOf(drag.paths[i]),dest));
+    if(targets.length) return {node:drop.node,dest,targets,move};
+  }
+  function dragOver(event) {
+    const g=drag;
+    if(!g || event.pointerId!==g.id) return;
+    if(!(event.buttons&1)) return finishDrag();
+    if(!g.overlay) {
+      if(Math.hypot(event.clientX-g.x,event.clientY-g.y)<5) return;
+      if(!checked.has(g.item.id)) pick(g.item,false,false);
+      if(selected().some(i=>i.issue)) return finishDrag();
+      g.ids=ids();
+      g.paths=pathNames(g.ids);
+      g.overlay=el('div','qingyu-drag-label');
+      document.body.append(g.overlay);
+      panel.setPointerCapture(g.id);
+    }
+    const {clientX:x,clientY:y}=event;
+    if(x<0||y<0||x>=innerWidth||y>=innerHeight) {
+      finishDrag();
+      const shelf={revision:state.revision,ids:g.ids};
+      run(()=>q.rpc('shelf_drag',{paths:g.paths,shelf}));
+      return;
+    }
+    const hit=dragTarget(event);
+    if(g.target!==hit?.node) {
+      g.target?.classList.remove('qingyu-drop-target');
+      g.target=hit?.node;
+      g.target?.classList.add('qingyu-drop-target');
+    }
+    g.overlay.textContent=hit?(hit.move?t('移动到 ','Move to '):t('复制到 ','Copy to '))+q.basename(hit.dest)+' · '+quantity(hit.targets.length):quantity(g.ids.length);
+    g.overlay.style.left=Math.max(6,Math.min(x+13,innerWidth-g.overlay.offsetWidth-8))+'px';
+    g.overlay.style.top=Math.max(6,Math.min(y+12,innerHeight-36))+'px';
+  }
+  document.addEventListener('pointermove',dragOver,true);
+  document.addEventListener('pointerup',event=>{
+    if(drag?.id!==event.pointerId) return;
+    const hit=drag.overlay && dragTarget(event);
+    const g=finishDrag();
+    if(!g.overlay) return;
+    event.preventDefault();
+    if(hit) process(hit.move?'move':'copy',hit.targets,hit.dest);
+  },true);
+  document.addEventListener('pointercancel',finishDrag,true);
+  window.addEventListener('blur',finishDrag);
   function check() {
     return run(async()=>{
       update(await rpc('check'));
@@ -399,45 +586,71 @@
     });
   }
 
-  async function show() {
-    if (dialog.open || document.querySelector('dialog:modal')) return;
-    anchorId = null;
+  function labelPanel() {
+    grip.setAttribute('aria-label',t('调整暂存栏宽度','Resize shelf'));
     header.replaceChildren(icon('shelf'), el('h2','',name()),titleCount);
     header.querySelector('h2').id='shelfTitle';
     controls.clear=button('shelfClear','',t('清空','Clear'),clear);
-    header.append(button('shelfRefresh','refresh',t('核对来源','Check sources'),check,true),controls.clear);
-    exit.title=t('关闭清单','Close shelf');
+    controls.refresh=button('shelfRefresh','refresh',t('核对来源','Check sources'),check,true);
+    header.append(controls.refresh,controls.clear,exit);
+    exit.title=t('收起暂存栏','Hide shelf');
     exit.setAttribute('aria-label',exit.title);
-    info.textContent=t('仅保留本窗口的路径引用。移出或清空不会删除文件，关窗后清单清空。',
-      'This window keeps references only. Removing items leaves files intact. The shelf clears when the window closes.');
-    message.textContent='';
-    list.setAttribute('aria-label', name());
+    info.textContent=t('移出或清空只影响清单，原文件保留。','Removing or clearing items keeps the originals.');
+    list.setAttribute('aria-label',name());
     const selectAll=el('label','shelf-select-all');
     all.setAttribute('aria-label',t('全选','Select all'));
     selectAll.append(all,summary);
-    controls.remove=button('shelfRemove','',t('移出所选','Remove selected'),()=>remove(selected().map(i=>i.id)));
+    controls.remove=button('shelfRemove','',t('移出所选','Remove selected'),()=>remove(ids()));
     itemsBar.replaceChildren(selectAll,controls.remove);
-    const other=q.otherPane();
-    controls.here=button('shelfHere','',t('当前目录','Here'),()=>setDestination(q.activePane()?.path));
-    controls.other=button('shelfOther','',t('另一栏','Other pane'),()=>setDestination(other?.path));
-    controls.other.hidden=!other;
-    controls.choose=button('shelfChoose','',t('浏览…','Browse…'),()=>run(async()=>{
+    controls.here=button('shelfHere','',t('当前目录','Here'),()=>{pinned=false;syncFolder();});
+    controls.choose=button('shelfChoose','folder',t('浏览…','Browse…'),()=>run(async()=>{
       const picked=await q.rpc('pick_folder',{path:destination});
-      if(picked)setDestination(picked);
+      if(picked){pinned=true;destination=picked;syncFolder();}
     }));
-    targetBar.replaceChildren(el('span','',t('输出到','Save to')),path,controls.here,controls.other,controls.choose);
-    controls.copy=button('shelfCopy','copy',t('复制到目录','Copy to folder'),()=>process('copy'));
-    controls.copy.classList.add('primary');
-    controls.archive=button('shelfArchive','archive',t('压缩…','Archive…'),()=>process('archive'));
+    targetBar.replaceChildren(el('span','',t('输出到','Save to')),path,controls.here,controls.choose);
+    controls.copy=button('shelfCopy','copy',t('复制到','Copy to'),()=>process('copy'));
+    controls.move=button('shelfMove','shelf-move',t('移动到','Move to'),()=>process('move'));
+    controls.copyPath=button('shelfCopyPath','shelf-path',t('复制路径','Copy path'),()=>process('paths'),true);
+    controls.archive=button('shelfArchive','archive',t('压缩','Archive'),()=>process('archive'));
     controls.send=button('shelfSend','lan',t('发到电脑','Send to PC'),()=>process('send'));
     controls.phone=button('shelfPhone','lan-phone',t('发到手机','Send to phone'),()=>process('phone'));
-    footer.replaceChildren(controls.archive,controls.send,controls.phone,controls.copy);
-    setDestination(other?.path || q.activePane()?.path);
+    footer.replaceChildren(controls.copy,controls.move,controls.archive,controls.send,controls.phone,controls.copyPath);
     cancelConfirm();
-    dialog.showModal();
+  }
+
+  function focusList() {
+    (list.querySelector('.chosen') || list.querySelector('.shelf-row') || list).focus({preventScroll:true});
+  }
+  function close() {
+    if (!visible()) return;
+    savedScroll=list.scrollTop;
+    finishDrag();
+    cancelConfirm();
+    message.textContent='';
+    clearTimeout(message.timer);
+    q.layoutShelf(false);
+    list.replaceChildren();
+    badges();
+  }
+  function show() {
+    if (document.querySelector('dialog:modal')) return;
+    const fromSearch=q.searchOpen(), fromPage=!!q.pageFor();
+    if (!q.leavePage(false)) return;
+    if (fromSearch) q.closeSearch();
+    if (visible()) {
+      if (fromSearch || fromPage) return focusList();
+      return close();
+    }
+    pinned=false;
+    if (message.classList.contains('error')) say('');
+    labelPanel();
+    q.layoutShelf(true);
+    syncFolder();
+    badges();
     renderList();
-    exit.focus({preventScroll:true});
-    if (!busy) await check();
+    list.scrollTop=savedScroll;
+    focusList();
+    sync(true);
   }
 
   all.addEventListener('change',()=>{
@@ -445,34 +658,68 @@
     if(all.checked) for (const item of state.items) checked.add(item.id);
     updateSelection();
   });
-  dialog.addEventListener('cancel',event=>{
-    if(confirm){event.preventDefault();cancelConfirm();}
-  });
-  dialog.addEventListener('close',()=>{
-    cancelConfirm();
-    list.replaceChildren();
-  });
-  dialog.addEventListener('keydown',event=>{
-    if (busy || confirm || event.altKey || event.isComposing) return;
-    if (event.ctrlKey && event.key.toLowerCase()==='a'){
-      event.preventDefault();all.checked=true;all.dispatchEvent(new Event('change'));return;
-    }
-    if(['ArrowUp','ArrowDown'].includes(event.key) && event.target === exit) {
+
+  function routeKey(event,cmd) {
+    if (!visible()) return false;
+    const {target,key}=event;
+    const inside=panel.contains(target);
+    if(cmd==='otherPane' || (key==='Tab' && !event.shiftKey && !event.ctrlKey &&
+        (target.matches('.viewport') || target.matches('.shelf-row, .shelf-list')))) {
       event.preventDefault();
-      (event.key==='ArrowUp' ? list.lastElementChild : list.firstElementChild)?.querySelector('input')?.focus();
-      return;
+      if (inside) q.activePane()?.viewport?.focus({preventScroll:true}); else focusList();
+      return true;
     }
-    if(event.key==='Delete' && !event.repeat){event.preventDefault();remove(selected().map(i=>i.id));return;}
-    const row=event.target.closest('[data-shelf-id]');
-    if(!row)return;
-    const item=state.items.find(i=>i.id===+row.dataset.shelfId);
-    if((event.key==='Enter' || event.key===' ') && !event.ctrlKey && event.target.matches('input') && item && !item.issue){
-      event.preventDefault();if(!event.repeat) preview(item);return;
+    if (!inside) return false;
+    // Whitelist global navigation only. A focused shelf must never forward
+    // Delete, Cut or other item commands to the underlying folder selection.
+    if (['shelf','settings','shortcuts','address','filter','newWindow','newTab','closeTab','nextTab',
+      'previousTab','duplicateTab','reopenTab','preview','search','sidebar','split'].includes(cmd) ||
+      (event.ctrlKey && /^[1-9]$/.test(key))) return false;
+    if(key==='Escape') {
+      event.preventDefault();
+      if (!event.repeat) {
+        if(drag) finishDrag();
+        else if(confirm) { cancelConfirm(); focusList(); }
+        else close();
+      }
+      return true;
     }
-    if(!['ArrowDown','ArrowUp'].includes(event.key))return;
+    if (key==='Tab' || ((key==='Enter' || key===' ') && target.closest('button'))) return true;
+    if (cmd==='copy' && target.closest('.shelf-destination') && !window.getSelection()?.isCollapsed) return true;
+    if (key===' ' && target===all) return true;
     event.preventDefault();
-    const rows=[...list.children],index=rows.indexOf(row);
-    rows[Math.max(0,Math.min(rows.length-1,index+(event.key==='ArrowDown'?1:-1)))]?.querySelector('input')?.focus();
+    if (confirm || busy || drag || event.isComposing) return true;
+    const row=target.closest('[data-shelf-id]');
+    const item=row && state.items.find(i=>i.id===idOf(row));
+    if(['ArrowDown','ArrowUp','Home','End'].includes(key) && state.items.length){
+      const index=state.items.indexOf(item);
+      const pos=key==='Home'?0:key==='End'?state.items.length-1:
+        Math.max(0,Math.min(state.items.length-1,index+(key==='ArrowDown'?1:-1)));
+      list.children[pos].focus();
+      if(!event.ctrlKey) pick(state.items[pos],event.shiftKey,false);
+      return true;
+    }
+    if(event.repeat) return true;
+    if(cmd==='selectAll') {all.checked=true;all.dispatchEvent(new Event('change'));}
+    else if(cmd==='refresh') check();
+    else if(cmd==='recycle' || key==='Delete') remove(ids());
+    else if(cmd==='copy') process('clipboard');
+    else if(cmd==='copyPath') process('paths');
+    else if(cmd==='archive') process('archive');
+    else if(item) {
+      if(cmd==='contextMenu') {
+        const box=row.getBoundingClientRect();
+        menu({preventDefault(){},clientX:box.left+24,clientY:box.bottom},row,item);
+      } else if(cmd==='locate'||cmd==='locateNew') locate(item,cmd==='locateNew');
+      else if(cmd==='open') open(item);
+      else if(cmd==='quickLook' && !item.issue) preview(item);
+      else if(event.ctrlKey && key===' ') pick(item,false,true);
+    }
+    return true;
+  }
+  onChange(()=>{
+    badges();
+    if (visible()) {labelPanel();syncFolder();renderList();say('');}
   });
-  window.FileSkiffShelf={add,show,pathNames,updateQuickButton};
+  window.FileSkiffShelf={init,changed,add,show,close,pathNames,updateQuickButton,syncFolder,syncSelection,routeKey};
 })();

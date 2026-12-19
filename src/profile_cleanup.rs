@@ -61,6 +61,7 @@ enum Dir {
 #[derive(Clone, Copy)]
 enum Kind {
     Recent,
+    Shelf,
     CopyLog,
     LegacyBinary,
     Database,
@@ -82,9 +83,12 @@ enum Kind {
 impl Kind {
     fn group(self) -> Group {
         match self {
-            Self::Settings | Self::Places | Self::Monitors | Self::CopyLog | Self::Recent => {
-                Group::Settings
-            }
+            Self::Settings
+            | Self::Places
+            | Self::Monitors
+            | Self::CopyLog
+            | Self::Recent
+            | Self::Shelf => Group::Settings,
             Self::Password => Group::Passwords,
             _ => Group::Cache,
         }
@@ -140,6 +144,7 @@ fn kind(parent: Dir, name: &str) -> Option<Kind> {
     Some(match (parent, name) {
         (Rust | Scoped, "settings.json") => Kind::Settings,
         (Rust | Scoped, crate::recent::FILE_NAME) => Kind::Recent,
+        (Rust | Scoped, crate::shelf::FILE_NAME) => Kind::Shelf,
         (Rust | Scoped, s) if crate::copy_log::is_name(s) => Kind::CopyLog,
         (Compatibility, "Qingyu.Compatibility.exe") => Kind::LegacyBinary,
         (Root | ScopedLegacy, "folder-monitors.xml") => Kind::Monitors,
@@ -179,6 +184,7 @@ fn recognizable(kind: Kind, path: &Path, file: &File, len: u64) -> bool {
         match kind {
             CopyLog => return Some(crate::copy_log::owns(path, file)),
             Recent => return Some(crate::recent::owns(file)),
+            Shelf => return Some(crate::shelf::owns(file)),
             LegacyBinary => {
                 if len != 75_034_112 {
                     return None;
@@ -660,6 +666,31 @@ mod tests {
     fn write(path: &Path, data: &[u8]) {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, data).unwrap();
+    }
+
+    #[test]
+    fn shelf_cleanup_verifies_the_snapshot_without_following_its_entries() {
+        let _session = crate::shelf::fixture();
+        let (temp, root) = fixture();
+        let storage = root.join("Rust");
+        let shelf = storage.join(crate::shelf::FILE_NAME);
+        let fake = storage
+            .join("Scopes/0123456789ABCDEF01234567")
+            .join(crate::shelf::FILE_NAME);
+        let source = temp.path().join("retain.txt");
+        write(&fake, br#"{"format":"FileSkiff.Shelf/1","items":[]}"#);
+        write(&source, b"retain");
+        crate::shelf::set_storage(&storage);
+        crate::shelf::request(&json!({"action":"add","paths":[source]})).unwrap();
+        let plan = inspect_root(&root).unwrap();
+        assert_eq!(plan.files.len(), 1);
+        assert_eq!(plan.files[0].path, shelf);
+        plan.apply(true, false, false).unwrap();
+        assert!(shelf.is_file());
+        plan.apply(false, true, false).unwrap();
+        assert!(!shelf.exists());
+        assert!(fake.is_file());
+        assert_eq!(fs::read(&source).unwrap(), b"retain");
     }
 
     #[test]

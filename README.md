@@ -2,14 +2,22 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[Download for Windows x64 · 2.0.0-preview.52 · 11.34 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.52/FileSkiff.exe) · [Release notes and checksums](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.52)
+[Download for Windows x64 · 2.0.0-preview.55 · 11.59 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.55/FileSkiff.exe) · [Release notes and checksums](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.55)
 
 FileSkiff is a Windows file manager built with Rust. **Double-click `FileSkiff.exe` to get started.** Search local drives, preview files, work with archives, monitor folders and send files between Windows PCs from one app.
 
-**2.0.0-preview.52** adds two rows of shortcuts above your saved favorites. Open **Desktop**, **Downloads** or **Documents** from the first row. The second row opens **Recent**, **Shelf** and **Bin**. Your existing favorites and drives keep their order.
+**2.0.0-preview.55** lets you use a folder you already have open in FileSkiff when attaching a file. Turn on [File dialog tools](#pick-files-with-fileskiff) under **Settings → System integration**. This feature is off by default.
+
+- In a supported Windows dialog, press **Ctrl+G** to jump to the current FileSkiff folder. Press **Ctrl+Shift+O** to search, preview and pick a file in FileSkiff.
+- We tested both shortcuts in Chrome’s ZIP upload dialog. FileSkiff kept the `*.zip` filter and filled in the full path. Click **Open** in Chrome to confirm. Canceling the picker leaves the original file name intact.
+- Press **Ctrl+Shift+S** to open the [file shelf](#file-shelf) on the right. Browse other folders on the left as you collect items. All windows share the shelf, and it survives restarts.
+
+![FileSkiff’s file picker showing the ZIP filter and the selected file name](docs/screenshots/en-picker.png)
+
+**Sidebar shortcuts** give you quick access to **Desktop**, **Downloads** and **Documents** in the first row and **Recent**, **Shelf** and **Bin** in the second. Your saved favorites and drives keep their order below.
 
 - **Recent** opens in the current tab. Search by name or path across the last **100 items** opened in FileSkiff. This history stays on your PC across restarts. Turn off **Keep recent items**, remove individual entries or clear the history without touching the files. **Downloads** lists files in your Downloads folder by modification time, independently of this history.
-- **Shelf** collects items from different folders. Drag files onto its icon and check the badge for the current count. The shelf clears when you close its window.
+- **Shelf** shows the item count on its badge. Drag files onto the icon to add them. Drag checked items back to the left pane to copy them, or hold **Shift** while dragging to move the originals after confirmation.
 - **Bin** opens the Windows Recycle Bin in the current tab. Search by name or original folder, sort by deletion date or size, and restore one or more items. FileSkiff skips name conflicts. Press `Alt+Left` or `Esc` in Recent or Bin to return to your folder with the same selection and scroll position.
 
 ![Recent items grouped by day with names, locations and quick actions](docs/screenshots/en-recent.png)
@@ -25,7 +33,7 @@ FileSkiff is a Windows file manager built with Rust. **Double-click `FileSkiff.e
 - **Language and startup**　The language defaults to **Follow system**. Press `Ctrl+,` and open **General** to enable **Start when I sign in to Windows**. This option is off by default. When enabled, FileSkiff starts in the background and resumes active monitoring rules without opening a window.
 - **Paths and drive space**　Focusing the address bar selects the full path. Press `Ctrl+L` or `Alt+D`, then `Ctrl+C` to copy it. A thin bar under each drive in the sidebar shows the percentage of space used.
 
-**Built-in command help**　Open **Settings → System integration → Command help** and search by command name, keyword or error code. Try `select` and click `--select` to see its usage, related options and results. Each example has its own copy button. Viewing and copying examples requires no `PATH` setup and never runs a command.
+**Built-in command help**　Browse **41 topics and 56 examples**. Open **Settings → System integration → Command help** and search by command name, keyword or error code. Try `select` and click `--select` to see its usage, related options and results. Each example has its own copy button. Viewing and copying examples requires no `PATH` setup and never runs a command.
 
 ![Built-in command help with searchable commands, usage details and a copy button for each example](docs/screenshots/en-command-help.png)
 
@@ -75,14 +83,14 @@ In this order sheet, enter `G6` in the address box and press **Enter**. The form
 
 ## Get started
 
-1. Download `FileSkiff.exe` from [2.0.0-preview.52](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.52), save it in a folder you plan to keep, and run it as your regular Windows user. The preview build is unsigned. You can check its SHA-256 against `SHA256SUMS.txt` on the release page.
+1. Download `FileSkiff.exe` from [2.0.0-preview.55](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.55), save it in a folder you plan to keep, and run it as your regular Windows user. The preview build is unsigned. You can check its SHA-256 against `SHA256SUMS.txt` on the release page.
 2. Open **Settings → General → Language** to choose 简体中文, English, 繁體中文, 日本語 or 한국어. Select **Follow system** to use the Windows display language when supported. A manual selection takes effect immediately and is saved for future sessions.
 3. In the file list, press **Ctrl+F** to search by name. Try `report file:` for files or `report folder:` for folders. FileSkiff builds its own local index in the background and reuses it on subsequent launches. Results appear as indexing progresses. [See search in action](docs/screenshots/en-search.png)
 
 <details>
-<summary>Verify the Windows x64 download (11.34 MiB, 11,893,760 bytes)</summary>
+<summary>Verify the Windows x64 download (11.59 MiB, 12,155,392 bytes)</summary>
 
-From the download folder, run `Get-FileHash .\FileSkiff.exe -Algorithm SHA256` in PowerShell. The SHA-256 for `2.0.0-preview.52` is `1857FD38BBEBF4F0ED93D192793E2737CA3D52BDCAF1469E850399DE9D344B94`.
+From the download folder, run `Get-FileHash .\FileSkiff.exe -Algorithm SHA256` in PowerShell. The SHA-256 for `2.0.0-preview.55` is `BF4D9651259250E4471FF59642855FFC3C26E60F65C0A5B1E52BCDD15B449E69`.
 
 </details>
 
@@ -288,6 +296,18 @@ Transfer folders, user documents, unrelated programs and unrecognized data are p
 
 In **Settings → System integration**, you can configure the Windows context menu and your user PATH independently. Both are optional for Quicker.
 
+### Pick files with FileSkiff
+
+Turn on **Settings → System integration → File dialog tools**. A toolbar appears next to supported Windows Open, Save As and folder selection dialogs. You can disable the toolbar and shortcuts separately or exclude apps by executable name. Custom dialogs and apps running as administrator may be unsupported.
+
+Open the folder containing your ZIP file in FileSkiff, then click the upload button in Chrome. In the Windows dialog, press **Ctrl+G** to jump to that folder or **Ctrl+Shift+O** to choose a file in FileSkiff. FileSkiff waits for the dialog controls to load and keeps its buttons clear of the taskbar.
+
+**FileSkiff fills in one path at a time.** Confirm the choice in the original dialog. For multi-selection across folders, apps can call the standalone picker directly. Use `--pick-file` for files, `--pick-folder` for a folder or `--save-file` for a save location. Each command waits for you to confirm or cancel, then returns JSON. The calling app writes the file. This example lets you select multiple archives from your shelf.
+
+```powershell
+fileskiff --pick-file --source shelf --multiple --filter "*.zip;*.7z" --json
+```
+
 ### System tray, Win+E and quitting FileSkiff
 
 - **Open FileSkiff.** The tray icon appears automatically while FileSkiff is running. Click or double-click it to return to your most recent window or open a new one. Right-click it and choose **Folder monitor** to review changes or edit rules.
@@ -460,19 +480,17 @@ When a file is written repeatedly, FileSkiff combines notifications for the same
 
 ## File shelf
 
-Collect a PDF from one tab, a poster from another and a video from search results. Review them together, then copy, archive or send them in one batch. The originals stay in place.
+Click **Shelf** in the sidebar or status bar, or press **Ctrl+Shift+S** to show or hide the right-hand shelf. Keep browsing folders and switching tabs on the left. If you started in split view, hiding the shelf restores your previous right pane.
 
-![Five files from different folders on the file shelf, ready to copy, archive or send](docs/screenshots/en-shelf.png)
+![A folder open on the left and the shelf showing collected files and their source folders on the right](docs/screenshots/en-shelf.png)
 
-1. **Collect items.** In a folder or search results, select files or folders and press **Alt+S**. You can also choose **Add to file shelf** from the context menu or drag items onto **Shelf** in the status bar.
-2. **Review your selection.** Click **Shelf** or press **Ctrl+Shift+S**. Each row shows the source folder. Move between rows with the arrow keys, press **Space** to preview an item or use **Show in folder** to open its location in a new tab.
-3. **Choose an action.** Check the items you want. Choose **Here**, **Other pane** in split view or **Browse…**, then use **Copy to folder** or **Archive…** to create a ZIP or 7z file. **Send to PC** and **Send to phone** use the [transfer options and limits](#lan-transfers) below. Archive folders before sending.
+1. **Collect.** Drag files or folders from the left pane onto the shelf. The originals stay in place. You can also select items in a folder or search results and press **Alt+S**.
+2. **Review.** Press **F6** to switch focus between panes. On the shelf, press **Space** to preview an item. **Show in folder** selects the original in the left pane by default. **Ctrl+C** copies the files to the clipboard. **Delete** removes entries from the shelf only. Clearing the shelf also leaves the originals intact.
+3. **Organize.** Drag checked items back to the left pane to copy them to the current folder or drop them onto a subfolder. Hold **Shift** while dragging to move the originals after confirmation. Use **Browse…** to choose a different destination. You can copy or move the batch there, or save it as a ZIP or 7z archive. Archive folders before [sending them to another device](#lan-transfers).
 
-The shelf lists each path once. Adding a folder includes its descendants. Files from different locations with the same name stay separate. FileSkiff numbers duplicates in the destination or inside the archive and preserves the original names on disk. For example, if you add two files named `Plan.pdf` and a third named `Plan (2).pdf`, the duplicate in the archive becomes `Plan (3).pdf`.
+All your windows share one shelf of up to **500 items**, and FileSkiff restores it when you restart the app. FileSkiff supports regular files and folders with verifiable identities on local NTFS or ReFS volumes. Links are unsupported.
 
-FileSkiff checks each source again before use. If a file has changed or been replaced, review it and choose **Update item** or uncheck it. Folders use their contents at the time of the operation.
-
-Each window can hold up to **500** regular files and folders with verifiable identities on local NTFS or ReFS volumes. Links are unsupported. Closing the panel keeps your list. Closing the FileSkiff window clears it. Removing or clearing entries leaves your original files intact.
+Each path appears once. Adding a parent folder groups its contents under it. FileSkiff numbers duplicate names in the destination or archive and checks each source again before use. If a file has changed, review it and choose **Update item** or uncheck it. Folder operations use the contents present at the time.
 
 ## LAN transfers
 
