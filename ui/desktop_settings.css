@@ -1,0 +1,51 @@
+/* Shared by the setup guide and the desktop preferences. */
+.icon-desktop { --glyph: "\e91b"; }
+.desk-scene {
+  display: block; width: 100%; aspect-ratio: 200 / 122; border-radius: 7px;
+  box-shadow: 0 1px 3px #07192526; user-select: none;
+}
+.desktop-options { display: grid; gap: 14px; line-height: 1.5; overflow-wrap: anywhere; }
+.desk-hero { padding-block: 15px; }
+.desk-main-line, .desk-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.desk-main-line strong { font-weight: 600; font-size: 14px; }
+.desk-sample { display: grid; grid-template-columns: minmax(100px, 32%) 1fr; align-items: center; gap: 18px; margin-top: 13px; }
+.desk-intro { display: grid; gap: 7px; }
+.desk-intro .pref-note { line-height: 1.55; text-wrap: pretty; }
+.desk-intro .pref-note:first-child { color: var(--ink); font-size: 13px; }
+.desk-status:not(:empty) { color: var(--danger); font-size: 12px; margin-top: 10px; }
+.dialog #desktopRetry { margin-top: 8px; min-height: 28px; font-size: 12px; color: var(--accent); }
+.desk-row { min-height: 53px; padding-block: 13px; }
+.desk-deferred { padding: 10px 0; color: var(--muted); font-size: 12px; border-bottom: 1px solid var(--divider); }
+.desk-row + .desk-row { border-top: 1px solid var(--divider); }
+.desk-row:last-child { flex-wrap: wrap; }
+.desk-sizes { display: flex; flex-wrap: wrap; gap: 4px; padding: 3px; border-radius: 8px; background: var(--white); border: 1px solid var(--border); }
+.preferences .desk-sizes button { min-height: 27px; padding: 3px 11px; font-size: 12px; border: 0; border-radius: 5px; }
+.preferences .desk-sizes button[aria-pressed=true] { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.desk-tip { display:flex; align-items:flex-start; gap: 9px; color: var(--muted); font-size: 12px; padding-inline: 3px; }
+.desk-tip .icon { color: var(--accent); }
+.welcome label.guide-desktop {
+  display: grid; grid-template-columns: 17px 1fr 27%; align-items: center; gap: 10px;
+  padding: 14px 16px; margin: 0 0 12px; background: var(--chrome); border: 1px solid var(--border);
+  border-radius: 10px; line-height: 1.48; cursor: pointer;
+}
+.guide-desktop input { align-self: start; margin: 3px 0 0; width: 16px; height: 16px; }
+.guide-desktop strong { font-size: 14px; font-weight: 600; color: var(--ink); }
+.guide-desktop .pref-copy { align-self: start; }
+.guide-desktop:has(input:disabled) { cursor: default; }
+.welcome .guide-desktop:has(input:checked), .welcome .guide-desktop:has(input:focus-visible),
+.welcome .guide-desktop:has(input:enabled):hover { border-color: var(--accent-focus); }
+.welcome .guide-desktop:has(input:checked) { background: linear-gradient(105deg,var(--accent-soft),var(--chrome)); }
+@media (max-height: 640px) {
+  .welcome label.guide-desktop { padding-block: 10px; margin-bottom: 9px; }
+  .desktop-options { gap: 10px; }
+  .desk-row { padding-block: 10px; min-height: 45px; }
+}
+@media (max-width: 680px) {
+  .desk-sample { gap: 12px; grid-template-columns: minmax(80px, 29%) 1fr; }
+  .preferences .desk-sizes button { padding-inline: 7px; }
+}
+@media (max-width: 540px) {
+  .desk-scene { display: none; }
+  .desk-sample { display: block; }
+  .welcome label.guide-desktop { padding-inline: 12px; grid-template-columns: 17px 1fr; }
+}

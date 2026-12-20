@@ -552,6 +552,9 @@ pub(super) fn create(
             let mut writer = ZipWriter::new(file);
             for entry in entries {
                 job.check()?;
+                if let Some(a) = &job.activity {
+                    a.entry(&entry.name);
+                }
                 let mut opts =
                     SimpleFileOptions::default().large_file(entry.size >= u64::from(u32::MAX));
                 if let Ok(date) = zip_time(&entry.path) {
@@ -564,7 +567,7 @@ pub(super) fn create(
                 } else {
                     opts = opts.compression_method(zip::CompressionMethod::Deflated);
                     writer.start_file(&entry.name, opts).map_err(display)?;
-                    let mut input = job.reader(source_file(entry)?);
+                    let mut input = job.source(source_file(entry)?);
                     let bytes = io::copy(&mut input, &mut writer).map_err(display)?;
                     if bytes != entry.size {
                         return Err(
@@ -579,11 +582,14 @@ pub(super) fn create(
             let mut writer = ArchiveWriter::new(file).map_err(display)?;
             for entry in entries {
                 job.check()?;
+                if let Some(a) = &job.activity {
+                    a.entry(&entry.name);
+                }
                 let member = ArchiveEntry::from_path(&entry.path, entry.name.clone());
                 let file = if entry.dir {
                     None
                 } else {
-                    Some(job.reader(source_file(entry)?))
+                    Some(job.source(source_file(entry)?))
                 };
                 let result = writer.push_archive_entry(member, file).map_err(display)?;
                 if result.size != entry.size {

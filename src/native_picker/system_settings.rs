@@ -1,0 +1,519 @@
+//! The native settings center is a client of the existing per-profile services.
+//! Reads never resume the resident, register a launcher or create a profile.
+//! A separate index scope cannot write even if an obsolete control is invoked.
+use super::{
+    view::{Palette, action, glyph, icon_button},
+    *,
+};
+use gpui_component::{Disableable, switch::Switch};
+mod pages;
+
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Section {
+    #[default]
+    Hidden,
+    General,
+    Desktop,
+    Integration,
+}
+impl Section {
+    fn from_name(name: &str) -> Self {
+        match name {
+            "general" => Self::General,
+            "desktop" => Self::Desktop,
+            "integration" => Self::Integration,
+            _ => Self::Hidden,
+        }
+    }
+}
+
+#[derive(Clone)]
+struct Services {
+    storage: PathBuf,
+    roots: Vec<String>,
+    hwnd: isize,
+}
+
+#[derive(Clone)]
+enum Change {
+    Background(Value),
+    Layout(Value),
+    Shell {
+        path: bool,
+        enable: bool,
+        previous: Value,
+    },
+}
+
+#[derive(Default)]
+struct Snapshot {
+    background: Value,
+    desktop: Value,
+    shell: Value,
+    issues: Vec<String>,
+}
+impl Snapshot {
+    fn busy(&self) -> bool {
+        matches!(
+            self.background["desktopState"].as_str(),
+            Some("starting" | "stopping")
+        )
+    }
+}
+
+fn protected() -> &'static str {
+    t(
+        "独立索引范围内仅可查看，此处不会更改 Windows 或后台设置。",
+        "System and background settings are read-only in a separate index scope.",
+    )
+}
+
+fn unavailable() -> String {
+    t(
+        "后台功能已由另一份青屿管理。",
+        "Another FileSkiff installation manages standby.",
+    )
+    .into()
+}
+
+fn same_install(owner: &Value, target: &Path) -> bool {
+    owner.is_null()
+        || owner["owner"]
+            .as_str()
+            .is_some_and(|s| Path::new(s) == target)
+}
+fn shell_state(info: &Value, path: bool) -> Value {
+    if path {
+        return info["pathEntry"].clone();
+    }
+    json!({"enabled":info["enabled"],"partial":info["partial"],"stale":info["stale"],"conflict":info["conflict"],"menuError":info["menuError"]})
+}
+fn writable(info: &Value, path: bool) -> bool {
+    let state = shell_state(info, path);
+    state["enabled"].is_boolean()
+        && state["conflict"] == false
+        && state["error"].is_null()
+        && state["menuError"].is_null()
+}
+impl Services {
+    fn scoped(&self) -> bool {
+        !self.roots.is_empty()
+    }
+    fn profile(&self) -> Result<crate::background::Profile, String> {
+        let target = if self.scoped() {
+            std::env::current_exe().ok()
+        } else {
+            crate::packages::desktop::launcher(None)
+        }
+        .ok_or_else(unavailable)?;
+        let owner = crate::preferences::background(&self.storage)?;
+        // Guard dormant owners as well as live residents. Merely opening this
+        // settings page in a portable copy cannot take over another instance.
+        if !same_install(&owner, &target) {
+            return Err(unavailable());
+        }
+        Ok(crate::background::Profile::new(
+            self.storage.clone(),
+            self.roots.clone(),
+            Some(target),
+        ))
+    }
+
+    fn read(&self, page: Section) -> Snapshot {
+        let mut result = Snapshot::default();
+        if page == Section::Hidden {
+            return result;
+        }
+        match self.profile() {
+            Err(e) => result.issues.push(e),
+            Ok(host) => {
+                match host.request(&json!({"action":"status"})) {
+                    Ok(state) => result.background = state,
+                    Err(e) => result.issues.push(e),
+                }
+                if page == Section::Desktop {
+                    match host.desktop_preferences(&json!({"action":"status"})) {
+                        Ok(state) => result.desktop = state,
+                        Err(e) => result.issues.push(e),
+                    }
+                }
+            }
+        }
+        if page == Section::Integration && !self.scoped() {
+            match launch::integration(&json!({"action":"status"}), self.hwnd) {
+                Ok(value) => result.shell = value,
+                Err(e) => result.issues.push(e),
+            }
+        }
+        result
+    }
+
+    fn apply(&self, change: Change) -> Result<(), String> {
+        if self.scoped() {
+            return Err(protected().into());
+        }
+        if !crate::window_context::ordinary_client() {
+            return Err(t(
+                "系统集成设置需要普通用户权限。",
+                "Open FileSkiff without elevation to change system settings.",
+            )
+            .into());
+        }
+        match change {
+            Change::Background(args) => {
+                let profile = self.profile()?;
+                // A standalone window may be the first launch. Only a deliberate
+                // edit requiring a background record needs a settings baseline.
+                if matches!(
+                    args["action"].as_str(),
+                    Some("winE" | "dialogs" | "desktop")
+                ) {
+                    let prefs = Preferences::new(self.storage.clone(), true);
+                    let (current, error) = prefs.load();
+                    if let Some(e) = error {
+                        return Err(e);
+                    }
+                    if current.is_null() {
+                        let mut initial = super::favorites::load(&prefs, &self.roots)?;
+                        initial["initial"] = true.into();
+                        prefs.save(1, &initial)?;
+                    }
+                }
+                profile.request(&args)?;
+            }
+            Change::Layout(args) => {
+                // Revision and field validation runs again under the desktop
+                // lock, preserving mappings, positions and other layout data.
+                self.profile()?.desktop_preferences(&args)?;
+            }
+            Change::Shell {
+                path,
+                enable,
+                previous,
+            } => {
+                // Never turn a stale Repair click into an unintended rebind.
+                let current = launch::integration(&json!({"action":"status"}), self.hwnd)?;
+                if !writable(&current, path) || shell_state(&current, path) != previous {
+                    return Err(t(
+                        "系统设置已变化，请刷新状态后重试。",
+                        "System settings changed. Refresh the status and try again.",
+                    )
+                    .into());
+                }
+                let action = if path { "path" } else { "set" };
+                launch::integration(&json!({"action":action,"enabled":enable}), self.hwnd)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+pub(super) struct HelpTopic(pub(super) &'static str);
+impl EventEmitter<HelpTopic> for SystemSettings {}
+pub(super) struct SystemSettings {
+    copied: Option<&'static str>,
+    services: Services,
+    page: Section,
+    dark: bool,
+    state: Snapshot,
+    loading: bool,
+    writing: bool,
+    serial: u64,
+    message: String,
+    excluded: Entity<InputState>,
+    show_exclusions: bool,
+}
+impl SystemSettings {
+    pub(super) fn new(
+        storage: PathBuf,
+        roots: Vec<String>,
+        dark: bool,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let excluded = cx.new(|cx| InputState::new(w, cx).placeholder("chrome.exe"));
+        cx.subscribe_in(&excluded, w, |s, _, e: &InputEvent, _, cx| {
+            if matches!(e, InputEvent::PressEnter { .. })
+                && s.show_exclusions
+                && s.page == Section::Integration
+            {
+                s.add_exclusion(cx);
+            }
+        })
+        .detach();
+        Self {
+            services: Services {
+                storage,
+                roots,
+                hwnd: placement::hwnd(w).unwrap_or(0),
+            },
+            page: Section::Hidden,
+            copied: None,
+            dark,
+            state: Snapshot::default(),
+            loading: false,
+            writing: false,
+            serial: 0,
+            message: String::new(),
+            excluded,
+            show_exclusions: false,
+        }
+    }
+    pub(super) fn busy(&self) -> bool {
+        self.writing
+    }
+
+    pub(super) fn select(&mut self, section: &str, dark: bool, cx: &mut Context<Self>) {
+        let page = Section::from_name(section);
+        if self.page == page {
+            if self.dark != dark {
+                self.dark = dark;
+                cx.notify();
+            }
+            return;
+        }
+        self.page = page;
+        self.copied = None;
+        self.dark = dark;
+        self.message.clear();
+        if self.writing {
+            cx.notify();
+            return;
+        }
+        self.serial = self.serial.wrapping_add(1);
+        self.loading = false;
+        if self.page != Section::Hidden {
+            self.run(None, cx);
+        } else {
+            cx.notify();
+        }
+    }
+
+    fn can_edit(&self) -> bool {
+        !self.services.scoped() && !self.loading && !self.writing && self.page != Section::Hidden
+    }
+
+    fn run(&mut self, change: Option<Change>, cx: &mut Context<Self>) {
+        if self.loading || self.writing || self.page == Section::Hidden {
+            return;
+        }
+        if change.is_some() && !self.can_edit() {
+            return;
+        }
+        let page = self.page;
+        let services = self.services.clone();
+        self.writing = change.is_some();
+        self.loading = !self.writing;
+        self.message.clear();
+        self.serial = self.serial.wrapping_add(1);
+        let serial = self.serial;
+        cx.notify();
+        let task = cx.background_executor().spawn(async move {
+            let failure = change.and_then(|edit| services.apply(edit).err());
+            (services.read(page), failure)
+        });
+        cx.spawn(async move |this, cx| {
+            let (state, failure) = task.await;
+            let _ = this.update(cx, |s, cx| {
+                if serial != s.serial {
+                    return;
+                }
+                s.writing = false;
+                s.loading = false;
+                if s.page != page {
+                    s.run(None, cx);
+                    // The parent may be waiting to close while a hidden page
+                    // finishes its last system write.
+                    cx.notify();
+                    return;
+                }
+                s.message = failure.unwrap_or_default();
+                s.state = state;
+                cx.notify();
+                if s.page == Section::Desktop && s.state.busy() {
+                    cx.spawn(async move |weak, cx| {
+                        cx.background_executor()
+                            .timer(Duration::from_millis(420))
+                            .await;
+                        let _ = weak.update(cx, |s, cx| {
+                            if s.page == Section::Desktop && s.serial == serial {
+                                s.run(None, cx);
+                            }
+                        });
+                    })
+                    .detach();
+                }
+            });
+        })
+        .detach();
+    }
+    fn add_exclusion(&mut self, cx: &mut Context<Self>) {
+        if !self.can_edit() || self.state.background["dialogs"] != true {
+            return;
+        }
+        let name = self.excluded.read(cx).value().trim().to_owned();
+        if name.is_empty() {
+            return;
+        }
+        self.change_exclusions(Some(name), None, cx);
+    }
+    fn change_exclusions(
+        &mut self,
+        name: Option<String>,
+        remove: Option<&str>,
+        cx: &mut Context<Self>,
+    ) {
+        let previous = &self.state.background["dialogExcluded"];
+        let Some(mut list) = previous.as_array().cloned() else {
+            return;
+        };
+        if let Some(app) = name {
+            list.push(json!(app));
+        }
+        if let Some(app) = remove {
+            list.retain(|v| v.as_str() != Some(app));
+        }
+        self.run(
+            Some(Change::Background(
+                json!({"action":"dialogs","dialogExcluded":list,"previousExcluded":previous}),
+            )),
+            cx,
+        );
+    }
+}
+
+/// The wizard can enable a new integration, but cannot silently rebind an
+/// existing command or disable a running desktop when it is reopened.
+#[derive(Clone)]
+pub(super) struct Setup {
+    services: Services,
+    shell: Value,
+    pub(super) desktop: Option<bool>,
+    pub(super) path: Option<bool>,
+}
+fn setup_path(info: &Value) -> Option<bool> {
+    let p = &info["pathEntry"];
+    if !writable(info, true) || ["stale", "shadowed"].iter().any(|key| p[*key] == true) {
+        return None;
+    }
+    if p["enabled"] == true {
+        return Some(true);
+    }
+    (p["available"] != true && p["external"] != true).then_some(false)
+}
+impl SystemSettings {
+    pub(super) fn setup(&self) -> Setup {
+        Setup {
+            services: self.services.clone(),
+            shell: Value::Null,
+            desktop: None,
+            path: None,
+        }
+    }
+}
+impl Setup {
+    pub(super) fn read(mut self) -> Self {
+        if self.services.scoped() || !crate::window_context::ordinary_client() {
+            return self;
+        }
+        let snapshot = self.services.read(Section::Integration);
+        self.desktop = snapshot.background["desktop"].as_bool();
+        self.shell = snapshot.shell;
+        self.path = setup_path(&self.shell);
+        self
+    }
+    pub(super) fn apply(&self, desktop: bool, path: bool) -> Result<(), String> {
+        if path && self.path == Some(false) {
+            self.services.apply(Change::Shell {
+                path: true,
+                enable: true,
+                previous: shell_state(&self.shell, true),
+            })?;
+        }
+        if desktop && self.desktop == Some(false) {
+            let current = self
+                .services
+                .profile()?
+                .request(&json!({"action":"status"}))?;
+            if current["desktop"] == false {
+                self.services
+                    .apply(Change::Background(json!({"action":"desktop","value":true})))?;
+            } else if current["desktop"] != true {
+                return Err(unavailable());
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Change, Section, Services, same_install, shell_state, writable};
+    use serde_json::json;
+    use std::path::Path;
+    #[test]
+    fn welcome_never_reassigns_a_foreign_command() {
+        let mut state = json!({"pathEntry":{"enabled":false,"conflict":false}});
+        assert_eq!(super::setup_path(&state), Some(false));
+        for key in ["external", "stale", "available", "shadowed", "conflict"] {
+            state["pathEntry"][key] = true.into();
+            assert_eq!(super::setup_path(&state), None);
+            state["pathEntry"][key] = false.into();
+        }
+        state["pathEntry"]["enabled"] = true.into();
+        assert_eq!(super::setup_path(&state), Some(true));
+    }
+
+    #[test]
+    fn isolated_clients_cannot_change_system_or_desktop() {
+        let profile = tempfile::tempdir().unwrap();
+        let s = Services {
+            storage: profile.path().to_owned(),
+            roots: vec!["sandbox".into()],
+            hwnd: 0,
+        };
+        for action in ["startup", "desktop", "winE", "dialogs", "retry"] {
+            assert!(
+                s.apply(Change::Background(json!({"action":action,"value":true})))
+                    .is_err()
+            );
+        }
+        assert!(
+            s.apply(Change::Layout(
+                json!({"action":"set","revision":0,"hidden":true})
+            ))
+            .is_err()
+        );
+        for path in [true, false] {
+            assert!(
+                s.apply(Change::Shell {
+                    path,
+                    enable: true,
+                    previous: json!({})
+                })
+                .is_err()
+            );
+        }
+        assert_eq!(std::fs::read_dir(profile.path()).unwrap().count(), 0);
+        assert_eq!(Section::from_name("about") as u8, Section::Hidden as u8);
+    }
+    #[test]
+    fn a_foreign_background_owner_is_never_adopted() {
+        let target = Path::new("own.exe");
+        assert!(same_install(&json!(null), target));
+        assert!(same_install(&json!({"owner":"own.exe"}), target));
+        assert!(!same_install(&json!({"owner":"other.exe"}), target));
+        assert!(!same_install(&json!({}), target));
+    }
+    #[test]
+    fn menu_and_command_conflicts_are_independent() {
+        let mut data =
+            json!({"enabled":true,"conflict":false,"pathEntry":{"enabled":false,"conflict":true}});
+        assert!(writable(&data, false));
+        assert!(!writable(&data, true));
+        let old = shell_state(&data, false);
+        data["stale"] = true.into();
+        assert_ne!(shell_state(&data, false), old);
+        assert!(!writable(&json!({"menuError":"failed"}), false));
+    }
+}

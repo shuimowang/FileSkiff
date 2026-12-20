@@ -1,10 +1,11 @@
-//! The wallpaper belongs to Windows or a live wallpaper provider. Clip the
-//! WebView to the union of its UI elements; desktop gaps have no WebView
-//! pixels. The layered input child composites icons, mapped windows and selection.
+//! The wallpaper belongs to Windows or a live wallpaper provider. The host
+//! window stays clipped. Its transparent sibling composites desktop icons,
+//! mapped windows and selection on one reusable top-down DIB.
 mod drop_target;
+pub(crate) mod native;
 mod pixels;
 use crate::i18n::t;
-use pixels::{Box2, Cache, Frame};
+use pixels::{Box2, Frame};
 use serde_json::Value;
 use std::{
     cell::{Cell, RefCell},
@@ -102,6 +103,16 @@ unsafe extern "system" fn receive(h: HWND, msg: u32, key: WPARAM, point: LPARAM)
                     let payload = (pos.x as u16 as isize) | ((pos.y as u16 as isize) << 16);
                     forward(h, msg, payload, modifiers() | (key & 0xffff0000));
                 }
+                0
+            }
+            m if m == WM_APP + 291 => {
+                // The receiver honours this read-only probe only in its
+                // detached test host. No file path is accepted over messages.
+                forward(h, m, point, 0);
+                0
+            }
+            WM_CHAR => {
+                forward(h, msg, key as isize, modifiers());
                 0
             }
             WM_DROPFILES => {
@@ -309,7 +320,6 @@ impl Buffer {
 #[derive(Default)]
 struct Drawing {
     buffer: Option<Buffer>,
-    images: Cache,
     frame: Frame,
 }
 pub struct Canvas {
@@ -416,36 +426,27 @@ impl Canvas {
             Ok(())
         }
     }
-    pub fn paint(&self, args: &Value) -> Result<(), String> {
-        let mut drawing = self.drawing.try_borrow_mut().map_err(|_| unavailable())?;
-        let Drawing {
-            buffer,
-            images,
-            frame,
-        } = &mut *drawing;
-        let next = images
-            .frame(args)
-            .ok_or_else(|| t("请求格式无效。", "Invalid request.").to_owned())?;
+    fn present_frame(
+        &self,
+        drawing: &mut Drawing,
+        next: Frame,
+        board_items: usize,
+        board_resolved: usize,
+        desktop_resolved: usize,
+    ) -> Result<(), String> {
+        let Drawing { buffer, frame } = drawing;
         let buffer = buffer.as_mut().ok_or_else(unavailable)?;
         if let Some(changed) = frame.damage(&next, buffer.screen()) {
             buffer.present(self.input, &next, Some(changed))?;
         }
         unsafe {
             SetWindowLongPtrW(self.input, 0, 1 + next.count(buffer.screen()));
-            let icons = args["tiles"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter(|tile| tile["icon"] == true)
-                .count();
-            SetWindowLongPtrW(self.input, ICON_COUNT, icons as isize);
+            SetWindowLongPtrW(self.input, ICON_COUNT, desktop_resolved.min(65535) as isize);
             SetWindowLongPtrW(self.input, 2 * ICON_COUNT, next.glass_count());
-            let counts =
-                |field: &str| args["boardStats"][field].as_u64().unwrap_or(0).min(65535) as isize;
             SetWindowLongPtrW(
                 self.input,
                 3 * ICON_COUNT,
-                counts("items") << 16 | counts("resolved"),
+                ((board_items.min(65535) << 16) | board_resolved.min(65535)) as isize,
             );
         }
         *frame = next;

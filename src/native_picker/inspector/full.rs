@@ -1,0 +1,996 @@
+//! A bounded native viewer with opt-in text editing. Image transformations operate only on
+//! rasterized worker output. No original file handles or executable HTML.
+use super::*;
+use gpui_component::{
+    input::{Input, InputEvent, InputState},
+    scroll::Scrollbar,
+    tooltip::Tooltip,
+};
+
+pub(super) struct Reader {
+    zoom: f32,
+    pan: Point<Pixels>,
+    grip: Option<Point<Pixels>>,
+    viewport: std::rc::Rc<std::cell::Cell<Bounds<Pixels>>>,
+    turns: u8,
+    revision: u64,
+    pub(super) rotated: Option<Arc<RenderImage>>,
+    query: Option<Entity<InputState>>,
+    restore: Option<FocusHandle>,
+    lines: UniformListScrollHandle,
+    matches: Vec<usize>,
+    current: usize,
+    query_rev: u64,
+    pending: bool,
+    pub(super) widest: usize,
+}
+impl Default for Reader {
+    fn default() -> Self {
+        Self {
+            zoom: 1.,
+            pan: Default::default(),
+            grip: None,
+            viewport: Default::default(),
+            turns: 0,
+            revision: 0,
+            rotated: None,
+            query: None,
+            restore: None,
+            lines: UniformListScrollHandle::new(),
+            matches: Vec::new(),
+            current: 0,
+            query_rev: 0,
+            pending: false,
+            widest: 0,
+        }
+    }
+}
+
+// Paint into the *measured* viewport. Sizing an image inside a flexible
+// scroller lets the bitmap's aspect ratio enlarge the layout after rotation.
+fn fitted(
+    bounds: Bounds<Pixels>,
+    source: Size<DevicePixels>,
+    zoom: f32,
+    pan: Point<Pixels>,
+) -> Bounds<Pixels> {
+    if bounds.size.width <= px(16.) || bounds.size.height <= px(16.) {
+        return bounds;
+    }
+    let inner = bounds.inset(px(8.));
+    let size = ObjectFit::Contain
+        .get_bounds(inner, source)
+        .size
+        .map(|x| x * zoom);
+    let limit = |x: Pixels| x.max(px(0.)) * 0.5;
+    let dx = limit(size.width - inner.size.width);
+    let dy = limit(size.height - inner.size.height);
+    let shift = point(pan.x.clamp(-dx, dx), pan.y.clamp(-dy, dy));
+    Bounds::new(
+        inner.center() - point(size.width * 0.5, size.height * 0.5) + shift,
+        size,
+    )
+}
+impl Reader {
+    fn reset_frame(&mut self) {
+        self.pan = Point::default();
+        self.grip = None;
+        self.zoom = 1.;
+    }
+}
+impl Line {
+    pub(super) fn as_text(&self) -> std::borrow::Cow<'_, str> {
+        match self {
+            Self::Entry(s, _) | Self::Text(s, _) => s.as_str().into(),
+            Self::Cells(c) => c.join("\t").into(),
+        }
+    }
+}
+
+impl Page {
+    fn copy_string(&self) -> String {
+        self.text.clone().unwrap_or_else(|| {
+            self.lines
+                .iter()
+                .map(Line::as_text)
+                .collect::<Vec<_>>()
+                .join("\r\n")
+        })
+    }
+    pub(super) fn widest(&self) -> usize {
+        self.lines
+            .iter()
+            .enumerate()
+            .max_by_key(|(_, line)| match line {
+                Line::Text(s, _) | Line::Entry(s, _) => s.len(),
+                Line::Cells(c) => c.len() * 145,
+            })
+            .map_or(0, |(i, _)| i)
+    }
+}
+
+fn rotate_pixels(src: &[u8], w: usize, h: usize, turns: u8) -> Option<(Vec<u8>, usize, usize)> {
+    if w == 0 || h == 0 || w.max(h) > 2400 || w * h * 4 != src.len() {
+        return None;
+    }
+    let mut out = vec![0; src.len()];
+    for y in 0..h {
+        for x in 0..w {
+            let from = (y * w + x) * 4;
+            let to = match turns {
+                1 => x * h + (h - 1 - y),
+                2 => (h - 1 - y) * w + (w - 1 - x),
+                3 => (w - 1 - x) * h + y,
+                _ => return None,
+            } * 4;
+            let [b, g, r, a] = src[from..from + 4] else {
+                unreachable!()
+            };
+            out[to..to + 4].copy_from_slice(&[r, g, b, a]);
+        }
+    }
+    Some(if turns == 2 { (out, w, h) } else { (out, h, w) })
+}
+
+fn rotate(source: &RenderImage, turns: u8, renderer: SvgRenderer) -> Option<Arc<RenderImage>> {
+    let size = source.size(0);
+    let (rgba, w, h) = rotate_pixels(
+        source.as_bytes(0)?,
+        size.width.0 as usize,
+        size.height.0 as usize,
+        turns,
+    )?;
+    let mut output = vec![];
+    {
+        let mut encoder = png::Encoder::new(&mut output, w as u32, h as u32);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder.set_compression(png::Compression::Fast);
+        let mut stream = encoder.write_header().ok()?;
+        stream.write_image_data(&rgba).ok()?;
+    }
+    drop(rgba);
+    Image::from_bytes(ImageFormat::Png, output)
+        .to_image_data(renderer)
+        .ok()
+}
+
+impl Inspector {
+    pub(in super::super) fn new_full(
+        dark: bool,
+        roots: Vec<String>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut view = Self::new(dark, roots, cx);
+        view.full = Some(Reader::default());
+        view
+    }
+    pub(in super::super) fn set_dark(&mut self, dark: bool, cx: &mut Context<Self>) {
+        if self.dark != dark {
+            self.dark = dark;
+            if let Some(player) = &self.player {
+                player.update(cx, |p, cx| p.layout(self.full.is_none(), dark, cx));
+            }
+            cx.notify();
+        }
+    }
+    pub(super) fn reset_full(&mut self, cx: &mut Context<Self>) {
+        if let Some(reader) = &mut self.full {
+            if let Some(rotated) = reader.rotated.take() {
+                cx.drop_image(rotated, None);
+            }
+            *reader = Reader::default();
+        }
+    }
+    fn zoom(&mut self, multiplier: f32, cx: &mut Context<Self>) {
+        self.zoom_at(multiplier, None, cx);
+    }
+    fn zoom_at(&mut self, multiplier: f32, pointer: Option<Point<Pixels>>, cx: &mut Context<Self>) {
+        let Some(reader) = &mut self.full else { return };
+        let Some(source) = reader.rotated.as_ref().or(self.page.image.as_ref()) else {
+            return;
+        };
+        if multiplier == 0. {
+            reader.reset_frame();
+            if let Some(rotated) = reader.rotated.take() {
+                cx.drop_image(rotated, None);
+            }
+            reader.turns = 0;
+            reader.pending = false;
+            reader.revision = reader.revision.wrapping_add(1);
+        } else {
+            let viewport = reader.viewport.get();
+            let anchor = pointer.unwrap_or(viewport.center()) - viewport.center();
+            let zoom = (reader.zoom * multiplier).clamp(0.25, 6.);
+            let ratio = zoom / reader.zoom;
+            let offset = anchor + (reader.pan - anchor) * ratio;
+            reader.pan =
+                fitted(viewport, source.size(0), zoom, offset).center() - viewport.center();
+            reader.zoom = zoom;
+            reader.grip = None;
+        }
+        cx.notify();
+    }
+    fn rotate(&mut self, step: u8, cx: &mut Context<Self>) {
+        let Some(reader) = &mut self.full else {
+            return;
+        };
+        let Some(image) = self.page.image.clone() else {
+            return;
+        };
+        if reader.pending {
+            return;
+        }
+        let turns = (reader.turns + step) % 4;
+        if turns == 0 {
+            if let Some(old) = reader.rotated.take() {
+                cx.drop_image(old, None);
+            }
+            reader.turns = 0;
+            reader.reset_frame();
+            cx.notify();
+            return;
+        }
+        reader.pending = true;
+        reader.revision = reader.revision.wrapping_add(1);
+        let token = reader.revision;
+        let epoch = self.epoch.load(Ordering::Relaxed);
+        let renderer = cx.svg_renderer();
+        let task = cx.background_spawn(async move { rotate(&image, turns, renderer) });
+        cx.spawn(async move |this, cx| {
+            let rotated = task.await;
+            let _ = this.update(cx, |s, cx| {
+                let Some(reader) = &mut s.full else {
+                    return;
+                };
+                if s.epoch.load(Ordering::Relaxed) != epoch || reader.revision != token {
+                    return;
+                }
+                reader.pending = false;
+                if let Some(image) = rotated {
+                    if let Some(old) = reader.rotated.replace(image) {
+                        cx.drop_image(old, None);
+                    }
+                    reader.turns = turns;
+                    reader.reset_frame();
+                } else {
+                    s.error = Some(t("无法显示预览", "Preview could not be displayed").to_owned());
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+    fn page_by(&mut self, next: bool, cx: &mut Context<Self>) {
+        if self.loading {
+            return;
+        }
+        if self.page.total > 1 {
+            let i = self.page.current;
+            if next && i + 1 < self.page.total {
+                self.fetch(i + 1, self.page.sheet_stamp.clone(), cx);
+            } else if !next && i > 0 {
+                self.fetch(i - 1, self.page.sheet_stamp.clone(), cx);
+            }
+        } else if !self.page.lines.is_empty() {
+            let reader = self.full.as_ref().unwrap();
+            let i = ((-f32::from(reader.lines.0.borrow().base_handle.offset().y)) / 26.)
+                .floor()
+                .max(0.) as usize;
+            let target = if next {
+                (i + 16).min(self.page.lines.len() - 1)
+            } else {
+                i.saturating_sub(16)
+            };
+            reader.lines.scroll_to_item(target, ScrollStrategy::Top);
+            cx.notify();
+        }
+    }
+    fn copy_text(&mut self, cx: &mut Context<Self>) {
+        if self.member.is_none() && self.page.copy_source {
+            self.copy_source(cx);
+            return;
+        }
+        if !self.page.lines.is_empty() {
+            cx.write_to_clipboard(ClipboardItem::new_string(self.page.copy_string()));
+            self.copied = true;
+            cx.notify();
+        }
+    }
+    fn update_search(&mut self, cx: &mut Context<Self>) {
+        let Some(reader) = &mut self.full else {
+            return;
+        };
+        reader.current = 0;
+        reader.matches.clear();
+        reader.query_rev = reader.query_rev.wrapping_add(1);
+        let token = reader.query_rev;
+        let epoch = self.epoch.load(Ordering::Relaxed);
+        let rows = self.page.search_rows.clone();
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(110))
+                .await;
+            let Ok(Some(term)) = this.read_with(cx, |s, cx| {
+                let r = s.full.as_ref()?;
+                if s.epoch.load(Ordering::Relaxed) != epoch || r.query_rev != token {
+                    return None;
+                }
+                Some(r.query.as_ref()?.read(cx).value().trim().to_lowercase())
+            }) else {
+                return;
+            };
+            if term.is_empty() {
+                return;
+            }
+            let matches = cx
+                .background_spawn(async move {
+                    rows.iter()
+                        .enumerate()
+                        .filter_map(|(i, s)| s.contains(&term).then_some(i))
+                        .collect::<Vec<_>>()
+                })
+                .await;
+            let _ = this.update(cx, |s, cx| {
+                let Some(reader) = &mut s.full else {
+                    return;
+                };
+                if s.epoch.load(Ordering::Relaxed) != epoch
+                    || reader.query_rev != token
+                    || reader.query.is_none()
+                {
+                    return;
+                }
+                reader.matches = matches;
+                if let Some(i) = reader.matches.first() {
+                    reader.lines.scroll_to_item(*i, ScrollStrategy::Center);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+    fn open_find(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.page.lines.is_empty() {
+            return;
+        }
+        let reader = self.full.as_mut().unwrap();
+        let field = reader.query.get_or_insert_with(|| {
+            reader.restore = w.focused(cx);
+            let input = cx.new(|cx| InputState::new(w, cx).placeholder(t("查找", "Find")));
+            cx.subscribe_in(&input, w, |s, _, ev: &InputEvent, _, cx| match ev {
+                InputEvent::Change => s.update_search(cx),
+                InputEvent::PressEnter { shift, .. } => s.find_next(*shift, cx),
+                _ => (),
+            })
+            .detach();
+            input
+        });
+        field.update(cx, |i, cx| {
+            i.focus(w, cx);
+            i.select_all(w, cx);
+        });
+        cx.notify();
+    }
+    fn close_find(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let reader = self.full.as_mut().unwrap();
+        if let Some(old) = reader.restore.take() {
+            old.focus(w, cx);
+        }
+        reader.query_rev = reader.query_rev.wrapping_add(1);
+        reader.query = None;
+        reader.matches.clear();
+        reader.current = 0;
+        cx.notify();
+    }
+    fn find_next(&mut self, prev: bool, cx: &mut Context<Self>) {
+        let reader = self.full.as_mut().unwrap();
+        let n = reader.matches.len();
+        if n > 0 {
+            reader.current = if prev {
+                (reader.current + n - 1) % n
+            } else {
+                (reader.current + 1) % n
+            };
+            reader
+                .lines
+                .scroll_to_item(reader.matches[reader.current], ScrollStrategy::Center);
+            cx.notify();
+        }
+    }
+    pub(in super::super) fn full_key(
+        &mut self,
+        e: &KeyDownEvent,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if let Some(player) = &self.player {
+            let handled = player.update(cx, |p, cx| p.key(e, cx));
+            if handled {
+                cx.stop_propagation();
+            }
+            return handled;
+        }
+        let Some(reader) = self.full.as_ref() else {
+            return false;
+        };
+        if self.editing() {
+            self.editor_key(e, w, cx);
+            return true;
+        }
+        let key = e.keystroke.key.as_str();
+        let m = e.keystroke.modifiers;
+        if key == "f" && m.control && !self.page.lines.is_empty() {
+            self.open_find(w, cx);
+        } else if reader.query.is_some() && key == "escape" {
+            self.close_find(w, cx);
+        } else if key == "f3" && reader.query.is_some() {
+            self.find_next(m.shift, cx);
+        } else if reader
+            .query
+            .as_ref()
+            .is_some_and(|field| field.read(cx).focus_handle(cx).is_focused(w))
+        {
+            return true;
+        } else if key == "e" && m.control && self.editable() {
+            if !e.is_held {
+                self.edit_text(w, cx);
+            }
+        } else if key == "c" && m.control && !self.page.lines.is_empty() {
+            self.copy_text(cx);
+        } else if !m.alt {
+            match key {
+                "pagedown" => self.page_by(true, cx),
+                "pageup" => self.page_by(false, cx),
+                "=" | "+" | "add" => self.zoom(1.25, cx),
+                "-" | "subtract" => self.zoom(0.8, cx),
+                "0" => self.zoom(0., cx),
+                "r" if !e.is_held => self.rotate(if m.shift { 3 } else { 1 }, cx),
+                _ => return false,
+            }
+        } else {
+            return false;
+        }
+        cx.stop_propagation();
+        true
+    }
+}
+
+fn tool(
+    id: &'static str,
+    icon: &'static str,
+    title: &'static str,
+    key: &'static str,
+    p: Palette,
+) -> Stateful<Div> {
+    icon_button(id, icon, p)
+        .tooltip(move |w, cx| Tooltip::new(format!("{title}   {key}")).build(w, cx))
+}
+impl Inspector {
+    fn controls(&self, p: Palette, cx: &Context<Self>) -> Div {
+        let state = self.full.as_ref().unwrap();
+        let image = self.page.image.is_some();
+        let has_text = !self.page.lines.is_empty();
+        let mut bar = div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .px_3()
+            .flex_none()
+            .h(px(40.))
+            .bg(p.bg)
+            .border_b_1()
+            .border_color(p.edge)
+            .text_color(p.dim)
+            .text_size(px(12.))
+            .child(self.page_buttons(p, cx).min_w_0().flex_1());
+        if image {
+            let zoom = (state.zoom * 100.).round() as i32;
+            bar = bar
+                .child(
+                    tool("zoom-out", "\u{e71f}", t("缩小", "Zoom out"), "−", p)
+                        .on_click(cx.listener(|s, _, _, cx| s.zoom(0.8, cx))),
+                )
+                .child(div().w(px(48.)).text_center().child(format!("{zoom}%")))
+                .child(
+                    tool("zoom-in", "\u{e71e}", t("放大", "Zoom in"), "+", p)
+                        .on_click(cx.listener(|s, _, _, cx| s.zoom(1.25, cx))),
+                )
+                .child(
+                    tool(
+                        "rotate",
+                        "\u{e7ad}",
+                        t("向右旋转 90°", "Rotate right 90°"),
+                        "R",
+                        p,
+                    )
+                    .when(state.pending, |d| d.opacity(0.4))
+                    .on_click(cx.listener(|s, _, _, cx| s.rotate(1, cx))),
+                )
+                .child(
+                    tool("fit", "\u{e9a6}", t("适应窗口", "Fit to window"), "0", p)
+                        .on_click(cx.listener(|s, _, _, cx| s.zoom(0., cx))),
+                );
+        }
+        if self.page.partial {
+            bar = bar.child(
+                div()
+                    .flex_none()
+                    .px_2()
+                    .text_color(p.dim)
+                    .child(t("部分预览", "Partial preview")),
+            );
+        }
+        if has_text {
+            bar = bar
+                .child(
+                    tool("find", "\u{e721}", t("查找", "Find"), "Ctrl+F", p)
+                        .on_click(cx.listener(|s, _, w, cx| s.open_find(w, cx))),
+                )
+                .child(
+                    tool(
+                        "copy-text",
+                        if self.copied { "\u{e73e}" } else { "\u{e8c8}" },
+                        t("复制文本", "Copy text"),
+                        "Ctrl+C",
+                        p,
+                    )
+                    .on_click(cx.listener(|s, _, _, cx| s.copy_text(cx))),
+                );
+        }
+        if self.editable() {
+            bar = bar.child(
+                tool(
+                    "edit-text",
+                    "\u{e70f}",
+                    t("编辑文本", "Edit text"),
+                    "Ctrl+E",
+                    p,
+                )
+                .on_click(cx.listener(|s, _, w, cx| {
+                    s.close_find(w, cx);
+                    s.edit_text(w, cx)
+                })),
+            );
+        }
+        bar
+    }
+    fn drawing(&self, p: Palette, cx: &Context<Self>) -> Div {
+        let state = self.full.as_ref().unwrap();
+        let mut area = div()
+            .flex_1()
+            .min_h_0()
+            .min_w_0()
+            .h_full()
+            .relative()
+            .overflow_hidden()
+            .bg(p.panel);
+        if let Some(bitmap) = state.rotated.as_ref().or(self.page.image.as_ref()) {
+            let (zoom, pan, viewport) = (state.zoom, state.pan, state.viewport.clone());
+            let bitmap = bitmap.clone();
+            area = area.child(
+                div()
+                    .id("picture-viewport")
+                    .size_full()
+                    .when(zoom > 1., |d| {
+                        d.cursor(if state.grip.is_some() {
+                            CursorStyle::ClosedHand
+                        } else {
+                            CursorStyle::OpenHand
+                        })
+                    })
+                    .on_scroll(cx.listener(|s, ev: &ScrollEvent, _, cx| {
+                        let delta = f32::from(ev.delta.pixel_delta(px(16.)).y);
+                        if delta != 0. {
+                            s.zoom_at((delta / 180.).clamp(-0.4, 0.4).exp(), Some(ev.position), cx);
+                            cx.stop_propagation();
+                        }
+                    }))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|s, ev: &MouseDownEvent, _, cx| {
+                            if ev.click_count == 2 {
+                                s.zoom_at(
+                                    if s.full.as_ref().unwrap().zoom > 1. {
+                                        1. / s.full.as_ref().unwrap().zoom
+                                    } else {
+                                        2.
+                                    },
+                                    Some(ev.position),
+                                    cx,
+                                );
+                            } else if let Some(reader) = s.full.as_mut().filter(|r| r.zoom > 1.) {
+                                reader.grip = Some(ev.position - reader.pan);
+                                cx.notify();
+                            }
+                        }),
+                    )
+                    .on_mouse_move(cx.listener(|s, ev: &MouseMoveEvent, _, cx| {
+                        let Some(reader) = s.full.as_mut() else {
+                            return;
+                        };
+                        let Some(start) = reader.grip else { return };
+                        if ev.pressed_button == Some(MouseButton::Left) {
+                            if let Some(source) = reader.rotated.as_ref().or(s.page.image.as_ref())
+                            {
+                                let v = reader.viewport.get();
+                                reader.pan =
+                                    fitted(v, source.size(0), reader.zoom, ev.position - start)
+                                        .center()
+                                        - v.center();
+                            }
+                        } else {
+                            reader.grip = None;
+                        }
+                        cx.notify();
+                    }))
+                    .on_mouse_up(
+                        MouseButton::Left,
+                        cx.listener(|s, _, _, cx| {
+                            s.full.as_mut().unwrap().grip = None;
+                            cx.notify();
+                        }),
+                    )
+                    .on_mouse_up_out(
+                        MouseButton::Left,
+                        cx.listener(|s, _, _, cx| {
+                            if s.full.as_mut().unwrap().grip.take().is_some() {
+                                cx.notify();
+                            }
+                        }),
+                    )
+                    .child(
+                        canvas(
+                            |_, _, _| (),
+                            move |bounds, _, w, _| {
+                                viewport.set(bounds);
+                                let rect = fitted(bounds, bitmap.size(0), zoom, pan);
+                                let _ = w.paint_image(
+                                    bounds,
+                                    rect,
+                                    Default::default(),
+                                    bitmap,
+                                    0,
+                                    false,
+                                );
+                            },
+                        )
+                        .size_full(),
+                    ),
+            );
+        }
+        area
+    }
+    fn text_view(&self, p: Palette, cx: &Context<Self>) -> Div {
+        let state = self.full.as_ref().unwrap();
+        let list = uniform_list(
+            "preview-lines",
+            self.page.lines.len(),
+            cx.processor(move |s, range: std::ops::Range<usize>, _, _| {
+                let reader = s.full.as_ref().unwrap();
+                range
+                    .filter_map(|i| {
+                        let line = s.page.lines.get(i)?;
+                        let hit = reader.matches.binary_search(&i).ok();
+                        let selected = hit == Some(reader.current);
+                        let row = div()
+                            .flex()
+                            .h(px(26.))
+                            .items_center()
+                            .px_3()
+                            .gap_2()
+                            .when(hit.is_some(), |d| {
+                                d.bg(if selected { p.soft } else { p.over })
+                                    .text_color(p.active)
+                            })
+                            .when(s.page.numbered, |d| {
+                                d.font_family("Consolas").child(
+                                    div()
+                                        .w(px(45.))
+                                        .text_size(px(12.))
+                                        .text_color(p.dim)
+                                        .text_right()
+                                        .mr_3()
+                                        .child((i + 1).to_string()),
+                                )
+                            });
+                        Some(match line {
+                            Line::Text(text, heading) => row.child(
+                                div()
+                                    .flex_none()
+                                    .whitespace_nowrap()
+                                    .when(*heading, |d| d.font_weight(FontWeight::BOLD))
+                                    .child(text.replace(['\n', '\r'], " ").replace('\t', "    ")),
+                            ),
+                            Line::Entry(name, folder) => row
+                                .child(
+                                    glyph(if *folder { "\u{e8b7}" } else { "\u{e7c3}" })
+                                        .text_color(p.dim),
+                                )
+                                .child(div().flex_none().whitespace_nowrap().child(name.clone())),
+                            Line::Cells(cells) => {
+                                let mut r = row.gap_0().border_b_1().border_color(p.edge);
+                                for (j, field) in cells.iter().enumerate() {
+                                    let value = field.clone();
+                                    r = r.child(
+                                        div()
+                                            .id(("cell", i * 64 + j))
+                                            .flex_none()
+                                            .w(px(146.))
+                                            .border_r_1()
+                                            .border_color(p.edge)
+                                            .px_2()
+                                            .truncate()
+                                            .child(field.clone())
+                                            .tooltip(move |w, cx| {
+                                                Tooltip::new(value.clone()).build(w, cx)
+                                            }),
+                                    );
+                                }
+                                r
+                            }
+                        })
+                    })
+                    .collect::<Vec<_>>()
+            }),
+        )
+        .track_scroll(&state.lines)
+        .with_horizontal_sizing_behavior(ListHorizontalSizingBehavior::Unconstrained)
+        .with_width_from_item(Some(state.widest))
+        .size_full();
+        div()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .h_full()
+            .relative()
+            .py_2()
+            .bg(p.bg)
+            .child(list)
+            .child(Scrollbar::vertical(&state.lines).viewport_from_layout())
+            .child(Scrollbar::horizontal(&state.lines).viewport_from_layout())
+    }
+    fn metadata(&self, p: Palette) -> Div {
+        let mut body = div()
+            .flex_1()
+            .flex()
+            .items_center()
+            .justify_center()
+            .min_h_0()
+            .min_w_0()
+            .p_4();
+        let Some(row) = self.row.as_ref() else {
+            return body;
+        };
+        let meta = self.meta.as_ref().unwrap_or(&Value::Null);
+        let mut card = div()
+            .max_w(px(440.))
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .rounded_lg()
+            .p_5()
+            .bg(p.bg)
+            .border_1()
+            .border_color(p.edge)
+            .child(
+                glyph(if row.dir { "\u{e8b7}" } else { "\u{e7c3}" })
+                    .text_size(px(38.))
+                    .text_color(p.active),
+            )
+            .child(detail(
+                t("类型", "Type"),
+                meta["typeName"]
+                    .as_str()
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| {
+                        if row.dir {
+                            t("文件夹", "Folder").to_owned()
+                        } else {
+                            ext(&row.name).to_uppercase()
+                        }
+                    }),
+                p,
+            ));
+        if !row.dir {
+            card = card.child(detail(t("大小", "Size"), bytes(row.bytes), p));
+        }
+        if !row.modified.is_empty() {
+            card = card.child(detail(t("修改时间", "Modified"), row.modified.clone(), p));
+        }
+        if let Some(err) = &self.error {
+            card = card.child(
+                div()
+                    .text_color(p.danger)
+                    .line_clamp(3)
+                    .child(limit(err, 216)),
+            );
+        } else if row.dir || self.page.text.is_some() {
+            card = card.child(if row.dir {
+                t("空文件夹", "Empty folder")
+            } else {
+                t("空文件", "Empty file")
+            });
+        } else {
+            card = card.child(div().text_color(p.dim).child(t(
+                "可尝试在「高级预览」中查看内容。",
+                "Try Advanced preview to view the contents.",
+            )));
+        }
+        body = body.child(card);
+        body
+    }
+    pub(super) fn render_full(&self, _w: &Window, cx: &mut Context<Self>) -> Div {
+        let p = Palette::new(self.dark);
+        if let Some(player) = &self.player {
+            return div().size_full().child(player.clone());
+        }
+        let mut panel = div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .min_w_0()
+            .min_h_0()
+            .bg(p.panel)
+            .text_color(p.ink)
+            .text_size(px(14.));
+        if self.loading {
+            return panel
+                .items_center()
+                .justify_center()
+                .text_color(p.dim)
+                .child(t("正在加载预览…", "Loading preview…"));
+        }
+        let state = self.full.as_ref().unwrap();
+        if self.editing() {
+            return panel.child(self.editor_view(p, cx));
+        }
+        if self.page.image.is_some()
+            || !self.page.lines.is_empty()
+            || self.page.total > 1
+            || self.editable()
+        {
+            panel = panel.child(self.controls(p, cx));
+            if let Some(error) = &self.copy_error {
+                panel = panel.child(
+                    div()
+                        .text_color(p.danger)
+                        .px_3()
+                        .py_1()
+                        .text_size(px(12.))
+                        .child(error.clone()),
+                );
+            }
+        }
+        if let Some(input) = &state.query {
+            let count = state.matches.len();
+            let position = if count > 0 { state.current + 1 } else { 0 };
+            panel = panel.child(
+                div()
+                    .h(px(44.))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .px_3()
+                    .gap_2()
+                    .border_b_1()
+                    .border_color(p.edge)
+                    .text_size(px(12.))
+                    .child(div().flex_1().min_w_0().child(Input::new(input)))
+                    .child(format!("{position} / {count}"))
+                    .child(
+                        tool(
+                            "prev-hit",
+                            "\u{e70e}",
+                            t("上一处", "Previous match"),
+                            "Shift+Enter",
+                            p,
+                        )
+                        .on_click(cx.listener(|s, _, _, cx| s.find_next(true, cx))),
+                    )
+                    .child(
+                        tool(
+                            "next-hit",
+                            "\u{e70d}",
+                            t("下一处", "Next match"),
+                            "Enter",
+                            p,
+                        )
+                        .on_click(cx.listener(|s, _, _, cx| s.find_next(false, cx))),
+                    )
+                    .child(
+                        tool(
+                            "close-find",
+                            "\u{e711}",
+                            t("关闭查找", "Close find"),
+                            "Esc",
+                            p,
+                        )
+                        .on_click(cx.listener(|s, _, w, cx| s.close_find(w, cx))),
+                    ),
+            );
+        }
+        if self.page.image.is_none() && self.page.lines.is_empty() {
+            return panel.child(self.metadata(p));
+        }
+        panel.child(
+            div()
+                .flex()
+                .flex_1()
+                .min_h_0()
+                .min_w_0()
+                .when(self.page.image.is_some(), |d| d.child(self.drawing(p, cx)))
+                .when(!self.page.lines.is_empty(), |d| {
+                    d.child(self.text_view(p, cx))
+                }),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Page, json, rotate_pixels};
+    #[test]
+    fn rotation_fits_both_axes_and_panning_cannot_lose_the_image() {
+        use gpui::{Bounds, DevicePixels, point, px, size};
+        let v = Bounds::new(point(px(10.), px(90.)), size(px(1000.), px(500.)));
+        for source in [
+            size(DevicePixels(1450), DevicePixels(775)),
+            size(DevicePixels(775), DevicePixels(1450)),
+        ] {
+            let fit = super::fitted(v, source, 1., point(px(-100.), px(350.)));
+            assert!(fit.size.width <= v.size.width && fit.size.height <= v.size.height);
+            assert_eq!(fit.center(), v.center());
+            let moved = super::fitted(v, source, 3., point(px(10000.), px(-10000.)));
+            assert!(moved.contains(&v.center()));
+        }
+    }
+    #[test]
+    fn rotated_previews_are_clockwise_with_source_unchanged() {
+        let src = [
+            1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
+        ];
+        let (result, w, h) = rotate_pixels(&src, 3, 2, 1).unwrap();
+        assert_eq!((w, h), (2, 3));
+        assert_eq!(&result[0..8], &[15, 14, 13, 16, 3, 2, 1, 4]);
+        assert_eq!(&src[..4], &[1, 2, 3, 4]);
+        assert!(rotate_pixels(&src, 3, 3, 1).is_none());
+        assert!(rotate_pixels(&[], 60000, 60000, 2).is_none());
+    }
+    #[test]
+    fn only_complete_versioned_text_can_enter_edit_mode() {
+        let mut req = json!({"kind":"text","text":"example","canCopy":true,"editToken":"1".repeat(64),"truncated":false});
+        assert!(Page::summarize_for(&req, true).edit_token.is_some());
+        assert!(Page::summarize_for(&req, false).edit_token.is_none());
+        req["canCopy"] = false.into();
+        assert!(Page::summarize_for(&req, true).edit_token.is_none());
+        req["canCopy"] = true.into();
+        req["truncated"] = true.into();
+        assert!(Page::summarize_for(&req, true).edit_token.is_none());
+        req["truncated"] = false.into();
+        req["editToken"] = "invalid".into();
+        assert!(Page::summarize_for(&req, true).edit_token.is_none());
+    }
+
+    #[test]
+    fn full_text_preserves_original_line_endings_for_copy() {
+        let text = "第一行\r\nsecond\tcolumn\r\n".repeat(300);
+        let p = Page::summarize_for(&json!({"kind":"text","text":text}), true);
+        assert!(p.numbered);
+        assert_eq!(p.lines.len(), 600);
+        assert_eq!(p.copy_string(), text);
+        assert!(!p.partial);
+    }
+    #[test]
+    fn full_zip_listing_is_bounded_and_uses_more_of_the_worker_response() {
+        let v = json!({"kind":"archive","items":vec!["abc";240],"count":240});
+        assert_eq!(Page::summarize(&v).lines.len(), 24);
+        let p = Page::summarize_for(&v, true);
+        assert_eq!(p.lines.len(), 240);
+        assert!(!p.partial);
+    }
+}

@@ -180,7 +180,13 @@ impl Host {
             TRAY_ACTIVE => return self.tray as LRESULT,
             surface::STATE => return self.desktop.state() as LRESULT,
             surface::CONNECT => return self.desktop.accepts(key) as LRESULT,
-            surface::ATTACHED => return self.desktop.ready(key, detail as HWND) as LRESULT,
+            surface::ATTACHED => {
+                let accepted = self.desktop.ready(key, detail as HWND);
+                if accepted {
+                    self.profile.desktop_attached();
+                }
+                return accepted as LRESULT;
+            }
             surface::STOP => {
                 if self.desktop.accepts(key) {
                     return self.desktop.disable(&self.profile) as LRESULT;
@@ -294,6 +300,15 @@ fn menu(window: HWND) {
                 .and_then(|h| h.as_ref().map(|h| h.desktop.state()))
                 .unwrap_or(0)
         });
+        if matches!(desktop, 0 | surface::PAUSED) {
+            AppendMenuW(menu, MF_SEPARATOR, 0, null());
+            AppendMenuW(
+                menu,
+                MF_STRING,
+                7,
+                wide(crate::shell_menu::restore::label()).as_ptr(),
+            );
+        }
         if desktop != 0 {
             AppendMenuW(menu, MF_SEPARATOR, 0, null());
             if desktop == surface::ACTIVE {
@@ -302,8 +317,8 @@ fn menu(window: HWND) {
                     MF_STRING,
                     5,
                     wide(t(
-                        "显示或隐藏图标和桌面窗口",
-                        "Show or hide icons and desktop windows",
+                        "显示或隐藏图标和桌面组件",
+                        "Show or hide icons and desktop widgets",
                     ))
                     .as_ptr(),
                 );
@@ -351,13 +366,14 @@ fn menu(window: HWND) {
             3 => {
                 PostMessageW(window, SHOW_MONITOR, 0, 0);
             }
-            5 | 6 => {
+            5 | 6 | 7 => {
                 HOST.with(|slot| {
                     if let Ok(mut host) = slot.try_borrow_mut()
                         && let Some(host) = host.as_mut()
                     {
                         match picked {
                             5 => host.desktop.notify(surface::TOGGLE),
+                            7 => host.profile.restore_from_tray(),
                             _ => {
                                 host.desktop.disable(&host.profile);
                             }

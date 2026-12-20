@@ -30,6 +30,15 @@ const DESKTOP: &str = "desktop";
 type Result<T> = std::result::Result<T, String>;
 type Layout = Map<String, Value>;
 
+// Resolve the display name at render time. Never write the translated
+// fallback into the layout or mistake a user-supplied name for a default.
+pub(crate) fn widget_title<'a>(custom: Option<&'a str>, single_folder: Option<&'a str>) -> &'a str {
+    custom
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| single_folder.filter(|s| !s.trim().is_empty()))
+        .unwrap_or_else(|| t("桌面组件", "Desktop widget"))
+}
+
 fn invalid() -> String {
     t("请求格式无效。", "Invalid request.").into()
 }
@@ -208,7 +217,27 @@ impl Desktop {
     ) -> Result<Option<String>> {
         let read = |key: &str| crate::text(args, key).map(str::trim);
         match action {
-            "save" => {
+            "selectTab" => {
+                let id = read("windowId")?;
+                let key = read("groupId")?;
+                if !self.groups.iter().any(|g| g.id == key && source.mapped(g)) {
+                    return Err(invalid());
+                }
+                let win = self
+                    .desktop
+                    .layout
+                    .get_mut("windows")
+                    .and_then(Value::as_array_mut)
+                    .and_then(|wins| wins.iter_mut().find(|w| w["id"] == id))
+                    .filter(|w| {
+                        w["ids"]
+                            .as_array()
+                            .is_some_and(|ids| ids.iter().any(|g| g == key))
+                    })
+                    .ok_or_else(invalid)?;
+                win["selectedGroupId"] = key.into();
+            }
+            "save" | "nativeLayout" => {
                 if let Some(hidden) = args.get("hidden") {
                     self.desktop.hidden = hidden.as_bool().ok_or_else(invalid)?;
                 }
@@ -323,17 +352,19 @@ fn publish(storage: &Path, desktop: &Desktop) -> io::Result<()> {
     Ok(())
 }
 
-pub(crate) fn request(storage: &Path, args: &Value) -> Result<Value> {
-    let context = listing::Sources::new(storage);
-    execute(storage, &context, args)
-}
-
-fn execute(storage: &Path, context: &listing::Sources, args: &Value) -> Result<Value> {
-    let action = crate::text(args, "action")?;
+// Both the desktop surface and Settings edit the same revision under the
+// same lock. Project the response only after the transaction is complete.
+fn transact(
+    storage: &Path,
+    context: &listing::Sources,
+    action: &str,
+    args: &Value,
+) -> Result<(Desktop, Option<String>)> {
     let path = storage.join(FILE_NAME);
     let writable = match action {
         "list" | "status" | "browse" => false,
-        "save" | "addGroup" | "editGroup" | "removeGroup" | "mapChildren" => true,
+        "nativeLayout" | "selectTab" | "save" | "addGroup" | "editGroup" | "removeGroup"
+        | "mapChildren" => true,
         _ => return Err(invalid()),
     };
     let lock = if writable {
@@ -357,14 +388,81 @@ fn execute(storage: &Path, context: &listing::Sources, args: &Value) -> Result<V
             .map_err(|e| crate::i18n::fmt!("保存失败：{e}", "Could not save changes: {e}"; e))?;
     }
     drop(lock);
-    if action == "browse" {
-        return listing::browse(&desktop, context, args);
+    Ok((desktop, added))
+}
+
+// Settings can patch only these three fields. Do not enumerate folders or
+// send their contents, paths or icon positions to the settings window.
+pub(crate) fn preferences(storage: &Path, args: &Value) -> Result<Value> {
+    let context = listing::Sources::new(storage);
+    let fields = args.as_object().ok_or_else(invalid)?;
+    let (mut desktop, _) = match crate::text(args, "action")? {
+        "status" if fields.len() == 1 => transact(storage, &context, "status", args)?,
+        "set" if fields.len() > 2 && args["revision"].is_u64() => {
+            let mut patch = json!({"revision":args["revision"],"layout":{}});
+            for (key, value) in fields {
+                match key.as_str() {
+                    "action" | "revision" => (),
+                    "hidden" => patch["hidden"] = value.clone(),
+                    "desktopSize" | "hideOnDoubleClick" => patch["layout"][key] = value.clone(),
+                    _ => return Err(invalid()),
+                }
+            }
+            transact(storage, &context, "save", &patch)?
+        }
+        _ => return Err(invalid()),
+    };
+    let layout = layout::take_visible(&mut desktop, &context);
+    Ok(json!({
+        "revision": desktop.revision,
+        "desktopSize": layout.get("desktopSize").and_then(Value::as_str).unwrap_or("medium"),
+        "hidden": desktop.desktop.hidden,
+        "hideOnDoubleClick": layout.get("hideOnDoubleClick").and_then(Value::as_bool).unwrap_or(true),
+        "windowCount": layout.get("windows").and_then(Value::as_array).map_or(0, Vec::len),
+    }))
+}
+
+// The GPUI mapping host needs layout only. Avoid enumerating the user's
+// Desktop or reading all mapped directories on the UI thread.
+pub(crate) fn mapping_windows(storage: &Path) -> Result<Vec<Value>> {
+    let context = listing::Sources::new(storage);
+    let (mut doc, _) = transact(storage, &context, "status", &Value::Null)?;
+    let layout = layout::take_visible(&mut doc, &context);
+    let mut result = Vec::new();
+    for win in layout
+        .get("windows")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let tabs:Vec<_>=win["ids"].as_array().into_iter().flatten().filter_map(|id|{
+            let g=doc.groups.iter().find(|g|id.as_str()==Some(&g.id))?;
+            Some(json!({"id":g.id,"title":g.title,"root":g.path,"path":listing::current_path(&layout,g)}))
+        }).collect();
+        if !tabs.is_empty() {
+            result.push(json!({"id":win["id"],"title":win["title"],"active":win["selectedGroupId"],"view":win["view"],"tabs":tabs}));
+        }
     }
-    let layout = layout::take_visible(&mut desktop, context);
+    Ok(result)
+}
+
+pub(crate) fn request(storage: &Path, args: &Value) -> Result<Value> {
+    let context = listing::Sources::new(storage);
+    let action = crate::text(args, "action")?;
+    let (mut desktop, added) = transact(storage, &context, action, args)?;
+    // Tab activation has no effect on watch roots, layout or listings. Send
+    // an acknowledgement only, not a second copy of every folder's contents.
+    if matches!(action, "selectTab" | "nativeLayout") {
+        return Ok(json!({"revision":desktop.revision}));
+    }
+    if action == "browse" {
+        return listing::browse(&desktop, &context, args);
+    }
+    let layout = layout::take_visible(&mut desktop, &context);
     let mut response = json!({"revision":desktop.revision, "hidden":desktop.desktop.hidden});
     if action != "status" {
         response["desktopPaths"] = json!(context.folders);
-        response["groups"] = listing::groups(&desktop, context, &layout);
+        response["groups"] = listing::groups(&desktop, &context, &layout);
     }
     if let Some(key) = added {
         response["addedId"] = key.into();

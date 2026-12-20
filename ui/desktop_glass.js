@@ -140,13 +140,25 @@ window.DesktopGlass=(()=>{
     }
     function face(node){
       const r=box(node);if(!r)return;
-      const image=node.querySelector('img');
+      const image=node.iconImage||node.querySelector('img');
       if(image?.naturalWidth){
         const k=Math.min(r.w/image.naturalWidth,r.h/image.naturalHeight);
         const iw=snap(image.naturalWidth*k),ih=snap(image.naturalHeight*k);
         ctx.drawImage(image,snap(r.x+(r.w-iw)/2),snap(r.y+(r.h-ih)/2),iw,ih);
       }else if(node.querySelector('svg')){
         symbol(node,getComputedStyle(node).color);
+      }else if(node.path&&/\.(lnk|exe|url|appref-ms)$/i.test(node.path)){
+        // When a cold Shell provider is still busy or failed, keep apps
+        // distinguishable without showing another shortcut's icon.
+        const label=node.closest('.tile')?.item?.title||'?';
+        const initial=String.fromCodePoint(label.codePointAt(0)).toUpperCase();
+        const swatches=['#166766','#3b5993','#704898','#8a4836','#516630','#905671'];
+        const hash=Array.from(label.slice(0,18)).reduce((v,c)=>(31*v+c.codePointAt(0))>>>0,0);
+        const size=Math.min(r.w,r.h)*.86;
+        rounded({x:r.x+(r.w-size)/2,y:r.y+(r.h-size)/2,w:size,h:size},size*.23,swatches[hash%swatches.length],'#ffffff33');
+        ctx.save();ctx.fillStyle=white;ctx.textAlign='center';ctx.textBaseline='middle';
+        ctx.font='600 '+Math.round(size*.51)+'px "Segoe UI","Microsoft YaHei UI",sans-serif';
+        ctx.fillText(initial,r.x+r.w/2,r.y+r.h/2,size*.85);ctx.restore();
       }else{
         ctx.save();
         ctx.translate(r.x,r.y);ctx.scale(r.w/24,r.h/24);

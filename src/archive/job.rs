@@ -23,13 +23,17 @@ static JOBS: LazyLock<Mutex<HashMap<String, Record>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
 pub(super) struct Job {
+    pub(super) activity: Option<Arc<super::Activity>>,
     tracked: Option<(String, Arc<AtomicBool>)>,
 }
 
 impl Job {
     pub fn start(value: &Value) -> Result<Self> {
         let Some(id) = parse_id(value)? else {
-            return Ok(Self { tracked: None });
+            return Ok(Self {
+                tracked: None,
+                activity: None,
+            });
         };
         let mut jobs = JOBS.lock().map_err(|_| {
             t("无法创建压缩包任务。", "Could not create the archive task.").to_string()
@@ -52,6 +56,7 @@ impl Job {
         }
         record.started = true;
         let job = Self {
+            activity: None,
             tracked: Some((id.to_owned(), Arc::clone(&record.flag))),
         };
         drop(jobs);
@@ -64,10 +69,13 @@ impl Job {
     }
 
     pub fn check_io(&self) -> io::Result<()> {
-        if self
+        static NEVER: AtomicBool = AtomicBool::new(false);
+        let flag = self
             .tracked
             .as_ref()
-            .is_some_and(|(_, flag)| flag.load(Ordering::Relaxed))
+            .map_or(&NEVER, |(_, flag)| flag.as_ref());
+        if flag.load(Ordering::Acquire)
+            || self.activity.as_ref().is_some_and(|a| !a.checkpoint(flag))
         {
             // io::copy internally retries Interrupted, so cancellation uses a terminal error.
             return Err(io::Error::other(t(
@@ -79,7 +87,18 @@ impl Job {
     }
 
     pub fn reader<R: Read>(&self, input: R) -> CheckedRead<'_, R> {
-        CheckedRead { job: self, input }
+        CheckedRead {
+            job: self,
+            input,
+            count: false,
+        }
+    }
+    pub fn source<R: Read>(&self, input: R) -> CheckedRead<'_, R> {
+        CheckedRead {
+            job: self,
+            input,
+            count: true,
+        }
     }
 }
 
@@ -96,12 +115,19 @@ impl Drop for Job {
 pub(super) struct CheckedRead<'a, R> {
     job: &'a Job,
     input: R,
+    count: bool,
 }
 
 impl<R: Read> Read for CheckedRead<'_, R> {
     fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
         self.job.check_io()?;
-        self.input.read(bytes)
+        let n = self.input.read(bytes)?;
+        if self.count
+            && let Some(a) = &self.job.activity
+        {
+            a.advance(n);
+        }
+        Ok(n)
     }
 }
 

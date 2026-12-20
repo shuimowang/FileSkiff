@@ -14,26 +14,29 @@ use windows_sys::Win32::{
     },
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum Kind {
     Open,
     Save,
     Folder,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) struct Target {
     hwnd: isize,
     pid: u32,
     tid: u32,
     created: u64,
+    owner: isize,
     input: isize,
+    ok: isize,
+    cancel: isize,
     filter: isize,
     address: isize,
     pub kind: Kind,
 }
 
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 pub(super) struct Snapshot {
     pub target: Target,
     pub text: String,
@@ -112,7 +115,7 @@ fn unique(values: &[HWND], test: impl Fn(HWND) -> bool) -> Option<HWND> {
     let first = hits.next()?;
     hits.next().is_none().then_some(first)
 }
-fn process(pid: u32, config: &Config) -> Option<u64> {
+fn process(pid: u32, config: &Config) -> Option<(u64, String)> {
     if config.scoped && Some(pid) != config.test_pid && !window_context::peer(pid) {
         return None;
     }
@@ -140,7 +143,10 @@ fn process(pid: u32, config: &Config) -> Option<u64> {
     if config.excluded.contains(&name) {
         return None;
     }
-    Some((u64::from(start.dwHighDateTime) << 32) | u64::from(start.dwLowDateTime))
+    Some((
+        (u64::from(start.dwHighDateTime) << 32) | u64::from(start.dwLowDateTime),
+        name,
+    ))
 }
 
 // Chrome may foreground the dialog before it is visible or enabled.
@@ -244,12 +250,23 @@ impl Target {
             hwnd: h as isize,
             pid,
             tid,
-            created: process(pid, config)?,
+            created: process(pid, config)?.0,
+            owner: unsafe { GetWindow(h, GW_OWNER) } as isize,
+            ok: ok as isize,
+            cancel: cancel as isize,
             input: input as isize,
             address: address as isize,
             filter: filter as isize,
             kind,
         })
+    }
+    pub(super) fn same_dialog(self, other: Self) -> bool {
+        (self.hwnd, self.pid, self.tid, self.created)
+            == (other.hwnd, other.pid, other.tid, other.created)
+    }
+    pub(super) fn exists(self) -> bool {
+        let mut pid = 0;
+        unsafe { GetWindowThreadProcessId(self.window(), &mut pid) == self.tid && pid == self.pid }
     }
     pub fn active(self) -> bool {
         #[cfg(test)]
@@ -308,6 +325,64 @@ impl Target {
             address_caption,
             filter_caption,
         })
+    }
+    pub(super) fn application(self) -> Option<String> {
+        let (created, name) = process(self.pid, &Config::default())?;
+        (created == self.created).then_some(name)
+    }
+
+    // Dispatch one normal dialog button action. Its owner decides whether the
+    // path is acceptable and owns any overwrite, access or validation prompt.
+    // Never retry a timed-out button click: it may have opened a modal prompt.
+    pub(super) fn apply(
+        self,
+        before: &Snapshot,
+        selection: Option<&str>,
+        config: &Config,
+        fresh: impl Fn() -> bool,
+    ) -> bool {
+        if !fresh() || !self.active() || self.snapshot(config).as_ref() != Some(before) {
+            return false;
+        }
+        let (id, expected) = if let Some(path) = selection {
+            if !fresh() || !self.fill(path) {
+                return false;
+            }
+            let Some(mut updated) = self.snapshot(config) else {
+                return false;
+            };
+            if updated.text != path {
+                return false;
+            }
+            updated.text.clone_from(&before.text);
+            if updated != *before {
+                return false;
+            }
+            (IDOK, self.ok)
+        } else {
+            (IDCANCEL, self.cancel)
+        };
+        let button = unsafe { GetDlgItem(self.window(), id) };
+        if button.is_null()
+            || button as isize != expected
+            || class(button) != "Button"
+            || unsafe { IsWindowVisible(button) == 0 || IsWindowEnabled(button) == 0 }
+            || !self.active()
+            || !fresh()
+        {
+            return false;
+        }
+        // Re-read at the last possible point, before handing off a user-selected file.
+        if let Some(path) = selection
+            && text(self.input as HWND).as_deref() != Some(path)
+        {
+            return false;
+        }
+        if !self.active() || !fresh() {
+            return false;
+        }
+        let _ = msg(button, BM_CLICK, 0, 0);
+        true
     }
     pub fn fill(self, value: &str) -> bool {
         self.active() && class(self.input as HWND) == "Edit" && set_text(self.input as HWND, value)

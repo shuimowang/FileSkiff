@@ -1,16 +1,15 @@
-//! Optional common-dialog companion. A separate, low-overhead message loop
+//! FileSkiff front end for supported Windows file dialogs. A separate, low-overhead message loop
 //! keeps a blocked third-party window away from the tray and monitor threads.
-mod bar;
 mod target;
 use super::{Options, Profile};
-use bar::Bar;
 use std::{
     env,
+    io::Read,
     os::windows::process::CommandExt,
     path::Path,
     process::{Command, Stdio},
     ptr::null_mut,
-    sync::mpsc,
+    sync::{Arc, OnceLock, Weak, mpsc},
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
@@ -28,9 +27,9 @@ use windows_sys::Win32::{
     },
 };
 
-#[derive(Clone, PartialEq)]
+#[derive(Clone, Default, PartialEq)]
 struct Config {
-    toolbar: bool,
+    auto: bool,
     keys: bool,
     excluded: Vec<String>,
     language: &'static str,
@@ -55,7 +54,7 @@ impl Binding {
         }
         let scoped = !profile.roots.is_empty();
         let config = Config {
-            toolbar: options.dialog_toolbar,
+            auto: options.dialog_auto,
             keys: options.dialog_keys,
             excluded: options.dialog_excluded.clone(),
             language: crate::i18n::tag(),
@@ -153,12 +152,79 @@ impl Drop for Keys {
     }
 }
 
+// A language or options change replaces the binding thread. Retain just
+// dialog identities in this resident so refocusing doesn't open them twice.
+static HANDLED: std::sync::Mutex<Vec<Target>> = std::sync::Mutex::new(Vec::new());
+
+// One prompt for each native dialog, including after cancel, refocus or
+// a child control rebuild. Never keep its file name after the dwell interval.
+#[derive(Default)]
+struct AutoGate {
+    seen: Vec<Target>,
+    candidate: Option<(Snapshot, Instant)>,
+}
+
+impl AutoGate {
+    fn handled(&self, target: Target) -> bool {
+        self.seen.iter().any(|t| t.same_dialog(target))
+    }
+
+    fn consume(&mut self, target: Target) {
+        self.candidate = None;
+        if !self.handled(target) {
+            self.seen.retain(|t| t.exists());
+            self.seen.push(target);
+        }
+    }
+
+    fn interrupt(&mut self) {
+        if let Some((before, _)) = self.candidate.take() {
+            // Once the user switches away, leave the original dialog manual.
+            self.consume(before.target);
+        }
+    }
+
+    fn observe(&mut self, now: &Snapshot, at: Instant) -> bool {
+        if self.handled(now.target) {
+            return false;
+        }
+        let Some((first, since)) = self.candidate.as_ref() else {
+            self.candidate = Some((now.clone(), at));
+            return false;
+        };
+        if !first.target.same_dialog(now.target) {
+            self.interrupt();
+            self.candidate = Some((now.clone(), at));
+            return false;
+        }
+        // Don't pull focus away after typing, navigation or changing a filter.
+        if now != first {
+            self.consume(now.target);
+            return false;
+        }
+        if at.saturating_duration_since(*since) < Duration::from_millis(80) {
+            return false;
+        }
+        self.consume(now.target);
+        true
+    }
+}
+
+#[derive(Debug, PartialEq)]
+enum Decision {
+    Choose(String),
+    Cancel,
+}
 struct Choice {
-    path: String,
+    decision: Decision,
     child: u32,
     finished: Instant,
 }
+type Lease = OnceLock<std::process::ChildStdin>;
 struct Pending {
+    // Drop closes only the pipe of the picker spawned for this request.
+    // The waiter has a weak reference so a dead owner cannot strand a window.
+    _picker_lifetime: Arc<Lease>,
     before: Snapshot,
     reply: mpsc::Receiver<Option<Choice>>,
     choice: Option<Choice>,
@@ -168,7 +234,7 @@ impl Pending {
     // Keep the result only over this narrowly bounded focus transition.
     fn waiting(&mut self, config: &Config) -> bool {
         let original = self.before.target;
-        if !original.alive() {
+        if !original.exists() {
             return false;
         }
         if self.choice.is_none() {
@@ -185,10 +251,16 @@ impl Pending {
         if !fresh() {
             return false;
         }
+        if !original.alive() {
+            // A modal owner can be temporarily disabled during the handoff.
+            return true;
+        }
         if original.active() {
-            if original.snapshot(config).as_ref() == Some(&self.before) && fresh() {
-                original.fill(&choice.path);
-            }
+            let selection = match &choice.decision {
+                Decision::Choose(path) => Some(path.as_str()),
+                Decision::Cancel => None,
+            };
+            original.apply(&self.before, selection, config, fresh);
             return false;
         }
         unsafe {
@@ -203,7 +275,31 @@ impl Pending {
     }
 }
 
-fn picker(before: &Snapshot, roots: &[String], id: usize) -> Option<Choice> {
+// Compare the native controls a second time after GPUI initialization.
+// A short-lived change detector, not a persisted identifier or credential.
+// Neither the filename nor the dialog caption goes into the environment.
+fn marker(before: &Snapshot) -> String {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut hash = DefaultHasher::new();
+    before.hash(&mut hash);
+    format!("{}:{:016x}", before.target.window() as isize, hash.finish())
+}
+
+pub(crate) fn can_present_picker() -> bool {
+    let Ok(token) = env::var("FILESKIFF_DIALOG_ORIGIN") else {
+        return true;
+    };
+    let hwnd = unsafe { GetForegroundWindow() };
+    if hwnd.is_null() || !token.starts_with(&format!("{}:", hwnd as isize)) {
+        return false;
+    }
+    let config = Config::default();
+    Target::probe(hwnd, &config)
+        .and_then(|t| t.snapshot(&config))
+        .is_some_and(|s| marker(&s) == token && s.target.active())
+}
+
+fn picker(before: &Snapshot, roots: &[String], id: usize, owner: Weak<Lease>) -> Option<Choice> {
     let mut cmd = Command::new(env::current_exe().ok()?);
     cmd.arg(match before.target.kind {
         Kind::Save => "--save-file",
@@ -228,80 +324,130 @@ fn picker(before: &Snapshot, roots: &[String], id: usize) -> Option<Choice> {
     {
         cmd.arg("--initial-dir").arg(folder);
     }
-    let source = match id {
-        101 | 107 => "tabs",
-        103 => "search",
-        104 => "shelf",
-        105 => "recent",
-        106 => "favorites",
-        108 => "downloads",
-        _ => "",
-    };
-    if !source.is_empty() {
-        cmd.arg("--source").arg(source);
+    if id == 101 {
+        cmd.arg("--source").arg("tabs");
     }
     for root in roots {
         cmd.arg("--index-root").arg(root);
     }
-    cmd.args(["--json", "--no-dialog"])
+    cmd.env("FILESKIFF_DIALOG_RETURN", "1")
+        .env("FILESKIFF_DIALOG_DIRECT", "1")
+        .env("FILESKIFF_DIALOG_APP", before.target.application()?)
+        .env("FILESKIFF_DIALOG_ORIGIN", marker(before))
+        .args(["--json", "--no-dialog", "--close-on-stdin-eof"])
         .creation_flags(CREATE_NO_WINDOW)
-        .stdin(Stdio::null())
+        .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
-    if !before.target.active() {
+    if !before.target.active()
+        || before.target.snapshot(&Config::default()).as_ref() != Some(before)
+        || !before.target.active()
+    {
         return None;
     }
-    let child = cmd.spawn().ok()?;
+    let mut child = cmd.spawn().ok()?;
+    let lease = child.stdin.take()?;
+    if let Some(owner) = owner.upgrade() {
+        owner.set(lease).ok()?;
+    } else {
+        drop(lease);
+        let _ = child.wait();
+        return None;
+    }
     unsafe {
         AllowSetForegroundWindow(child.id());
     }
     let pid = child.id();
-    let output = child.wait_with_output().ok()?;
+    // A direct one-path reply is bounded even for Windows extended paths.
+    let mut reply = vec![];
+    const MAX_RECEIPT: u64 = 256 * 1024;
+    child
+        .stdout
+        .take()?
+        .take(MAX_RECEIPT + 1)
+        .read_to_end(&mut reply)
+        .ok()?;
+    let status = child.wait().ok()?;
     let finished = Instant::now();
-    if !output.status.success() {
+    if reply.len() as u64 > MAX_RECEIPT {
         return None;
     }
-    let result: serde_json::Value = serde_json::from_slice(&output.stdout).ok()?;
-    let paths = result.get("paths")?.as_array()?;
-    if result["ok"] != true || result["cancelled"] == true || paths.len() != 1 {
+    let decision = decision(status.code()?, &reply, before.target.kind)?;
+    Some(Choice {
+        decision,
+        child: pid,
+        finished,
+    })
+}
+
+// User cancel and system fallback have distinct exit statuses. In particular,
+// a crash, malformed output or lost IPC must never dismiss the user's dialog.
+fn decision(code: i32, bytes: &[u8], kind: Kind) -> Option<Decision> {
+    let result: serde_json::Value = serde_json::from_slice(bytes).ok()?;
+    let paths = result["paths"].as_array()?;
+    if code == 1
+        && result["ok"] == false
+        && result["cancelled"] == true
+        && result["error"] == "cancelled"
+        && paths.is_empty()
+    {
+        return Some(Decision::Cancel);
+    }
+    if code != 0
+        || result["ok"] != true
+        || result["cancelled"] != false
+        || !result["error"].is_null()
+        || paths.len() != 1
+    {
         return None;
     }
     let path = paths[0].as_str()?;
     let p = Path::new(path);
     (p.is_absolute()
         && !path.contains(['\0', '\n', '\r', '"'])
-        && match before.target.kind {
+        && match kind {
             Kind::Open => p.is_file(),
             Kind::Folder => p.is_dir(),
             Kind::Save => p.parent().is_some_and(Path::is_dir) && !p.is_dir(),
         })
-    .then(|| Choice {
-        path: path.to_owned(),
-        child: pid,
-        finished,
-    })
+    .then(|| Decision::Choose(path.to_owned()))
 }
+
 fn start(target: Target, config: &Config, roots: &[String], id: usize) -> Option<Pending> {
     if !target.active() {
         return None;
     }
-    let before = target.snapshot(config)?;
     if id == 101
         && let Some(dir) = crate::automation::current_folder(roots)
     {
-        target.navigate(&dir);
-        return None;
+        target.snapshot(config)?;
+        if target.navigate(&dir).is_some() {
+            return None;
+        }
     }
+    launch_picker(target.snapshot(config)?, roots, id)
+}
+
+fn launch_picker(before: Snapshot, roots: &[String], id: usize) -> Option<Pending> {
     let (tx, reply) = mpsc::channel();
+    let listener = unsafe { GetCurrentThreadId() };
+    let lifetime = Arc::new(OnceLock::new());
+    let owner = Arc::downgrade(&lifetime);
     let args = before.clone();
     let roots = roots.to_vec();
     thread::Builder::new()
         .name("file-dialog-result".into())
         .spawn(move || {
-            let _ = tx.send(picker(&args, &roots, id));
+            if tx.send(picker(&args, &roots, id, owner)).is_ok() {
+                // Complete the handoff on the owner's next message, without a timer delay.
+                unsafe {
+                    PostThreadMessageW(listener, RESCAN, 0, 0);
+                }
+            }
         })
         .ok()?;
     Some(Pending {
+        _picker_lifetime: lifetime,
         before,
         reply,
         choice: None,
@@ -311,7 +457,6 @@ fn start(target: Target, config: &Config, roots: &[String], id: usize) -> Option
 fn run(config: Config, roots: Vec<String>, ready: mpsc::SyncSender<u32>) {
     unsafe {
         SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-        let Some(mut bar) = Bar::create() else { return };
         let hook = SetWinEventHook(
             EVENT_SYSTEM_FOREGROUND,
             EVENT_SYSTEM_FOREGROUND,
@@ -335,6 +480,11 @@ fn run(config: Config, roots: Vec<String>, ready: mpsc::SyncSender<u32>) {
         );
         let tid = GetCurrentThreadId();
         let mut current: Option<Target> = None;
+        let mut gate = AutoGate::default();
+        if let Ok(mut previous) = HANDLED.lock() {
+            gate.seen = std::mem::take(&mut *previous);
+            gate.seen.retain(|t| t.exists());
+        }
         let mut keys = None;
         let mut pending: Option<Pending> = None;
         let mut timer = 0;
@@ -343,15 +493,17 @@ fn run(config: Config, roots: Vec<String>, ready: mpsc::SyncSender<u32>) {
         PostThreadMessageW(tid, RESCAN, 0, 0);
         if ready.send(tid).is_ok() {
             while GetMessageW(&mut message, null_mut(), 0, 0) > 0 {
-                let button = bar.pressed(&message);
                 let key = message.message == WM_HOTKEY
                     && message.hwnd.is_null()
                     && keys.is_some()
                     && matches!(message.wParam, 101 | 102);
-                if button || key {
+                if key {
                     if pending.is_none()
                         && let Some(target) = current
                     {
+                        if config.auto && target.active() {
+                            gate.consume(target);
+                        }
                         pending = start(target, &config, &roots, message.wParam);
                     }
                 } else if !(message.hwnd.is_null() && matches!(message.message, RESCAN | WM_TIMER))
@@ -371,10 +523,10 @@ fn run(config: Config, roots: Vec<String>, ready: mpsc::SyncSender<u32>) {
                 }
                 // Keep trying while a foreground #32770 finishes creating its controls.
                 // Target::probe still checks visibility, enabled state and identity before
-                // registering either key. Unrelated dialogs stop after 24 attempts.
-                let candidate = pending.is_none() && probes < 24 && target::is_dialog(h);
+                // registering either key. Unrelated dialogs stop after 40 attempts.
+                let candidate = pending.is_none() && probes < 40 && target::is_dialog(h);
                 if !candidate || current.is_some_and(|t| !t.active()) {
-                    bar.hide();
+                    gate.interrupt();
                     keys = None;
                     current = None;
                 }
@@ -388,21 +540,35 @@ fn run(config: Config, roots: Vec<String>, ready: mpsc::SyncSender<u32>) {
                             keys = Some(Keys::register());
                         }
                     }
-                    if (config.toolbar || keys.as_ref().is_some_and(|k| !k.current && !k.picker))
-                        && let Some(dialog) = current
-                    {
-                        bar.follow(dialog);
+                    if let Some(dialog) = current {
+                        if config.auto && !gate.handled(dialog) {
+                            if let Some(snapshot) = dialog.snapshot(&config) {
+                                if dialog.active() && gate.observe(&snapshot, Instant::now()) {
+                                    pending = launch_picker(snapshot, &roots, 102);
+                                }
+                            } else {
+                                gate.consume(dialog);
+                            }
+                        }
+                        if pending.is_some() {
+                            keys = None;
+                            current = None;
+                        }
                     }
                 }
                 if candidate || pending.is_some() {
                     if timer == 0 {
-                        timer = SetTimer(null_mut(), 0, 150, None);
+                        timer = SetTimer(null_mut(), 0, 90, None);
                     }
                 } else if timer != 0 {
                     KillTimer(null_mut(), timer);
                     timer = 0;
                 }
             }
+        }
+        gate.interrupt();
+        if let Ok(mut previous) = HANDLED.lock() {
+            *previous = gate.seen;
         }
         if timer != 0 {
             KillTimer(null_mut(), timer);
@@ -411,5 +577,51 @@ fn run(config: Config, roots: Vec<String>, ready: mpsc::SyncSender<u32>) {
             UnhookWinEvent(dialog_hook);
         }
         UnhookWinEvent(hook);
+    }
+}
+
+#[cfg(test)]
+mod receipt_tests {
+    use super::*;
+    use serde_json::json;
+    #[test]
+    fn user_cancel_is_never_inferred_from_a_process_exit() {
+        let value = json!({"ok":false,"cancelled":true,"error":"cancelled","paths":[]});
+        let bytes = serde_json::to_vec(&value).unwrap();
+        assert_eq!(decision(1, &bytes, Kind::Open), Some(Decision::Cancel));
+        for code in [0, 2, 3, 8, -1] {
+            assert!(decision(code, &bytes, Kind::Open).is_none());
+        }
+        for raw in [
+            &b""[..],
+            br#"{"ok":false,"cancelled":false,"error":"use_system_dialog","paths":[]}"#,
+            br#"{"ok":false,"cancelled":true,"error":"cancelled","paths":["file"]}"#,
+            br#"{"ok":true,"cancelled":false,"paths":["relative"]}"#,
+        ] {
+            for code in [0, 1, 3] {
+                assert!(decision(code, raw, Kind::Save).is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn only_one_existing_selection_of_the_right_kind_is_accepted() {
+        let root = tempfile::tempdir().unwrap();
+        let file = root.path().join("中文 one.zip");
+        let data = |paths: serde_json::Value| {
+            serde_json::to_vec(&json!({"ok":true,"cancelled":false,"paths":paths})).unwrap()
+        };
+        let one = data(json!([file]));
+        assert!(decision(0, &one, Kind::Open).is_none());
+        assert!(decision(0, &one, Kind::Save).is_some());
+        std::fs::write(&file, b"example").unwrap();
+        assert!(decision(0, &one, Kind::Open).is_some());
+        let inconsistent =
+            json!({"ok":true,"cancelled":false,"paths":[file],"error":"caller_closed"});
+        assert!(decision(0, &serde_json::to_vec(&inconsistent).unwrap(), Kind::Open).is_none());
+        assert!(decision(0, &one, Kind::Folder).is_none());
+        assert!(decision(0, &data(json!([file, file])), Kind::Open).is_none());
+        assert!(decision(0, &data(json!([root.path()])), Kind::Folder).is_some());
+        assert!(decision(0, &data(json!([root.path()])), Kind::Save).is_none());
     }
 }

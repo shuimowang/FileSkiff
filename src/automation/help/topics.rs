@@ -176,6 +176,7 @@ pub(super) fn groups() -> Vec<Group> {
                     pairs: &[
                         "--multiple",
                         "--filter",
+                        "--close-on-stdin-eof",
                         "--initial-dir",
                         "--source",
                         "--index-root",
@@ -198,6 +199,7 @@ pub(super) fn groups() -> Vec<Group> {
                     summary: t("选择一个已有文件夹", "Pick one existing folder"),
                     aliases: &[],
                     pairs: &[
+                        "--close-on-stdin-eof",
                         "--initial-dir",
                         "--source",
                         "--index-root",
@@ -228,6 +230,7 @@ pub(super) fn groups() -> Vec<Group> {
                     pairs: &[
                         "--name",
                         "--filter",
+                        "--close-on-stdin-eof",
                         "--initial-dir",
                         "--source",
                         "--index-root",
@@ -241,6 +244,22 @@ pub(super) fn groups() -> Vec<Group> {
                     result: t(
                         "已有同名文件时会提示确认。青屿只返回目标路径，文件由调用程序写入。",
                         "An existing file requires confirmation. FileSkiff returns the path. The caller writes the file.",
+                    ),
+                },
+                Topic {
+                    name: "close-on-stdin-eof",
+                    args: "",
+                    summary: t(
+                        "调用方关闭输入管道时退出选择器",
+                        "Close the picker when the caller closes its input pipe",
+                    ),
+                    aliases: &[],
+                    pairs: &["--pick-file", "--pick-folder", "--save-file"],
+                    conflicts: &[],
+                    examples: &["fileskiff --pick-file --close-on-stdin-eof --json"],
+                    result: t(
+                        "需要重定向标准输入管道。调用方应在等待选择时保持管道打开。连接中断会返回 caller_closed，不会确认选择。",
+                        "Redirect standard input to a pipe and keep it open while waiting. Disconnecting returns caller_closed without accepting a selection.",
                     ),
                 },
                 Topic {
@@ -529,6 +548,50 @@ pub(super) fn groups() -> Vec<Group> {
                     result: t(
                         "新增后台标签时保留原活动标签。复用活动栏仍可能改变其内容，目标信息见 results。",
                         "A new background tab keeps the active tab in place. Reusing the active pane can change its contents. See results for the target.",
+                    ),
+                },
+                Topic {
+                    name: "gpui",
+                    args: "",
+                    summary: t(
+                        "直接启动原生窗口（须放在首位）",
+                        "Start the native window directly (must come first)",
+                    ),
+                    aliases: &[],
+                    pairs: &[
+                        "--open",
+                        "--select",
+                        "--preview",
+                        "--maximized",
+                        "--split",
+                        "--mappings",
+                    ],
+                    conflicts: &["--reuse", "--new-tab", "--window", "--wait-ready", "--json"],
+                    examples: &[
+                        "fileskiff --gpui",
+                        "fileskiff --gpui --split --open \"C:\\Windows\" \"C:\\Users\"",
+                        "fileskiff --gpui --open \"C:\\Windows\"",
+                        "fileskiff --gpui --select \"C:\\Windows\\notepad.exe\" --maximized",
+                    ],
+                    result: t(
+                        "青屿默认使用 GPUI。普通文件操作可省略 --gpui，自动化调用请直接使用 --open、--select 或 --preview。",
+                        "FileSkiff uses GPUI by default. Omit --gpui for normal file operations. For automation use --open, --select or --preview directly.",
+                    ),
+                },
+                Topic {
+                    name: "mappings",
+                    args: "",
+                    summary: t("打开原生映射窗口", "Open native folder board"),
+                    aliases: &[],
+                    pairs: &["--gpui", "--open", "--maximized"],
+                    conflicts: &["--split", "--select", "--preview", "--json"],
+                    examples: &[
+                        "fileskiff --gpui --mappings",
+                        "fileskiff --gpui --mappings --open \"C:\\Windows\" \"C:\\Users\"",
+                    ],
+                    result: t(
+                        "紧跟 --gpui，读取已有桌面映射。加 --open 可以打开临时文件夹标签，不改桌面布局。",
+                        "Place after --gpui to read desktop mappings. Use --open for temporary folder tabs without changing the desktop layout.",
                     ),
                 },
                 Topic {

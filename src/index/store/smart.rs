@@ -1,6 +1,7 @@
 //! Intelligent matching is a second path over the ordinary index. Keep every
 //! scope and metadata restriction in SQLite before ranking or approximating.
 use super::*;
+use crate::index::ResultOrder;
 use crate::index::phonetic;
 use rusqlite::types::Value as Param;
 
@@ -172,12 +173,65 @@ pub(super) fn fetch(
     offset: usize,
     limit: usize,
 ) -> Result<Vec<Entry>> {
+    fetch_ordered(db, plan, offset, limit, None, false)
+}
+
+pub(super) fn fetch_page(
+    db: &Connection,
+    plan: &SearchPlan,
+    request: &Request,
+    limit: usize,
+) -> Result<Vec<Entry>> {
+    fetch_ordered(
+        db,
+        plan,
+        request.offset,
+        limit,
+        request.order,
+        request.descending,
+    )
+}
+
+fn fetch_ordered(
+    db: &Connection,
+    plan: &SearchPlan,
+    offset: usize,
+    limit: usize,
+    order: Option<ResultOrder>,
+    descending: bool,
+) -> Result<Vec<Entry>> {
+    // Sort just the keys before LIMIT, then join the full path for one page.
+    // All expressions are static and no user text is interpolated.
+    let id = plan.id;
+    let mut table = plan.table;
+    let (inner, outer) = if let Some(order) = order {
+        if table == "postings" {
+            table = "postings CROSS JOIN items i ON i.id=postings.rowid";
+        }
+        let dir = if descending { "DESC" } else { "ASC" };
+        let keys = |source: &str, tie: &str| {
+            let column = match order {
+                ResultOrder::Name => "name COLLATE NOCASE",
+                ResultOrder::Size => "size",
+                ResultOrder::Modified => "modified",
+                // Keep folders ahead of files with no suffix. Order the
+                // complete result set before LIMIT, not only the visible page.
+                ResultOrder::Type => {
+                    return format!(
+                        "{source}.folder DESC, {source}.extension {dir}, {source}.name COLLATE NOCASE, {tie}"
+                    );
+                }
+            };
+            format!("{source}.{column} {dir}, {tie}")
+        };
+        (keys("i", id), keys("e", "h.hit"))
+    } else {
+        (id.to_owned(), "h.hit".to_owned())
+    };
     let sql = format!(
         "SELECT e.name,d.path,e.folder,e.size,e.modified,e.extension,e.attributes
-        FROM (SELECT {id} AS hit FROM {table}{filter} ORDER BY {id} LIMIT ? OFFSET ?) h
-        JOIN items e ON e.id=h.hit JOIN dirs d ON d.id=e.dir ORDER BY h.hit",
-        id = plan.id,
-        table = plan.table,
+        FROM (SELECT {id} AS hit FROM {table}{filter} ORDER BY {inner} LIMIT ? OFFSET ?) h
+        JOIN items e ON e.id=h.hit JOIN dirs d ON d.id=e.dir ORDER BY {outer}",
         filter = plan.filter
     );
     let mut args = plan.arguments.clone();
@@ -380,10 +434,17 @@ pub(super) fn pinyin_page(
         });
     }
     let plan = pinyin_plan(&terms, request, &scope, &word);
-    let preferred = priority(db, &plan, &word)?;
-    let mut hits = ranked(db, &plan, &word, request.offset, limit + 1, &preferred)?;
-    let has_more = hits.len() > limit;
-    hits.truncate(limit);
+    let mut items = if request.order.is_some() {
+        fetch_page(db, &plan, request, limit + 1)?
+    } else {
+        let preferred = priority(db, &plan, &word)?;
+        ranked(db, &plan, &word, request.offset, limit + 1, &preferred)?
+            .into_iter()
+            .map(|h| h.item)
+            .collect()
+    };
+    let has_more = items.len() > limit;
+    items.truncate(limit);
     let total = if request.include_count {
         Some(count(db, &plan)? as u64)
     } else {
@@ -395,10 +456,10 @@ pub(super) fn pinyin_page(
         has_more,
         count: total,
         matches: Matches {
-            kinds: vec!["pinyin"; hits.len()],
+            kinds: vec!["pinyin"; items.len()],
             ..Default::default()
         },
-        items: hits.into_iter().map(|h| h.item).collect(),
+        items,
     })
 }
 
@@ -412,6 +473,38 @@ pub(super) fn fuzzy_page(
     let (mut hits, partial) = fuzzy(db, plan, word)?;
     let capped = partial || hits.len() > limit;
     hits.truncate(limit);
+    if let Some(order) = request.order {
+        hits.sort_by(|a, b| {
+            let c = match order {
+                ResultOrder::Name => a
+                    .item
+                    .name
+                    .to_ascii_lowercase()
+                    .cmp(&b.item.name.to_ascii_lowercase()),
+                ResultOrder::Size => a.item.size.cmp(&b.item.size),
+                ResultOrder::Modified => a.item.modified.cmp(&b.item.modified),
+                ResultOrder::Type => {
+                    let ext = a.item.extension.cmp(&b.item.extension);
+                    return b
+                        .item
+                        .is_dir
+                        .cmp(&a.item.is_dir)
+                        .then(if request.descending {
+                            ext.reverse()
+                        } else {
+                            ext
+                        })
+                        .then_with(|| {
+                            a.item
+                                .name
+                                .to_ascii_lowercase()
+                                .cmp(&b.item.name.to_ascii_lowercase())
+                        });
+                }
+            };
+            if request.descending { c.reverse() } else { c }
+        });
+    }
     let matches = Matches {
         partial: capped,
         suggestion: hits.iter().find_map(|v| v.suggestion.clone()),

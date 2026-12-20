@@ -171,7 +171,7 @@ fn items_in(path: &str) -> Result<Vec<Value>> {
         .collect())
 }
 
-fn current_path<'a>(layout: &'a Layout, group: &'a Group) -> &'a str {
+pub(super) fn current_path<'a>(layout: &'a Layout, group: &'a Group) -> &'a str {
     layout
         .get("directories")
         .and_then(|v| v.get(&group.id))

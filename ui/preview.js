@@ -216,6 +216,9 @@
     const state = { data };
     context.set(container, state);
     switch (data.kind) {
+      case "slides":
+        state.office = window.FileSkiffSlides.mount(container,data,entry,options,notify);
+        break;
       case "word":
       case "sheet":
         state.office = window.FileSkiffOffice.mount(container,data,entry,options,notify);
@@ -1271,7 +1274,7 @@
       window.FileSkiffOffice.overlay(true);
     }
     dialog.focus({ preventScroll: true });
-    return load(0, rapid);
+    return load(window.FileSkiffSlides.pageFor(item), rapid);
   }
 
   function close() {

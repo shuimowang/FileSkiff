@@ -100,6 +100,32 @@
         t('减少菜单、标签和窗口的过渡动画。', 'Reduce menu, tab and window transitions.'),
         value => document.documentElement.classList.toggle('reduce-motion', value))
     );
+    if (!q.picker && q.activePane()?.path) {
+      const trial = node('div', 'pref-row native-trial');
+      const copy = node('div', 'pref-copy');
+      const note = node('div', 'pref-note', t('在新窗口打开当前目录。无需 WebView2，默认启动方式不变。',
+        'Open this folder in a new window without WebView2. Your default launch mode stays the same.'));
+      note.id = 'nativeTrialHint';
+      copy.append(node('div', 'pref-label', 'Rust + GPUI'), note);
+      const launch = button('nativeTrial', t('试用原生窗口', 'Try native window'), async () => {
+        if (launch.disabled) return;
+        launch.disabled = true;
+        context.error('');
+        try {
+          await q.rpc('native_trial', {path:q.activePane().path});
+          if (launch.isConnected) context.close();
+        } catch (err) {
+          if (launch.isConnected) context.error(err.message);
+          else q.toast(err.message, true);
+        } finally {
+          launch.disabled = false;
+        }
+      });
+      launch.setAttribute('aria-describedby', note.id);
+      launch.append(icon('native-trial'));
+      trial.append(copy, launch);
+      rows.append(trial);
+    }
     controls.append(button('guideAgain', t('新手向导', 'Quick setup'), () => {
       context.close();
       window.FileSkiffWelcome.show();
@@ -354,6 +380,7 @@
 
   const pages = () => [
     ['general', 'generalButton', 'settings', t('常规', 'General'), general],
+    ['desktop', 'desktopButton', 'desktop', t('青屿桌面', 'FileSkiff desktop'), window.FileSkiffDesktop.mount],
     ['files', 'filesButton', 'preview', t('文件与预览', 'Files & preview'), fileOptions],
     ['phone', 'phoneSettingsButton', 'lan-phone', t('手机互传', 'Phone transfers'), phone],
     ['integration', 'integrationButton', 'monitor', t('系统集成', 'System integration'), window.FileSkiffIntegration.mount],

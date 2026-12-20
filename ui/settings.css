@@ -68,6 +68,15 @@
   min-height: 54px; padding: 13px 0; margin: 0; color: var(--ink);
 }
 .pref-row + .pref-row { border-top: 1px solid var(--border); }
+.preferences .native-trial { display:flex; align-items:center; justify-content:space-between; gap:14px; padding-block:10px; }
+.preferences #nativeTrial {
+  display:inline-flex; flex:none; gap:7px; align-items:center;
+  color:var(--accent); background:var(--accent-soft); border-color:transparent; border-radius:6px;
+}
+.preferences #nativeTrial:enabled:hover { border-color:var(--accent-focus); }
+.icon-native-trial { --glyph:"\e8a7"; }
+.preferences #nativeTrial .icon::before { font-size:13px; }
+@media(max-width:640px) { .preferences .native-trial { flex-wrap:wrap; gap:8px; } }
 .pref-copy { display: grid; gap: 4px; }
 .pref-label { font-weight: 500; font-size: 13.5px; }
 .pref-note { color: var(--muted); font-size: 12px; line-height: 1.45; }

@@ -19,14 +19,16 @@ window.FileSkiffPicker = function(config) {
     b.addEventListener('click',fn);
     return b;
   };
-  const {mode,multiple,source,name,filter}=config;
+  const {mode,multiple,source,name,filter,returnToDialog}=config;
   const folder=mode==='folder', saving=mode==='save';
   const title=saving?t('另存为','Save as'):folder?t('选择文件夹','Choose folder'):
     multiple?t('选择多个文件','Select files'):t('选择文件','Select a file');
-  const acceptLabel=saving?t('保存','Save'):folder?t('选择文件夹','Choose folder'):t('打开','Open');
+  const acceptLabel=returnToDialog?t('填入原窗口','Fill in dialog'):
+    saving?t('保存','Save'):folder?t('选择文件夹','Choose folder'):t('打开','Open');
   const allTypes=filter==='*.*'||!filter;
   const allowed=allTypes?[]:filter.split(';').map(s=>s.slice(1).toLowerCase());
-  const matches=item=>item.isDir||(!folder&&(allTypes||allowed.some(ext=>item.name.toLowerCase().endsWith(ext))));
+  const acceptsName=value=>allTypes||allowed.some(ext=>value.toLowerCase().endsWith(ext));
+  const matches=item=>item.isDir||(!folder&&acceptsName(item.name));
   const extra=bind(make('form','picker-bar'),'pickerBar');
   const entry=bind(make('input','picker-name'),'pickerName');
   const error=bind(make('div','picker-error'),'pickerError');
@@ -45,6 +47,7 @@ window.FileSkiffPicker = function(config) {
   const accept=button(acceptLabel,'pickerAccept',()=>choose(),'picker-primary');
   const cancel=button(t('取消','Cancel'),'pickerCancel',()=>q.rpc('picker_cancel'),'picker-button');
   extra.append(error,label,entry,types,accept,cancel);
+  const renderReturn=returnToDialog?returnBar():null;
   app.append(extra);
   app.classList.add('picker-mode');
   let edited=false, signature=null, pending=false, sourceKind='', items=[], epoch=0;
@@ -97,6 +100,54 @@ window.FileSkiffPicker = function(config) {
   function selection(){
     return sideActive ? [...chosen.values()] : q.selection(q.activePane());
   }
+  // Preview the exact path going back to the original dialog. The backend
+  // still validates the result and handles missing extensions on Save As.
+  function returnBar(){
+    extra.dataset.returnToDialog='true';
+    types.id='pickerType';
+    const info=bind(make('div','picker-return'),'pickerReturn');
+    const target=bind(make('span','picker-target'),'pickerTarget');
+    const place=make('bdi'),leaf=make('bdi');
+    target.append(place,leaf);
+    const hint=bind(make('span','picker-hint'),'pickerHint');
+    hint.setAttribute('role','status');
+    const confirm=saving?t('仅填入路径，回到原窗口确认保存。','Confirm the save in the original dialog.'):
+      folder?t('回到原窗口确认文件夹。','Confirm the folder in the original dialog.'):
+      t('回到原窗口确认打开。','Confirm opening in the original dialog.');
+    info.append(glyph('folder'),target,hint);
+    extra.append(info);
+    label.title=label.textContent+'  ·  Alt+N';
+    entry.setAttribute('aria-keyshortcuts','Alt+N');
+    entry.setAttribute('aria-describedby','pickerHint pickerError');
+    accept.setAttribute('aria-describedby','pickerTarget pickerHint');
+    cancel.title=t('取消并返回原窗口','Cancel and return to the original dialog')+'  ·  Esc';
+    cancel.setAttribute('aria-label',cancel.title);
+    const key=make('kbd','','Esc');
+    key.setAttribute('aria-hidden','true');
+    cancel.append(key);
+    return (sel,dir)=>{
+      const browse=dir&&!edited&&!folder;
+      const args=browse?null:selectionArgs(sel);
+      let path=browse?sel[0].path:args?.paths?.[0]||
+        (args?.name?join(args.directory,args.name):q.activePane().path);
+      const check=!folder&&!allTypes&&!!args;
+      const filename=q.basename(path);
+      if(check&&saving&&filename.lastIndexOf('.')<=0&&!acceptsName(filename))path+=allowed[0];
+      const ok=!check||acceptsName(q.basename(path));
+      types.dataset.match=check?String(ok):'';
+      entry.setAttribute('aria-invalid',String(!ok));
+      if(!ok)accept.disabled=true;
+      if(target.title!==path){
+        const slash=Math.max(path.lastIndexOf('\\'),path.lastIndexOf('/'));
+        place.textContent=path.slice(0,slash+1);
+        leaf.textContent=path.slice(slash+1);
+        target.title=path;
+      }
+      const text=ok?confirm:t('文件类型不符合当前筛选条件。','The file type does not match the current filter.');
+      if(hint.textContent!==text)hint.textContent=text;
+      hint.classList.toggle('mismatch',!ok);
+    };
+  }
   function sync(){
     const pane=q.activePane();
     if (!pane || pending) return;
@@ -113,9 +164,11 @@ window.FileSkiffPicker = function(config) {
         picked.length>1?quantity(picked.length):dir?'':picked[0]?.name||'';
       else if(picked.length===1&&!dir) entry.value=picked[0].name;
     }
-    accept.textContent=dir&&!folder&&!edited?t('打开','Open'):acceptLabel;
+    const browse=dir&&!folder&&!edited;
+    accept.textContent=browse?t('打开','Open'):acceptLabel;
     accept.disabled=(!sideActive&&(pane.loading||!!pane.error)&&!edited) || (!edited&&invalid) ||
-      (saving ? (!entry.value.trim()&&!dir) : (!folder&&!picked.length&&!entry.value.trim()));
+      (!folder&&!browse&&(edited||saving||!picked.length)&&!entryText());
+    renderReturn?.(picked,dir);
     if(invalid)message(multiple?t('请选择文件，或单独打开一个文件夹。','Choose files or open one folder.'):t('一次只能选择一项。','Choose one item.'));
   }
   entry.addEventListener('input',()=>{edited=true;message();sync();});
@@ -140,18 +193,27 @@ window.FileSkiffPicker = function(config) {
     } catch(e){message(e.message||String(e));}
     finally{pending=false;entry.disabled=false;sync();}
   }
+  function join(dir,text){
+    return dir.replace(/[\\/]+$/,'')+'\\'+text;
+  }
+  function entryText(){
+    return entry.value.trim().replace(/^"(.*)"$/,'$1');
+  }
+  function selectionArgs(sel){
+    if(!edited && !saving && sel.length) return {paths:sel.map(i=>i.path)};
+    const text=entryText();
+    const dir=saving && sideActive && sel.length===1 && !sel[0].isDir?q.parentOf(sel[0].path):q.activePane().path;
+    if(!text)return folder?{paths:[dir]}:null;
+    if(/^(?:[A-Za-z]:[\\/]|\\\\)/.test(text))return {paths:[text]};
+    if(saving)return {directory:dir,name:text};
+    return {paths:[join(dir,text)]};
+  }
   async function choose(){
     if(pending||accept.disabled)return;
     const sel=selection();
     if(!edited && sel.length===1 && sel[0].isDir && !folder) return go(sel[0]);
-    if(!edited && !saving && sel.length) return submit({paths:sel.map(i=>i.path)});
-    const text=entry.value.trim().replace(/^"(.*)"$/,'$1');
-    const dir=saving && sideActive && sel.length===1 && !sel[0].isDir?q.parentOf(sel[0].path):q.activePane().path;
-    if(!text && folder) return submit({paths:[dir]});
-    if(!text)return;
-    if(/^(?:[A-Za-z]:[\\/]|\\\\)/.test(text))return submit({paths:[text]});
-    if(saving)return submit({directory:dir,name:text});
-    return submit({paths:[dir.replace(/[\\/]+$/,'')+'\\'+text]});
+    const args=selectionArgs(sel);
+    if(args)return submit(args);
   }
   async function go(item){
     if(item.isDir){
@@ -262,7 +324,9 @@ window.FileSkiffPicker = function(config) {
           e.preventDefault();if(!e.repeat)go(item);
         }else if(['ArrowUp','ArrowDown'].includes(e.key)){
           const next=e.key==='ArrowUp'?row.previousElementSibling:row.nextElementSibling;
-          e.preventDefault();next?.click();
+          e.preventDefault();
+          if(next)next.click();
+          else if(e.key==='ArrowUp')find.focus();
         }
       });
       fragment.append(row);
@@ -274,6 +338,11 @@ window.FileSkiffPicker = function(config) {
     q.scheduleIcons();
   }
   find.addEventListener('input',renderSource);
+  find.addEventListener('keydown',event=>{
+    if(event.isComposing||event.key!=='ArrowDown')return;
+    const first=list.querySelector('.picker-row');
+    if(first){event.preventDefault();first.click();}
+  });
   async function chooseSource(kind){
     if(kind==='default')return;
     if(kind==='search'){closeSource();return q.showSearch();}
@@ -312,6 +381,16 @@ window.FileSkiffPicker = function(config) {
   }
   function key(event,cmd){
     const target=event.target;
+    if(returnToDialog && event.ctrlKey && !event.altKey && event.key.toLowerCase()==='c'){
+      const range=window.getSelection();
+      if(range&&!range.isCollapsed&&$('pickerTarget').contains(range.anchorNode))return true;
+    }
+    if(returnToDialog && !q.searchOpen() && event.altKey && !event.ctrlKey && !event.shiftKey &&
+       !event.metaKey && event.key.toLowerCase()==='n'){
+      event.preventDefault();
+      entry.focus();entry.select();
+      return true;
+    }
     if(event.key==='Escape'&&!q.searchOpen()&&!target.closest('#filter,#address,.preview-panel')){
       event.preventDefault();if(!event.repeat)right.hidden?cancel.click():closeSource();return true;
     }

@@ -101,12 +101,12 @@ fn build_languages() -> io::Result<()> {
 fn main() -> io::Result<()> {
     build_languages()?;
     println!("cargo:rerun-if-changed=assets/FileSkiff.ico");
-    println!("cargo:rerun-if-changed=assets/app.manifest");
+    // gpui_platform links one Windows manifest (PerMonitorV2 + comctl32 v6).
+    // Keep FileSkiff's own icon, string table and version resource separate.
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         let mut resource = winresource::WindowsResource::new();
         resource
             .set_icon("assets/FileSkiff.ico")
-            .set_manifest_file("assets/app.manifest")
             .set("FileDescription", "FileSkiff")
             .set("ProductName", "FileSkiff");
         resource.append_rc_content("STRINGTABLE\nBEGIN\n    101 \"FileSkiff\"\nEND");

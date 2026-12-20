@@ -290,14 +290,17 @@
       if(!empty.hidden){selection();storeView();return;}
       // Fit common values, without letting a single paragraph or title
       // stretch every row. Preserve narrower empty columns as spacers.
-      widths=Array.from({length:data.columns},()=>52);
+      // Narrow side panes can usually fit a compact table without scrolling.
+      // Keep the full-size viewer and user-adjusted widths unchanged.
+      const compact=!large;
+      widths=Array.from({length:data.columns},()=>compact?40:52);
       for(const row of data.entries)for(const cell of row.cells){
         if(anchors.has(code(row.row,cell.col)))continue;
         const n=cell.text?.slice(0,40).replace(/[^\x00-\xff]/g,"aa").length||0;
-        widths[cell.col]=Math.max(widths[cell.col],clamp(25+n*7,78,248));
+        widths[cell.col]=Math.max(widths[cell.col],compact?clamp(14+n*6.4,45,218):clamp(25+n*7,78,248));
       }
       const group=node(table,"colgroup");
-      const gutter=Math.max(40,18+String(data.end).length*8);
+      const gutter=compact?Math.max(29,12+String(data.end).length*7):Math.max(40,18+String(data.end).length*8);
       node(group,"col").style.width=gutter+"px";
       table.style.setProperty("--sheet-gutter",gutter+"px");
       const tr=node(node(table,"thead"),"tr");

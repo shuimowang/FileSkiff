@@ -109,13 +109,14 @@ struct Task {
     cancelled: AtomicBool,
     current: Mutex<Current>,
     transferred: AtomicU64,
+    control: Option<super::TransferControl>,
 }
 static ACTIVE: Mutex<Vec<Arc<Task>>> = Mutex::new(Vec::new());
 static NEXT: AtomicU64 = AtomicU64::new(1);
 
 pub fn cancel_copies() {
     for task in ACTIVE.lock().unwrap_or_else(|e| e.into_inner()).iter() {
-        task.cancelled.store(true, Ordering::Release);
+        task.request_cancel();
     }
 }
 
@@ -132,6 +133,7 @@ impl Running {
             cancelled: AtomicBool::new(false),
             current: Mutex::default(),
             transferred: AtomicU64::new(0),
+            control: super::transfer_control::current(),
         });
         ACTIVE
             .lock()
@@ -159,7 +161,7 @@ pub fn copy_status(args: &Value) -> Result<Value, String> {
         jobs.iter()
             .map(|job| {
                 if cancel == Some(job.id) {
-                    job.cancelled.store(true, Ordering::Release);
+                    job.request_cancel();
                 }
                 let info = job.current.lock().unwrap_or_else(|e| e.into_inner());
                 json!({"id":job.id,"name":info.name,"count":job.count,"completed":info.completed,"position":info.position,
@@ -171,7 +173,16 @@ pub fn copy_status(args: &Value) -> Result<Value, String> {
 }
 
 impl Task {
+    fn request_cancel(&self) {
+        self.cancelled.store(true, Ordering::Release);
+        if let Some(control) = &self.control {
+            control.cancel();
+        }
+    }
     fn begin_item(&self, path: &Path, position: usize, completed: usize) {
+        if let Some(control) = &self.control {
+            control.item(path, position, completed);
+        }
         let mut info = self.current.lock().unwrap_or_else(|e| e.into_inner());
         info.position = position;
         info.completed = completed;
@@ -186,6 +197,13 @@ impl Task {
     }
 
     fn check(&self) -> Result<(), String> {
+        if self
+            .control
+            .as_ref()
+            .is_some_and(|control| control.check().is_err())
+        {
+            self.cancelled.store(true, Ordering::Release);
+        }
         if self.cancelled.load(Ordering::Acquire) {
             Err(cancelled())
         } else {
@@ -392,6 +410,9 @@ impl Copy<'_> {
         {
             let mut current = task.current.lock().unwrap_or_else(|e| e.into_inner());
             current.total = current.total.saturating_add(total as u64 - self.length);
+            if let Some(control) = &task.control {
+                control.copy_size(current.total);
+            }
         }
         Ok(stage)
     }
@@ -423,7 +444,12 @@ unsafe extern "system" fn progress(
     }
     let bytes = transferred.max(0) as u64;
     let stop = match ctx.tracking {
-        Tracking::Batch(task) => task.cancelled.load(Ordering::Acquire),
+        Tracking::Batch(task) => {
+            if task.control.as_ref().is_some_and(|c| c.progress(bytes)) {
+                task.cancelled.store(true, Ordering::Release);
+            }
+            task.cancelled.load(Ordering::Acquire)
+        }
         Tracking::Compare(report) => {
             let delta = bytes.saturating_sub(result.reported);
             result.reported = result.reported.max(bytes);
@@ -583,7 +609,10 @@ impl Input {
     }
 
     fn dispatch(&self, dir: &mut Directory, task: &Task, slot: Slot) -> Result<PathBuf, String> {
-        let outcome = partial(&dir.path).and_then(|stage| self.copy(dir, task, &stage, slot));
+        let outcome = partial(&dir.path).and_then(|stage| {
+            let _pending = super::staging::Pending::track(&stage);
+            self.copy(dir, task, &stage, slot)
+        });
         slot.finish(&outcome);
         outcome
     }
@@ -730,6 +759,9 @@ pub(super) fn run(
         match item.dispatch(&mut dir, task, failures.slot(index + 1)) {
             Ok(output) => {
                 entry.completed += 1;
+                if let Some(control) = &task.control {
+                    control.committed(entry.completed, item.len);
+                }
                 let path = output.to_string_lossy().into_owned();
                 if entry.count == 1 {
                     entry.target.clone_from(&path);
@@ -769,7 +801,7 @@ fn prepare(paths: &[&Path], dir: &mut Directory, task: &Task) -> Option<Vec<Inpu
     let mut volumes = HashSet::new();
     let mut parents = std::collections::HashMap::<PathBuf, identity::Identity>::new();
     for &path in paths {
-        if task.cancelled.load(Ordering::Acquire) || !identity::local(path) {
+        if task.check().is_err() || !identity::local(path) {
             return None;
         }
         let full = identity::canonical(path)?;
@@ -803,6 +835,9 @@ fn prepare(paths: &[&Path], dir: &mut Directory, task: &Task) -> Option<Vec<Inpu
         dir.reserved.insert(path_key(Path::new(name)));
     }
     task.current.lock().unwrap_or_else(|e| e.into_inner()).total = total;
+    if let Some(control) = &task.control {
+        control.copy_size(total);
+    }
     Some(inputs)
 }
 

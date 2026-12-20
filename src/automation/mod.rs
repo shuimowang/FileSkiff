@@ -1,7 +1,6 @@
-//! One-shot CLI clients, independent of the WebView and the optional
+//! One-shot CLI clients, independent of the desktop renderer and optional
 //! third-party protocol. Acknowledgements always belong to one request.
 mod help;
-pub(crate) mod prime;
 pub(crate) mod transport;
 mod windows;
 use crate::{
@@ -440,11 +439,13 @@ fn perform(mut opt: Options, id: String, budget: &Budget) -> Result<Value> {
                 "executable":std::env::current_exe().map_err(Failure::failed)?,
                 "commands":["open","select","preview","query","list-windows","active-window",
                     "current-dir","selection","activate","capabilities","help","version",
-                    "pick-file","pick-folder","save-file"],
+                    "pick-file","pick-folder","save-file","gpui"],
+                "nativeWindow":{"trial":false,"default":true,"firstArgument":"--gpui","maxTargets":24,
+                    "options":["open","select","preview","maximized","split","mappings"]},
                 "options":["wait-ready","timeout-ms","request-id","json","no-dialog","reuse",
                     "new-tab","new-window","window","tab","pane","background","skip-missing",
                     "if-missing","split","paths-file","index-root","maximized",
-                    "initial-dir","multiple","filter","source","name"],
+                    "initial-dir","multiple","filter","source","name","close-on-stdin-eof"],
                 "picker":{"sources":["shelf","search","recent","favorites","tabs","downloads"],
                     "cancelExitCode":1,"maxPaths":20000,"returnsPathsOnly":true},
                 "limits":{"tabs":24,"paths":20000,"timeoutMs":120000,
@@ -541,25 +542,8 @@ pub(crate) fn open_from_desktop(
     select: bool,
     roots: &[String],
 ) -> std::result::Result<(), String> {
-    desktop_navigation(path, select, roots, false)
-}
-
-/// Give the virtual page a real directory to return to on Back. For an
-/// isolated profile the backing tab stays inside the requested index scope.
-pub(crate) fn open_recycle_bin_from_desktop(roots: &[String]) -> std::result::Result<(), String> {
-    let path = roots.first().map_or("shell:desktop", String::as_str);
-    desktop_navigation(path, false, roots, true)
-}
-
-fn desktop_navigation(
-    path: &str,
-    select: bool,
-    roots: &[String],
-    recycle_bin: bool,
-) -> std::result::Result<(), String> {
     let mut options = Options {
         mode: Mode::Reuse,
-        recycle_bin,
         ..Default::default()
     };
     options
@@ -583,6 +567,19 @@ fn desktop_navigation(
         .as_str()
         .unwrap_or_else(|| crate::i18n::t("找不到文件夹。", "Folder not found."))
         .to_owned())
+}
+
+pub(crate) fn trusted_host_parent() -> bool {
+    use windows_sys::Win32::System::{
+        Console::{GetStdHandle, STD_INPUT_HANDLE},
+        Pipes::GetNamedPipeServerProcessId,
+    };
+    let mut id = 0;
+    unsafe {
+        GetNamedPipeServerProcessId(GetStdHandle(STD_INPUT_HANDLE), &mut id) != 0
+            && id != std::process::id()
+            && window_context::peer(id)
+    }
 }
 
 fn select_help_language(roots: &[String]) {

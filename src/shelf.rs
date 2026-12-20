@@ -378,7 +378,7 @@ fn transfer(args: &Value, action: &str) -> Result<Value> {
             requested.as_ref() == Some(&key) || resolved.as_ref() == Some(&key)
         })
     };
-    let (guard, paths, moved) = storage::access(false, |shelf| {
+    let (guard, mut paths, mut moved) = storage::access(false, |shelf| {
         let mut selected = shelf.selected(args)?;
         if moving {
             // Dropping a mixed selection into one of its source directories
@@ -392,7 +392,7 @@ fn transfer(args: &Value, action: &str) -> Result<Value> {
             let item = &shelf.items[i];
             paths.push(item.entry.path.clone());
             if moving {
-                moved.insert(item.id, item.source);
+                moved.insert(item.id, (item.source, item.entry.path.clone()));
             }
         }
         Ok((guard, paths, moved))
@@ -409,6 +409,10 @@ fn transfer(args: &Value, action: &str) -> Result<Value> {
         files::transfer(&paths, target, moving)?
     };
     drop(guard);
+    // A user-selected Skip retires neither the source nor its shelf ticket.
+    // An unexpected partial Shell result must still fail the checks below.
+    paths.retain(|path| !files::transfer_skipped(path));
+    moved.retain(|_, (_, path)| !files::transfer_skipped(path));
     let mut seen = HashSet::new();
     outputs.retain(|p| in_target(p) && seen.insert(folder(Path::new(p))));
     let missing = |p: &String| matches!(fs::symlink_metadata(p), Err(e) if e.kind() == io::ErrorKind::NotFound);
@@ -431,7 +435,7 @@ fn transfer(args: &Value, action: &str) -> Result<Value> {
         let before = shelf.items.len();
         shelf
             .items
-            .retain(|item| moved.get(&item.id) != Some(&item.source));
+            .retain(|item| moved.get(&item.id).map(|(source, _)| source) != Some(&item.source));
         if before != shelf.items.len() {
             shelf.revision += 1;
         }

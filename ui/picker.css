@@ -25,6 +25,28 @@ body:has(.picker-mode) :is(#shelfSearchAdd,#shelfSearchButton,[data-action="rebu
 .picker-button:enabled:hover {background:var(--row-over);}
 .picker-primary {color:var(--white);background:var(--accent);border-color:var(--accent);}
 .picker-primary:enabled:hover {background:var(--accent-focus);}
+/* Native-dialog handoff. Keep the result path and the confirmation step visible
+   without using a second panel or obscuring the file list. */
+.picker-bar[data-return-to-dialog] {flex-wrap:wrap;row-gap:7px;padding-block:10px 8px;}
+.picker-bar[data-return-to-dialog] :is(label,button) {flex:none;white-space:nowrap;}
+.picker-bar[data-return-to-dialog] .picker-type {flex:none;max-width:22%;}
+.picker-bar[data-return-to-dialog] .picker-type[data-match=true] {background:var(--accent-soft);border-color:transparent;color:var(--accent);}
+.picker-type[data-match=true]::before {content:"\e73e";font:12px "Segoe Fluent Icons","Segoe MDL2 Assets";margin-right:6px;}
+.picker-type[data-match=false],.picker-name[aria-invalid=true] {border-color:var(--danger);outline-color:var(--danger);}
+.picker-type[data-match=false],.picker-hint.mismatch {color:var(--danger);}
+.picker-button kbd {margin-inline-start:8px;color:var(--muted);font:11px "Segoe UI",sans-serif;}
+.picker-return {flex:1 0 100%;min-width:0;display:flex;align-items:center;gap:7px;line-height:18px;font-size:12px;color:var(--muted);}
+.picker-return .icon {color:var(--accent);}
+.picker-return .icon::before {font-size:13px;}
+.picker-target {flex:1;min-width:0;display:flex;white-space:nowrap;user-select:text;}
+.picker-target bdi {overflow:hidden;text-overflow:ellipsis;}
+.picker-target bdi:last-child {flex:none;max-width:75%;color:var(--ink);}
+.picker-hint {max-width:58%;overflow-wrap:anywhere;text-align:end;}
+@media(max-width:900px) {
+  .picker-bar[data-return-to-dialog] button {min-width:65px;padding-inline:10px;}
+  .picker-bar[data-return-to-dialog] .picker-type {max-width:18%;padding-inline:7px;}
+  .picker-button kbd {display:none;}
+}
 .picker-error {position:absolute;bottom:100%;left:16px;right:16px;border:1px solid var(--border);box-shadow:var(--shadow);z-index:5;padding:10px 12px;
   overflow-wrap:anywhere;max-height:95px;overflow:auto;border-radius:7px;background:var(--white);color:var(--danger);}
 .picker-right {flex:0 0 clamp(250px,34%,416px);min-height:0;min-width:0;display:flex;flex-direction:column;gap:9px;

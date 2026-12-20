@@ -1,0 +1,414 @@
+//! Asynchronous search for the workspace. Pickers retain their own validation
+//! and smaller single-page request. Each pane owns its cancellation signal.
+use super::super::{Mode, Row};
+use super::{Browser, LIMIT, Page};
+use crate::i18n::t;
+use gpui::{Context, Focusable, KeyDownEvent, Window};
+use serde_json::{Value, json};
+use std::{
+    path::{Path, PathBuf},
+    sync::{
+        Arc, OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::{Duration, Instant},
+};
+
+type Catalog = Arc<OnceLock<crate::index::IndexService>>;
+fn run(
+    index: &Catalog,
+    roots: &[String],
+    query: &Value,
+    cancel: &Arc<AtomicBool>,
+) -> Result<Value, String> {
+    if cancel.load(Ordering::Acquire) {
+        return Err(String::new());
+    }
+    index
+        .get_or_init(|| {
+            crate::index::IndexService::new(
+                crate::index_database(roots),
+                roots.iter().map(PathBuf::from).collect(),
+                crate::get_profile(),
+            )
+        })
+        .request_while(query, Some(cancel.clone()))
+}
+
+impl Browser {
+    pub(in super::super) fn query_edited(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.session.mode == Mode::Browse {
+            // set_value() on history restore sends the same Change notifications
+            // as typing. Do not discard the restored page or pending selection.
+            let term = self.filter.read(cx).value().trim().to_owned();
+            if self
+                .search
+                .last
+                .as_ref()
+                .is_some_and(|(text, query)| *text == term && *query == self.search.snapshot(cx))
+            {
+                return;
+            }
+            self.session.reveal.clear();
+            self.restore_offset = None;
+        }
+        self.search.query.offset = 0;
+        self.reload(w, cx);
+    }
+    pub(in super::super) fn load_index_page(
+        &mut self,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+        ticket: u64,
+    ) {
+        let text = self.filter.read(cx).value().trim().to_owned();
+        let filters = self.search.snapshot(cx);
+        let editing = self
+            .search
+            .last
+            .as_ref()
+            .is_none_or(|(old, _)| *old != text);
+        let hidden = self.session.show_hidden;
+        let mut query = match filters.request(&text, &self.session.path, hidden) {
+            Ok(Some(mut v)) => {
+                v["showProtected"] = json!(hidden && self.session.options.protected);
+                // Publish the first page before asking SQLite for a large count.
+                v["includeCount"] = false.into();
+                v
+            }
+            Ok(None) => json!({"action":"status"}),
+            Err(err) => {
+                self.busy = false;
+                self.search.page = Page::default();
+                self.search.last = None;
+                self.error = err;
+                self.rows.clear();
+                cx.notify();
+                return;
+            }
+        };
+        let active = query.get("query").is_some();
+        let offset = filters.offset;
+        self.search.last = Some((text, filters));
+        self.search.page.active = active;
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.search.cancelled = Some(cancel.clone());
+        let roots = Arc::new(self.session.roots.clone());
+        let index = self.index.clone();
+        cx.notify();
+        cx.spawn_in(w, async move |this, cx| {
+            let request = |q: Value| {
+                let (index, cancel, roots) = (index.clone(), cancel.clone(), roots.clone());
+                async move { run(&index, &roots, &q, &cancel) }
+            };
+            if editing && active {
+                cx.background_executor()
+                    .timer(Duration::from_millis(105))
+                    .await;
+            }
+            if cancel.load(Ordering::Acquire) {
+                return;
+            }
+            let start = Instant::now();
+            let mut result = cx.background_executor().spawn(request(query.clone())).await;
+            for delay in [120, 240, 480, 960, 1500] {
+                if !result.as_ref().is_ok_and(|v| v["readerError"].is_string()) {
+                    break;
+                }
+                cx.background_executor()
+                    .timer(Duration::from_millis(delay))
+                    .await;
+                if cancel.load(Ordering::Acquire) {
+                    return;
+                }
+                result = cx.background_executor().spawn(request(query.clone())).await;
+            }
+            if let Some(error) = result.as_ref().ok().and_then(|v| v["readerError"].as_str()) {
+                result = Err(error.to_owned());
+            }
+            if result
+                .as_ref()
+                .is_ok_and(|v| v["canSuggest"] == true && v["building"] != true)
+            {
+                // Fuzzy candidate scoring is reserved for a settled empty
+                // literal result. The backend rechecks exact hits atomically.
+                cx.background_executor()
+                    .timer(Duration::from_millis(210))
+                    .await;
+                if cancel.load(Ordering::Acquire) {
+                    return;
+                }
+                query["fuzzyFallback"] = true.into();
+                result = cx.background_executor().spawn(request(query.clone())).await;
+            }
+            if cancel.load(Ordering::Acquire) {
+                return;
+            }
+            let elapsed = start.elapsed().as_millis();
+            let mut page = Page::default();
+            let rows = result.map(|v| {
+                page = Page::read(&v);
+                page.active = active;
+                v["items"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Row::from_index)
+                    .collect::<Vec<_>>()
+            });
+            let need_count = active
+                && rows
+                    .as_ref()
+                    .is_ok_and(|items| page.more || (items.is_empty() && offset > 0));
+            if !need_count && active {
+                page.count = rows
+                    .as_ref()
+                    .ok()
+                    .map(|items| (offset + items.len()) as u64);
+            }
+            let mut building = page.building;
+            let mut version = page.version;
+            let mut indexed = page.count_indexed;
+            let mut preparing = page.preparing;
+            let failed = rows.is_err();
+            let _ = this.update_in(cx, |s, w, cx| {
+                if s.generation != ticket {
+                    return;
+                }
+                s.busy = false;
+                s.search.page = page;
+                s.search.started_ms = elapsed;
+                s.rows = rows.unwrap_or_else(|e| {
+                    s.error = e;
+                    vec![]
+                });
+                s.refilter(w, cx);
+                let reveal = std::mem::take(&mut s.session.reveal);
+                let restore = s.restore_offset.take();
+                s.restore_selection(reveal, restore);
+                s.select_search_head(w, cx);
+                cx.notify();
+            });
+            if failed || cancel.load(Ordering::Acquire) {
+                return;
+            }
+            // Subsequent updates are off-screen reads. Keep a separate copy of
+            // the full page request, independent of the cheap count query.
+            let mut update_query = query.clone();
+            update_query["includeCount"] = true.into();
+            update_query["fuzzyFallback"] = true.into();
+            if need_count {
+                cx.background_executor()
+                    .timer(Duration::from_millis(95))
+                    .await;
+                if cancel.load(Ordering::Acquire) {
+                    return;
+                }
+                query["includeCount"] = true.into();
+                query["limit"] = 1.into();
+                query["offset"] = 0.into();
+                query["order"] = Value::Null;
+                if let Ok(value) = cx.background_executor().spawn(request(query)).await
+                    && let Some(total) = value["count"].as_u64()
+                {
+                    let _ = this.update_in(cx, |s, w, cx| {
+                        if s.generation != ticket {
+                            return;
+                        }
+                        if offset > 0 && offset as u64 >= total {
+                            s.search.query.offset =
+                                (total.saturating_sub(1) as usize / LIMIT) * LIMIT;
+                            s.reload(w, cx);
+                            return;
+                        }
+                        s.search.page.count = Some(total);
+                        cx.notify();
+                    });
+                }
+            }
+            // A status request takes only the state mutex. Refresh results
+            // when coverage actually advances, never while a drag or a
+            // preview owns the current selection. No fixed startup deadline.
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(if building { 760 } else { 2400 }))
+                    .await;
+                if cancel.load(Ordering::Acquire) {
+                    return;
+                }
+                let Ok(ready) = this.read_with(cx, |s, _| s.ready_for_refresh()) else {
+                    return;
+                };
+                if !ready {
+                    continue;
+                }
+                let Ok(state) = cx
+                    .background_executor()
+                    .spawn(request(json!({"action":"status"})))
+                    .await
+                else {
+                    return;
+                };
+                let next = Page::read(&state);
+                if !preparing
+                    && next.building == building
+                    && version == next.version
+                    && indexed == next.count_indexed
+                {
+                    continue;
+                }
+                let refresh_start = Instant::now();
+                let data = if active {
+                    let mut request_data = update_query.clone();
+                    // A partial build can contain no literal matches yet.
+                    request_data["fuzzyFallback"] = (!next.building).into();
+                    let Ok(data) = cx.background_executor().spawn(request(request_data)).await
+                    else {
+                        continue;
+                    };
+                    if data["readerError"].is_string() {
+                        continue;
+                    }
+                    data
+                } else {
+                    state
+                };
+                if cancel.load(Ordering::Acquire) {
+                    return;
+                }
+                let mut page = Page::read(&data);
+                page.active = active;
+                let rows = data["items"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Row::from_index)
+                    .collect::<Vec<_>>();
+                let elapsed = refresh_start.elapsed().as_millis();
+                let done = this
+                    .update_in(cx, |s, w, cx| {
+                        if s.generation != ticket {
+                            return true;
+                        }
+                        if !s.ready_for_refresh() {
+                            return false;
+                        }
+                        if offset > 0 && page.count.is_some_and(|total| offset as u64 >= total) {
+                            s.search.query.offset =
+                                (page.count.unwrap_or_default().saturating_sub(1) as usize / LIMIT)
+                                    * LIMIT;
+                            s.reload(w, cx);
+                            return true;
+                        }
+                        building = page.building;
+                        version = page.version;
+                        indexed = page.count_indexed;
+                        preparing = page.preparing;
+                        // Never blank or steal focus from a live result list while
+                        // unrelated files change. Reapply just the current selection
+                        // (not an obsolete snapshot from when the query started).
+                        if active && rows != s.rows {
+                            let current = s.visit(cx);
+                            s.rows = rows;
+                            s.refilter(w, cx);
+                            s.restore_selection(current.selection, Some(current.offset));
+                            s.search.started_ms = elapsed;
+                        }
+                        s.search.page = page;
+                        s.select_search_head(w, cx);
+                        cx.notify();
+                        false
+                    })
+                    .unwrap_or(true);
+                if done {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+    fn select_search_head(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.search.select_first && (!self.shown.is_empty() || !self.search.page.building) {
+            self.search.select_first = false;
+            let locate = std::mem::take(&mut self.search.locate_first);
+            if self.visible
+                && !self.shown.is_empty()
+                && self.filter.read(cx).focus_handle(cx).is_focused(w)
+            {
+                self.select(0, false, false, w, cx);
+                if locate {
+                    self.locate_result(w, cx);
+                }
+            }
+        }
+    }
+    pub(in super::super) fn locate_result(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(path) = self.at().map(|r| r.path.clone()) else {
+            return;
+        };
+        if let Some(parent) = Path::new(&path).parent() {
+            self.go(parent.to_string_lossy().into_owned(), w, cx);
+            self.session.reveal = vec![path];
+        }
+    }
+    pub(in super::super) fn search_key(
+        &mut self,
+        e: &KeyDownEvent,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let key = e.keystroke.key.as_str();
+        let m = e.keystroke.modifiers;
+        if m.alt && matches!(key, "pageup" | "pagedown") {
+            let next = key == "pagedown";
+            if !self.busy
+                && ((next && self.search.page.more) || (!next && self.search.query.offset > 0))
+            {
+                self.filter_click(9, usize::from(next), w, cx);
+            }
+        } else if m.control && key == "enter" {
+            if (self.busy || (self.shown.is_empty() && self.search.page.building))
+                && self.filter.read(cx).focus_handle(cx).is_focused(w)
+            {
+                self.search.select_first = true;
+                self.search.locate_first = true;
+                return true;
+            }
+            if self.cursor.is_none() && !self.shown.is_empty() {
+                self.select(0, false, false, w, cx);
+            }
+            if self.selected.len() == 1 && !self.busy {
+                self.locate_result(w, cx)
+            }
+        } else if key == "down" && self.filter.read(cx).focus_handle(cx).is_focused(w) && self.busy
+        {
+            self.search.select_first = true;
+            self.search.locate_first = false;
+        } else {
+            return false;
+        }
+        true
+    }
+    pub(in super::super) fn search_empty_label(&self) -> &'static str {
+        if !self.search.page.active {
+            t(
+                "输入文件名，或选择筛选条件",
+                "Enter a file name or choose a filter",
+            )
+        } else if self.search.page.preparing {
+            t("正在准备拼音索引", "Preparing the pinyin index")
+        } else if self.search.page.building {
+            t(
+                "索引更新中，找到匹配项后会自动显示。",
+                "Indexing. Matches will appear automatically.",
+            )
+        } else if !self.search.page.covered {
+            t(
+                "当前目录不在索引范围内。",
+                "This folder is outside the index.",
+            )
+        } else {
+            t("没有符合条件的项目", "No matching items")
+        }
+    }
+}

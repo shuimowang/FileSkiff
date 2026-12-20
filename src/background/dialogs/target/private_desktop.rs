@@ -1,8 +1,11 @@
 //! Live shell test. The only windows it operates on are native dialogs
 //! created on a brand new desktop. The interactive input desktop is untouched.
-use super::super::{Bar, Choice, Pending, bar};
+use super::super::{AutoGate, Choice, Decision, Pending};
 use super::*;
-use std::cell::RefCell;
+use std::{
+    cell::RefCell,
+    time::{Duration, Instant},
+};
 use windows::{
     Win32::{
         System::Com::{
@@ -11,8 +14,9 @@ use windows::{
         },
         UI::Shell::{
             Common::COMDLG_FILTERSPEC, FOS_ALLOWMULTISELECT, FOS_DONTADDTORECENT,
-            FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, FileOpenDialog, FileSaveDialog, IFileDialog,
-            IShellItem, SHCreateItemFromParsingName,
+            FOS_FORCEFILESYSTEM, FOS_OVERWRITEPROMPT, FOS_PICKFOLDERS, FileOpenDialog,
+            FileSaveDialog, IFileDialog, IShellItem, SHCreateItemFromParsingName,
+            SIGDN_FILESYSPATH,
         },
     },
     core::{PCWSTR, w},
@@ -34,13 +38,24 @@ unsafe extern "system" {
     ) -> *mut u8;
     fn SetThreadDesktop(desktop: *mut u8) -> i32;
     fn CloseDesktop(desktop: *mut u8) -> i32;
+    fn GetThreadDesktop(thread: u32) -> *mut u8;
 }
+fn gpui_test() -> bool {
+    std::env::var("FILESKIFF_SHELL_TEST_GPUI").as_deref() == Ok("1")
+}
+
+fn e2e() -> bool {
+    std::env::var("FILESKIFF_SHELL_TEST_E2E").as_deref() == Ok("1")
+}
+
 struct Case {
     kind: Kind,
     root: String,
     ticks: u32,
     step: u8,
     failure: String,
+    gate: AutoGate,
+    requested: Option<String>,
 }
 thread_local! {static CURRENT:RefCell<Option<Case>> = const{ RefCell::new(None) };}
 
@@ -55,12 +70,62 @@ unsafe extern "system" fn tick(_: HWND, _: u32, _: usize, _: u32) {
         test_tick(case);
     });
 }
+// Use a disposable native edit on this desktop. An edit during the dwell
+// interval must suppress automatic invocation, and one made while a previous
+// picker is open must also defeat a freshly returned but stale choice.
+fn edit_guards(original: &Snapshot, cfg: &Config) -> bool {
+    let target = original.target;
+    let now = Instant::now();
+    let mut editing = AutoGate::default();
+    let mut interrupted = AutoGate::default();
+    if editing.observe(original, now) || interrupted.observe(original, now) {
+        return false;
+    }
+    interrupted.interrupt();
+    if interrupted.observe(original, now + Duration::from_millis(600))
+        || interrupted.observe(original, now + Duration::from_millis(1200))
+    {
+        return false;
+    }
+    let edit = target.input as HWND;
+    if !target.active() || !set_text(edit, "user-input") {
+        return false;
+    }
+    let Some(changed) = target.snapshot(cfg) else {
+        return false;
+    };
+    if changed.text != "user-input"
+        || editing.observe(&changed, now + Duration::from_millis(250))
+        || editing.observe(&changed, now + Duration::from_millis(850))
+    {
+        return false;
+    }
+    let mut stale = Pending {
+        _picker_lifetime: Default::default(),
+        before: original.clone(),
+        reply: std::sync::mpsc::channel().1,
+        choice: Some(Choice {
+            decision: Decision::Choose("unexpected edit".into()),
+            child: 0,
+            finished: Instant::now(),
+        }),
+    };
+    !stale.waiting(cfg)
+        && text(edit).as_deref() == Some("user-input")
+        && target.active()
+        && set_text(edit, &original.text)
+        && target.snapshot(cfg).as_ref() == Some(original)
+}
 fn test_tick(case: &mut Case) {
     if case.ticks > 42 {
         eprintln!("failed step {}: {}", case.step, case.failure);
         std::process::exit(20);
     }
     case.ticks += 1;
+    if case.step == 3 {
+        case.failure = "A returned decision did not dismiss the native dialog".into();
+        return;
+    }
     let current = unsafe { GetActiveWindow() };
     if current.is_null() {
         case.failure = "no active window".into();
@@ -73,7 +138,7 @@ fn test_tick(case: &mut Case) {
         return;
     }
     let cfg = Config {
-        toolbar: false,
+        auto: true,
         keys: false,
         excluded: vec![],
         scoped: true,
@@ -96,7 +161,7 @@ fn test_tick(case: &mut Case) {
         case.failure = format!("filter {:?}", snapshot.filter);
         return;
     }
-    let chosen = format!("{}\\picked 中文.zip", case.root);
+    let chosen = format!("{}\\01 picked 中文.zip", case.root);
     let saved = format!("{}\\delivery.zip", case.root);
     let expected = if case.kind == Kind::Folder {
         case.root.as_str()
@@ -106,26 +171,16 @@ fn test_tick(case: &mut Case) {
         &chosen
     };
     if case.step == 0 {
-        // In the isolated desktop, use the actual button's BM_CLICK and
-        // native command dispatch. No input is sent to the user desktop.
-        unsafe {
-            let Some(mut strip) = Bar::create() else {
-                case.failure = "toolbar creation".into();
-                return;
-            };
-            strip.follow(target);
-            let button = GetDlgItem(strip.hwnd, 102);
-            let mut event = MSG::default();
-            let shown = IsWindowVisible(button) != 0;
-            SendMessageW(button, BM_CLICK, 0, 0);
-            let got = PeekMessageW(&mut event, strip.hwnd, bar::CLICK, bar::CLICK, PM_REMOVE) != 0;
-            let accepted = strip.pressed(&event) && event.wParam == 102;
-            let focused = GetActiveWindow() == current;
-            if !shown || !got || !accepted || !focused {
-                case.failure =
-                    format!("toolbar shown={shown} got={got} accepted={accepted} focus={focused}");
-                return;
-            }
+        let mut manual = AutoGate::default();
+        // The manual shortcut must suppress a later auto-open on the same HWND.
+        manual.consume(target);
+        let now = Instant::now();
+        if manual.observe(&snapshot, now)
+            || manual.observe(&snapshot, now + Duration::from_millis(550))
+        {
+            case.failure = "manual invocation allowed a duplicate".into();
+            case.ticks = 99;
+            return;
         }
         if target.navigate(&case.root).is_none() {
             case.failure = "address edit failed".into();
@@ -139,28 +194,60 @@ fn test_tick(case: &mut Case) {
             case.failure = "waiting for navigation".into();
             return;
         }
-        if case.kind == Kind::Save && snapshot.text != "initial.zip" {
+        if case.kind == Kind::Save
+            && snapshot.text
+                != if gpui_test() {
+                    "delivery.zip"
+                } else {
+                    "initial.zip"
+                }
+        {
             case.failure = "save name changed".into();
             return;
         }
+        if !case.gate.observe(&snapshot, Instant::now()) {
+            case.failure = "automatic invocation did not become ready".into();
+            return;
+        }
+
+        if case
+            .gate
+            .observe(&snapshot, Instant::now() + Duration::from_secs(1))
+            || !edit_guards(&snapshot, &cfg)
+        {
+            case.failure = "Duplicate launch, stale input or focus guard".into();
+            case.ticks = 99;
+            return;
+        }
+        let mut excluded = cfg.clone();
+        excluded.excluded.push(target.application().unwrap());
+        if Target::probe(current, &excluded).is_some() {
+            case.failure = "Exclusion ignored".into();
+            case.ticks = 99;
+            return;
+        }
         let mut delayed = Pending {
+            _picker_lifetime: Default::default(),
             before: snapshot.clone(),
             reply: std::sync::mpsc::channel().1,
             choice: Some(Choice {
-                path: "stale".into(),
+                decision: Decision::Cancel,
                 child: 0,
-                finished: std::time::Instant::now() - std::time::Duration::from_secs(2),
+                finished: Instant::now() - Duration::from_secs(2),
             }),
         };
         if delayed.waiting(&cfg)
-            || text(target.input as HWND).as_deref() != Some(snapshot.text.as_str())
+            || !target.active()
+            || target.snapshot(&cfg).as_ref() != Some(&snapshot)
         {
-            case.failure = "expired result".into();
+            case.failure = "Expired cancellation".into();
+            case.ticks = 99;
             return;
         }
-        let verified = if std::env::var_os("FILESKIFF_SHELL_TEST_PORT").is_some() {
-            let Some(ok) = call_picker(case, expected, &snapshot) else {
-                case.failure = "picker integration".into();
+        let cancel = std::env::var_os("FILESKIFF_TEST_CANCEL").is_some();
+        let verified = if e2e() {
+            let Some(ok) = call_picker(case, expected, &snapshot, cancel) else {
+                case.failure = "Picker integration".into();
                 case.ticks = 99;
                 return;
             };
@@ -168,43 +255,76 @@ fn test_tick(case: &mut Case) {
         } else {
             expected.to_owned()
         };
-        let mut current = Pending {
+        let decision = if cancel {
+            Decision::Cancel
+        } else {
+            case.requested = Some(verified.clone());
+            Decision::Choose(verified)
+        };
+        case.step = 3;
+        if std::env::var_os("FILESKIFF_TEST_OVERWRITE").is_some() {
+            // Deliberately do not accept the overwrite warning. Inspect only
+            // windows owned by this test's shell dialog on its private desktop.
+            let host = current as isize;
+            let top = unsafe { GetAncestor(current, GA_ROOTOWNER) } as isize;
+            let tid = unsafe { GetCurrentThreadId() };
+            let desktop = unsafe { GetThreadDesktop(tid) } as usize;
+            std::thread::spawn(move || {
+                assert_ne!(unsafe { SetThreadDesktop(desktop as _) }, 0);
+                for turn in 0..100 {
+                    let mut info = GUITHREADINFO {
+                        cbSize: size_of::<GUITHREADINFO>() as u32,
+                        ..Default::default()
+                    };
+                    let popup = unsafe {
+                        if GetGUIThreadInfo(tid, &mut info) != 0 {
+                            info.hwndActive
+                        } else {
+                            GetLastActivePopup(top as HWND)
+                        }
+                    };
+                    if turn == 40 {
+                        eprintln!(
+                            "Observed active {:?} class={} host disabled={}",
+                            popup,
+                            class(popup),
+                            unsafe { IsWindowEnabled(host as HWND) == 0 }
+                        );
+                    }
+                    let mut pid = 0;
+                    if !popup.is_null()
+                        && popup as isize != host
+                        && unsafe { GetWindowThreadProcessId(popup, &mut pid) } == tid
+                        && pid == std::process::id()
+                        && class(popup) == "#32770"
+                        && unsafe {
+                            IsWindowVisible(popup) != 0 && IsWindowEnabled(host as HWND) == 0
+                        }
+                    {
+                        eprintln!("Verified that Windows still requests overwrite confirmation");
+                        std::process::exit(0);
+                    }
+                    std::thread::sleep(Duration::from_millis(40));
+                }
+                eprintln!("No overwrite prompt detected");
+                std::process::exit(21);
+            });
+        }
+        let mut pending = Pending {
+            _picker_lifetime: Default::default(),
             before: snapshot,
             reply: std::sync::mpsc::channel().1,
             choice: Some(Choice {
-                path: verified,
+                decision,
                 child: 0,
-                finished: std::time::Instant::now(),
+                finished: Instant::now(),
             }),
         };
-        if current.waiting(&cfg) || text(target.input as HWND).as_deref() != Some(expected) {
-            case.failure = "receipt".into();
-            return;
-        }
-        case.step = 2;
-        return;
-    }
-    if snapshot.text != expected {
-        case.failure = "readback mismatch".into();
-        return;
-    }
-    let mut excluded = cfg;
-    if let Ok(p) = std::env::current_exe()
-        && let Some(name) = p.file_name()
-    {
-        excluded
-            .excluded
-            .push(name.to_string_lossy().to_lowercase());
-        if Target::probe(current, &excluded).is_some() {
-            case.failure = "exclusion ignored".into();
-            return;
+        if pending.waiting(&cfg) {
+            case.failure = "Native dialog was not ready".into();
+            case.ticks = 99;
         }
     }
-    eprintln!(
-        "{:?} toolbar click, navigation, identity, expiry, filename, filter and exclusion passed",
-        case.kind
-    );
-    std::process::exit(0);
 }
 
 fn case(kind: Kind, root: &Path) {
@@ -228,7 +348,17 @@ fn case(kind: Kind, root: &Path) {
                     pszSpec: w!("*.zip"),
                 }])
                 .unwrap();
-            dialog.SetFileName(w!("initial.zip")).unwrap();
+            dialog
+                .SetFileName(if gpui_test() {
+                    w!("delivery.zip")
+                } else {
+                    w!("initial.zip")
+                })
+                .unwrap();
+        }
+        let overwrite = std::env::var_os("FILESKIFF_TEST_OVERWRITE").is_some();
+        if overwrite {
+            flags |= FOS_OVERWRITEPROMPT;
         }
         dialog.SetOptions(flags).unwrap();
         let dir = wide(&root.parent().unwrap().to_string_lossy());
@@ -242,6 +372,8 @@ fn case(kind: Kind, root: &Path) {
                 step: 0,
                 ticks: 0,
                 failure: String::new(),
+                gate: AutoGate::default(),
+                requested: None,
             })
         });
         let owner = CreateWindowExW(
@@ -262,7 +394,26 @@ fn case(kind: Kind, root: &Path) {
         let timer = SetTimer(owner, 1, 120, Some(tick));
         assert_ne!(timer, 0);
         let result = dialog.Show(Some(windows::Win32::Foundation::HWND(owner)));
-        panic!("Dialog closed unexpectedly: {result:?}");
+        KillTimer(owner, timer);
+        assert!(!overwrite, "Overwrite protection was bypassed");
+        let case = CURRENT.with(|c| c.borrow_mut().take().unwrap());
+        assert_eq!(case.step, 3, "premature close");
+        if std::env::var_os("FILESKIFF_TEST_CANCEL").is_some() {
+            assert_eq!(result.unwrap_err().code().0 as u32, 0x800704C7);
+            eprintln!("{kind:?} native cancellation verified");
+        } else {
+            result.unwrap();
+            let item = dialog.GetResult().unwrap();
+            let raw = item.GetDisplayName(SIGDN_FILESYSPATH).unwrap();
+            let path = raw.to_string().unwrap();
+            windows::Win32::System::Com::CoTaskMemFree(Some(raw.0.cast()));
+            assert_eq!(
+                Path::new(&path),
+                Path::new(case.requested.as_deref().unwrap())
+            );
+            eprintln!("{kind:?} native GetResult returned the selected path on first confirmation");
+        }
+        std::process::exit(0);
     }
 }
 fn private(kind: Kind, root: std::path::PathBuf) {
@@ -313,63 +464,167 @@ fn three_shell_dialogs() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().join("Fixture");
     std::fs::create_dir(&root).unwrap();
-    std::fs::write(root.join("picked 中文.zip"), b"private placeholder").unwrap();
+    std::fs::write(root.join("01 picked 中文.zip"), b"private placeholder").unwrap();
+    std::fs::write(root.join("delivery.zip"), b"save must not overwrite").unwrap();
     let mut errors = vec![];
-    for kind in [Kind::Open, Kind::Save, Kind::Folder] {
+    for (kind, mode) in [
+        (Kind::Open, "accept"),
+        (Kind::Save, "accept"),
+        (Kind::Folder, "accept"),
+        (Kind::Open, "cancel"),
+        (Kind::Save, "cancel"),
+        (Kind::Folder, "cancel"),
+        (Kind::Save, "overwrite"),
+    ] {
         let mut command = std::process::Command::new(std::env::current_exe().unwrap());
         command
             .args(["three_shell_dialogs", "--ignored", "--nocapture"])
             .env("FILESKIFF_SHELL_TEST_KIND", format!("{kind:?}"))
             .env("FILESKIFF_SHELL_TEST_ROOT", &root)
             .env_remove("FILESKIFF_SHELL_TEST_PORT");
+        command
+            .env_remove("FILESKIFF_TEST_CANCEL")
+            .env_remove("FILESKIFF_TEST_OVERWRITE")
+            .env_remove("FILESKIFF_DIALOG_ORIGIN")
+            .env_remove("FILESKIFF_DIALOG_DIRECT");
+        if mode == "cancel" {
+            command.env("FILESKIFF_TEST_CANCEL", "1");
+        }
+        if mode == "overwrite" {
+            command.env("FILESKIFF_TEST_OVERWRITE", "1");
+        }
         let mut timeout = 10;
-        if std::env::var("FILESKIFF_SHELL_TEST_E2E").as_deref() == Ok("1") {
+        if e2e() {
             let source = std::env::var_os("FILESKIFF_COMMAND_TEST_EXE").unwrap();
-            let profile = temp.path().join(format!("{kind:?}-test"));
+            let profile = temp.path().join(format!("{kind:?}-{mode}-test"));
             std::fs::create_dir(&profile).unwrap();
             std::fs::copy(source, profile.join("FileSkiff.exe")).unwrap();
-            let port = std::net::TcpListener::bind(("127.0.0.1", 0))
-                .unwrap()
-                .local_addr()
-                .unwrap()
-                .port();
             command
                 .env("LOCALAPPDATA", &profile)
+                .env("APPDATA", &profile)
+                .env("FILESKIFF_DIALOG_RETURN", "1")
                 .env("TEMP", &profile)
-                .env("TMP", &profile)
-                .env("WEBVIEW2_USER_DATA_FOLDER", profile.join("WebView"))
-                .env(
-                    "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
-                    format!("--remote-debugging-port={port}"),
-                )
-                .env("FILESKIFF_SHELL_TEST_PORT", port.to_string());
-            timeout = 34;
+                .env("TMP", &profile);
+            if gpui_test() {
+                command
+                    .env_remove("FILESKIFF_CLASSIC_PICKER")
+                    .env_remove("WEBVIEW2_USER_DATA_FOLDER")
+                    .env_remove("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS");
+            } else {
+                let port = std::net::TcpListener::bind(("127.0.0.1", 0))
+                    .unwrap()
+                    .local_addr()
+                    .unwrap()
+                    .port();
+                command
+                    .env("FILESKIFF_CLASSIC_PICKER", "1")
+                    .env("WEBVIEW2_USER_DATA_FOLDER", profile.join("WebView"))
+                    .env(
+                        "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
+                        format!(
+                            "--remote-debugging-address=127.0.0.1 --remote-debugging-port={port}"
+                        ),
+                    )
+                    .env("FILESKIFF_SHELL_TEST_PORT", port.to_string());
+            }
+            timeout = 52;
         }
         let mut child = command.spawn().unwrap();
         let start = std::time::Instant::now();
         loop {
             if let Some(status) = child.try_wait().unwrap() {
                 if !status.success() {
-                    errors.push(kind);
+                    errors.push((kind, mode));
                 }
                 break;
             }
             if start.elapsed().as_secs() > timeout {
                 let _ = child.kill();
                 let _ = child.wait();
-                errors.push(kind);
+                errors.push((kind, mode));
                 break;
             }
             std::thread::sleep(std::time::Duration::from_millis(100));
         }
     }
+    assert_eq!(
+        std::fs::read(root.join("delivery.zip")).unwrap(),
+        b"save must not overwrite"
+    );
     assert!(errors.is_empty(), "{errors:?}");
+}
+
+// GPUI handles key-down events in the message loop before dispatch. Post to
+// the sole test HWND on the private desktop, without focusing it or calling
+// SendInput. The process handle stays open so a reused PID cannot pass.
+fn drive_gpui(process: windows_sys::Win32::Foundation::HANDLE, kind: Kind, cancel: bool) -> bool {
+    use windows_sys::Win32::{
+        Foundation::WAIT_TIMEOUT,
+        System::Threading::{GetProcessId, WaitForSingleObject},
+    };
+    let pid = unsafe { GetProcessId(process) };
+    if pid == 0 {
+        return false;
+    }
+    let alive = || unsafe { WaitForSingleObject(process, 0) == WAIT_TIMEOUT };
+    let owns = |h: HWND| unsafe {
+        let mut owner = 0;
+        !h.is_null()
+            && alive()
+            && GetWindowThreadProcessId(h, &mut owner) != 0
+            && owner == pid
+            && IsWindowVisible(h) != 0
+            && class(h) == "Zed::Window"
+    };
+    let started = Instant::now();
+    let hwnd = loop {
+        if !alive() || started.elapsed() > Duration::from_secs(10) {
+            return false;
+        }
+        let h = unsafe {
+            FindWindowExW(
+                null_mut(),
+                null_mut(),
+                windows_sys::core::w!("Zed::Window"),
+                std::ptr::null(),
+            )
+        };
+        if owns(h) && msg(h, WM_NULL, 0, 0).is_some() {
+            break h;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    };
+    let key = |vk, scan: isize| unsafe {
+        let bits = 1 | (scan << 16);
+        owns(hwnd)
+            && PostMessageW(hwnd, WM_KEYDOWN, vk, bits) != 0
+            && (!alive()
+                || (owns(hwnd) && PostMessageW(hwnd, WM_KEYUP, vk, bits | 0xc0000000) != 0))
+    };
+    eprintln!(
+        "GPUI {kind:?} private HWND={} PID={pid}, cancel={cancel}",
+        hwnd as usize
+    );
+    if cancel {
+        return key(0x1b, 0x01);
+    }
+    // Directory contents arrive asynchronously. Let the new window process
+    // its initial frame before selecting the first matching ZIP.
+    if kind == Kind::Open {
+        std::thread::sleep(Duration::from_millis(250));
+        if !key(0x28, 0x150) {
+            return false;
+        }
+    }
+    // Folder accepts the current directory. Save reuses the original name,
+    // pointing to an existing fixture whose bytes must remain unchanged.
+    key(0x0d, 0x1c)
 }
 
 // Optional real picker under --ignored. The desktop name is explicit: a
 // process started on an elevated/system desktop or the current user desktop
 // is never used as the UI automation target.
-fn call_picker(case: &Case, expected: &str, before: &Snapshot) -> Option<String> {
+fn call_picker(case: &Case, expected: &str, before: &Snapshot, cancel: bool) -> Option<String> {
     use std::os::windows::{
         io::{AsRawHandle, FromRawHandle, OwnedHandle},
         process::CommandExt,
@@ -385,7 +640,11 @@ fn call_picker(case: &Case, expected: &str, before: &Snapshot) -> Option<String>
     };
     let location = std::env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from)?;
     let exe = location.join("FileSkiff.exe");
-    let report = location.join("receipt.json");
+    let report = location.join(if cancel {
+        "cancel.json"
+    } else {
+        "receipt.json"
+    });
     let result = std::fs::File::create_new(&report).ok()?;
     let input = std::fs::File::open("NUL").ok()?;
     let error = std::fs::File::create("NUL").ok()?;
@@ -445,34 +704,61 @@ fn call_picker(case: &Case, expected: &str, before: &Snapshot) -> Option<String>
         OwnedHandle::from_raw_handle(pi.hProcess)
     };
     drop((result, input, error));
-    let mut driver = std::process::Command::new("node")
-        .args([
-            "--input-type=module",
-            "--eval",
-            include_str!("picker_probe.mjs"),
-            "--",
-        ])
-        .arg(std::env::var("FILESKIFF_SHELL_TEST_PORT").ok()?)
-        .arg(&case.root)
-        .arg(expected)
-        .arg(format!("{:?}", case.kind))
-        .creation_flags(CREATE_NO_WINDOW)
-        .spawn()
-        .ok()?;
-    let ok = unsafe { WaitForSingleObject(process.as_raw_handle(), 18500) == WAIT_OBJECT_0 };
+    let mut driver = if gpui_test() {
+        None
+    } else {
+        Some(
+            std::process::Command::new("node")
+                .args([
+                    "--input-type=module",
+                    "--eval",
+                    include_str!("picker_probe.mjs"),
+                    "--",
+                ])
+                .arg(std::env::var("FILESKIFF_SHELL_TEST_PORT").ok()?)
+                .arg(&case.root)
+                .arg(expected)
+                .arg(format!("{:?}", case.kind))
+                .arg(if cancel { "cancel" } else { "accept" })
+                .creation_flags(CREATE_NO_WINDOW)
+                .spawn()
+                .ok()?,
+        )
+    };
+    let ok = (driver.is_some() || drive_gpui(process.as_raw_handle(), case.kind, cancel))
+        && unsafe { WaitForSingleObject(process.as_raw_handle(), 18500) == WAIT_OBJECT_0 };
     if !ok {
         unsafe {
             TerminateProcess(process.as_raw_handle(), 3);
         }
-        let _ = driver.kill();
-        let _ = driver.wait();
+        if let Some(driver) = driver.as_mut() {
+            let _ = driver.kill();
+            let _ = driver.wait();
+        }
         return None;
     }
-    if !driver.wait().ok()?.success() {
+    if let Some(mut driver) = driver
+        && !driver.wait().ok()?.success()
+    {
         return None;
     }
     let value: serde_json::Value = serde_json::from_slice(&std::fs::read(&report).ok()?).ok()?;
-    if value["ok"] != true || value["paths"].as_array()?.len() != 1 {
+    let mut status = u32::MAX;
+    if unsafe { GetExitCodeProcess(process.as_raw_handle(), &mut status) } == 0 {
+        return None;
+    }
+    if cancel {
+        if status != 1
+            || value["ok"] != false
+            || value["cancelled"] != true
+            || !value["paths"].as_array()?.is_empty()
+        {
+            return None;
+        }
+        eprintln!("{mode} cancelled; JSON and exit code 1 verified");
+        return Some(String::new());
+    }
+    if status != 0 || value["ok"] != true || value["paths"].as_array()?.len() != 1 {
         return None;
     }
     let actual = value["paths"][0].as_str()?;

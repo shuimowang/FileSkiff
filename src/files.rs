@@ -4,12 +4,16 @@ use serde::Serialize;
 pub(crate) mod bin;
 pub(crate) mod compare;
 mod copying;
+pub(crate) mod staging;
+mod transfer_control;
+pub use transfer_control::TransferControl;
+pub(crate) use transfer_control::transfer_skipped;
 mod dissolve;
 pub(crate) mod drag;
 mod history;
 pub(crate) mod identity;
 pub(crate) mod recycling;
-pub use copying::{cancel_copies, copies_active, copy_status, set_copy_storage};
+pub use copying::{cancel_copies, copies_active, set_copy_storage};
 pub use dissolve::dissolve;
 #[cfg(test)]
 pub(crate) use history::TEST_LOCK as HISTORY_TEST_LOCK;
@@ -782,8 +786,15 @@ fn transfer_items(
         .to_owned());
     }
     let mut paths = selection(paths)?;
+    let control = transfer_control::current();
     let mut regular_copy = !move_files;
     for source in &paths {
+        if let Some(control) = &control
+            && let Err(e) = control.check()
+        {
+            entry.cancelled = true;
+            return Err(e);
+        }
         let source_type = fs::symlink_metadata(source)
             .map_err(|error| error.to_string())?
             .file_attributes();
@@ -811,9 +822,6 @@ fn transfer_items(
             }
         }
     }
-    if regular_copy && let Some(outcome) = copying::run(&paths, destination, entry) {
-        return outcome;
-    }
     if move_files {
         let dest_key = path_key(&destination_real);
         paths.retain(|path| {
@@ -826,11 +834,33 @@ fn transfer_items(
             return Ok(Vec::new());
         }
     }
+    if let Some(control) = &control {
+        if let Err(e) = control.plan(&mut paths, destination) {
+            entry.cancelled = control.is_cancelled();
+            return Err(e);
+        }
+        if paths.is_empty() {
+            entry.noop = true;
+            return Ok(vec![]);
+        }
+        if move_files && let Some(result) = control.local_move(&paths, destination, entry) {
+            entry.cancelled = result.is_err() && control.is_cancelled();
+            return result;
+        }
+    }
+    if regular_copy && let Some(outcome) = copying::run(&paths, destination, entry) {
+        return outcome;
+    }
     if let [source] = paths.as_slice()
         && move_files
         && let Some(leaf) = source.file_name()
     {
         entry.prepare(source, &destination.join(leaf));
+    }
+    if let Some(control) = control {
+        let result = control.shell(&paths, destination, move_files, entry);
+        entry.cancelled |= result.is_err() && control.is_cancelled();
+        return result;
     }
     shell_operation(&paths, Some(destination), move_files, entry, None)
 }
@@ -910,16 +940,43 @@ pub fn copy_file_paths(paths: &[String], cut: bool) -> Result<(), String> {
 
 pub fn paste(destination: &str) -> Result<Vec<String>, String> {
     history::track("paste", "", destination, 0, |entry| {
-        paste_files(destination, entry)
+        let (paths, cut, sequence) = Clipboard::read_files()?;
+        paste_files(destination, &paths, cut, sequence, entry)
     })
 }
 
-fn paste_files(destination: &str, entry: &mut history::Entry) -> Result<Vec<String>, String> {
+// Snapshot the clipboard before a native transfer waits in the queue. Do
+// not hold the clipboard open while a job is queued, paused or copying.
+pub fn paste_snapshot(
+    destination: &str,
+) -> Result<
+    (
+        Vec<String>,
+        bool,
+        impl FnOnce() -> Result<Vec<String>, String> + Send + 'static + use<>,
+    ),
+    String,
+> {
     let (paths, cut, sequence) = Clipboard::read_files()?;
+    let dest = destination.to_owned();
+    Ok((paths.clone(), cut, move || {
+        history::track("paste", "", &dest, paths.len(), |entry| {
+            paste_files(&dest, &paths, cut, sequence, entry)
+        })
+    }))
+}
+
+fn paste_files(
+    destination: &str,
+    paths: &[String],
+    cut: bool,
+    sequence: u32,
+    entry: &mut history::Entry,
+) -> Result<Vec<String>, String> {
     entry.source = paths.first().cloned().unwrap_or_default();
     entry.count = paths.len();
-    let targets = transfer_items(&paths, destination, cut, entry)?;
-    if cut && !targets.is_empty() {
+    let targets = transfer_items(paths, destination, cut, entry)?;
+    if cut && !targets.is_empty() && !transfer_control::current().is_some_and(|c| c.has_skipped()) {
         // Do not clear newly copied data while a shell operation was in flight.
         if let Ok(guard) = Clipboard::open() {
             if unsafe { GetClipboardSequenceNumber() } == sequence {
@@ -1271,6 +1328,11 @@ fn shell_operation(
         first_error: AtomicI32::new(0),
         targets: Mutex::new(Vec::new()),
         pending: Mutex::new(paths.iter().map(|p| path_key(p)).collect()),
+        transfer: if recycle_only {
+            None
+        } else {
+            transfer_control::current()
+        },
         deleting: Mutex::new(std::collections::HashMap::new()),
     })));
     let mut cookie = 0;
@@ -1369,6 +1431,7 @@ struct Sink {
     first_error: AtomicI32,
     targets: Mutex<Vec<String>>,
     pending: Mutex<HashSet<String>>,
+    transfer: Option<TransferControl>,
     deleting: Mutex<std::collections::HashMap<usize, PathBuf>>,
 }
 
@@ -1521,7 +1584,21 @@ unsafe extern "system" fn sink_progress(_: Ptr, _: u32, _: u32) -> i32 {
 unsafe extern "system" fn sink_pre_named(_: Ptr, _: u32, _: Ptr, _: *const u16) -> i32 {
     0
 }
-unsafe extern "system" fn sink_pre_transfer(_: Ptr, _: u32, _: Ptr, _: Ptr, _: *const u16) -> i32 {
+unsafe extern "system" fn sink_pre_transfer(
+    this: Ptr,
+    _: u32,
+    source: Ptr,
+    _: Ptr,
+    _: *const u16,
+) -> i32 {
+    let sink = unsafe { &*this.cast::<Sink>() };
+    if let Some(control) = &sink.transfer
+        && let Some(path) = unsafe { shell_path(source) }
+        && let Ok(pending) = sink.pending.lock()
+        && pending.contains(&path_key(Path::new(&path)))
+    {
+        control.shell_progress(Path::new(&path), pending.len());
+    }
     0
 }
 unsafe extern "system" fn sink_finish(this: Ptr, status: i32) -> i32 {

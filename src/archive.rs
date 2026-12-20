@@ -1,5 +1,7 @@
 use crate::i18n::t;
+mod activity;
 mod codecs;
+pub(crate) use activity::Activity;
 mod job;
 mod password;
 
@@ -383,10 +385,20 @@ fn password_error(supplied: bool) -> String {
 }
 
 pub fn handle(op: &str, args: &Value, home: &Path) -> Result<Value> {
+    monitored(op, args, home, None)
+}
+pub(crate) fn monitored(
+    op: &str,
+    args: &Value,
+    home: &Path,
+    activity: Option<std::sync::Arc<Activity>>,
+) -> Result<Value> {
     if op == "archive_cancel" {
         return Ok(json!({"cancelled": job::cancel(&args["job"])? }));
     }
-    let job = job::Job::start(&args["job"])?;
+    let mut job = job::Job::start(&args["job"])?;
+    job.activity = activity;
+    job.check()?;
     if op == "archive_create" {
         return create(args, &job);
     }
@@ -587,6 +599,9 @@ impl<W: Write> Write for ExactOutput<'_, W> {
         }
         let written = self.dest.write(buf)?;
         self.remaining -= written as u64;
+        if let Some(activity) = &self.job.activity {
+            activity.advance(written);
+        }
         Ok(written)
     }
     fn flush(&mut self) -> io::Result<()> {
@@ -603,11 +618,15 @@ fn extract(
 ) -> Result<PathBuf> {
     let bytes = chosen.iter().map(|entry| entry.size).sum();
     check_free_space(parent, bytes)?;
+    if let Some(a) = &job.activity {
+        a.plan(1, chosen.iter().filter(|e| !e.is_dir).count(), bytes);
+    }
     let zone = read_zone(path)?;
     let stage = tempfile::Builder::new()
         .prefix(".qingyu-")
         .tempdir_in(parent)
         .map_err(display)?;
+    let _pending = crate::files::staging::Pending::track(stage.path());
     let mut files = HashMap::new();
     for entry in chosen {
         job.check()?;
@@ -619,6 +638,9 @@ fn extract(
     }
     source.visit(&files.keys().copied().collect(), job, |id, copy| {
         let entry = files[&id];
+        if let Some(a) = &job.activity {
+            a.entry(&entry.path);
+        }
         let mut folder = stage.path().to_owned();
         if !entry.parent_path.is_empty() {
             folder = create_relative_dirs(stage.path(), &entry.parent_path)?;
@@ -891,7 +913,8 @@ fn create(args: &Value, job: &job::Job) -> Result<Value> {
     } else {
         vec![&paths]
     };
-    let mut outputs = Vec::with_capacity(groups.len());
+    let group_count = groups.len();
+    let mut outputs = Vec::with_capacity(group_count);
     for group in groups {
         let mut members = Vec::new();
         let roots = archive_roots(group, !separate && args["shelf"].is_object())?;
@@ -926,6 +949,10 @@ fn create(args: &Value, job: &job::Job) -> Result<Value> {
             .suffix(".tmp")
             .tempfile_in(&parent)
             .map_err(display)?;
+        let _pending = crate::files::staging::Pending::track(staged.path());
+        if let Some(a) = &job.activity {
+            a.plan(group_count, members.len(), total);
+        }
         codecs::create(format, staged.as_file_mut(), &members, job)?;
         staged.as_file().sync_all().map_err(display)?;
         job.check()?;
@@ -952,6 +979,9 @@ fn create(args: &Value, job: &job::Job) -> Result<Value> {
                 password::move_file(&staged, target, false)
             })?
         };
+        if let Some(a) = &job.activity {
+            a.publish();
+        }
         outputs.push(target);
     }
     Ok(json!({"paths":outputs}))

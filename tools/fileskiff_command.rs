@@ -94,7 +94,7 @@ fn run() -> io::Result<ExitCode> {
     // so waiting here never ties the caller's pipes to the desktop lifetime.
     let desktop = first.is_none()
         || quick_launch(&args)
-        || matches!(first, Some("--uninstall"))
+        || matches!(first, Some("--uninstall" | "--gpui"))
         || (args.len() == 1 && matches!(first, Some("--maximized" | "--new-window")));
     if !desktop
         && !matches!(

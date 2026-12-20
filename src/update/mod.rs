@@ -2,19 +2,16 @@
 mod http;
 mod install;
 
-use crate::{DesktopEvent, files, i18n::t};
-use base64::Engine;
+use crate::{files, i18n::t};
 use install::Target;
 use semver::Version;
 use serde::Deserialize;
-use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::ffi::OsStr;
 use std::io::Write;
 use std::path::Path;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
-use tao::event_loop::EventLoopProxy;
 
 const REPOSITORY: &str = env!("CARGO_PKG_REPOSITORY");
 const CURRENT: &str = env!("CARGO_PKG_VERSION");
@@ -24,7 +21,7 @@ const QUICKER: &str =
 const MAX_EXE_BYTES: u64 = 128 * 1024 * 1024;
 
 // External navigation is restricted to the project's own pages. Neither the
-// WebView nor the release description supplies an arbitrary URL or command.
+// renderer nor the release description supplies an arbitrary URL or command.
 pub fn open_page(page: &str) -> Result<(), String> {
     let url = match page {
         "repository" => REPOSITORY,
@@ -132,80 +129,79 @@ fn verify(package: &Package, received: u64, hasher: Sha256) -> Result<(), String
     Ok(())
 }
 
+fn fetch_latest() -> Result<(Version, Release, bool), String> {
+    let mut response = Vec::new();
+    // /latest omits prereleases. FileSkiff publishes preview builds as well.
+    http::get(
+        "api.github.com",
+        "/repos/shuimowang/FileSkiff/releases?per_page=100",
+        8 * 1024 * 1024,
+        |part| {
+            response.extend_from_slice(part);
+            Ok(())
+        },
+    )?;
+    let releases: Vec<Release> = serde_json::from_slice(&response).map_err(|_| {
+        t(
+            "无法读取 GitHub 版本信息。",
+            "Could not read the GitHub release list.",
+        )
+    })?;
+    let current = Version::parse(CURRENT).expect("Cargo package version");
+    let (version, release) = latest(releases, &current).ok_or_else(|| {
+        t(
+            "GitHub 暂无适用的发布版本。",
+            "No matching releases are published on GitHub.",
+        )
+    })?;
+    let newer = version.cmp_precedence(&current).is_gt();
+    Ok((version, release, newer))
+}
+
+/// The installation itself verifies both the running image and the retired file.
+pub(crate) fn cleanup_previous() {
+    if std::env::current_exe().is_ok_and(|path| !managed_path(&path)) {
+        let _ = Target::current();
+    }
+}
+
 pub struct Updater {
     target: Option<Target>,
-    managed: bool,
     package: Mutex<Option<Package>>,
     cancelled: AtomicBool,
     staged: Mutex<Option<tempfile::NamedTempFile>>,
-    events: EventLoopProxy<DesktopEvent>,
+    progress: async_channel::Sender<u8>,
 }
 
 impl Updater {
-    pub fn new(events: EventLoopProxy<DesktopEvent>) -> Self {
+    pub fn new(progress: async_channel::Sender<u8>, read_only: bool) -> Self {
         let managed = std::env::current_exe().is_ok_and(|path| managed_path(&path));
         Self {
-            target: if managed {
+            target: if managed || read_only {
                 None
             } else {
                 Target::current().ok()
             },
-            managed,
             package: Mutex::new(None),
             cancelled: AtomicBool::new(false),
             staged: Mutex::new(None),
-            events,
+            progress,
         }
     }
 
-    pub fn about(&self) -> Value {
-        // The taskbar launcher and the command alias may already point to a
-        // later build while this process is still open.
-        let executable = std::env::current_exe()
-            .ok()
-            .and_then(|path| path.to_str().map(str::to_owned));
-        let icon = base64::engine::general_purpose::STANDARD
-            .encode(include_bytes!("../../assets/FileSkiff.ico"));
-        json!({"version": CURRENT, "repository": REPOSITORY, "managed": self.managed,
-               "executable": executable, "icon": format!("data:image/x-icon;base64,{icon}"),
-               "preview": !env!("CARGO_PKG_VERSION_PRE").is_empty()})
-    }
-
-    pub fn check(&self) -> Result<Value, String> {
+    pub fn check(&self) -> Result<(String, bool, Option<u64>), String> {
         let mut candidate = self.package.try_lock().map_err(|_| busy())?;
         *candidate = None;
         self.cancelled.store(false, Ordering::Release);
-        let mut response = Vec::new();
-        // /latest omits prereleases. FileSkiff publishes preview builds as well.
-        http::get(
-            "api.github.com",
-            "/repos/shuimowang/FileSkiff/releases?per_page=100",
-            8 * 1024 * 1024,
-            |part| {
-                response.extend_from_slice(part);
-                Ok(())
-            },
-        )?;
-        let releases: Vec<Release> = serde_json::from_slice(&response).map_err(|_| {
-            t(
-                "无法读取 GitHub 版本信息。",
-                "Could not read the GitHub release list.",
-            )
-        })?;
-        let current = Version::parse(CURRENT).expect("Cargo package version");
-        let (version, release) = latest(releases, &current).ok_or_else(|| {
-            t(
-                "GitHub 暂无适用的发布版本。",
-                "No matching releases are published on GitHub.",
-            )
-        })?;
-        let newer = version.cmp_precedence(&current).is_gt();
+        let (version, release, newer) = fetch_latest()?;
         if newer && self.target.is_some() {
             *candidate = package(version.clone(), release);
         }
-        Ok(
-            json!({"latest":version.to_string(), "newer":newer, "bytes":candidate.as_ref().map(|p|p.bytes)}),
-        )
+        Ok((
+            version.to_string(),
+            newer,
+            candidate.as_ref().map(|p| p.bytes),
+        ))
     }
 
     pub fn cancel(&self) {
@@ -225,7 +221,7 @@ impl Updater {
         }
     }
 
-    pub fn install(&self, requested_version: &str) -> Result<Value, String> {
+    pub fn install(&self, requested_version: &str) -> Result<(), String> {
         let mut candidate = self.package.try_lock().map_err(|_| busy())?;
         let package = candidate
             .as_ref()
@@ -255,9 +251,7 @@ impl Updater {
             let next = received * 100 / package.bytes;
             if next > percent {
                 percent = next;
-                let _ = self
-                    .events
-                    .send_event(DesktopEvent::UpdateProgress(received, package.bytes));
+                let _ = self.progress.try_send(percent.min(100) as u8);
             }
             Ok(())
         });
@@ -273,7 +267,7 @@ impl Updater {
         self.check_cancelled()?;
         target.commit(file)?;
         *candidate = None;
-        Ok(Value::Null)
+        Ok(())
     }
 }
 

@@ -16,20 +16,22 @@ pub(crate) fn linked_directory(path: &std::path::Path) -> Option<String> {
         .then(|| target.to_owned())
 }
 mod office;
+mod ooxml;
 mod pdf_find;
 mod picture;
 mod sheet;
+mod slides;
 mod text;
 mod word;
 
 pub(crate) mod worker;
-pub use media::{MediaService, release_media};
+pub use media::release_media;
 pub use text::{copy_text, save_text};
 
 use crate::i18n::t;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
-use std::collections::HashMap;
+mod icon_cache;
 use std::ffi::{OsStr, c_void};
 use std::fs::{self, File};
 use std::io::{Cursor, Read};
@@ -82,6 +84,10 @@ pub fn read(
     }
     match ext.as_str() {
         "pdf" => local_pdf_page(path, page, native::PdfView::Preview { expanded }, None),
+        "pptx" | "pptm" => {
+            let bytes = get_bytes(open()?, office::LIMIT, t("Office 文档", "Office document"))?;
+            slides::read(&bytes, page)
+        }
         "xlsx" | "xlsm" | "docx" | "docm" => office::local(path, None),
         "lnk" => native::shortcut(path),
         "zip" => text::zip_listing(open()?),
@@ -189,6 +195,7 @@ pub fn read_member(name: &str, data: Vec<u8>, page: u32) -> Result<Value, String
     }
     match ext.as_str() {
         "pdf" => native::pdf(&data, page, native::PdfView::Member),
+        "pptx" | "pptm" => slides::read(&data, page),
         "xlsx" | "xlsm" | "docx" | "docm" => office::read(&ext, &data, None),
         "zip" => text::zip_listing(Cursor::new(data)),
         _ if is_text(path, &ext) => {
@@ -379,7 +386,7 @@ const MEDIA: &[(&str, (&str, bool))] = &[
     ("webm", ("video/webm", true)),
 ];
 
-fn media_mime(ext: &str) -> Option<(&'static str, bool)> {
+pub(crate) fn media_mime(ext: &str) -> Option<(&'static str, bool)> {
     MEDIA
         .iter()
         .find_map(|(suffix, value)| (*suffix == ext).then_some(*value))
@@ -442,7 +449,7 @@ const TEXT_NAMES: &[&str] = &[
 const ARCHIVE_EXTS: &[&str] = &[
     "7z", "rar", "tar", "gz", "tgz", "bz2", "tbz", "tbz2", "xz", "txz", "zst", "tzst", "cab", "iso",
 ];
-const DOCUMENTS: &[&str] = &["pdf", "docx", "docm", "xlsx", "xlsm", "zip"];
+const DOCUMENTS: &[&str] = &["pdf", "docx", "docm", "xlsx", "xlsm", "pptx", "pptm", "zip"];
 
 fn is_text(path: &Path, ext: &str) -> bool {
     ext.is_empty()
@@ -515,11 +522,11 @@ fn external(note: &str) -> Value {
 }
 
 pub fn icons(args: &Value) -> Result<Value, String> {
-    static ICONS: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
+    static ICONS: OnceLock<Mutex<icon_cache::Icons>> = OnceLock::new();
     let entries = args["entries"]
         .as_array()
         .ok_or(t("缺少图标项目。", "Missing icon entries."))?;
-    let cache = ICONS.get_or_init(|| Mutex::new(HashMap::new()));
+    let cache = ICONS.get_or_init(|| Mutex::new(icon_cache::Icons::default()));
     let tile = args["tile"].as_bool().unwrap_or(false);
     let apartment = crate::thumbnails::Apartment::new().ok();
     let mut values = serde_json::Map::new();
@@ -545,12 +552,23 @@ pub fn icons(args: &Value) -> Result<Value, String> {
             format!("ext:{extension}")
         };
         let key = if tile { format!("tile:{key}") } else { key };
+        let version = if tile {
+            entry["iconStamp"]
+                .as_str()
+                .filter(|v| v.len() <= 96)
+                .unwrap_or_default()
+        } else {
+            ""
+        };
         let cached = if tile && args["fresh"] == true {
             None
         } else {
-            cache.lock().ok().and_then(|g| g.get(&key).cloned())
+            cache.lock().ok().and_then(|mut g| g.get(&key, version))
         };
         let image = cached.or_else(|| {
+            if tile && args["preload"] == true && !icon_cache::local_drive(Path::new(path)) {
+                return None;
+            }
             let generic = format!("item.{extension}");
             let source = if exact {
                 path
@@ -565,10 +583,7 @@ pub fn icons(args: &Value) -> Result<Value, String> {
                 .and_then(|com| com.tile_icon(Path::new(path)))
                 .or_else(|| render_icon(source, folder, exact))?;
             if let Ok(mut guard) = cache.lock() {
-                if guard.len() > 800 {
-                    guard.clear();
-                }
-                guard.insert(key, image.clone());
+                guard.put(key, version, &image);
             }
             Some(image)
         });
@@ -1059,6 +1074,8 @@ mod preview_policy_tests {
             "工作簿.XLSX",
             "财务.xlsm",
             "备忘.docm",
+            "方案.PPTX",
+            "路演.pptm",
             "source.zip",
         ] {
             assert!(supports_member(name));

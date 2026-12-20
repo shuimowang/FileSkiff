@@ -643,8 +643,6 @@
     if (window.requestIdleCallback) window.requestIdleCallback(startup, { timeout: 1200 });
     else setTimeout(startup, 180);
   }
-  if (document.documentElement.hasAttribute("data-desktop-warm")) {
-    document.addEventListener("fileskiff:desktop-activated", scheduleStartup, { once: true });
-  } else if(!document.documentElement.hasAttribute("data-desktop-look")) scheduleStartup();
+  if(!document.documentElement.hasAttribute("data-desktop-look")) scheduleStartup();
   window.FileSkiffOperations = { track, show: open };
 })();

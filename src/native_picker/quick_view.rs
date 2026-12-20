@@ -1,0 +1,347 @@
+//! In-window reader. A single selection traverses the live sorted view, while
+//! multiple selections make a private sequence in display order. The Browser
+//! defers directory refreshes until we hand back focus.
+use super::{
+    inspector::Inspector,
+    view::{Palette, action, icon_button},
+    *,
+};
+use gpui_component::tooltip::Tooltip;
+
+pub(super) struct Closed;
+impl EventEmitter<Closed> for Viewer {}
+pub(super) struct Viewer {
+    browser: Entity<Browser>,
+    content: Entity<Inspector>,
+    focus: FocusHandle,
+    subset: Vec<usize>,
+    pos: usize,
+    len: usize,
+    row: Row,
+    large: bool,
+    status: String,
+    detached: bool,
+}
+
+fn sequence(
+    shown: &[usize],
+    selected: &BTreeSet<usize>,
+    cursor: usize,
+) -> (Vec<usize>, usize, usize) {
+    if selected.len() <= 1 {
+        return (vec![], cursor, shown.len());
+    }
+    let subset: Vec<_> = shown
+        .iter()
+        .enumerate()
+        .filter_map(|(i, row)| selected.contains(row).then_some(i))
+        .collect();
+    let pos = subset.binary_search(&cursor).unwrap_or(0);
+    let len = subset.len();
+    (subset, pos, len)
+}
+
+impl Viewer {
+    pub(super) fn open(
+        browser: Entity<Browser>,
+        inspector: &Entity<Inspector>,
+        w: &mut Window,
+        cx: &mut App,
+    ) -> Option<Entity<Self>> {
+        let pane = browser.read(cx);
+        let cursor = pane.cursor?;
+        if pane.busy || pane.source == "bin" || pane.at().is_none() {
+            return None;
+        }
+        let (subset, pos, len) = sequence(&pane.shown, &pane.selected, cursor);
+        if len == 0 {
+            return None;
+        }
+        let row = pane.rows[pane.shown[subset.get(pos).copied().unwrap_or(pos)]].clone();
+        let roots = pane.session.roots.clone();
+        let dark = pane.session.dark;
+        let autoplay = pane.session.options.autoplay;
+        let player = inspector.update(cx, |i, cx| i.handoff(&row, cx));
+        browser.update(cx, |b, _| b.reading = true);
+        Some(cx.new(|cx| {
+            let focus = cx.focus_handle();
+            focus.focus(w, cx);
+            let content = cx.new(|cx| {
+                let mut i = Inspector::new_full(dark, roots, cx);
+                i.begin_full(row.clone(), player, autoplay, cx);
+                i
+            });
+            Self {
+                browser,
+                content,
+                focus,
+                subset,
+                pos,
+                len,
+                row,
+                large: false,
+                status: String::new(),
+                detached: false,
+            }
+        }))
+    }
+    fn jump(&mut self, next: usize, w: &mut Window, cx: &mut Context<Self>) {
+        if next >= self.len || next == self.pos || self.block_close(cx) {
+            return;
+        }
+        let b = self.browser.read(cx);
+        let index = self.subset.get(next).copied().unwrap_or(next);
+        let Some(row) = b.shown.get(index).and_then(|i| b.rows.get(*i)) else {
+            return;
+        };
+        self.row = row.clone();
+        self.pos = next;
+        self.status.clear();
+        self.focus.focus(w, cx);
+        self.content
+            .update(cx, |i, cx| i.show(Some(self.row.clone()), 1, cx));
+        cx.notify();
+    }
+    pub(super) fn dirty(&self, cx: &App) -> bool {
+        self.content.read(cx).editing()
+    }
+    pub(super) fn block_close(&mut self, cx: &mut Context<Self>) -> bool {
+        self.content.update(cx, |i, cx| i.block_close(cx))
+    }
+    pub(super) fn inspector(&self) -> Entity<Inspector> {
+        self.content.clone()
+    }
+    pub(super) fn close(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.block_close(cx) {
+            return;
+        }
+        self.content.update(cx, |i, cx| i.show(None, 0, cx));
+        self.browser.update(cx, |b, cx| {
+            b.reading = false;
+            if self.subset.is_empty()
+                && b.cursor != Some(self.pos)
+                && b.shown
+                    .get(self.pos)
+                    .and_then(|i| b.rows.get(*i))
+                    .is_some_and(|r| r.path == self.row.path)
+            {
+                b.select(self.pos, false, false, w, cx);
+            }
+            b.focus.focus(w, cx);
+            cx.notify();
+        });
+        cx.emit(Closed);
+    }
+    fn advanced(&mut self, cx: &mut Context<Self>) {
+        if self.block_close(cx) {
+            return;
+        }
+        self.content.update(cx, |i, cx| i.pause_media(cx));
+        let r = &self.row;
+        let args = json!({"items":[{"path":r.path,"isDir":r.dir,"name":r.name}],"index":0});
+        if self.detached {
+            return;
+        }
+        self.detached = true;
+        let roots = self.browser.read(cx).session.roots.clone();
+        let task = cx
+            .background_executor()
+            .spawn(async move { crate::desktop_look::native(&args, &roots) });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |s, cx| {
+                s.detached = false;
+                if let Err(e) = result {
+                    s.status = e;
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+    fn copy(&mut self, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(ClipboardItem::new_string(self.row.path.clone()));
+        self.status = t("路径已复制", "Path copied").into();
+        cx.notify();
+    }
+    pub(super) fn appearance(&mut self, dark: bool, cx: &mut Context<Self>) {
+        self.content.update(cx, |v, cx| v.set_dark(dark, cx));
+        cx.notify();
+    }
+    pub(super) fn key(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
+        if self.content.update(cx, |i, cx| i.full_key(e, w, cx)) {
+            return;
+        }
+        cx.stop_propagation();
+        match e.keystroke.key.as_str() {
+            "escape" | "space" if !e.is_held => self.close(w, cx),
+            "left" | "up" => self.jump(self.pos.saturating_sub(1), w, cx),
+            "right" | "down" => self.jump(self.pos + 1, w, cx),
+            "home" => self.jump(0, w, cx),
+            "end" => self.jump(self.len - 1, w, cx),
+            "f11" if !e.is_held => {
+                self.large = !self.large;
+                cx.notify();
+            }
+            _ => {}
+        }
+    }
+}
+fn tool(id: &'static str, icon: &'static str, tip: &'static str, p: Palette) -> Stateful<Div> {
+    icon_button(id, icon, p).tooltip(move |w, cx| Tooltip::new(tip).build(w, cx))
+}
+impl Render for Viewer {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = Palette::new(self.browser.read(cx).session.dark);
+        let head = div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .h(px(50.))
+            .px_3()
+            .flex_none()
+            .border_b_1()
+            .border_color(p.edge)
+            .child(
+                tool(
+                    "prev",
+                    "\u{e76b}",
+                    t("上一个文件  ←", "Previous file  ←"),
+                    p,
+                )
+                .when(self.pos == 0, |d| d.opacity(0.35))
+                .on_click(cx.listener(|s, _, w, cx| s.jump(s.pos.saturating_sub(1), w, cx))),
+            )
+            .child(div().text_size(px(13.)).text_color(p.dim).child(format!(
+                "{} / {}",
+                self.pos + 1,
+                self.len
+            )))
+            .child(
+                tool("next", "\u{e76c}", t("下一个文件  →", "Next file  →"), p)
+                    .when(self.pos + 1 == self.len, |d| d.opacity(0.35))
+                    .on_click(cx.listener(|s, _, w, cx| s.jump(s.pos + 1, w, cx))),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .px_2()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(self.row.name.clone()),
+            )
+            .child(
+                tool("path", "\u{e8c8}", t("复制路径", "Copy path"), p)
+                    .on_click(cx.listener(|s, _, _, cx| s.copy(cx))),
+            )
+            .child(
+                tool(
+                    "expand",
+                    if self.large { "\u{e73f}" } else { "\u{e740}" },
+                    t("切换全屏预览  F11", "Toggle full view  F11"),
+                    p,
+                )
+                .on_click(cx.listener(|s, _, _, cx| {
+                    s.large = !s.large;
+                    cx.notify()
+                })),
+            )
+            .child(
+                tool(
+                    "dismiss",
+                    "\u{e711}",
+                    t("关闭预览  Esc", "Close preview  Esc"),
+                    p,
+                )
+                .on_click(cx.listener(|s, _, w, cx| s.close(w, cx))),
+            );
+        let foot = div()
+            .flex()
+            .items_center()
+            .gap_3()
+            .h(px(49.))
+            .px_4()
+            .flex_none()
+            .border_t_1()
+            .border_color(p.edge)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(12.))
+                    .text_color(if self.status.is_empty() {
+                        p.dim
+                    } else {
+                        p.active
+                    })
+                    .child(if self.status.is_empty() {
+                        self.row.path.clone()
+                    } else {
+                        self.status.clone()
+                    }),
+            )
+            .child(
+                action("advanced", t("高级预览", "Advanced preview"), p, false)
+                    .tooltip(|w, cx| {
+                        Tooltip::new(t(
+                            "在独立窗口打开高级预览",
+                            "Open advanced preview in a separate window",
+                        ))
+                        .build(w, cx)
+                    })
+                    .on_click(cx.listener(|s, _, _, cx| s.advanced(cx))),
+            );
+        div()
+            .id("quick-view")
+            .absolute()
+            .inset_0()
+            .occlude()
+            .track_focus(&self.focus)
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(rgba(0x02070f99))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .text_color(p.ink)
+                    .bg(p.bg)
+                    .overflow_hidden()
+                    .when(self.large, |d| d.size_full())
+                    .when(!self.large, |d| {
+                        d.w(relative(0.93))
+                            .h(relative(0.93))
+                            .max_w(px(1320.))
+                            .border_1()
+                            .border_color(p.edge)
+                            .rounded_xl()
+                            .shadow_lg()
+                    })
+                    .child(head)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_hidden()
+                            .child(self.content.clone()),
+                    )
+                    .child(foot),
+            )
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::sequence;
+    #[test]
+    fn sequence_uses_display_order_without_copying_a_large_directory() {
+        let order = [4, 1, 6, 0, 2, 3, 5];
+        assert_eq!(
+            sequence(&order, &[0, 1, 4].into(), 3),
+            (vec![0, 1, 3], 2, 3)
+        );
+        assert_eq!(sequence(&order, &[5].into(), 6), (vec![], 6, 7));
+    }
+}

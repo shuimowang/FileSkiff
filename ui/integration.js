@@ -176,7 +176,7 @@
 
   function dialogTools(save, retryStandby) {
     const section = node('section', 'integration-dialogs');
-    const title = t('增强文件选择窗口', 'File dialog tools');
+    const title = t('用青屿选择文件', 'Choose with FileSkiff');
     const line = node('div', 'integration-line');
     const state = node('span', 'integration-state', t('正在读取状态…', 'Reading status…'));
     state.id = 'dialogAssistState';
@@ -185,8 +185,8 @@
     toggle.disabled = true;
     line.append(node('strong', '', title), state, toggle);
     const hint = node('p', 'integration-note', t(
-      '在支持的 Windows 打开和另存为窗口中查找文件或切换目录。仍由你在原窗口确认。',
-      'Find files or switch folders in supported Windows Open and Save As dialogs. Confirm in the original dialog.'));
+      '在兼容的「打开」「另存为」和「选择文件夹」窗口中，确认一次即可把选择交给原应用。系统和应用仍会提示覆盖或请求权限。',
+      'Confirm once in FileSkiff for supported Open, Save As and folder dialogs. Windows and the original app still handle overwrite and permission prompts.'));
     hint.id = 'dialogAssistHint';
     const message = node('p', 'integration-note');
     message.id = 'dialogAssistStatus';
@@ -206,11 +206,18 @@
       options.append(row);
       return control;
     }
-    const toolbar = choice('dialogToolbarToggle', t('显示快捷工具栏', 'Show the quick access bar'), 'dialogToolbar');
+    const auto = choice('dialogAutoToggle', t('自动用青屿选择', 'Open the FileSkiff picker automatically'), 'dialogAuto');
+    const policy = node('p', 'integration-note');
+    policy.id = 'dialogAutoHint';
+    auto.setAttribute('aria-describedby', policy.id + ' dialogAssistStatus');
+    auto.parentElement.classList.add('dialog-auto');
+    auto.parentElement.append(policy);
     const keys = choice('dialogKeysToggle', t('在文件窗口中使用快捷键', 'Use shortcuts in file dialogs'), 'dialogKeys');
     const shortcuts = node('div', 'dialog-keys');
-    shortcuts.append(node('kbd', '', 'Ctrl+G'), node('span', '', t('切换到青屿当前目录', 'Go to the active FileSkiff folder')),
-      node('kbd', '', 'Ctrl+Shift+O'), node('span', '', t('用青屿选择文件', 'Choose with FileSkiff')));
+    shortcuts.id = 'dialogKeysHint';
+    keys.setAttribute('aria-controls', shortcuts.id);
+    shortcuts.append(node('kbd', '', 'Ctrl+Shift+O'), node('span', '', t('用青屿选择文件', 'Choose with FileSkiff')),
+      node('kbd', '', 'Ctrl+G'), node('span', '', t('切换到青屿当前目录', 'Go to the active FileSkiff folder')));
     options.append(shortcuts);
 
     const exclusions = node('details', 'integration-more');
@@ -229,7 +236,9 @@
     name.setAttribute('aria-describedby', message.id);
     const add = button('dialogExcludeAdd', t('添加', 'Add'), addName);
     editor.append(name, add);
-    exclusions.append(summary, editor, list);
+    const excludeHint = node('p','integration-note',t('这些应用只使用原生窗口，青屿不会自动唤起或接管快捷键。',
+      'Excluded apps use their own dialogs without FileSkiff tools or shortcuts.'));
+    exclusions.append(summary, excludeHint, editor, list);
     options.append(exclusions);
     let names = [];
     function addName() {
@@ -266,7 +275,12 @@
       retry.hidden = !paused;
       options.hidden = !enabled;
       if (!live) return;
-      toolbar.setAttribute('aria-checked', String(live.dialogToolbar));
+      auto.setAttribute('aria-checked', String(!!live.dialogAuto));
+      policy.textContent = live.dialogAuto
+        ? t('点「取消」结束本次选择。按 F12 或点「使用系统窗口」可切回 Windows。',
+          'Cancel ends the selection. Press F12 or choose “Use system dialog” to switch back to Windows.')
+        : t('先显示 Windows 窗口。按 Ctrl+Shift+O 唤起青屿，按 F12 切回。',
+          'Windows opens first. Press Ctrl+Shift+O to use FileSkiff and F12 to switch back.');
       keys.setAttribute('aria-checked', String(live.dialogKeys));
       shortcuts.hidden = !live.dialogKeys;
       names = live.dialogExcluded || [];
@@ -282,50 +296,6 @@
       }));
     }
     return {section, render, lock};
-  }
-
-  function desktopTools(save, refresh) {
-    const section = node('section', 'integration-desktop');
-    const line = node('div', 'integration-line');
-    const title = t('青屿桌面', 'FileSkiff desktop');
-    const state = node('span', 'integration-state', t('正在读取状态…', 'Reading status…'));
-    state.id = 'desktopState';
-    const toggle = switchButton('desktopToggle', title, 'desktopHint desktopStatus',
-      () => save({ value: toggle.getAttribute('aria-checked') !== 'true' }));
-    line.append(node('strong', '', title), state, toggle);
-    const hint = node('p', 'integration-note', t(
-      '直接显示桌面文件和快捷方式。双击空白处可隐藏或显示所有图标和桌面窗口，右键可新建窗口并映射其他文件夹。',
-      'Show desktop files and shortcuts. Double-click a blank area to hide or show all icons and desktop windows. Right-click to create a window for another folder.'));
-    hint.id = 'desktopHint';
-    const message = node('p', 'integration-note');
-    message.id = 'desktopStatus';
-    message.setAttribute('role', 'status');
-    const retry = button('desktopRetry', t('重试', 'Retry'), () => save({ value: true }));
-    section.append(line, hint, message, retry);
-    let poll;
-    retry.hidden = true;
-    function lock(blocked) {
-      toggle.disabled = retry.disabled = blocked;
-      section.setAttribute('aria-busy', String(blocked));
-    }
-    function render(info, error) {
-      clearTimeout(poll);
-      const phase = info?.desktopState;
-      const on = !!info?.desktop;
-      const busy = phase === 'starting' || phase === 'stopping';
-      lock(!info);
-      toggle.setAttribute('aria-checked', String(on));
-      state.classList.toggle('active', !!info?.desktopActive);
-      state.textContent = !info ? t('读取失败', 'Unavailable') : busy ? t('正在应用更改…', 'Applying changes…') :
-        info.desktopActive ? t('已启用', 'On') : on ? t('已暂停', 'Paused') : t('已关闭', 'Off');
-      retry.hidden = !(on && phase === 'paused');
-      message.classList.toggle('error', !!error || !retry.hidden);
-      message.textContent = error || (!retry.hidden ? t('桌面尚未就绪，请重试或关闭青屿桌面。',
-        'Desktop is not ready. Retry or turn off FileSkiff desktop.') : '');
-      if (busy) poll = setTimeout(() => { if (section.isConnected) refresh(); }, 350);
-    }
-    lock(true);
-    return { section, lock, render };
   }
 
   // The switches share a single profile snapshot. A saved
@@ -349,7 +319,6 @@
     retry.hidden = true;
     section.append(line, hint, message, retry);
     const dialogs = dialogTools(patch => update('dialogs', undefined, patch), () => update('retry'));
-    const desktop = desktopTools(patch => update('desktop', undefined, patch), () => update());
 
     let live, writing = false, serial = 0;
     function render(error) {
@@ -391,7 +360,6 @@
       if (writing) {
         toggle.disabled = retry.disabled = true;
         dialogs.lock(true);
-        desktop.lock(true);
         section.setAttribute('aria-busy', 'true');
         message.classList.remove('error');
         message.textContent = patch ? '' : t('正在应用更改…', 'Applying changes…');
@@ -412,12 +380,11 @@
       live = next;
       render(patch ? '' : failure);
       dialogs.render(live, action==='dialogs' ? failure : '');
-      desktop.render(live, action==='desktop' ? failure : '');
       return !failure;
     }
     const refresh = () => update();
     section.addEventListener('refresh-standby', refresh);
-    return { section, dialogs: dialogs.section, desktop:desktop.section, refresh };
+    return { section, dialogs: dialogs.section, refresh };
   }
 
   // Re-check after a tray exit or another window changing the preference.
@@ -460,7 +427,7 @@
     const commands = node('section', 'integration-commands');
     commands.id = 'commandExamples';
     commands.hidden = true;
-    body.append(menu, standby.section, standby.desktop, standby.dialogs, path.section, commands);
+    body.append(menu, standby.section, standby.dialogs, path.section, commands);
     panel.append(body);
     host.append(panel);
 

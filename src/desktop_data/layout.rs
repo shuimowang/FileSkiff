@@ -119,6 +119,12 @@ pub(super) fn normalize(doc: &mut Desktop) {
     if layout.get("desktopSize").is_some_and(|v| !size(v)) {
         layout.remove("desktopSize");
     }
+    if layout
+        .get("hideOnDoubleClick")
+        .is_some_and(|v| !v.is_boolean())
+    {
+        layout.remove("hideOnDoubleClick");
+    }
     if let Some(spots) = layout.get_mut("spots") {
         if let Some(map) = spots.as_object_mut() {
             map.retain(|key, value| valid_spot(key, value));
@@ -179,6 +185,9 @@ fn retain_other_groups(current: &Layout, patch: &mut Layout, mapped: &HashSet<&s
 
 pub(super) fn apply(doc: &mut Desktop, source: &listing::Sources, incoming: &Layout) -> Result<()> {
     if incoming.get("desktopSize").is_some_and(|v| !size(v))
+        || incoming
+            .get("hideOnDoubleClick")
+            .is_some_and(|v| !v.is_boolean())
         || incoming.get("spots").is_some_and(|v| {
             !v.as_object()
                 .is_some_and(|map| map.iter().all(|(key, v)| valid_spot(key, v)))

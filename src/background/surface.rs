@@ -1,6 +1,6 @@
 //! The tray process owns at most one desktop surface for its profile.
-//! Only a handshake from that child marks the surface usable. No shell
-//! registration or permanent Explorer icon setting is involved.
+//! Only a handshake from that child marks the surface usable. Explorer's
+//! permanent desktop icon setting remains unchanged.
 use super::{Options, Profile, Result, unavailable};
 use serde_json::json;
 use std::{
@@ -25,9 +25,9 @@ pub(super) const ATTACHED: u32 = WM_APP + 187;
 pub(super) const STOP: u32 = WM_APP + 188;
 pub(super) const TIMER: usize = 3;
 pub(super) const ACTIVE: usize = 1;
-const STARTING: usize = 2;
-const STOPPING: usize = 3;
-const PAUSED: usize = 4;
+pub(super) const STARTING: usize = 2;
+pub(super) const STOPPING: usize = 3;
+pub(super) const PAUSED: usize = 4;
 
 fn release_on_exit(lease: &mut Option<u32>, release: impl FnOnce(u32) -> bool) -> bool {
     if !lease.is_none_or(release) {
@@ -122,6 +122,7 @@ pub(super) struct Surface {
     // temporary Shell visibility markers. Test profiles never inspect them.
     shell_owner: Option<u32>,
     stop_since: Option<Instant>,
+    last_recovery: Option<Instant>,
     enabled: bool,
     stopping: bool,
     restart: bool,
@@ -265,7 +266,7 @@ impl Surface {
                 {
                     self.close();
                 }
-                // Closing the WebView may stall. Let normal cleanup go first,
+                // Closing the surface may stall. Let normal cleanup go first,
                 // but release the Shell even if WM_CLOSE cannot be processed.
                 if self
                     .stop_since
@@ -274,6 +275,18 @@ impl Surface {
                     let _ = self.restore_shell();
                 }
                 return;
+            }
+            // Recover an unexpected loss of a live desktop once. Startup
+            // failures or repeated crashes leave the real desktop available.
+            if !self.stopping
+                && self.enabled
+                && !self.window.is_null()
+                && self
+                    .last_recovery
+                    .is_none_or(|at| at.elapsed() > Duration::from_secs(60))
+            {
+                self.restart = true;
+                self.last_recovery = Some(Instant::now());
             }
             self.window = null_mut();
             // Keep the old process handle until all matching marks are

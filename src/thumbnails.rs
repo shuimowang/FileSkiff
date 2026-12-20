@@ -1,3 +1,4 @@
+mod icon_bounds;
 use crate::i18n::t;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Map, Value};
@@ -377,6 +378,13 @@ fn extract(path: &Path, side: i32, flags: SIIGBF) -> Result<String, String> {
             }
         }
     }
+    // Do this once, on the Shell worker, before both desktop renderers
+    // cache the result. User images and video frames retain their framing.
+    let (width, height) = if alpha && flags == SIIGBF_ICONONLY {
+        icon_bounds::fit(&mut pixels, width, height)
+    } else {
+        (width, height)
+    };
     let mut png = Vec::new();
     {
         let mut encoder = png::Encoder::new(&mut png, width as u32, height as u32);

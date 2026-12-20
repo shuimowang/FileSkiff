@@ -1,4 +1,5 @@
 use crate::i18n::t;
+use http::{Method, Request, Response, StatusCode, header};
 use serde_json::{Value, json};
 use std::{
     borrow::Cow,
@@ -13,10 +14,6 @@ use std::{
     },
     thread,
     time::{Duration, Instant},
-};
-use wry::{
-    RequestAsyncResponder,
-    http::{Method, Request, Response, StatusCode, header},
 };
 
 const PREFIX: &str = "/preview-media/";
@@ -82,7 +79,7 @@ impl Drop for Permit {
 }
 
 // Keep only bounded metadata in the queue. A queued request must neither pin
-// an open file nor keep its WebView request body alive.
+// an open file nor keep its request body alive.
 struct MediaRequest {
     key: String,
     head: bool,
@@ -162,9 +159,7 @@ impl MediaService {
                             break;
                         };
                         let mut result = serve_media(request, &mut permit, &closing);
-                        // Wry posts the entire response back to the WebView thread.
-                        // Count it until that thread consumes the response, not just
-                        // until the background reader calls respond().
+                        // Keep the memory budget until the last reader drops the response.
                         result.extensions_mut().insert(Arc::new(permit));
                         reply(result);
                     }
@@ -175,13 +170,6 @@ impl MediaService {
             budget: Arc::new(Budget::default()),
             closing,
         }
-    }
-
-    pub fn submit(&self, request: Request<Vec<u8>>, responder: RequestAsyncResponder) {
-        self.enqueue(
-            request,
-            Box::new(move |response| responder.respond(response)),
-        );
     }
 
     fn enqueue(&self, request: Request<Vec<u8>>, reply: Reply) {

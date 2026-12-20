@@ -1,0 +1,959 @@
+//! Search conditions belong to one pane and travel with its navigation history.
+//! Push restrictions into the index, before counting and pagination.
+mod results;
+
+use super::{
+    Browser, Input, InputEvent, InputState,
+    view::{Palette, glyph, icon_button},
+};
+use crate::i18n::t;
+use gpui::{prelude::*, *};
+use gpui_component::tooltip::Tooltip;
+use serde_json::{Value, json};
+use std::collections::BTreeSet;
+use windows_sys::Win32::{
+    Foundation::{FILETIME, SYSTEMTIME},
+    System::{
+        SystemInformation::GetLocalTime,
+        Time::{FileTimeToSystemTime, SystemTimeToFileTime, TzSpecificLocalTimeToSystemTimeEx},
+    },
+};
+
+const LIMIT: usize = 500;
+const MIB: u64 = 1024 * 1024;
+const EXTENSIONS: [&str; 10] = [
+    "txt doc docx docm odt rtf md pages wps epub",
+    "xls xlsx xlsm xlsb ods csv tsv et numbers",
+    "ppt pptx pptm pps ppsx odp key dps",
+    "pdf",
+    "jpg jpeg png gif webp bmp tiff tif avif heic heif svg ico psd dng raw",
+    "mp4 mkv mov avi webm wmv m4v mpg mpeg ts flv mts m2ts 3gp",
+    "mp3 m4a wav flac ogg opus aac aiff wma mid",
+    "zip 7z rar tar gz bz2 xz zst tgz cab lzma iso",
+    "exe msi msix msixbundle appx appxbundle apk apks xapk aab dmg pkg deb rpm",
+    "js ts jsx tsx html htm css vue java cs py rs go c h cpp hpp json xml toml yaml yml sh ps1 sql php rb swift kt",
+];
+fn types() -> [&'static str; 10] {
+    [
+        t("文档", "Documents"),
+        t("表格", "Sheets"),
+        t("演示", "Presentations"),
+        "PDF",
+        t("图片", "Images"),
+        t("视频", "Videos"),
+        t("音频", "Audio"),
+        t("压缩包", "Archives"),
+        t("安装包", "Installers"),
+        t("代码", "Code"),
+    ]
+}
+fn dates() -> [&'static str; 7] {
+    [
+        t("不限", "Any"),
+        t("今天", "Today"),
+        t("昨天", "Yesterday"),
+        t("近 7 天", "Last 7 days"),
+        t("近 30 天", "Last 30 days"),
+        t("本月", "This month"),
+        t("今年", "This year"),
+    ]
+}
+fn sizes() -> [&'static str; 7] {
+    [
+        t("不限", "Any"),
+        t("空文件", "Empty files"),
+        "< 1 MB",
+        "1–10 MB",
+        "10–100 MB",
+        "≥ 100 MB",
+        "≥ 1 GB",
+    ]
+}
+fn size_range(id: usize) -> (Option<u64>, Option<u64>) {
+    match id {
+        1 => (Some(0), Some(0)),
+        2 => (Some(0), Some(MIB - 1)),
+        3 => (Some(MIB), Some(10 * MIB - 1)),
+        4 => (Some(10 * MIB), Some(100 * MIB - 1)),
+        5 => (Some(100 * MIB), None),
+        6 => (Some(1024 * MIB), None),
+        _ => (None, None),
+    }
+}
+// Shift calendar days before converting local midnights to UTC. A day at a
+// daylight-saving change is not necessarily 24 hours in UTC.
+fn midnight(mut date: SYSTEMTIME, delta: i64) -> Option<i64> {
+    const DAY: i64 = 864_000_000_000;
+    date.wHour = 0;
+    date.wMinute = 0;
+    date.wSecond = 0;
+    date.wMilliseconds = 0;
+    unsafe {
+        let mut ft = FILETIME::default();
+        if SystemTimeToFileTime(&date, &mut ft) == 0 {
+            return None;
+        }
+        let ticks = (i64::from(ft.dwHighDateTime) << 32) | i64::from(ft.dwLowDateTime);
+        let shift = ticks.checked_add(DAY.checked_mul(delta)?)?;
+        ft.dwHighDateTime = (shift >> 32) as u32;
+        ft.dwLowDateTime = shift as u32;
+        let mut utc = SYSTEMTIME::default();
+        if FileTimeToSystemTime(&ft, &mut date) == 0
+            || TzSpecificLocalTimeToSystemTimeEx(std::ptr::null(), &date, &mut utc) == 0
+            || SystemTimeToFileTime(&utc, &mut ft) == 0
+        {
+            return None;
+        }
+        Some(
+            ((i64::from(ft.dwHighDateTime) << 32) | i64::from(ft.dwLowDateTime)) / 10_000
+                - 11_644_473_600_000,
+        )
+    }
+}
+fn time_range(id: usize) -> Option<(i64, i64)> {
+    let mut d = SYSTEMTIME::default();
+    unsafe {
+        GetLocalTime(&mut d);
+    }
+    let end = midnight(d, if id == 2 { 0 } else { 1 })?;
+    let delta = match id {
+        1 => 0,
+        2 => -1,
+        3 => -6,
+        4 => -29,
+        5 => {
+            d.wDay = 1;
+            0
+        }
+        6 => {
+            d.wDay = 1;
+            d.wMonth = 1;
+            0
+        }
+        _ => return None,
+    };
+    Some((midnight(d, delta)?, end))
+}
+fn tokens(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|ch: char| ch.is_whitespace() || ",，;；|".contains(ch))
+        .filter(|v| !v.is_empty())
+}
+
+fn day(text: &str, inclusive_end: bool) -> Result<Option<i64>, String> {
+    if text.trim().is_empty() {
+        return Ok(None);
+    }
+    let invalid = || t("日期无效。", "Invalid date.").to_owned();
+    let mut parts = text.trim().split(['-', '/']);
+    let mut read = || {
+        parts
+            .next()
+            .and_then(|s| s.parse::<u16>().ok())
+            .ok_or_else(invalid)
+    };
+    let d = SYSTEMTIME {
+        wYear: read()?,
+        wMonth: read()?,
+        wDay: read()?,
+        ..Default::default()
+    };
+    if parts.next().is_some() || !(1601..=9999).contains(&d.wYear) {
+        return Err(invalid());
+    }
+    midnight(d, i64::from(inclusive_end))
+        .map(Some)
+        .ok_or_else(invalid)
+}
+
+fn megabytes(text: &str, lower: bool) -> Result<Option<u64>, String> {
+    if text.trim().is_empty() {
+        return Ok(None);
+    }
+    let value = text
+        .trim()
+        .parse::<f64>()
+        .ok()
+        .filter(|n| n.is_finite() && *n >= 0. && *n < (i64::MAX as f64) / (MIB as f64))
+        .ok_or_else(|| t("请输入有效的文件大小。", "Enter a valid file size.").to_owned())?
+        * MIB as f64;
+    Ok(Some(if lower { value.ceil() } else { value.floor() } as u64))
+}
+
+#[derive(Clone, Default, PartialEq)]
+pub(super) struct Query {
+    pub(super) order: Option<(super::Sort, bool)>,
+    scope: bool,
+    kind: usize,
+    groups: BTreeSet<usize>,
+    date: usize,
+    size: usize,
+    pinyin: bool,
+    extra: String,
+    exclude: String,
+    range: [String; 4],
+    pub(super) offset: usize,
+}
+impl Query {
+    fn count(&self) -> usize {
+        self.groups.len()
+            + usize::from(self.kind != 0)
+            + usize::from(self.date != 0)
+            + usize::from(self.size != 0)
+            + usize::from(!self.extra.trim().is_empty())
+            + usize::from(!self.exclude.trim().is_empty())
+    }
+    fn request(&self, term: &str, path: &str, hidden: bool) -> Result<Option<Value>, String> {
+        if term.trim().is_empty() && self.count() == 0 {
+            return Ok(None);
+        }
+        let mut ext = BTreeSet::new();
+        if self.kind != 2 {
+            for &id in &self.groups {
+                ext.extend(EXTENSIONS[id].split_whitespace().map(str::to_owned));
+            }
+            for raw in tokens(&self.extra) {
+                let suffix = raw.trim_start_matches("*.").trim_start_matches('.');
+                if suffix.is_empty()
+                    || suffix.contains(['.', '*', '?', '/', '\\', ':', '"', '<', '>'])
+                    || suffix.len() > 160
+                {
+                    return Err(t(
+                        "扩展名请用空格分隔，例如 jpg png。",
+                        "Separate extensions with spaces, for example jpg png.",
+                    )
+                    .to_owned());
+                }
+                ext.insert(suffix.to_lowercase());
+            }
+        }
+        let mut filters = json!({});
+        if self.kind == 2 {
+            filters["kind"] = json!("folder");
+        } else if self.kind == 1 || !ext.is_empty() || self.size != 0 {
+            filters["kind"] = json!("file");
+        }
+        if !ext.is_empty() {
+            filters["extensions"] = json!(ext);
+        }
+        let excluded: Vec<_> = tokens(&self.exclude).collect();
+        if !excluded.is_empty() {
+            filters["excludeWords"] = json!(excluded);
+        }
+        if self.kind != 2 {
+            let (min, max) = if self.size == 7 {
+                let min = megabytes(&self.range[2], true)?;
+                let max = megabytes(&self.range[3], false)?;
+                if min.zip(max).is_some_and(|(a, b)| a > b) {
+                    return Err(t(
+                        "最小值不能超过最大值。",
+                        "The minimum cannot exceed the maximum.",
+                    )
+                    .into());
+                }
+                (min, max)
+            } else {
+                size_range(self.size)
+            };
+            if let Some(n) = min {
+                filters["minBytes"] = json!(n);
+            }
+            if let Some(n) = max {
+                filters["maxBytes"] = json!(n);
+            }
+        }
+        if self.date == 7 {
+            let from = day(&self.range[0], false)?;
+            let before = day(&self.range[1], true)?;
+            if from.zip(before).is_some_and(|(a, b)| a >= b) {
+                return Err(t(
+                    "起始日期不能晚于结束日期。",
+                    "Start date cannot be later than end date.",
+                )
+                .into());
+            }
+            if let Some(n) = from {
+                filters["modifiedFrom"] = json!(n);
+            }
+            if let Some(n) = before {
+                filters["modifiedBefore"] = json!(n);
+            }
+        } else if self.date != 0 {
+            let (from, to) =
+                time_range(self.date).ok_or_else(|| t("日期无效。", "Invalid date.").to_owned())?;
+            filters["modifiedFrom"] = json!(from);
+            filters["modifiedBefore"] = json!(to);
+        }
+        if term.trim().is_empty() && filters == json!({}) {
+            return Ok(None);
+        }
+        let mut q = json!({"query":term,"showHidden":hidden,"filters":filters,"limit":LIMIT,
+          "offset":self.offset,"includeCount":true,"matchMode":if self.pinyin{"pinyin"}else{"literal"},
+          "fuzzyFallback":false});
+        if let Some((order, descending)) = self.order {
+            q["order"] = json!(match order {
+                super::Sort::Name => "name",
+                super::Sort::Type => "type",
+                super::Sort::Size => "size",
+                super::Sort::Time => "modified",
+            });
+            q["descending"] = json!(descending);
+        }
+        if self.scope {
+            q["scope"] = json!(path);
+        }
+        Ok(Some(q))
+    }
+}
+#[derive(Default, Clone)]
+pub(super) struct Page {
+    more: bool,
+    count: Option<u64>,
+    suggested: bool,
+    building: bool,
+    preparing: bool,
+    limited: bool,
+    covered: bool,
+    passive: bool,
+    status: String,
+    pub(super) active: bool,
+    version: u64,
+    count_indexed: u64,
+}
+impl Page {
+    pub(super) fn read(data: &Value) -> Self {
+        Self {
+            more: data["hasMore"] == true,
+            count: data["count"].as_u64(),
+            suggested: data["suggestion"].is_string()
+                || data["matchKinds"]
+                    .as_array()
+                    .is_some_and(|v| v.iter().any(|k| k != "pinyin")),
+            preparing: data["preparingMatch"] == true,
+            limited: data["limited"] == true,
+            passive: data["passive"] == true,
+            covered: data["scopeCovered"] != false,
+            status: data["status"].as_str().unwrap_or_default().to_owned(),
+            version: data["version"].as_u64().unwrap_or(0),
+            count_indexed: data["indexedCount"].as_u64().unwrap_or(0),
+            active: true,
+            building: data["building"] == true,
+        }
+    }
+}
+pub(super) struct Search {
+    cancelled: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    pub(super) select_first: bool,
+    locate_first: bool,
+    last: Option<(String, Query)>,
+    started_ms: u128,
+    pub(super) query: Query,
+    pub(super) page: Page,
+    expanded: bool,
+    advanced: bool,
+    extra: Entity<InputState>,
+    exclude: Entity<InputState>,
+    range: Option<[Entity<InputState>; 4]>,
+}
+impl Search {
+    pub(super) fn new(w: &mut Window, cx: &mut Context<Browser>) -> Self {
+        let extra = cx.new(|cx| InputState::new(w, cx).placeholder(t("扩展名", "Extensions")));
+        let exclude = cx.new(|cx| InputState::new(w, cx).placeholder(t("排除词", "Exclude words")));
+        for input in [&extra, &exclude] {
+            cx.subscribe_in(input, w, |s, _, e: &InputEvent, w, cx| {
+                if s.source != "search" {
+                    return;
+                }
+                match e {
+                    InputEvent::Change => {
+                        s.query_edited(w, cx);
+                    }
+                    InputEvent::PressEnter { .. } => s.focus.focus(w, cx),
+                    _ => (),
+                }
+            })
+            .detach();
+        }
+        Self {
+            last: None,
+            cancelled: None,
+            select_first: false,
+            locate_first: false,
+            started_ms: 0,
+            query: Query::default(),
+            page: Page::default(),
+            expanded: true,
+            advanced: false,
+            range: None,
+            extra,
+            exclude,
+        }
+    }
+    fn ensure_range(&mut self, w: &mut Window, cx: &mut Context<Browser>) {
+        if self.range.is_some() {
+            return;
+        }
+        let fields = [
+            t("开始日期 YYYY-MM-DD", "From YYYY-MM-DD"),
+            t("结束日期 YYYY-MM-DD", "Through YYYY-MM-DD"),
+            t("最小 MB", "Min MB"),
+            t("最大 MB", "Max MB"),
+        ]
+        .map(|placeholder| {
+            let input = cx.new(|cx| InputState::new(w, cx).placeholder(placeholder));
+            cx.subscribe_in(&input, w, |s, _, event: &InputEvent, w, cx| {
+                if s.source == "search" && matches!(event, InputEvent::Change) {
+                    s.query_edited(w, cx);
+                }
+            })
+            .detach();
+            input
+        });
+        self.range = Some(fields);
+    }
+    pub(super) fn snapshot(&self, cx: &App) -> Query {
+        let mut q = self.query.clone();
+        q.extra = self.extra.read(cx).value().to_string();
+        q.exclude = self.exclude.read(cx).value().to_string();
+        if let Some(fields) = &self.range {
+            for (slot, field) in q.range.iter_mut().zip(fields) {
+                *slot = field.read(cx).value().to_string();
+            }
+        }
+        q
+    }
+    pub(super) fn restore(&mut self, q: Query, w: &mut Window, cx: &mut Context<Browser>) {
+        self.advanced = !q.extra.is_empty() || !q.exclude.is_empty();
+        if q.date == 7 || q.size == 7 {
+            self.ensure_range(w, cx);
+        }
+        if let Some(fields) = &self.range {
+            for (field, value) in fields.iter().zip(q.range.iter()) {
+                field.update(cx, |f, cx| f.set_value(value.clone(), w, cx));
+            }
+        }
+        self.extra
+            .update(cx, |f, cx| f.set_value(q.extra.clone(), w, cx));
+        self.exclude
+            .update(cx, |f, cx| f.set_value(q.exclude.clone(), w, cx));
+        self.page = Page::default();
+        self.query = q;
+    }
+    pub(super) fn cancel_request(&mut self) {
+        if let Some(old) = self.cancelled.take() {
+            old.store(true, std::sync::atomic::Ordering::Release);
+        }
+        self.select_first = false;
+        self.locate_first = false;
+    }
+}
+impl Drop for Search {
+    fn drop(&mut self) {
+        self.cancel_request();
+    }
+}
+const TYPE_SYMBOLS: [(&str, u32, u32); 10] = [
+    ("\u{e8a5}", 0x326abc, 0x8dbeff),
+    ("\u{e80a}", 0x107341, 0x6cd5a3),
+    ("\u{e7f4}", 0xb54322, 0xffa083),
+    ("\u{ea90}", 0xc62b3a, 0xff8689),
+    ("\u{e91b}", 0x087899, 0x83d2ff),
+    ("\u{e714}", 0x7555bc, 0xb8a3fb),
+    ("\u{e8d6}", 0xaa4089, 0xf799ce),
+    ("\u{e7b8}", 0xa66317, 0xffc567),
+    ("\u{e896}", 0x506989, 0xadc1e4),
+    ("\u{e943}", 0x147566, 0x66ddc5),
+];
+fn chip(id: usize, name: &'static str, selected: bool, p: Palette) -> Stateful<Div> {
+    div()
+        .id(("filter", id))
+        .flex()
+        .items_center()
+        .px_2()
+        .h(px(26.))
+        .rounded_md()
+        .cursor_pointer()
+        .text_size(px(12.))
+        .when(selected, |d| {
+            d.bg(p.soft)
+                .text_color(p.active)
+                .font_weight(FontWeight::SEMIBOLD)
+        })
+        .hover(move |d| d.bg(if selected { p.soft } else { p.over }))
+        .when(id / 32 == 2, |d| {
+            let (icon, light, dark) = TYPE_SYMBOLS[id % 32];
+            d.gap_1().child(
+                glyph(icon)
+                    .text_size(px(13.))
+                    .text_color(rgb(if p.bg.l < 0.5 { dark } else { light })),
+            )
+        })
+        .child(name)
+}
+impl Browser {
+    fn filter_click(&mut self, row: usize, col: usize, w: &mut Window, cx: &mut Context<Self>) {
+        let q = &mut self.search.query;
+        match row {
+            0 => q.scope = col != 0,
+            1 => {
+                q.kind = col;
+                if col == 2 {
+                    q.groups.clear();
+                    q.size = 0;
+                    self.search.extra.update(cx, |f, cx| f.set_value("", w, cx));
+                }
+            }
+            2 => {
+                if !q.groups.remove(&col) {
+                    q.groups.insert(col);
+                }
+            }
+            3 => q.date = col,
+            4 => q.size = col,
+            5 => q.pinyin = !q.pinyin,
+            6 => {
+                self.search.expanded = !self.search.expanded;
+                cx.notify();
+                return;
+            }
+            7 => {
+                self.search.advanced = !self.search.advanced;
+                cx.notify();
+                return;
+            }
+            8 => self.search.restore(Query::default(), w, cx),
+            9 => {
+                q.offset = if col == 0 {
+                    q.offset.saturating_sub(LIMIT)
+                } else {
+                    (q.offset + LIMIT).min(10_000_000)
+                };
+                self.reload(w, cx);
+                return;
+            }
+            10 => {
+                self.locate_result(w, cx);
+                return;
+            }
+            11 => {
+                if !self.search.page.building
+                    && let Some(index) = self.index.get()
+                {
+                    // This command only signals the existing writer.
+                    if let Err(err) = index.request(&json!({"action":"rebuild"})) {
+                        self.error = err;
+                        cx.notify();
+                        return;
+                    }
+                    self.refresh_preserving(w, cx);
+                }
+                return;
+            }
+            12 => q.order = None,
+            _ => return,
+        }
+        self.search.query.offset = 0;
+        if col == 7 && matches!(row, 3 | 4) {
+            self.search.ensure_range(w, cx);
+        }
+        self.reload(w, cx);
+    }
+    pub(super) fn search_controls(&self, p: Palette, w: &Window, cx: &mut Context<Self>) -> Div {
+        let q = self.search.snapshot(cx);
+        let page = &self.search.page;
+        let button = |row: usize, col: usize, text: &'static str, active: bool| {
+            chip(row * 32 + col, text, active, p).on_click(cx.listener(move |s, _, w, cx| {
+                cx.stop_propagation();
+                s.filter_click(row, col, w, cx);
+            }))
+        };
+        let first = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_1()
+            .px_2()
+            .py_1()
+            .border_b_1()
+            .border_color(p.edge)
+            .child(button(0, 0, t("全盘", "All drives"), !q.scope))
+            .child(button(
+                0,
+                1,
+                t("当前目录及子目录", "Current folder and subfolders"),
+                q.scope,
+            ))
+            .child(div().w(px(1.)).h(px(16.)).bg(p.edge))
+            .child(button(1, 0, t("全部", "All"), q.kind == 0))
+            .child(button(1, 1, t("文件", "Files"), q.kind == 1))
+            .child(button(1, 2, t("文件夹", "Folders"), q.kind == 2))
+            .child(button(5, 0, t("拼音", "Pinyin"), q.pinyin))
+            .child(div().flex_1())
+            .child(
+                button(
+                    6,
+                    0,
+                    t("筛选", "Filters"),
+                    self.search.expanded || q.count() > 0,
+                )
+                .when(q.count() > 0, |d| {
+                    d.gap_1()
+                        .child(div().text_size(px(11.)).child(q.count().to_string()))
+                }),
+            )
+            .child(button(8, 0, t("重置", "Reset"), false))
+            .child(
+                icon_button("end-search", "\u{e711}", p).on_click(cx.listener(|s, _, w, cx| {
+                    cx.stop_propagation();
+                    s.history(true, w, cx);
+                })),
+            );
+        let mut panel = div()
+            .flex()
+            .flex_col()
+            .flex_shrink_0()
+            .bg(p.panel)
+            .border_b_1()
+            .border_color(p.edge)
+            .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+            .id("search-options")
+            .on_click(|_, _, cx| cx.stop_propagation())
+            .child(first);
+        if self.search.expanded {
+            let mut group = div()
+                .id("search-groups")
+                .flex()
+                .flex_col()
+                .px_3()
+                .py_1()
+                .gap_1()
+                .max_h(px((f32::from(w.viewport_size().height)
+                    - if self.pane_width < 510. { 412. } else { 354. })
+                .clamp(56., 212.)))
+                .overflow_y_scroll();
+            for (category, title, choices) in [
+                (2, t("文件类型", "File type"), types().to_vec()),
+                (3, t("修改时间", "Modified"), dates().to_vec()),
+                (4, t("文件大小", "File size"), sizes().to_vec()),
+            ] {
+                if q.kind == 2 && category != 3 {
+                    continue;
+                }
+                let mut line = div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_1()
+                    .flex_shrink_0()
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(p.dim)
+                            .min_w(px(65.))
+                            .child(title),
+                    );
+                for (idx, name) in choices.into_iter().enumerate() {
+                    let selected = match category {
+                        2 => q.groups.contains(&idx),
+                        3 => q.date == idx,
+                        _ => q.size == idx,
+                    };
+                    line = line.child(button(category, idx, name, selected));
+                }
+                if category == 3 || category == 4 {
+                    line = line.child(button(
+                        category,
+                        7,
+                        t("自定义", "Custom"),
+                        if category == 3 {
+                            q.date == 7
+                        } else {
+                            q.size == 7
+                        },
+                    ));
+                }
+                if category == 3 {
+                    line = line.child(button(
+                        7,
+                        0,
+                        t("更多条件", "More filters"),
+                        self.search.advanced,
+                    ));
+                }
+                group = group.child(line);
+                if let Some(fields) = &self.search.range
+                    && ((category == 3 && q.date == 7) || (category == 4 && q.size == 7))
+                {
+                    let start = if category == 3 { 0 } else { 2 };
+                    group = group.child(
+                        div()
+                            .flex()
+                            .gap_2()
+                            .flex_shrink_0()
+                            .items_center()
+                            .when(self.pane_width > 560., |d| d.ml(px(69.)).max_w(px(520.)))
+                            .child(div().min_w_0().flex_1().child(Input::new(&fields[start])))
+                            .child(div().text_color(p.dim).child("–"))
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .flex_1()
+                                    .child(Input::new(&fields[start + 1])),
+                            )
+                            .when(category == 4, |d| {
+                                d.child(div().text_size(px(12.)).text_color(p.dim).child("MB"))
+                            }),
+                    );
+                }
+            }
+            if self.search.advanced {
+                group = group.child(
+                    div()
+                        .flex()
+                        .flex_shrink_0()
+                        .gap_2()
+                        .py_1()
+                        .when(q.kind != 2, |d| {
+                            d.child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(Input::new(&self.search.extra)),
+                            )
+                        })
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(Input::new(&self.search.exclude)),
+                        ),
+                );
+            }
+            panel = panel.child(group);
+        }
+        let mut out = div().flex().flex_col().flex_shrink_0().child(panel);
+        let info = page.status.clone();
+        let icon = |id: &'static str, symbol: &'static str, label: &'static str, row, col| {
+            icon_button(id, symbol, p)
+                .h(px(26.))
+                .tooltip(move |w, cx| Tooltip::new(label).build(w, cx))
+                .on_click(cx.listener(move |s, _, w, cx| {
+                    cx.stop_propagation();
+                    s.filter_click(row, col, w, cx)
+                }))
+        };
+        let narrow = self.pane_width < 580.;
+        let mut stats = div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .flex_shrink_0()
+            .px_2()
+            .h(px(33.))
+            .text_size(px(12.))
+            .text_color(p.dim)
+            .border_b_1()
+            .border_color(p.edge);
+        let live = page.active && !self.busy;
+        if live && page.suggested {
+            stats = stats.child(
+                div()
+                    .flex_none()
+                    .text_color(p.active)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(if page.limited {
+                        t("部分模糊结果", "Partial fuzzy results")
+                    } else {
+                        t("模糊搜索结果", "Approximate matches")
+                    }),
+            );
+        }
+        if live {
+            let count = page.count.map_or_else(|| "…".to_owned(), |n| n.to_string());
+            let label = if self.rows.is_empty() {
+                format!("0 {}", t("项", "items"))
+            } else if q.offset > 0 || page.more {
+                format!(
+                    "{}–{} / {}",
+                    q.offset + 1,
+                    q.offset + self.rows.len(),
+                    count
+                )
+            } else {
+                format!("{count} {}", t("项", "items"))
+            };
+            stats = stats.child(div().flex_none().child(label));
+            if !narrow {
+                stats = stats.child(
+                    div()
+                        .px_1()
+                        .text_color(p.dim)
+                        .child(format!("· {} ms", self.search.started_ms)),
+                );
+            }
+        }
+        let note = if self.busy && page.active {
+            t("搜索中…", "Searching…").to_string()
+        } else if page.preparing {
+            t("正在准备拼音索引", "Preparing the pinyin index").to_string()
+        } else if !page.covered && page.active && !page.building {
+            t(
+                "当前目录不在索引范围内。",
+                "This folder is outside the index.",
+            )
+            .to_string()
+        } else {
+            info.clone()
+        };
+        stats = stats.child(
+            div()
+                .id("index-summary")
+                .min_w_0()
+                .flex_1()
+                .px_1()
+                .truncate()
+                .when(page.building, |d| d.text_color(p.active))
+                .child(note)
+                .tooltip(move |w, cx| Tooltip::new(info.clone()).build(w, cx)),
+        );
+        if q.order.is_some() && !narrow {
+            stats = stats.child(icon(
+                "reset-sort",
+                "\u{e8cb}",
+                t("恢复默认结果顺序", "Restore default result order"),
+                12,
+                0,
+            ));
+        }
+        if self.selected.len() == 1 && !self.busy {
+            stats = stats.child(icon(
+                "locate-hit",
+                "\u{e8da}",
+                t("打开所在位置  Ctrl+Enter", "Open file location  Ctrl+Enter"),
+                10,
+                0,
+            ));
+        }
+        if !page.building && !page.passive && !self.busy && self.index.get().is_some() && !narrow {
+            stats = stats.child(icon(
+                "check-index",
+                "\u{e895}",
+                t("重新核对本机索引", "Recheck local index"),
+                11,
+                0,
+            ));
+        }
+        if live && (q.offset > 0 || page.more) {
+            if q.offset > 0 {
+                stats = stats.child(icon(
+                    "prev-results",
+                    "\u{e76b}",
+                    t("上一页  Alt+PageUp", "Previous page  Alt+PageUp"),
+                    9,
+                    0,
+                ));
+            }
+            let page_number = q.offset / LIMIT + 1;
+            stats = stats.child(div().flex_none().text_color(p.ink).child(
+                if let Some(n) = page.count {
+                    format!("{page_number}/{}", n.div_ceil(LIMIT as u64).max(1))
+                } else {
+                    page_number.to_string()
+                },
+            ));
+            if page.more {
+                stats = stats.child(icon(
+                    "next-results",
+                    "\u{e76c}",
+                    t("下一页  Alt+PageDown", "Next page  Alt+PageDown"),
+                    9,
+                    1,
+                ));
+            }
+        }
+        out = out.child(stats);
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MIB, Query, time_range};
+    use serde_json::json;
+    #[test]
+    fn only_late_fallback_is_allowed_and_all_match_kinds_are_labeled() {
+        assert_eq!(
+            Query::default()
+                .request("zzzzz", "", false)
+                .unwrap()
+                .unwrap()["fuzzyFallback"],
+            false
+        );
+        for value in [
+            json!({"matchKinds":["subsequence"]}),
+            json!({"suggestion":"bandizip","matchKinds":["similar"]}),
+        ] {
+            assert!(super::Page::read(&value).suggested);
+        }
+        assert!(!super::Page::read(&json!({"matchKinds":["pinyin"]})).suggested);
+    }
+    #[test]
+    fn inclusive_custom_intervals_reject_invalid_combinations() {
+        let mut q = Query {
+            date: 7,
+            size: 7,
+            range: [
+                "2024-02-29".into(),
+                "2024-02-29".into(),
+                "0.5".into(),
+                "1".into(),
+            ],
+            ..Default::default()
+        };
+        let value = q.request("", r"C:\", false).unwrap().unwrap();
+        assert_eq!(value["filters"]["minBytes"], MIB / 2);
+        assert_eq!(value["filters"]["maxBytes"], MIB);
+        assert!(
+            value["filters"]["modifiedFrom"].as_i64() < value["filters"]["modifiedBefore"].as_i64()
+        );
+        q.range[1] = "2024-02-28".into();
+        assert!(q.request("a", "", false).is_err());
+        q.range[1] = "2024-02-30".into();
+        assert!(q.request("a", "", false).is_err());
+        q.range[1] = String::new();
+        q.range[2] = "nan".into();
+        assert!(q.request("a", "", false).is_err());
+    }
+    #[test]
+    fn filters_are_sent_together_before_paging() {
+        let mut q = Query {
+            size: 3,
+            scope: true,
+            exclude: "draft,tmp".into(),
+            extra: "*.log; PDF".into(),
+            offset: 500,
+            ..Default::default()
+        };
+        q.groups.extend([3, 4]);
+        let v = q.request("", r"C:\工作", false).unwrap().unwrap();
+        assert_eq!(v["offset"], 500);
+        assert_eq!(v["scope"], r"C:\工作");
+        assert_eq!(v["filters"]["minBytes"], MIB);
+        assert_eq!(v["filters"]["maxBytes"], 10 * MIB - 1);
+        assert_eq!(v["filters"]["excludeWords"][1], "tmp");
+        let types = v["filters"]["extensions"].as_array().unwrap();
+        assert!(types.iter().any(|x| x == "png"));
+        assert_eq!(types.iter().filter(|x| *x == "pdf").count(), 1);
+    }
+    #[test]
+    fn no_unfiltered_enumeration_or_inverted_date_ranges() {
+        let mut q = Query::default();
+        assert!(q.request("", "", false).unwrap().is_none());
+        q.extra = "a/b".into();
+        assert!(q.request("", "", false).is_err());
+        for i in 1..=6 {
+            let (a, b) = time_range(i).unwrap();
+            assert!(a < b);
+        }
+        assert_eq!(time_range(1).unwrap().0, time_range(2).unwrap().1);
+    }
+}

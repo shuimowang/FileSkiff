@@ -2,7 +2,6 @@
 //! stdin/stdout are private framing for cold starts, never inherited from the
 //! calling terminal by the long-lived desktop process.
 use super::{windows::Window, *};
-use crate::DesktopEvent;
 use std::{
     collections::HashMap,
     fs::{File, OpenOptions},
@@ -14,7 +13,6 @@ use std::{
     ptr::null_mut,
     sync::{Condvar, Mutex},
 };
-use tao::event_loop::EventLoopProxy;
 use windows_sys::Win32::{
     Foundation::{
         ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED, GetLastError, WAIT_ABANDONED, WAIT_OBJECT_0,
@@ -74,9 +72,21 @@ pub(crate) fn startup() -> Result<Incoming> {
     }
     Ok(req)
 }
+fn valid_bin_launch(req: &Incoming) -> bool {
+    !req.background
+        && !req.wait
+        && req.maximized
+        && !req.split
+        && !req.new_tab
+        && req.tab.is_none()
+        && req.pane.is_none()
+        && req.targets.len() == 1
+        && !req.targets[0].preview
+}
+
 fn valid(req: &Incoming) -> bool {
     if req.recycle_bin
-        && (!prime::eligible(req)
+        && (!valid_bin_launch(req)
             || !req.targets[0].selection.is_empty()
             || !req.targets[0].hidden.is_empty())
     {
@@ -189,21 +199,6 @@ pub(super) fn send(
         drop(routing);
         return existing(target, &req, budget);
     }
-    if mode == Mode::Reuse
-        && hwnd.is_none()
-        && let Some(mut child) = prime::take(&req)
-    {
-        let mut input = child.stdin.take().ok_or_else(Failure::gone)?;
-        let output = child.stdout.take().ok_or_else(Failure::gone)?;
-        unsafe {
-            AllowSetForegroundWindow(child.id());
-        }
-        budget.commit()?;
-        write(&mut input, &req).map_err(Failure::failed)?;
-        drop(input);
-        // As with a cold launch, wait for registration while holding RouteLock.
-        return response(&mut BufReader::new(output), &req.token);
-    }
     let exe = env::current_exe().map_err(Failure::failed)?;
     let (pid, mut input, output) = spawn_host(&exe, budget)?;
     if !req.background {
@@ -311,7 +306,7 @@ impl Host {
         hwnd: isize,
         roots: &[String],
         initial: Option<Incoming>,
-        proxy: EventLoopProxy<DesktopEvent>,
+        proxy: async_channel::Sender<Incoming>,
         navigation: bool,
     ) -> Arc<Self> {
         let service = Arc::new(Self {
@@ -327,7 +322,7 @@ impl Host {
         service.register(roots, proxy);
         service
     }
-    fn register(self: &Arc<Self>, roots: &[String], proxy: EventLoopProxy<DesktopEvent>) {
+    fn register(self: &Arc<Self>, roots: &[String], proxy: async_channel::Sender<Incoming>) {
         let hwnd = self.hwnd;
         let w = Window {
             hwnd,
@@ -342,24 +337,6 @@ impl Host {
             }
             let _ = write(&mut io::stdout().lock(), &frame(&req.token, value));
         }
-    }
-    pub fn claim(
-        self: &Arc<Self>,
-        req: Incoming,
-        roots: &[String],
-        proxy: EventLoopProxy<DesktopEvent>,
-    ) {
-        *self.initial.lock().unwrap() = Some(req);
-        self.register(roots, proxy);
-    }
-    pub fn boot(&self) -> (Value, Vec<Target>) {
-        let mut state = self.initial.lock().unwrap();
-        let Some(req) = state.as_mut() else {
-            return (Value::Null, vec![]);
-        };
-        let value = json!({"token":req.token,"requestId":req.request_id,"split":req.split,"background":req.background,"recycleBin":req.recycle_bin});
-        req.roots.clear();
-        (value, std::mem::take(&mut req.targets))
     }
     pub fn ready(&self) {
         *self.ready.lock().unwrap() = true;
@@ -386,7 +363,7 @@ impl Host {
         self: &Arc<Self>,
         w: Window,
         roots: &[String],
-        proxy: EventLoopProxy<DesktopEvent>,
+        proxy: async_channel::Sender<Incoming>,
     ) -> Result<()> {
         let mut pipe = instance(w)?;
         let host = Arc::clone(self);
@@ -415,7 +392,7 @@ impl Host {
             .map_err(Failure::failed)?;
         Ok(())
     }
-    fn receive(&self, pipe: &mut File, proxy: EventLoopProxy<DesktopEvent>) {
+    fn receive(&self, pipe: &mut File, proxy: async_channel::Sender<Incoming>) {
         let mut pid = 0;
         if unsafe { GetNamedPipeClientProcessId(pipe.as_raw_handle(), &mut pid) } == 0
             || !window_context::peer(pid)
@@ -432,8 +409,8 @@ impl Host {
         let respond = |pipe: &mut File, v: Value| {
             let _ = write(pipe, &frame(&token, v));
         };
-        // Once validated and queued, a fast caller may return even when the
-        // WebView is still booting. Only --wait-ready waits for JS confirmation.
+        // Fast mode reports acceptance. Only --wait-ready waits for the
+        // native browser to verify its own directory and selection.
         if !req.wait {
             respond(pipe, accepted(self.hwnd, true));
         }
@@ -455,7 +432,7 @@ impl Host {
             self.reply.lock().unwrap().insert(token.clone(), tx);
         }
         let wait = req.wait;
-        if proxy.send_event(DesktopEvent::Automation(req)).is_err() {
+        if proxy.send_blocking(req).is_err() {
             self.reply.lock().unwrap().remove(&token);
             if wait {
                 respond(pipe, Failure::gone().json(true));

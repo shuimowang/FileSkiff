@@ -77,10 +77,17 @@ const groups=()=>(board?.spec?.ids||[]).map(groupOf).filter(Boolean);
 const current=()=>groups().find(g=>g.id===layout().selectedGroupId)||groups()[0]||home();
 const groupOf=id=>model.groups.find(g=>g.id===id);
 let writing=Promise.resolve();
+const tabChanges=new Map();
 const queued=(fn)=>{const job=writing.then(fn);writing=job.catch(()=>{});return job;};
 const request=(action,args={})=>rpc('data',{action,...args});
 function adopt(result){
+  if(model && model.hidden!==result.hidden && document.body.classList.contains('hidden')!==result.hidden)
+    clearDesktopInteraction();
   model=result;
+  for(const win of windowList()){
+    const latest=tabChanges.get(win.id);
+    if(latest&&win.ids.includes(latest.id))win.selectedGroupId=latest.id;
+  }
   panelHover(null);
   const ids=new Set([binId,...model.groups.flatMap(g=>g.items.map(i=>i.id))]);
   selected=new Set([...selected].filter(id=>ids.has(id)));
@@ -121,15 +128,21 @@ function refresh(){
 function dismiss(){
   pop.hidden=true;pop.replaceChildren();if(dirty)refresh();
 }
-async function toggle(){
-  if(!model||edit.open||dragging)return;
-  dismiss();
-  const hidden=!model.hidden;
+function toggleFromBlank(){
+  if(model?.layout?.hideOnDoubleClick!==false)toggle();
+}
+function clearDesktopInteraction(){
   selected.clear();panelHover(null);
   for(const n of panels.values()){
     n.parts.search.value='';n.parts.bar.querySelector('.find')?.classList.remove('showing');n.classList.remove('searching');
     n.partsArt=null;
   }
+}
+async function toggle(){
+  if(!model||edit.open||dragging)return;
+  dismiss();
+  const hidden=!model.hidden;
+  clearDesktopInteraction();
   document.body.classList.toggle('hidden',hidden);
   paintDesktop();
   try{await mutate('save',{hidden});}catch{document.body.classList.toggle('hidden',model.hidden);paintDesktop();}
@@ -173,50 +186,221 @@ function frame(){
   const y=cap(m.h*ratio(spec.y,.04),8,m.h-h-8);
   setRect(board,{x:m.x+x,y:m.y+y,w,h});
 }
-const cache=new Map(), requests=new Map();
-let loading=false;
+// Keep *decoded* Shell images. Reconstructing an <img> from a cached
+// URL used to leave an entire frame of paper glyphs on fast tab switches.
+const cache=new Map(),requests=new Map(),warming=new Map(),inFlight=new Map();
+const MAX_DECODED=20*1024*1024;
+let decodedBytes=0,activeLoads=0,preloading=false,warmTimer=0,iconSerial=0;
+const stampFor=item=>[+!!item.isDir,item.modified??'',item.size??'',item.attributes??''].join(':');
 const visibleIcons=new IntersectionObserver(entries=>{
-  for(const info of entries){
-    const n=info.target;
-    if(!n.isConnected||!info.isIntersecting)continue;
-    visibleIcons.unobserve(n);
-    if(!n.path)continue;
-    if(cache.has(n.path))imageIcon(n,cache.get(n.path));
-    else requests.set(n,n.path);
+  for(const {target:face,isIntersecting} of entries){
+    if(!face.isConnected||!isIntersecting)continue;
+    visibleIcons.unobserve(face);
+    ensureIcon(face);
   }
   resolveIcons();
 },{rootMargin:'75px'});
-function imageIcon(n,url){
-  if(!url||!url.startsWith('data:image/'))return;
-  const im=make('img');im.draggable=false;im.alt='';
-  im.onload=()=>{if(!n.isConnected)return;
-    if(n.closest('.free'))schedulePaint();else markDirty(n.closest('.board'));
-  };
-  im.src=url;
-  n.replaceChildren(im);
+function releaseIcons(root){
+  // A cached image must not keep a detached tile or an obsolete board alive.
+  for(const node of root.querySelectorAll('.face')){
+    visibleIcons.unobserve(node);
+    node.job?.faces.delete(node);
+    if(node.iconImage?.parentNode===node)node.iconImage.remove();
+    node.iconImage=null;node.job=null;
+  }
 }
-async function resolveIcons(){
-  if(loading)return;
-  loading=true;
+function attachIcon(face,entry){
+  if(face.iconImage===entry.image)return;
+  const image=entry.image;
+  // Identical paths may occur in more than one mapped window. Native glass
+  // always paints from the shared decoded source, even for a second DOM view.
+  face.iconImage=image;
+  face.iconSerial=entry.serial;
+  face.replaceChildren(image.parentNode?image.cloneNode(false):image);
+  if(face.isConnected){
+    if(face.closest('.free'))schedulePaint();else markDirty(face.closest('.board'));
+  }
+}
+async function decodeIcon(url){
+  if(typeof url!=='string'||!url.startsWith('data:image/'))return null;
+  const image=make('img');image.draggable=false;image.alt='';
   try{
-    while(requests.size){
-      const batch=[...requests].slice(0,36);
-      const entries=[];
-      for(const [n,path] of batch){
-        requests.delete(n);
-        if(n.isConnected)entries.push({path,isDir:n.isDir,exact:true});
-      }
-      if(!entries.length)continue;
-      const data=await rpc('icons',{entries,tile:true,fresh:generation!==0});
-      for(const [n,path] of batch){
-        if(!data[path])continue;
-        cache.set(path,data[path]);
-        if(n.isConnected)imageIcon(n,data[path]);
-      }
-      while(cache.size>720)cache.delete(cache.keys().next().value);
-    }
-  }catch{}finally{loading=false;}
+    image.src=url;
+    await image.decode();
+    return image.naturalWidth&&image.naturalHeight?image:null;
+  }catch{return null;}
 }
+// Recycle Bin artwork has an independent lifetime and changes on empty/fill.
+function imageIcon(face,url){
+  const ticket=face.loadingUrl=url;
+  decodeIcon(url).then(image=>{
+    if(image&&face.isConnected&&ticket===face.loadingUrl)attachIcon(face,{image,serial:++iconSerial});
+  });
+}
+function remember(job,image){
+  const bytes=image.naturalWidth*image.naturalHeight*4+image.src.length*2;
+  const entry={image,bytes,serial:++iconSerial,stamp:job.stamp,epoch:job.epoch};
+  const prev=cache.get(job.path);
+  if(prev){decodedBytes-=prev.bytes;cache.delete(job.path);}
+  cache.set(job.path,entry);decodedBytes+=bytes;
+  while(cache.size>512||decodedBytes>MAX_DECODED){
+    const key=cache.keys().next().value;
+    decodedBytes-=cache.get(key).bytes;
+    cache.delete(key);
+  }
+  return entry;
+}
+function useDecoded(face){
+  const hit=cache.get(face.path);
+  if(!hit||hit.stamp!==face.stamp)return false;
+  cache.delete(face.path);cache.set(face.path,hit);
+  // F5 revalidates without first blanking a known-good picture.
+  attachIcon(face,hit);
+  return hit.epoch===generation;
+}
+function enqueueIcon(item,face=null,retry=0){
+  const path=item.path,stamp=face?.stamp??stampFor(item);
+  if(!path)return;
+  const existing=requests.get(path)||warming.get(path)||inFlight.get(path);
+  if(existing&&existing.stamp===stamp&&existing.epoch===generation){
+    if(face){
+      existing.faces.add(face);face.job=existing;
+      if(warming.delete(path))requests.set(path,existing);
+      if(existing.background)existing.promoted=true;
+    }
+    return;
+  }
+  if(!face&&existing)return;
+  // Superseded replies must not paint a retargeted shortcut or undo F5.
+  if(existing)existing.obsolete=true;
+  requests.delete(path);warming.delete(path);
+  const job={path,stamp,isDir:!!item.isDir,epoch:generation,faces:new Set(),retry};
+  if(face){job.faces.add(face);face.job=job;requests.set(path,job);}
+  else warming.set(path,job);
+}
+function ensureIcon(face){
+  if(!face.path||useDecoded(face))return;
+  enqueueIcon(face,face);
+}
+async function fillIcons(jobs,background){
+  let data;
+  try{
+    const entries=jobs.map(j=>({path:j.path,isDir:j.isDir,exact:true,iconStamp:j.stamp+':'+j.epoch}));
+    data=await rpc('icons',{entries,tile:true,preload:background});
+  }catch{}
+  await Promise.all(jobs.map(async job=>{
+    const image=await decodeIcon(data?.[job.path]);
+    if(inFlight.get(job.path)!==job)return;
+    inFlight.delete(job.path);
+    if(job.obsolete||job.epoch!==generation)return;
+    const entry=image&&remember(job,image);
+    for(const n of job.faces){
+      if(!n.isConnected||n.job!==job||n.stamp!==job.stamp)continue;
+      n.job=null;
+      if(entry)attachIcon(n,entry);
+      else if(job.retry===0){
+        // A speculative fetch may have skipped a drive. Retry only if the
+        // actual tile is now visible; never cache a failed extraction.
+        setTimeout(()=>{
+          if(n.isConnected&&!n.job&&!useDecoded(n)){enqueueIcon(n,n,1);resolveIcons();}
+        },job.promoted?0:450);
+      }
+    }
+  }));
+}
+function resolveIcons(){
+  // Leave one worker available for foreground changes while warming a tab.
+  while(activeLoads<2){
+    const background=!requests.size;
+    if(background&&(preloading||!warming.size||model?.hidden))return;
+    const queue=background?warming:requests,batch=[];
+    for(const [key,job] of queue){
+      queue.delete(key);
+      if(job.obsolete||job.epoch!==generation||(!background&&!job.faces.size))continue;
+      const hit=cache.get(key);
+      if(background&&hit?.stamp===job.stamp&&hit.epoch===generation)continue;
+      inFlight.set(key,job);job.background=background;batch.push(job);
+      if(batch.length===(background?10:24))break;
+    }
+    if(!batch.length)continue;
+    activeLoads++;if(background)preloading=true;
+    fillIcons(batch,background).finally(()=>{
+      activeLoads--;if(background)preloading=false;
+      resolveIcons();
+    });
+  }
+}
+function localCandidate(item){
+  return !!item.path&&/^[a-z]:[\\/]/i.test(item.path)&&!(item.attributes&0x441400);
+}
+// Prime just the first screenful of a board and its neighbours before exposing
+// the first interactive frame. Never block on a slow provider beyond budget.
+async function primeBoards(state){
+  if(state.hidden||!state.layout?.windows?.length)return;
+  const groupsById=new Map(state.groups.map(group=>[group.id,group]));
+  const seen=new Set(),tabs=[];
+  for(const step of [0,1,-1])for(const win of state.layout.windows){
+    if(!win?.ids?.length)continue;
+    const ids=win.ids,at=Math.max(0,ids.indexOf(win.selectedGroupId));
+    const id=ids[(at+step+ids.length)%ids.length];
+    if(!seen.has(id)){tabs.push(groupsById.get(id));seen.add(id);}
+  }
+  let budget=64;
+  const packs=[];
+  for(const tab of tabs){
+    const batch=[];
+    for(const item of (tab?.items||[]).slice(0,24)){
+      if(!budget)break;
+      if(!localCandidate(item)||warming.has(item.path))continue;
+      enqueueIcon(item);
+      batch.push(warming.get(item.path));budget--;
+    }
+    if(batch.length)packs.push(batch);
+    if(!budget)break;
+  }
+  if(!warming.size)return;
+  warming.clear();
+  for(const job of packs.flat()){inFlight.set(job.path,job);job.background=true;}
+  async function lane(){
+    activeLoads++;
+    try{
+      while(packs.length){
+        const batch=packs.shift().filter(j=>{
+          if(j.obsolete&&inFlight.get(j.path)===j)inFlight.delete(j.path);
+          return !j.obsolete;
+        });
+        if(batch.length)await fillIcons(batch,true);
+      }
+    }finally{activeLoads--;resolveIcons();}
+  }
+  const work=[lane(),lane()];
+  await Promise.race([Promise.allSettled(work),new Promise(done=>setTimeout(done,180))]);
+}
+function warmTabs(){
+  clearTimeout(warmTimer);
+  warmTimer=setTimeout(()=>{
+    warming.clear();
+    if(!model||model.hidden)return;
+    let budget=72;
+    for(const win of panels.values()){
+      const ids=win.spec.ids,at=Math.max(0,ids.indexOf(win.spec.selectedGroupId));
+      for(const i of new Set([(at+1)%ids.length,(at+ids.length-1)%ids.length])){
+        if(i===at)continue;
+        const group=groupOf(ids[i]);
+        if(!group?.items)continue;
+        for(const item of group.items.slice(0,32)){
+          if(!budget)break;
+          if(!localCandidate(item))continue;
+          const entry=cache.get(item.path);
+          if(entry?.stamp===stampFor(item)&&entry.epoch===generation)continue;
+          enqueueIcon(item);budget--;
+        }
+      }
+    }
+    resolveIcons();
+  },45);
+}
+
 let desktopGrid,desktopTiles=[],hovered,band,paintTimer,previousFrame=new Set(),paintRetries=0;
 let generation=0,desktopPage=0;
 let binIcon=null,binCount=null,binGeneration=0,readingBin=false;
@@ -263,10 +447,10 @@ function pageDesktop(delta){
   drawDesktop();
 }
 function refreshIcons(){
-  generation++;cache.clear();render();refresh();binStatus();
+  generation++;requests.clear();warming.clear();render();refresh();binStatus();
 }
 function drawDesktop(){
-  for(const n of desktopTiles)n.remove();
+  for(const n of desktopTiles){releaseIcons(n);n.remove();}
   desktopTiles=[];hovered=null;
   const g=home();
   if(!g||model.hidden){paintDesktop();return;}
@@ -301,9 +485,10 @@ function paintDesktop(){
     const {x:left,y:top,w:width,h:height}=n.cell;
     const rect={left,top,width,height};
     const hot=n===hovered||n.classList.contains('drop-target'),on=selected.has(n.item.id)||n.classList.contains('drop-target');
-    const img=n.querySelector('img');
+    const face=n.querySelector('.face');
+    const img=face?.iconImage||n.querySelector('img');
     const image=img?.naturalWidth?img:null;
-    const id=[n.item.id,isBin(n)?binGeneration:n.item.modified,generation,scale,desktopGrid.icon,+hot,+on,+!!image,+n.classList.contains("drop-target")].join(':');
+    const id=[n.item.id,isBin(n)?binGeneration:n.item.modified,generation,face?.iconSerial,scale,desktopGrid.icon,+hot,+on,+!!image,+n.classList.contains("drop-target")].join(':');
     const tile={id,x:Math.round(rect.left*scale),y:Math.round(rect.top*scale),icon:!!image};
     if(!previousFrame.has(id))tile.url=DesktopIcons.raster(n,scale,rect,desktopGrid.icon,hot,on,image);
     tiles.push(tile);
@@ -338,7 +523,7 @@ function appendBoards(tiles,scale){
       const page=DesktopGlass.render(host,{scale,hover:glassHover,focus:focused,canvas:buffer});
       if(host.stale){
         host.artCount=host.parts.body.querySelectorAll('.tile').length;
-        host.artLoaded=[...host.parts.body.querySelectorAll('.face img')].filter(image=>image.naturalWidth).length;
+        host.artLoaded=[...host.parts.body.querySelectorAll('.face')].filter(n=>n.iconImage?.naturalWidth).length;
       }
       const next=[];
       const step=512;
@@ -448,7 +633,7 @@ function nativeInput(data){
   }else if(msg===515){
     if(dragging)end(null);
     nativePress=null;dismiss();
-    if(tile)launch(tile,event.shiftKey);else if(!host)toggle();
+    if(tile)launch(tile,event.shiftKey);else if(!host)toggleFromBlank();
   }else if(msg===517){
     panelHover(null);
     if(host){activate(host,true);focused=tile||host;}
@@ -473,10 +658,11 @@ function createTile(item,g,floating){
   }
   const path=item.path;
   if(path){
-    face.path=path;face.isDir=item.isDir;
-    if(cache.has(path))imageIcon(face,cache.get(path));
-    else if(floating)requests.set(face,path);
-    else visibleIcons.observe(face);
+    face.path=path;face.isDir=item.isDir;face.stamp=stampFor(item);
+    if(!useDecoded(face)){
+      if(floating)enqueueIcon(face,face);
+      else visibleIcons.observe(face);
+    }
   }
   const text=make('bdi','label',item.title);
   tile.append(face,text);
@@ -493,6 +679,7 @@ function filtered(g){
 }
 function drawGroups(){
   const saved=body.scrollTop,term=!!search.value.trim();
+  releaseIcons(body);
   const all=groups(),active=current();
   tabs.hidden=term||all.length<=1;
   const nav=document.createDocumentFragment(),sections=document.createDocumentFragment();
@@ -539,7 +726,7 @@ function drawGroups(){
         tabs.scrollLeft=activeTab.offsetLeft+activeTab.offsetWidth-tabs.clientWidth+6;
     }
   }else body.scrollTop=term?0:saved;
-  queueBoardIcons(board);markDirty(board);
+  queueBoardIcons(board);markDirty(board);warmTabs();
 }
 function activate(n,raise=false){
   if(!n)return;
@@ -601,8 +788,8 @@ function queueBoardIcons(win){
       const node=items[i];
       if(node.getBoundingClientRect().top>view.bottom+100)break;
       const face=node.querySelector('.face');
-      if(!face?.path||face.querySelector('img'))continue;
-      visibleIcons.unobserve(face);requests.set(face,face.path);
+      if(!face?.path||face.job)continue;
+      visibleIcons.unobserve(face);ensureIcon(face);
     }
   }
   resolveIcons();
@@ -621,7 +808,7 @@ function render(){
   document.body.classList.toggle('hidden',model.hidden);
   const list=windowList();
   for(const [id,win] of panels){
-    if(!list.some(s=>s.id===id)){win.remove();panels.delete(id);}
+    if(!list.some(s=>s.id===id)){releaseIcons(win);win.remove();panels.delete(id);}
   }
   for(const spec of list){
     const n=panels.get(spec.id)||build(spec.id);
@@ -633,7 +820,7 @@ function render(){
     n.style.setProperty('--opacity',cap(Number(l.opacity)||.32,.10,1));
     labels();
     frame();
-    if(!model.hidden)drawGroups();else body.replaceChildren();
+    if(!model.hidden)drawGroups();else{releaseIcons(body);body.replaceChildren();}
   }
   const best=previous?.isConnected?previous:[...panels.values()].at(-1);
   if(best)activate(best);else board=search=body=bar=tabs=resize=null;
@@ -645,13 +832,13 @@ function render(){
 function labels(){
   if(!board)return;
   const host=board,group=current(),single=groups().length===1;
-  const title=host.spec.title||(single?group?.title:null)||t('桌面窗口','Desktop window');
+  const title=host.spec.title||(single?group?.title:null)||t('桌面组件','Desktop widget');
   host.setAttribute('aria-label',title);
   host.classList.toggle('single',single);
   const lang=document.documentElement.lang;
   if(bar.dataset.lang!==lang||!bar.childElementCount){
     bar.dataset.lang=lang;
-    search.placeholder=t('搜索当前窗口','Search this window');
+    search.placeholder=t('搜索当前组件','Search this widget');
     search.setAttribute('aria-label',search.placeholder);
     const mark=make('span','window-mark');mark.append(vector('mark'));
     const field=make('label','find');field.append(vector('search'),search);
@@ -660,7 +847,7 @@ function labels(){
     const add=tool('plus',t('添加文件夹标签页','Add folder tab'),()=>editWindow(null,host.spec,null,true),'add-board');
     const settings=tool('sliders',t('布局与外观','Layout and appearance'),preferences,'settings-board');
     const more=tool('more',t('更多','More'),e=>groupMenu(current(),e),'more-board');
-    const close=tool('close',t('关闭窗口','Close window'),closeBoard,'close-board');
+    const close=tool('close',t('关闭组件','Close widget'),closeBoard,'close-board');
     bar.replaceChildren(mark,caption,make('small','window-count'),field,find,add,settings,more,close);
   }
   const caption=bar.querySelector('.window-name');
@@ -754,6 +941,7 @@ function tabMenu(g,e){
   const ids=board.spec.ids,idx=ids.indexOf(g.id);
   menu(e,[
     [t('用青屿打开此目录','Open in FileSkiff'),0xe8b7,()=>invoke({kind:'folder',data:g.path})],
+    [t('打开原生映射窗口','Open native folder board'),0xe8a9,()=>rpc('mappingTrial',{windowId:board.spec.id})],
     [t('编辑映射','Edit mapping'),0xe70f,()=>editWindow(null,board.spec,g)],
     [t('复制路径','Copy path'),0xe71b,()=>invoke({kind:'text',data:g.path})],
     null,
@@ -806,6 +994,7 @@ function groupMenu(g,e){
   menu(e,[
     single&&g.items.some(i=>i.isDir)&&[t('子文件夹分标签显示','Show subfolders as tabs'),0xe8f1,()=>expandChildren(g)],
     [t('用青屿打开此目录','Open in FileSkiff'),0xe8b7,()=>invoke({kind:'folder',data:g.path})],
+    [t('打开原生映射窗口','Open native folder board'),0xe8a9,()=>rpc('mappingTrial',{windowId:board.spec.id})],
     [t('编辑映射','Edit mapping'),0xe70f,()=>editWindow(null,board.spec,g)],
     [t('复制路径','Copy path'),0xe71b,()=>invoke({kind:'text',data:g.path})],
     [t('刷新','Refresh'),0xe72c,refreshIcons],
@@ -817,7 +1006,7 @@ function groupMenu(g,e){
     null,
     [t('布局与外观','Layout and appearance'),0xe713,preferences],
     !single&&[t('关闭标签页','Close tab'),0xe8bb,()=>closeTab(g.id)],
-    [t('关闭窗口','Close window'),0xe8bb,closeBoard]
+    [t('关闭组件','Close widget'),0xe8bb,closeBoard]
   ]);
 }
 function itemMenu(tile,e){
@@ -1019,8 +1208,8 @@ function preferences(){
       windowLocked:locked.checked,itemOrderLocked:order.checked,view:style.value,
       ...(reset.checked?{board:null}:{} )});
   });
-  const name=form.field('title',t('窗口名称','Window name'),host.spec.title);
-  name.placeholder=groups().length>1?t('桌面窗口','Desktop window'):current().title;
+  const name=form.field('title',t('组件名称','Widget name'),host.spec.title);
+  name.placeholder=groups().length>1?t('桌面组件','Desktop widget'):current().title;
   const style=form.field('view',t('视图','View'),host.spec.view||current().view||'large',views());
   const space=form.field('density',t('间距','Spacing'),l.density||'standard',[['compact',t('紧凑','Compact')],['standard',t('标准','Standard')],['comfortable',t('宽松','Comfortable')]]);
   const opacity=form.field('opacity',t('背景不透明度','Background opacity'));
@@ -1050,7 +1239,18 @@ function chooseGroup(id){
   // metadata or the settings lock takes a while to refresh.
   board.spec.selectedGroupId=id;
   drawGroups();
-  return patch({selectedGroupId:id});
+  // A late reply must never repaint the previously selected tab. Saving
+  // just the ID also avoids rescanning every mapping after every click.
+  const windowId=board.spec.id,change={id};
+  tabChanges.set(windowId,change);
+  return queued(async()=>{
+    if(tabChanges.get(windowId)!==change)return;
+    try{
+      const saved=await request('selectTab',{revision:model.revision,windowId,groupId:id});
+      model.revision=saved.revision;
+    }catch(e){fail(e);refresh();}
+    finally{if(tabChanges.get(windowId)===change)tabChanges.delete(windowId);}
+  });
 }
 function parent(g){
   if(g.kind!=='mapped'||g.path===g.root)return;
@@ -1404,7 +1604,7 @@ document.addEventListener('dblclick',e=>{
   if(!model||edit.open||!pop.hidden||suppress||e.button!==0)return;
   const n=e.target.closest('.tile');
   if(n){launch(n,e.shiftKey);return;}
-  if((e.target===surface||e.target===document.body))toggle();
+  if(e.target===surface||e.target===document.body)toggleFromBlank();
 });
 document.addEventListener('contextmenu',e=>{
   if(e.target.closest('input,textarea'))return;
@@ -1524,7 +1724,10 @@ window.addEventListener('unhandledrejection',e=>{fail(e.reason);});
   setLanguage(config.language);
   screens=config.environment;
   if(!config.scoped)wall.remove();
-  adopt(await request('list'));
+  const first=await request('list');
+  await primeBoards(first);
+  adopt(first);
+  if(dirty)refresh();
   binStatus();
   setInterval(()=>{if(!model.hidden&&!dragging&&!incomingDrop)binStatus();},45000);
   clip();

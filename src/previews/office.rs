@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{fs::File, path::Path};
 
-const LIMIT: u64 = 48 * 1024 * 1024;
+pub(super) const LIMIT: u64 = 48 * 1024 * 1024;
 
 #[derive(Serialize, Deserialize)]
 pub(super) struct SheetRequest {

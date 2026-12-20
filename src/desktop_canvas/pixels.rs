@@ -1,8 +1,11 @@
 //! Immutable, premultiplied icon tiles. Positions are relative to the
 //! virtual desktop in physical pixels. No wallpaper data is copied here.
 use base64::{Engine as _, engine::general_purpose::STANDARD};
+#[cfg(test)]
 use serde_json::Value;
-use std::{collections::HashMap, rc::Rc};
+#[cfg(test)]
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 use windows_sys::Win32::Foundation::RECT;
 
 #[cfg(test)]
@@ -11,25 +14,33 @@ mod tests;
 const MAX_TILES: usize = 4096;
 const MAX_EDGE: u32 = 1024;
 const MAX_PIXELS: usize = 32 * 1024 * 1024;
+// Limits for the encoded-frame fixtures in the compatibility tests.
+#[cfg(test)]
+const MAX_SOURCE_BYTES: usize = 256 * 1024;
+#[cfg(test)]
+const MAX_SOURCE_KEY: usize = 64 * 1024;
 // Alpha zero is a hole in a layered window's hit map. Preserve the ability
 // to right-click or double-click the empty pixels even inside an icon tile.
 pub(super) const CLEAR: u32 = 0x01000000;
 
-struct Tile {
-    width: i32,
-    height: i32,
-    pixels: Vec<u32>,
+pub(super) struct Tile {
+    pub(super) width: i32,
+    pub(super) height: i32,
+    pub(super) pixels: Vec<u32>,
 }
 
-fn premultiply(r: u8, g: u8, b: u8, a: u8) -> u32 {
+pub(super) fn premultiply(r: u8, g: u8, b: u8, a: u8) -> u32 {
     let scale = |v: u8| (u32::from(v) * u32::from(a) + 127) / 255;
     (u32::from(a) << 24) | (scale(r) << 16) | (scale(g) << 8) | scale(b)
 }
 
-fn over(top: u32, bottom: u32) -> u32 {
+pub(super) fn over(top: u32, bottom: u32) -> u32 {
     match top >> 24 {
         0 => bottom,
         255 => top,
+        // A clear destination has zero colour and alpha 1. Its contribution
+        // rounds to one alpha unit below half opacity and zero otherwise.
+        alpha if bottom == CLEAR => top + (u32::from(alpha < 128) << 24),
         alpha => {
             let inv = 255 - alpha;
             let channel = |shift: u32| ((((bottom >> shift) & 255) * inv + 127) / 255) << shift;
@@ -39,7 +50,7 @@ fn over(top: u32, bottom: u32) -> u32 {
 }
 
 impl Tile {
-    fn decode(source: &str) -> Option<Self> {
+    pub(super) fn decode(source: &str) -> Option<Self> {
         let url = source.strip_prefix("data:image/png;base64,")?;
         if url.len() > 4 << 20 {
             return None;
@@ -145,19 +156,71 @@ struct Placed {
     bounds: Box2,
     image: Rc<Tile>,
 }
+impl Placed {
+    fn unchanged(&self, other: &Self) -> bool {
+        self.bounds == other.bounds && Rc::ptr_eq(&self.image, &other.image)
+    }
+
+    // Even a tiny hover effect can generate a new immutable board. Compare
+    // equal placements and recompose only the changed area across all layers.
+    fn changed_pixels(&self, other: &Self, screen: Box2) -> Option<Box2> {
+        debug_assert_eq!(self.bounds, other.bounds);
+        let view = self.bounds.clip(screen)?;
+        let width = (view.right - view.left) as usize;
+        let start = (view.left - self.bounds.left) as usize;
+        let mut left = width;
+        let mut right = 0;
+        let mut top = view.bottom;
+        let mut bottom = view.top;
+        for y in view.top..view.bottom {
+            let offset = (y - self.bounds.top) as usize * self.image.width as usize + start;
+            let a = &self.image.pixels[offset..offset + width];
+            let b = &other.image.pixels[offset..offset + width];
+            if a == b {
+                continue;
+            }
+            top = top.min(y);
+            bottom = y + 1;
+            if let Some(x) = a[..left].iter().zip(&b[..left]).position(|(a, b)| a != b) {
+                left = x;
+            }
+            if let Some(x) = a[right..]
+                .iter()
+                .zip(&b[right..])
+                .rposition(|(a, b)| a != b)
+            {
+                right += x + 1;
+            }
+        }
+        (left < right).then_some(Box2 {
+            left: view.left + left as i32,
+            top,
+            right: view.left + right as i32,
+            bottom,
+        })
+    }
+}
 #[derive(Default)]
 pub(super) struct Frame {
     layers: Vec<Placed>,
     band: Option<Box2>,
 }
+// Old encoded-frame test inputs still exercise the production compositor.
+// The live desktop submits in-memory bitmaps through Frame::native.
+#[cfg(test)]
 #[derive(Default)]
-pub(super) struct Cache {
+struct Cache {
     icons: HashMap<String, Rc<Tile>>,
     pixels: usize,
+    // Secondary index of live glass only. Every Rc here also belongs to the
+    // current frame; its keys are bounded and never persist across restarts.
+    glass: HashMap<String, Rc<Tile>>,
 }
+#[cfg(test)]
 fn coordinate(n: &Value) -> Option<i32> {
     i32::try_from(n.as_i64()?).ok()
 }
+#[cfg(test)]
 impl Cache {
     // Validate a complete frame before modifying either the current canvas
     // or the cache. The renderer changes its ID when the tile art changes.
@@ -185,6 +248,7 @@ impl Cache {
             band,
         };
         let mut incoming = HashMap::<String, Rc<Tile>>::new();
+        let mut decoded = HashMap::<&str, Rc<Tile>>::new();
         let mut work = 0;
         let mut added = 0;
         for e in tiles {
@@ -194,10 +258,24 @@ impl Cache {
             }
             let x = coordinate(e.get("x")?)?;
             let y = coordinate(e.get("y")?)?;
+            let glass = key.starts_with("glass:");
             let image = if let Some(img) = self.icons.get(key).or_else(|| incoming.get(key)) {
                 Rc::clone(img)
             } else {
-                let img = Rc::new(Tile::decode(e.get("url")?.as_str()?)?);
+                let url = e.get("url")?.as_str()?;
+                // Fresh IDs are allocated per position, so several identical
+                // board backgrounds can arrive in one message or across IDs.
+                let img = if glass && url.len() <= MAX_SOURCE_KEY {
+                    if let Some(hit) = self.glass.get(url).or_else(|| decoded.get(url)) {
+                        Rc::clone(hit)
+                    } else {
+                        let tile = Rc::new(Tile::decode(url)?);
+                        decoded.insert(url, Rc::clone(&tile));
+                        tile
+                    }
+                } else {
+                    Rc::new(Tile::decode(url)?)
+                };
                 added += img.pixels.len();
                 incoming.insert(key.to_owned(), Rc::clone(&img));
                 img
@@ -207,10 +285,29 @@ impl Cache {
                 return None;
             }
             next.layers.push(Placed {
-                glass: key.starts_with("glass:"),
+                glass,
                 bounds: Box2::bounds(x, y, image.width, image.height)?,
                 image,
             });
+        }
+        if !self.glass.is_empty() {
+            let live: HashSet<_> = next
+                .layers
+                .iter()
+                .filter(|l| l.glass)
+                .map(|l| Rc::as_ptr(&l.image))
+                .collect();
+            self.glass
+                .retain(|_, image| live.contains(&Rc::as_ptr(image)));
+        }
+        if !decoded.is_empty() {
+            let mut room = MAX_SOURCE_BYTES - self.glass.keys().map(String::len).sum::<usize>();
+            for (source, image) in decoded {
+                if source.len() <= room {
+                    room -= source.len();
+                    self.glass.insert(source.to_owned(), image);
+                }
+            }
         }
         // Do not keep a history of full-sized panel rasters. New frames
         // retain only the currently visible atlas plus reusable icon art.
@@ -231,6 +328,34 @@ impl Cache {
     }
 }
 impl Frame {
+    pub(super) fn native(tiles: Vec<super::native::Layer>, band: Option<[i32; 4]>) -> Option<Self> {
+        if tiles.len() > MAX_TILES {
+            return None;
+        }
+        let band = if let Some([l, t, r, b]) = band {
+            let w = r.checked_sub(l)?;
+            let h = b.checked_sub(t)?;
+            Box2::bounds(l, t, w, h)
+        } else {
+            None
+        };
+        let mut work = 0usize;
+        let mut layers = Vec::with_capacity(tiles.len());
+        for layer in tiles {
+            let (x, y, image, glass) = layer.parts();
+            work = work.checked_add(image.pixels.len())?;
+            if work > MAX_PIXELS {
+                return None;
+            }
+            let bounds = Box2::bounds(x, y, image.width, image.height)?;
+            layers.push(Placed {
+                bounds,
+                image,
+                glass,
+            });
+        }
+        Some(Self { layers, band })
+    }
     pub fn glass_count(&self) -> isize {
         self.layers.iter().filter(|l| l.glass).count() as isize
     }
@@ -255,13 +380,31 @@ impl Frame {
                 add(b)
             }
         }
-        for i in 0..self.layers.len().max(new.layers.len()) {
-            let old = self.layers.get(i);
-            let fresh = new.layers.get(i);
+        // Desktop icons precede all boards. Inserting one icon would shift
+        // every board's index, invalidating even a board on another monitor.
+        let tail = if self.layers.len() != new.layers.len() {
+            self.layers
+                .iter()
+                .rev()
+                .zip(new.layers.iter().rev())
+                .take_while(|(a, b)| a.unchanged(b))
+                .count()
+        } else {
+            0
+        };
+        let before = &self.layers[..self.layers.len() - tail];
+        let after = &new.layers[..new.layers.len() - tail];
+        for i in 0..before.len().max(after.len()) {
+            let old = before.get(i);
+            let fresh = after.get(i);
             if let (Some(a), Some(b)) = (old, fresh)
                 && a.bounds == b.bounds
-                && Rc::ptr_eq(&a.image, &b.image)
             {
+                if !Rc::ptr_eq(&a.image, &b.image)
+                    && let Some(rect) = a.changed_pixels(b, screen)
+                {
+                    add(rect);
+                }
                 continue;
             }
             if let Some(tile) = old {

@@ -518,6 +518,23 @@ impl Store {
         )
     }
 
+    pub(super) fn search_while(
+        &self,
+        request: &Request,
+        limit: usize,
+        cancelled: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    ) -> Result<SearchPage> {
+        use std::sync::atomic::Ordering;
+        if cancelled.load(Ordering::Acquire) {
+            return Err(String::new());
+        }
+        self.connection
+            .progress_handler(4000, Some(move || cancelled.load(Ordering::Acquire)));
+        let result = self.search_request(request, limit);
+        self.connection.progress_handler(0, None::<fn() -> bool>);
+        result
+    }
+
     pub(super) fn search_request(&self, request: &Request, limit: usize) -> Result<SearchPage> {
         let empty = |scope_covered| SearchPage {
             can_suggest: false,
@@ -557,7 +574,7 @@ impl Store {
             && offset == 0;
         let word = (eligible && request.fuzzy_fallback).then(|| ordinal_upper(&terms.words[0]));
         let plan = SearchPlan::new(terms, request, scope);
-        let mut page = smart::fetch(&transaction, &plan, offset as usize, page_size + 1)?;
+        let mut page = smart::fetch_page(&transaction, &plan, request, page_size + 1)?;
         // A file may have appeared while the UI waited for typing to stop.
         // Recheck the literal query in the same snapshot before widening it.
         let can_suggest = eligible && page.is_empty() && !request.fuzzy_fallback;
@@ -573,7 +590,11 @@ impl Store {
             page.pop();
         }
         let count = if request.include_count {
-            Some(smart::count(&transaction, &plan)? as u64)
+            Some(if !has_more && (offset == 0 || !page.is_empty()) {
+                offset as u64 + page.len() as u64
+            } else {
+                smart::count(&transaction, &plan)? as u64
+            })
         } else {
             None
         };
@@ -1492,6 +1513,43 @@ mod tests {
     }
 
     #[test]
+    fn type_order_groups_folders_and_sorts_the_full_result_before_paging() {
+        let mut store = catalog();
+        let base = r"D:\type";
+        let root = Path::new(base);
+        let generation = store.begin_scan(root).unwrap();
+        let data = vec![
+            entry(base, "item-b.txt", 0),
+            entry(base, "item-c.mP4", 0),
+            entry(base, "item-folder.pdf", 16),
+            entry(base, "item-d.pdf", 0),
+            entry(base, "item-a.TXT", 0),
+        ];
+        store
+            .apply_snapshots(root, generation, &[snapshot(base, data)])
+            .unwrap();
+        store.finish_scan(root, generation).unwrap();
+        let page = |descending: bool, offset: usize| {
+            let request: Request = serde_json::from_value(
+                json!({"query":"item","order":"type","descending":descending,"offset":offset}),
+            )
+            .unwrap();
+            store
+                .search_request(&request, 2)
+                .unwrap()
+                .items
+                .into_iter()
+                .map(|row| row.name)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(page(false, 0), ["item-folder.pdf", "item-c.mP4"]);
+        assert_eq!(page(false, 2), ["item-d.pdf", "item-a.TXT"]);
+        assert_eq!(page(false, 4), ["item-b.txt"]);
+        assert_eq!(page(true, 0), ["item-folder.pdf", "item-a.TXT"]);
+        assert_eq!(page(true, 2), ["item-b.txt", "item-d.pdf"]);
+    }
+
+    #[test]
     fn scoped_search_filters_before_paging_and_uses_literal_directory_boundaries() {
         let mut store = catalog();
         let drive = r"D:\";
@@ -2065,6 +2123,62 @@ mod tests {
             120,
         )
         .unwrap()
+    }
+
+    #[test]
+    fn explicit_sort_uses_all_matching_rows_before_paging() {
+        let db = demo_store(
+            &[
+                "甲合同.txt",
+                "乙合同.txt",
+                "丙合同.txt",
+                "丁合同.txt",
+                "无关文档.pdf",
+            ]
+            .map(str::to_string),
+        );
+        db.connection.execute_batch("UPDATE items SET size=CASE name WHEN '甲合同.txt' THEN 7 WHEN '乙合同.txt' THEN 66 WHEN '丙合同.txt' THEN 101 ELSE 2 END;").unwrap();
+        for (term, mode) in [("合同", "literal"), ("hetong", "pinyin")] {
+            let mut query:Request=serde_json::from_value(json!({"query":term,"matchMode":mode,"order":"size","descending":true,"includeCount":true})).unwrap();
+            let page = db.search_request(&query, 2).unwrap();
+            assert_eq!(page.count, Some(4));
+            assert_eq!(
+                page.items
+                    .iter()
+                    .map(|e| e.size.unwrap())
+                    .collect::<Vec<_>>(),
+                vec![101, 66]
+            );
+            assert!(page.has_more);
+            query.offset = 2;
+            let next = db.search_request(&query, 2).unwrap();
+            assert!(!next.has_more);
+            assert_eq!(
+                next.items
+                    .iter()
+                    .map(|e| e.size.unwrap())
+                    .collect::<Vec<_>>(),
+                vec![7, 2]
+            );
+        }
+    }
+
+    #[test]
+    fn cancelled_request_does_not_block_new_search_on_same_connection() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
+        let db = demo_store(&["zz".to_owned(), "ab".to_owned(), "cd".to_owned()]);
+        let mut q:Request=serde_json::from_value(json!({"filters":{"kind":"file"},"order":"name","showHidden":true,"showProtected":true})).unwrap();
+        let stale = Arc::new(AtomicBool::new(true));
+        assert!(db.search_while(&q, 2, stale.clone()).is_err());
+        stale.store(false, Ordering::Release);
+        let page = db.search_while(&q, 2, stale.clone()).unwrap();
+        assert_eq!(page.items[0].name, "ab");
+        stale.store(true, Ordering::Release);
+        q.query = "zz".to_owned();
+        assert_eq!(db.search_request(&q, 2).unwrap().items[0].name, "zz");
     }
 
     #[test]

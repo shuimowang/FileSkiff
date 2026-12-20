@@ -1,28 +1,20 @@
 //! Read-only WordprocessingML preview. Only typed text runs, cell strings and
 //! PNGs re-encoded by the local decoder cross the UI boundary. No HTML,
 //! relationship URLs, macros or document instructions are sent to the view.
+use super::ooxml::{self, Images, MIB, Node, Package};
 use crate::i18n::t;
-use quick_xml::{Reader, XmlVersion, escape::resolve_xml_entity, events::Event};
 use serde_json::{Value, json};
-use std::{
-    collections::HashMap,
-    io::{Cursor, Read},
-};
-use zip::{CompressionMethod, ZipArchive};
-
-type Package<'a> = ZipArchive<Cursor<&'a [u8]>>;
+use std::{collections::HashMap, io::Cursor};
+#[cfg(test)]
+use zip::CompressionMethod;
 type Result<T> = std::result::Result<T, String>;
 
-const MIB: usize = 1024 * 1024;
 const BODY: usize = 12 * MIB;
 const MAX_BLOCKS: usize = 4096;
 const MAX_RUNS: usize = 16_384;
 const MAX_CELLS: usize = 4096;
 const MAX_TEXT: usize = 512 * 1024;
-const MAX_PICTURES: usize = 16;
 const MAX_PNG_URI: usize = MIB;
-const IMAGE_BYTES: usize = 12 * MIB;
-const IMAGE_PIXELS: u64 = 32_000_000;
 
 fn invalid() -> String {
     t(
@@ -40,87 +32,23 @@ fn body_limit() -> String {
     .into()
 }
 
-// Office ZIP members use Store or Deflate. Bound actual output even if the
-// sizes in the directory are forged. Never extract a path to disk.
 fn part(package: &mut Package<'_>, name: &str, limit: usize) -> Result<Vec<u8>> {
-    part_charged(package, name, limit, None)
+    ooxml::part_charged(package, name, limit, None).map_err(|err| match err {
+        ooxml::Error::TooLarge if name == "word/document.xml" => body_limit(),
+        _ => invalid(),
+    })
 }
-
-fn part_charged(
-    package: &mut Package<'_>,
-    name: &str,
-    limit: usize,
-    budget: Option<&mut usize>,
-) -> Result<Vec<u8>> {
-    let file = package.by_name(name).map_err(|_| invalid())?;
-    if !file.is_file()
-        || file.encrypted()
-        || !matches!(
-            file.compression(),
-            CompressionMethod::Stored | CompressionMethod::Deflated
+fn tree(bytes: &[u8], expected: &str) -> Result<Node> {
+    ooxml::tree(bytes, expected, &[]).map_err(|err| match err {
+        ooxml::Error::Dtd => t(
+            "Word 正文含有外部实体定义。",
+            "The Word document contains an external entity declaration.",
         )
-    {
-        return Err(invalid());
-    }
-    let too_big = || {
-        if name == "word/document.xml" {
-            body_limit()
-        } else {
-            invalid()
-        }
-    };
-    if file.size() > limit as u64 {
-        return Err(too_big());
-    }
-    let size = file.size() as usize;
-    // Charge before decompression, so even a failed CRC consumes its budget.
-    if let Some(left) = budget {
-        *left = left.checked_sub(size).ok_or_else(too_big)?;
-    }
-    let mut bytes = Vec::with_capacity(size);
-    file.take((size + 1) as u64)
-        .read_to_end(&mut bytes)
-        .map_err(|_| invalid())?;
-    if bytes.len() > limit {
-        return Err(too_big());
-    }
-    if size != bytes.len() {
-        return Err(invalid());
-    }
-    Ok(bytes)
-}
-
-#[derive(Default)]
-struct Node {
-    name: String,
-    attrs: Vec<(String, String)>,
-    value: String,
-    children: Vec<Node>,
+        .into(),
+        _ => invalid(),
+    })
 }
 impl Node {
-    fn attr(&self, key: &str) -> Option<&str> {
-        self.attrs
-            .iter()
-            .find(|(name, _)| name == key)
-            .map(|(_, v)| v.as_str())
-    }
-    fn child(&self, key: &str) -> Option<&Self> {
-        self.children.iter().find(|n| n.name == key)
-    }
-    fn prop(&self, key: &str) -> Option<&str> {
-        self.child(key)?.attr("val")
-    }
-    fn flag(&self, key: &str) -> Option<bool> {
-        self.child(key)
-            .map(|n| !matches!(n.attr("val"), Some("0" | "false" | "off" | "none")))
-    }
-    fn descendant(&self, key: &str) -> Option<&Self> {
-        if self.name == key {
-            return Some(self);
-        }
-        self.children.iter().find_map(|child| child.descendant(key))
-    }
-
     // Follow only visible layout wrappers. Never scan an arbitrary subtree:
     // deleted revisions, field metadata and duplicate fallbacks also contain
     // paragraphs. The XML reader already bounds node count and nesting.
@@ -153,119 +81,6 @@ impl Node {
         visit(self, tag, &mut found);
         found
     }
-}
-
-// Collect one bounded XML part at a time. Attributes are retained only when
-// needed for formatting or an internal media reference. No DTD expansion.
-fn tree(bytes: &[u8], expected: &str) -> Result<Node> {
-    let mut reader = Reader::from_reader(bytes);
-    reader.config_mut().expand_empty_elements = true;
-    let mut stack = vec![Node::default()];
-    let mut elements = 0usize;
-    for _ in 0..600_000 {
-        let event = reader.read_event().map_err(|_| invalid())?;
-        let depth = stack.len();
-        let current = stack.last_mut().ok_or_else(invalid)?;
-        match event {
-            Event::Start(e) => {
-                elements += 1;
-                if elements > 120_000 || depth > 64 || e.name().as_ref().len() > 256 {
-                    return Err(invalid());
-                }
-                let mut node = Node {
-                    name: std::str::from_utf8(e.local_name().as_ref())
-                        .map_err(|_| invalid())?
-                        .to_owned(),
-                    ..Node::default()
-                };
-                for (i, attr) in e.attributes().enumerate() {
-                    if i >= 96 {
-                        return Err(invalid());
-                    }
-                    let a = attr.map_err(|_| invalid())?;
-                    let key = a.key.local_name();
-                    let key = std::str::from_utf8(key.as_ref()).map_err(|_| invalid())?;
-                    if !matches!(
-                        key,
-                        "val"
-                            | "default"
-                            | "type"
-                            | "styleId"
-                            | "Id"
-                            | "Type"
-                            | "Target"
-                            | "TargetMode"
-                            | "id"
-                            | "embed"
-                            | "link"
-                            | "descr"
-                    ) {
-                        continue;
-                    }
-                    if a.value.len() > 4096 {
-                        if key == "descr" {
-                            continue;
-                        }
-                        return Err(invalid());
-                    }
-                    let value = a
-                        .normalized_value(XmlVersion::Implicit1_0)
-                        .map_err(|_| invalid())?;
-                    node.attrs.push((key.into(), value.into_owned()));
-                }
-                stack.push(node);
-            }
-            Event::Text(e) if current.name == "t" => {
-                current.value.push_str(
-                    &e.xml_content(XmlVersion::Implicit1_0)
-                        .map_err(|_| invalid())?,
-                );
-            }
-            Event::CData(e) if current.name == "t" => {
-                current.value.push_str(
-                    &e.xml_content(XmlVersion::Implicit1_0)
-                        .map_err(|_| invalid())?,
-                );
-            }
-            Event::GeneralRef(r) if current.name == "t" => {
-                if let Some(ch) = r.resolve_char_ref().map_err(|_| invalid())? {
-                    current.value.push(ch);
-                } else {
-                    let entity = r.decode().map_err(|_| invalid())?;
-                    current
-                        .value
-                        .push_str(resolve_xml_entity(&entity).ok_or_else(invalid)?);
-                }
-            }
-            Event::End(_) => {
-                let finished = stack.pop().ok_or_else(invalid)?;
-                stack
-                    .last_mut()
-                    .ok_or_else(invalid)?
-                    .children
-                    .push(finished);
-            }
-            Event::DocType(_) => {
-                return Err(t(
-                    "Word 正文含有外部实体定义。",
-                    "The Word document contains an external entity declaration.",
-                )
-                .into());
-            }
-            Event::Eof => {
-                if depth != 1 || current.children.len() != 1 {
-                    return Err(invalid());
-                }
-                let document = current.children.pop().ok_or_else(invalid)?;
-                if document.name != expected {
-                    return Err(invalid());
-                }
-                return Ok(document);
-            }
-            _ => {}
-        }
-    }
-    Err(invalid())
 }
 
 #[derive(Default, Clone, Copy, PartialEq)]
@@ -465,44 +280,6 @@ fn relationships(package: &mut Package<'_>) -> HashMap<String, String> {
     links
 }
 
-// Reject oversized frames before asking WIC to allocate a decoder. Only
-// raster formats whose signatures agree with their extensions are admitted.
-fn dimensions(path: &str, bytes: &[u8]) -> Option<(u32, u32)> {
-    if path.to_ascii_lowercase().ends_with(".png") {
-        if !bytes.starts_with(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR") {
-            return None;
-        }
-        return Some((
-            u32::from_be_bytes(bytes.get(16..20)?.try_into().ok()?),
-            u32::from_be_bytes(bytes.get(20..24)?.try_into().ok()?),
-        ));
-    }
-    let mut data = bytes.strip_prefix(b"\xff\xd8")?;
-    for _ in 0..256 {
-        data = data.strip_prefix(&[0xff])?;
-        while data.first() == Some(&0xff) {
-            data = &data[1..];
-        }
-        let (&marker, rest) = data.split_first()?;
-        if matches!(marker, 0x00 | 0xd9 | 0xda) {
-            return None;
-        }
-        let len = usize::from(u16::from_be_bytes(rest.get(..2)?.try_into().ok()?));
-        if len < 2 {
-            return None;
-        }
-        let segment = rest.get(..len)?;
-        if matches!(marker, 0xc0 | 0xc1 | 0xc2) {
-            return Some((
-                u16::from_be_bytes(segment.get(5..7)?.try_into().ok()?).into(),
-                u16::from_be_bytes(segment.get(3..5)?.try_into().ok()?).into(),
-            ));
-        }
-        data = rest.get(len..)?;
-    }
-    None
-}
-
 #[derive(Default)]
 struct Paragraph {
     style: Style,
@@ -517,10 +294,7 @@ struct Preview<'a> {
     text_left: usize,
     runs: usize,
     cells: usize,
-    pictures: usize,
-    bytes_left: usize,
-    pixels_left: u64,
-    uri_left: usize,
+    images: Images,
     omitted: usize,
     truncated: bool,
 }
@@ -536,33 +310,9 @@ impl Preview<'_> {
             drawing.descendant("imagedata")?.attr("id")?
         };
         let path = self.links.get(id).filter(|p| !p.is_empty())?;
-        if self.pictures >= MAX_PICTURES || self.bytes_left == 0 || self.uri_left == 0 {
-            return None;
-        }
-        self.pictures += 1;
-        let image =
-            part_charged(&mut self.package, path, 4 * MIB, Some(&mut self.bytes_left)).ok()?;
-        let (width, height) = dimensions(path, &image)?;
-        let pixels = u64::from(width) * u64::from(height);
-        if width == 0
-            || height == 0
-            || width.max(height) > 8192
-            || pixels > 16_000_000
-            || pixels > self.pixels_left
-        {
-            return None;
-        }
-        self.pixels_left -= pixels;
-        let mut decoded = super::native::image(&image, 420, 0).ok()?;
-        let uri = decoded["uri"].take();
-        let value = uri.as_str()?;
-        if !value.starts_with("data:image/png;base64,")
-            || value.len() > MAX_PNG_URI
-            || value.len() > self.uri_left
-        {
-            return None;
-        }
-        self.uri_left -= value.len();
+        let uri = self
+            .images
+            .decode(&mut self.package, path, 420, MAX_PNG_URI)?;
         let mut entry = json!({"kind":"image"});
         entry["uri"] = uri;
         if let Some(alt) = drawing.descendant("docPr").and_then(|n| n.attr("descr")) {
@@ -833,10 +583,7 @@ pub(super) fn read(bytes: &[u8]) -> Result<Value> {
         text_left: MAX_TEXT,
         runs: 0,
         cells: 0,
-        pictures: 0,
-        bytes_left: IMAGE_BYTES,
-        pixels_left: IMAGE_PIXELS,
-        uri_left: 4 * MIB,
+        images: Images::default(),
         omitted: 0,
         truncated: false,
     };

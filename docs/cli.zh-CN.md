@@ -1,6 +1,147 @@
 # FileSkiff 命令行与第三方接入
 
-**适用版本**　2.0.0-preview.54 开发版，命令能力版本 `apiVersion=1`。桌面程序内置这套接口，调用端不需要安装 Quicker、插件、常驻服务或 SDK。本文中的 HWND 和标签 ID 是示例值。
+**适用版本**　[下载 2.0.0-preview.82](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.82)，命令能力版本 `apiVersion=1`。桌面程序内置这套接口，调用端不需要安装 Quicker、插件、常驻服务或 SDK。本文中的 HWND 和标签 ID 是示例值。
+
+## 窗口与桌面操作
+
+启用「设置 → 青屿桌面」后，常驻桌面由 Windows 原生透明图层绘制，双击桌面文件夹会打开最大化的 GPUI 窗口。桌面和映射窗口按空格会调用原生预览。完全退出托盘程序可恢复系统桌面图标。
+
+青屿使用 Rust + GPUI 绘制主窗口、选择器和预览。开启系统集成后，在受支持的文件选择框中确认一次即可提交选择，按 F12 可回到原应用的系统窗口。
+
+### 恢复青屿桌面
+
+切回 Windows 桌面后，可以在桌面空白处的右键菜单或青屿托盘菜单中选择「恢复青屿桌面」。也可以执行 `fileskiff --restore-desktop`。这个独立命令不接受路径、`--json` 或其他选项。它使用当前安装的后台服务，显示已有图标和映射窗口，不打开文件管理器主窗口。返回码 0 表示已接管，1 表示启动失败，2 表示参数无效。
+
+### 原生主窗口
+
+主窗口的标签栏兼作标题栏。Windows 仍可读取窗口标题，`--query` 可获取各标签页的标题和路径。文件列表中的「类型」可按扩展名排序，文件夹排在前面。
+
+```powershell
+fileskiff --gpui
+fileskiff --gpui --open "C:\Windows"
+fileskiff --gpui --split --open "C:\Windows" "C:\Users"
+fileskiff --gpui --select "C:\Windows\notepad.exe" --maximized
+```
+
+主窗口现在默认使用 GPUI。日常启动可以直接使用 `fileskiff --open "C:\Windows"`。脚本需要定位回执或复用时，使用下文的 `--wait-ready`、`--json` 和 `--reuse`。原先独立打开的 `--gpui` 参数仍有效，紧跟 `--split` 可将前两个目录分列左右。
+
+#### 原生映射窗口
+
+```powershell
+fileskiff --gpui --mappings
+fileskiff --gpui --mappings --open "D:\项目" "D:\下载"
+```
+
+`--mappings` 须紧跟 `--gpui`。省略目录时读取已配置的桌面映射分组，有多个窗口时可从左上角切换分组。也可以从桌面映射窗口的右键菜单，或「设置 → 青屿桌面」进入。指定 `--open` 会将多个目录打开为临时标签。可配合 `--maximized` 使用。此入口独立运行，现有桌面及其映射布局保持不变。文件复制、移动等操作会实际作用于磁盘。
+
+| 操作 | 快捷键或手势 |
+| --- | --- |
+| 切换标签 | Ctrl+Tab、Ctrl+Shift+Tab、Ctrl+1 至 9 |
+| 切换映射窗口组 | Ctrl+PageUp / PageDown |
+| 选择临时文件夹、关闭当前临时标签 | Ctrl+T、Ctrl+W |
+| 筛选当前目录、清除筛选 | Ctrl+F、Esc |
+| 编辑地址并全选路径 | Ctrl+L、Alt+D、F4 或点击末级路径 |
+| 进入子目录、返回上一级 | 双击或 Enter、Backspace 或 Alt+↑ |
+| 打开所在位置 | Ctrl+Enter |
+| 预览、切换文件、关闭预览 | 空格、方向键、Esc 或空格 |
+| 切换大图标、小图标、详细信息 | F7 |
+| 刷新文件和图标 | F5 |
+| 查看文件任务 | F12 |
+
+拖到标签并停留约半秒可自动切页。窗口内默认复制，按住 Shift 移动。拖回原目录不会再次复制。遇到同名项目进入文件操作中心处理。切换标签保留本窗口中的筛选、滚动位置与选区。临时标签关闭后不会保存到桌面。手工改变桌面映射分组后需重新打开此窗口。
+
+#### 原生主窗口常用操作
+
+本地文件夹大小使用文件的逻辑长度，包含隐藏项。后台只读目录信息，跳过重解析点、需要从云端取回的项目和无法访问的内容。网络目录不自动遍历。大小列、悬停提示和右侧预览共用结果，完整结果在本机按目录修改时间校验，最多缓存 10 分钟。深层变更未必会改变外层目录的修改时间。`0 B` 表示合计为零，`…` 表示等待或正在统计，`≥` 表示下限，`—` 表示暂时没有可靠数值。多选时只要有尚未完成的目录，已知合计就用下限表示。按 F5 可跳过缓存。目录导航的 `--wait-ready` 不等待大小统计。
+
+| 操作 | 快捷键 |
+| --- | --- |
+| 新建、关闭、重新打开最近关闭的标签 | Ctrl+T、Ctrl+W、Ctrl+Shift+T |
+| 前后切换标签 | Ctrl+Shift+Tab、Ctrl+Tab |
+| 双栏、切换活动栏 | F9、F6 |
+| 切换详细信息、中图标、大图标、小图标、列表 | F7 |
+| 原生设置 | F10 或 Ctrl+, |
+| 打开或收起右侧暂存栏 | F3 |
+| 文件操作中心 | F12 |
+| 定位当前搜索结果、返回搜索 | Ctrl+Enter、Alt+← |
+| 上一页、下一页搜索结果 | Alt+PageUp、Alt+PageDown |
+| 切换右侧预览、打开窗口内预览 | F8 或 Alt+P、空格 |
+| 上一项、下一项、首项、末项 | ←、→、Home、End |
+| 放大预览区域、返回列表 | F11、Esc 或空格 |
+| 图片缩放、重置、顺时针或逆时针旋转 | + 和 -、0、R、Shift+R |
+| 文本行查找、下一处、上一处 | Ctrl+F、F3、Shift+F3 |
+| 编辑支持的文本、保存修改 | Ctrl+E、Ctrl+S |
+| 上一页、下一页或切换工作表 | PageUp、PageDown |
+| 播放、暂停、播完后重播 | K |
+| 后退或前进 5 秒 | J、L |
+| 切换静音 | M |
+| 切换播放速度、循环播放 | [ 和 ]、R |
+| 新建文件夹、重命名、移到回收站 | Ctrl+Shift+N、F2、Delete |
+| 复制、剪切、粘贴、复制路径 | Ctrl+C、Ctrl+X、Ctrl+V、Ctrl+Shift+C |
+| 编辑地址、收藏当前目录、显示隐藏文件 | Ctrl+L 或 F4、Ctrl+D、Ctrl+H |
+| 全盘搜索、切换侧栏 | Ctrl+F、Ctrl+B |
+| 预览批量重命名 | 多选后按 F2 |
+| 新建压缩包、解压 | Ctrl+Shift+Z、Ctrl+Shift+E |
+| 撤销、重做支持还原的操作 | Ctrl+Z、Ctrl+Y |
+
+从空白处拖动可以框选多个文件，拖到列表边缘会自动滚动。要移动或复制现有选区，从已选中项目开始拖动。批量重命名可以添加前后缀、查找替换、编号或单独改某一行。解散文件夹前会显示直接子项和同名提示，已有同名内容会保留。
+
+全盘搜索支持组合文件类型、目录范围、日期、大小和排除词。文件类型可以多选，其他条件共同生效。自定义日期包含结束当天。操作记录中仅能撤销或重做后端可安全还原的记录。永久删除需要再次确认，清空回收站前应先解除筛选。
+
+双栏之间拖放默认复制，按住 Shift 移动。窗口内的地址、选区、筛选、排序和滚动位置由各栏独立维护。按空格会在当前窗口打开预览。单选时按当前列表顺序浏览，退出时选中最后浏览的文件。多选时按显示顺序浏览选中项，退出后保留多选。旋转、缩放只改变预览画面。文字查找框内按 Esc 先退出查找。本机音视频可以直接在原生窗口播放。
+
+#### 右侧暂存栏
+
+在原生主窗口中点击侧边栏「暂存」或按 F3。左侧保留当前目录，从文件列表拖入右栏只添加引用。切换标签后仍可以继续收集。向目标目录拖出默认复制，按住 Shift 移动，传输进入文件操作中心。按 F6 切换活动栏，空格预览。在暂存栏按 Delete 只移除引用。收起后恢复原视图。
+
+#### 在压缩包中浏览
+
+双击支持的压缩包或选中后按 Enter，打开原生浏览面板，按 Backspace 或 Alt+↑ 回到上级。Ctrl+F 可搜索当前目录及子目录。选中文件按空格预览，左右键切换。支持按项目勾选和整目录提取，提交后在任务中心查看结果。加密条目需输入正确密码。单项预览最多 24 MiB，包内音视频及不支持的格式请先解压。可通过面板入口使用系统关联程序打开原包。
+
+#### 搜索本机索引
+
+在原生主窗口按 Ctrl+F。默认按原文搜索，点击「拼音」可加入拼音匹配。常规索引结果按名称、修改日期、类型或大小排序时，先对全部命中项排序，再按每页 500 项取回。后台文件夹大小只用于浏览本地目录，不作为全盘搜索的大小依据。点恢复顺序图标可以回到默认排列。名称按 SQLite NOCASE 排序，数字文件名的顺序可能和 Windows 自然排序不同。
+
+连续输入会中止该栏较早的请求。原文无结果时，稍等片刻会在满足条件时尝试近似匹配并标明「模糊搜索结果」。索引更新后当前页会自动刷新。按 ↓ 进入结果，Ctrl+Enter 打开所在位置并选中，Alt+← 返回此前的搜索页。也可以用结果上方的定位图标和翻页按钮。界面显示的毫秒值是该次查询阶段耗时，不含输入防抖和后台统计总数的时间。
+
+#### 文件操作中心
+
+按 F12 或点顶部「任务」查看当前原生窗口的任务。复制、移动、粘贴、跨栏拖放、压缩和解压会进入同一队列。按 Esc 或点「收起」后任务继续执行。在其他标签页浏览不会改变目标位置。执行排队任务前会核对来源和目标目录，发现被替换会停止该任务。
+
+- 普通本机 NTFS 文件复制、压缩和解压可在处理数据块时响应暂停与取消。同卷本地移动在项目之间响应。文件夹复制、跨卷移动和某些特殊存储交给 Windows，此时按系统文件操作窗口的提示操作。
+- 同名冲突可保留两者、跳过或取消任务。保留两者会自动编号。多选时可将决定应用到本次其余冲突。取消不会撤销已完成的项目。
+- 「本次记录」保留当前窗口最近 40 条任务，支持查看结果和打开目标目录。清除记录只会清空列表。需要撤销文件更改时，使用「操作记录」中的可撤销项。
+- 查看任务面板的 F12 仅在原生主窗口生效。文件选择器中的 F12 仍用于回到系统对话框。
+
+#### 播放音视频
+
+打开右侧预览栏后，选中文件并点击「在此播放视频」或「在此播放音频」。按空格进入大预览时沿用当前进度和音量。也可以直接按空格打开音视频。要关闭自动播放，进入「设置 → 文件与预览 → 自动播放音视频」。右侧预览栏始终由用户点击开始播放。
+
+在大预览中，点击画面或按 K 暂停和继续，拖动进度条定位，拖动音量条调整音量。左右方向键继续切换文件，空格和 Esc 关闭预览。切换文件后会释放旧媒体。同一轮连续浏览会保留音量和静音设置。点击速度按钮或按方括号键可在 0.5×、0.75×、1×、1.25×、1.5×、2× 之间切换。按 R 循环播放当前文件。速度和循环只作用于当前媒体，部分编码不支持变速。
+
+使用 Windows 的媒体解码能力，无需安装 FFmpeg。只处理本机可用的普通文件，跳过网络路径、重解析点及需要从云端取回的文件。是否能播放取决于容器和编码。预览画面按比例缩放，最长边 1280 像素，最多 1280 × 720 个像素，帧率上限 24 fps。独立的「高级预览」也使用 Windows 的媒体解码能力。
+
+点左侧栏底部的「设置」或按 F10 打开设置。显示隐藏文件和受保护的系统文件会同步到各标签页，Ctrl+H 临时切换当前栏。设置页可以搜索快捷键。使用 `--index-root` 隔离测试时，系统集成和桌面设置禁止写入。
+
+主窗口右上角可打开文件夹监控和局域网互传。通过「互传 → 目录比较」核对两栏内容，确认预览后才能开始同步。设置中可以查看命令帮助、清理数据与卸载。
+
+### 接管 Windows 文件选择窗口
+
+在「设置 → 系统集成」打开「用青屿选择文件」。总开关默认关闭。启用后，青屿会在识别出的 Windows「打开」「另存为」或「选择文件夹」窗口原位显示选择器。原窗口仍由发起请求的应用管理，启动时可能短暂可见。
+
+| 操作 | 结果 |
+|---|---|
+| 在青屿中确认 | 一次向原应用提交一个文件或文件夹。**网页可能立即收到文件并开始上传。** 请先核对接收方和所选路径。 |
+| 另存为 | 原应用负责写入，系统或原应用仍可显示覆盖和权限提示。 |
+| 按 Esc 或点「取消」 | 结束本次选择。 |
+| 按 F12 或点「使用系统窗口」 | 在原窗口继续操作，本次不会再次自动唤起青屿。 |
+| 在系统窗口中按 Ctrl+Shift+O 或 Ctrl+G | 启用快捷键后，前者手动唤起青屿，后者跳到青屿当前目录。 |
+
+若只想按需调用，关闭「自动用青屿选择」并保留快捷键。可按可执行文件名排除应用，例如 `chrome.exe`。自绘窗口、管理员窗口和部分自定义对话框可能无法接管。若无法确认原窗口身份，或原窗口的目录、筛选条件、输入内容发生变化，青屿会停止提交。请在原应用核对当前状态。
+
+### 命令行调用独立选择器
+
+程序直接调用 `--pick-file`、`--pick-folder`、`--save-file` 时仍使用原有 [JSON 回执](#交互式文件选择器)，无需启用系统集成。需要多选时使用 `--pick-file --multiple`。在独立选择器中，Ctrl+L 或 F4 选中地址，Ctrl+F 进入全盘搜索，Alt+N 选中文件名，Ctrl+Shift+N 新建文件夹。按空格可调用独立预览窗口，该窗口使用 GPUI。
 
 ## 最短接入路径
 
@@ -57,7 +198,7 @@ $reply.help
 
 ## 交互式文件选择器
 
-从 `2.0.0-preview.54` 起，调用程序可以打开青屿的独立选择窗口。先运行 `fileskiff --capabilities --json`，确认 `commands` 包含所需命令。程序已经知道目标路径时用 `--select` 定位，需要用户决定选哪些文件时用 `--pick-file`。这组命令需要调用方主动发起，不会改变其他程序的默认对话框。
+调用程序可以打开青屿的独立选择窗口。先运行 `fileskiff --capabilities --json`，确认 `commands` 包含所需命令。程序已经知道目标路径时用 `--select` 定位，需要用户决定选哪些文件时用 `--pick-file`。这组命令需要调用方主动发起，不会改变其他程序的默认对话框。
 
 ```powershell
 fileskiff --pick-file --filter "*.zip;*.7z" --source downloads --json
@@ -73,8 +214,11 @@ fileskiff --save-file --name "项目资料" --filter "*.zip" --json
 | `--save-file` | 选择保存位置和文件名。加 `--name "项目资料.zip"` 可预填文件名，目录用 `--initial-dir` 指定。 |
 | `--filter "*.png;*.jpg"` | 用于选文件和另存。按分号分隔扩展名模式，支持 `*.tar.gz`，忽略大小写。省略参数或单独用 `*.*` 可接受所有文件。请在命令行中给整个模式加引号。 |
 | `--initial-dir DIR` | 设置起始目录，目录必须已存在。 |
+| `--close-on-stdin-eof` | 应用可在启动选择器时重定向标准输入，并保持管道写端打开。关闭该写端会结束正在等待的选择，不会提交文件。 |
 | `--source NAME` | 指定起始视图。可选 `shelf` 暂存、`search` 搜索、`recent` 最近、`favorites` 常用位置、`tabs` 已打开的目录、`downloads` 下载。 |
 | `--index-root DIR` | 可重复指定，限定索引范围并使用对应的配置范围。用户仍可浏览其他目录。 |
+
+对于主动集成，先通过 `--capabilities --json` 的 `options` 检查 `close-on-stdin-eof`。它是可选的生命周期通知，只监测调用进程持有的输入管道是否关闭，不接受选中文件等指令。调用方需要持续持有管道的写端，不应使用会自动关闭标准输入的等待封装。没有重定向管道会收到退出码 2。连接中断时，独立选择器以退出码 8 返回 `{"ok":false,"cancelled":false,"error":"caller_closed","paths":[]}` 及说明信息。用户主动取消仍为退出码 1。Windows 原窗口协作模式失去原窗口后不再提交或取消原应用的选择。
 
 **返回时机。** 三个模式互斥，每次调用独立等待用户确认或取消。请在后台任务中等待进程结束。默认输出一行 UTF-8 JSON，兼容 `--json` 和 `--no-dialog`，后者仍会显示选择器。请勿混用导航与窗口路由选项，选择器也不接受 `--wait-ready`、`--timeout-ms` 或 `--request-id`。
 
@@ -119,10 +263,11 @@ $result.paths
 | `--active-window` | 仅在系统前台窗口确实是青屿时返回其快照。其他程序在前台时返回 `window_not_found`。 |
 | `--current-dir [--window HWND]`、`--selection [--window HWND]` | 返回活动栏的 `path`、`view`、窗口及标签标识。后者还返回 `selection`。省略句柄时采用 `--query active` 的窗口选择规则。 |
 | `--capabilities`、`--version`、`--help [主题]` | 查询能力、版本或[命令帮助](#在终端查看帮助)。可加 `--json`。 |
+| `--restore-desktop` | 单独使用，[恢复青屿桌面](#恢复青屿桌面)。 |
 | `--uninstall` | 单独使用，交互式打开清理与卸载向导。 |
 | `/select,PATH`、`/open,PATH`、`/e`、`/n` | 常用 Explorer 调用形式。逗号只分隔开关前缀。支持 `shell:Desktop`、`shell:Downloads`、`shell:Documents`、`shell:Pictures`、`shell:Profile` 等文件系统别名。侧栏可打开内置回收站。要从命令行直接指定回收站、此电脑等虚拟 Shell 对象，或使用 `/root`，仍需 Explorer。 |
 
-查询类命令每次选一个，不能和导航、选区修改、等待就绪参数混用。`--query` 自带句柄或 `active`，不要再附加 `--window`。独立的 `--quicker-fm describe` 和 `--quicker-fm call --request-file FILE` 沿用[已有接入协议](../README.zh-CN.md)，不与本表的 JSON 回执参数混用。程序内部通信和维护开关不对外提供。
+查询类命令每次选一个，不能和导航、选区修改、等待就绪参数混用。`--query` 自带句柄或 `active`，不要再附加 `--window`。独立的 `--quicker-fm describe` 和 `--quicker-fm call --request-file FILE` 使用 [Quicker 文件管理器协议 v1](https://github.com/QuickerOrg/Quicker2-issues/blob/main/docs/integrations/file-manager-protocol-v1.md)。青屿声明 `openFolder`、`reveal` 和 `context` 三项能力。该协议有独立的请求和回复格式，不与本表的 JSON 回执参数混用。程序内部通信和维护开关不对外提供。
 
 ### 路由优先级
 
@@ -140,14 +285,14 @@ $result.paths
 
 三个窗口模式互斥。`--new-window` 和 `--window` 互斥。`--tab`、`--pane`、`--activate` 不能和 `--split`、`--new-tab` 组合。`--activate` 不带路径。`--background` 不和激活、最大化、预览组合。显式句柄可恢复隐藏窗口，自动复用跳过隐藏窗口。最小化窗口可以命中，前台请求会尝试恢复，后台请求不主动恢复。
 
-批量命令只选择一个窗口，各组在这个窗口中独立处理，避免把一个请求拆散到多个窗口。同路径有多个候选时优先当前标签和活动栏。普通浏览不会关闭已有标签以腾出空间，单个窗口最多 24 个标签。UI 正在处理其他模态操作或未保存预览编辑时，引导用户处理后再试。
+批量命令只选择一个窗口，各组在这个窗口中独立处理，避免把一个请求拆散到多个窗口。同路径有多个候选时优先当前标签和活动栏。普通浏览不会关闭已有标签以腾出空间，单个窗口最多 24 个标签。如果窗口有模态操作或预览编辑，青屿可能返回 `busy`。请保留用户的草稿，等用户完成操作后再试。
 
 ```powershell
 fileskiff --select "D:\下载\A.zip" --reuse --wait-ready --json
 fileskiff --open "D:\图片" --new-tab --background --wait-ready --json
 fileskiff --open "D:\下载" "D:\图片" --split --new-window --wait-ready --json
-fileskiff --window 123456 --tab tab2 --pane right --select "D:\图片\A.png" --wait-ready --json
-fileskiff --window 123456 --activate --tab tab1 --wait-ready --json
+fileskiff --window 123456 --tab tab-2 --pane right --select "D:\图片\A.png" --wait-ready --json
+fileskiff --window 123456 --activate --tab tab-1 --wait-ready --json
 fileskiff --selection --window 123456 --json
 ```
 
@@ -185,11 +330,11 @@ fileskiff --select --paths-file "D:\请求\files.json" --reuse --wait-ready --ti
 {
   "ok":true, "status":"ready", "requestId":"clip-123", "safeToRetry":false,
   "hwnd":"123456", "pid":5804, "visible":true, "foreground":true, "minimized":false,
-  "reused":true, "tabId":"tab1", "createdTabs":[], "activeTab":0, "activeTabId":"tab1",
+  "reused":true, "tabId":"tab-1", "createdTabs":[], "activeTab":0, "activeTabId":"tab-1",
   "activePane":"left", "view":"directory", "path":"C:\\Windows",
   "selection":["C:\\Windows\\notepad.exe"], "selectionCount":1, "truncated":false,
   "ready":true, "previewed":false, "partial":false, "skipped":[], "fallback":[],
-  "results":[{"tabId":"tab1","pane":"left","path":"C:\\Windows","selectionCount":1,"ready":true}]
+  "results":[{"tabId":"tab-1","pane":"left","path":"C:\\Windows","selectionCount":1,"ready":true}]
 }
 ```
 
@@ -218,14 +363,14 @@ fileskiff --select --paths-file "D:\请求\files.json" --reuse --wait-ready --ti
 ```json
 {
   "ok":true,"schema":2,"hwnd":"123456","pid":5804,
-  "activeTab":0,"activeTabId":"tab1","activePane":"left","path":"D:\\下载",
+  "activeTab":0,"activeTabId":"tab-1","activePane":"left","path":"D:\\下载",
   "selection":["D:\\下载\\A.zip"],"ready":true,"minimized":false,"foreground":true,
   "tabs":[
-    {"id":"tab1","title":"下载","path":"D:\\下载","active":true,"activePane":"left",
+    {"id":"tab-1","title":"下载","path":"D:\\下载","active":true,"activePane":"left",
      "ready":true,"split":true,"selection":["D:\\下载\\A.zip"],
      "panes":{"left":{"path":"D:\\下载","selection":["D:\\下载\\A.zip"],"ready":true},
               "right":{"path":"D:\\图片","selection":["D:\\图片\\B.png"],"ready":true}}},
-    {"id":"tab2","title":"文档","path":"D:\\文档","active":false,"activePane":"left",
+    {"id":"tab-2","title":"文档","path":"D:\\文档","active":false,"activePane":"left",
      "ready":true,"split":false,"selection":["D:\\文档\\C.txt"],
      "panes":{"left":{"path":"D:\\文档","selection":["D:\\文档\\C.txt"],"ready":true},"right":null}}
   ]

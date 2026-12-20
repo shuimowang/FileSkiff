@@ -42,6 +42,7 @@ impl Mode {
 pub(crate) struct Picker {
     mode: Mode,
     multiple: bool,
+    return_to_dialog: bool,
     name: String,
     source: String,
     initial: launch::Launch,
@@ -165,6 +166,7 @@ pub(crate) fn parse(args: &[String]) -> Result<Option<Arc<Picker>>> {
                 mode = Mode::from_arg(key);
             }
             "--multiple" if inline.is_none() => multiple = true,
+            "--close-on-stdin-eof" if inline.is_none() => {}
             "--index-root" => roots.extend([key.to_owned(), arg()?.to_owned()]),
             "--initial-dir" => initial_dir = Some(arg()?.to_owned()),
             "--name" => {
@@ -206,10 +208,18 @@ pub(crate) fn parse(args: &[String]) -> Result<Option<Arc<Picker>>> {
         directory(Path::new(&first.folder))?;
     }
     #[cfg(not(test))]
-    prevent_inheritance();
+    {
+        prevent_inheritance();
+        if seen.contains("--close-on-stdin-eof") {
+            watch_caller()?;
+        }
+    }
     Ok(Some(Arc::new(Picker {
         mode,
         multiple,
+        return_to_dialog: !multiple
+            && std::env::var_os("FILESKIFF_DIALOG_RETURN").as_deref()
+                == Some(std::ffi::OsStr::new("1")),
         name,
         source,
         initial,
@@ -239,7 +249,9 @@ impl Picker {
         };
         json!({
             "mode":self.mode.key(), "multiple":self.multiple, "name":self.name,
-            "source":self.source,"filter":filter,
+            "source":self.source,"filter":filter,"returnToDialog":self.return_to_dialog,
+            "directDialog":self.return_to_dialog && direct_dialog(),
+            "dialogApp": std::env::var("FILESKIFF_DIALOG_APP").ok(),
             "initialDir":self.initial.tabs.first().map_or("",|first| first.folder.as_str())
         })
     }
@@ -320,6 +332,10 @@ impl Picker {
                 )
                 .into());
             }
+            // The companion only proposes a name. The original Save As dialog
+            // owns final confirmation and writing. Standalone clients retain
+            // the existing two-step check, including an unchanged identity.
+            Ok(_) if self.return_to_dialog => {}
             Ok(meta) => {
                 let now = Existing {
                     path: path.clone(),
@@ -421,8 +437,39 @@ fn single() -> String {
     t("请选择一个项目。", "Select exactly one item.").into()
 }
 
+// The opt-in picker lifetime pipe only signals that the caller is gone.
+// It never carries commands, file names or an affirmative selection.
 #[cfg(not(test))]
-fn prevent_inheritance() {
+fn watch_caller() -> Result<()> {
+    use std::io::Read;
+    use windows_sys::Win32::{
+        Storage::FileSystem::{FILE_TYPE_PIPE, GetFileType},
+        System::Console::{GetStdHandle, STD_INPUT_HANDLE},
+    };
+    if unsafe { GetFileType(GetStdHandle(STD_INPUT_HANDLE)) } != FILE_TYPE_PIPE {
+        return Err("--close-on-stdin-eof requires a redirected input pipe.".into());
+    }
+    std::thread::Builder::new()
+        .name("picker-lifetime".into())
+        .spawn(|| {
+            let mut data = [0u8; 256];
+            let mut pipe = io::stdin().lock();
+            while let Ok(n) = pipe.read(&mut data) {
+                if n == 0 {
+                    break;
+                }
+            }
+            drop(pipe);
+            if direct_dialog() {
+                return_native()
+            }
+            fail("caller_closed", "The caller closed the picker input pipe.");
+        })
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+pub(crate) fn prevent_inheritance() {
     use windows_sys::Win32::{
         Foundation::{HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE, SetHandleInformation},
         System::Console::{GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE},
@@ -448,6 +495,21 @@ fn exit(body: Value, code: i32) -> ! {
 }
 pub(crate) fn finish(paths: &Value) -> ! {
     exit(json!({"ok":true,"cancelled":false,"paths":paths}), 0)
+}
+pub(crate) fn direct_dialog() -> bool {
+    std::env::var_os("FILESKIFF_DIALOG_DIRECT").as_deref() == Some(std::ffi::OsStr::new("1"))
+}
+
+/// Leave the host's native dialog untouched. This must be distinct from
+/// cancelling the entire open/save operation, including on startup failure.
+pub(crate) fn return_native() -> ! {
+    if !direct_dialog() {
+        cancel();
+    }
+    exit(
+        json!({"ok":false,"cancelled":false,"error":"use_system_dialog","paths":[]}),
+        3,
+    )
 }
 pub(crate) fn cancel() -> ! {
     exit(
@@ -618,6 +680,27 @@ mod tests {
         assert!(p.submit(&selection).is_err());
         crate::shelf::request(&json!({"action":"add","paths":[another]})).unwrap();
         assert!(p.submit(&selection).is_err());
+    }
+
+    #[test]
+    fn companion_returns_existing_name_without_writing_or_bypassing_standalone_checks() {
+        let root = tempfile::tempdir().unwrap();
+        let file = root.path().join("已有文件.txt");
+        std::fs::write(&file, b"unchanged").unwrap();
+        let mut p = picker(&["--save-file", "--filter", "*.txt"]);
+        let args = json!({"paths":[file]});
+        assert_eq!(p.submit(&args).unwrap()["confirmOverwrite"], json!(file));
+        Arc::get_mut(&mut p).unwrap().return_to_dialog = true;
+        assert_eq!(p.config()["returnToDialog"], true);
+        assert_eq!(p.submit(&args).unwrap()["paths"], args["paths"]);
+        assert_eq!(std::fs::read(&file).unwrap(), b"unchanged");
+        let folder = root.path().join("folder.txt");
+        std::fs::create_dir(&folder).unwrap();
+        assert!(p.submit(&json!({"paths":[folder]})).is_err());
+        assert!(
+            p.submit(&json!({"paths":[root.path().join("wrong.exe")]}))
+                .is_err()
+        );
     }
 
     #[test]

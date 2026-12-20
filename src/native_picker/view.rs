@@ -1,0 +1,1249 @@
+use super::*;
+include!("navigation.rs");
+include!("hover_card.rs");
+include!("details.rs");
+// ASCII-only folding leaves byte offsets into the original UTF-8 file
+// name valid. Highlight actual literals, never a guessed pinyin alignment.
+fn literal_hits(name: &str, term: &str) -> Vec<std::ops::Range<usize>> {
+    let mut runs = Vec::new();
+    let lower = name.to_ascii_lowercase();
+    for word in term.split_whitespace().take(12) {
+        let word = word.trim_matches('"');
+        if word.is_empty() || word.len() > name.len() || word.starts_with('-') || word.contains(':')
+        {
+            continue;
+        }
+        for (at, _) in lower.match_indices(&word.to_ascii_lowercase()) {
+            runs.push(at..at + word.len());
+        }
+    }
+    runs.sort_unstable_by_key(|r| r.start);
+    let mut merged: Vec<std::ops::Range<usize>> = vec![];
+    for r in runs {
+        if let Some(prev) = merged.last_mut()
+            && prev.end >= r.start
+        {
+            prev.end = prev.end.max(r.end);
+        } else {
+            merged.push(r);
+        }
+    }
+    merged
+}
+fn display_name(row: &Row, extensions: bool) -> String {
+    if extensions || row.dir {
+        return row.name.clone();
+    }
+    let name = Path::new(&row.name);
+    // Always identify launchable files, even when hiding ordinary suffixes.
+    if name.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+        matches!(
+            e.to_ascii_lowercase().as_str(),
+            "exe"
+                | "scr"
+                | "com"
+                | "pif"
+                | "bat"
+                | "cmd"
+                | "ps1"
+                | "msi"
+                | "vbs"
+                | "js"
+                | "lnk"
+                | "url"
+                | "hta"
+                | "reg"
+                | "cpl"
+                | "wsf"
+                | "msp"
+                | "mst"
+                | "vbe"
+                | "jse"
+                | "wsh"
+                | "msc"
+                | "dll"
+                | "sys"
+                | "psm1"
+                | "appref-ms"
+                | "msix"
+                | "appx"
+                | "chm"
+                | "jar"
+                | "py"
+                | "sh"
+        )
+    }) {
+        return row.name.clone();
+    }
+    name.file_stem()
+        .and_then(|n| n.to_str())
+        .unwrap_or(&row.name)
+        .to_owned()
+}
+use gpui_component::{scroll::Scrollbar, tooltip::Tooltip};
+
+#[derive(Copy, Clone)]
+pub(super) struct Palette {
+    pub(super) bg: Hsla,
+    pub(super) panel: Hsla,
+    pub(super) edge: Hsla,
+    pub(super) ink: Hsla,
+    pub(super) dim: Hsla,
+    pub(super) active: Hsla,
+    pub(super) on_active: Hsla,
+    pub(super) soft: Hsla,
+    pub(super) over: Hsla,
+    pub(super) danger: Hsla,
+}
+impl Palette {
+    pub(super) fn new(dark: bool) -> Self {
+        let c = |light, dark_color| rgb(if dark { dark_color } else { light }).into();
+        Self {
+            bg: c(0xffffff, 0x191f26),
+            panel: c(0xf4f7f8, 0x151a20),
+            edge: c(0xdce4e5, 0x303b46),
+            ink: c(0x172d38, 0xe9f0f6),
+            dim: c(0x576d7c, 0xa7b7c7),
+            active: c(0x006f65, 0x6edbcc),
+            on_active: c(0xffffff, 0x112925),
+            soft: c(0xd7eeea, 0x20443f),
+            over: c(0xeff5f4, 0x26313b),
+            danger: c(0xb83d33, 0xff9c90),
+        }
+    }
+}
+pub(super) fn glyph(text: &'static str) -> Div {
+    div()
+        .font_family("Segoe Fluent Icons")
+        .text_size(px(15.))
+        .child(text)
+}
+pub(super) fn bytes(n: u64) -> String {
+    if n < 1024 {
+        return format!("{n} B");
+    }
+    let mut d = n as f64;
+    for unit in ["KB", "MB", "GB", "TB", "PB"] {
+        d /= 1024.;
+        if d < 1024. {
+            return format!("{d:.1} {unit}");
+        }
+    }
+    format!("{n} B")
+}
+pub(super) fn action(
+    id: &'static str,
+    label: &'static str,
+    p: Palette,
+    primary: bool,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .justify_center()
+        .flex_shrink_0()
+        .h(px(34.))
+        .px_4()
+        .rounded_md()
+        .cursor_pointer()
+        .border_1()
+        .text_size(px(13.))
+        .font_weight(FontWeight::MEDIUM)
+        .border_color(if primary { p.active } else { p.edge })
+        .bg(if primary { p.active } else { p.bg })
+        .text_color(if primary { p.on_active } else { p.ink })
+        .hover(move |b| {
+            b.bg(if primary {
+                p.active.opacity(0.84)
+            } else {
+                p.over
+            })
+        })
+        .child(label)
+}
+pub(super) fn icon_button(id: &'static str, sym: &'static str, p: Palette) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .justify_center()
+        .w(px(30.))
+        .h(px(32.))
+        .flex_shrink_0()
+        .rounded_md()
+        .cursor_pointer()
+        .hover(move |b| b.bg(p.over).text_color(p.active))
+        .child(glyph(sym))
+}
+
+impl Browser {
+    pub(super) fn filter_width(&self) -> f32 {
+        if self.session.mode == Mode::Browse && self.source == "search" {
+            (self.pane_width * 0.44).clamp(160., 520.)
+        } else {
+            190.
+        }
+    }
+    pub(super) fn toolbar(&mut self, p: Palette, w: &Window, cx: &mut Context<Self>) -> Div {
+        let mode = self.session.mode;
+        div()
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .gap_1()
+            .px_3()
+            .h(px(if mode == Mode::Browse { 40. } else { 58. }))
+            .border_b_1()
+            .border_color(p.edge)
+            .child(
+                icon_button("back", "\u{e72b}", p)
+                    .when(self.back.is_empty() && self.source.is_empty(), |d| {
+                        d.opacity(0.35)
+                    })
+                    .on_click(cx.listener(|s, _, w, cx| s.history(true, w, cx))),
+            )
+            .child(
+                icon_button("forward", "\u{e72a}", p)
+                    .when(self.forward.is_empty(), |d| d.opacity(0.35))
+                    .on_click(cx.listener(|s, _, w, cx| s.history(false, w, cx))),
+            )
+            .child(
+                icon_button("up", "\u{e74a}", p).on_click(cx.listener(|s, _, w, cx| s.up(w, cx))),
+            )
+            .child(
+                icon_button("refresh", "\u{e72c}", p).on_click(cx.listener(|s, _, w, cx| {
+                    if s.session.mode == Mode::Browse {
+                        s.manual_refresh(w, cx);
+                    } else {
+                        s.reload(w, cx);
+                    }
+                })),
+            )
+            .when(mode != Mode::Browse && self.source.is_empty(), |d| {
+                d.child(
+                    icon_button("new-folder", "\u{e8f4}", p)
+                        .on_click(cx.listener(|s, _, w, cx| s.ask_folder(w, cx))),
+                )
+            })
+            .child(
+                div()
+                    .ml_1()
+                    .mr_1()
+                    .flex_1()
+                    .min_w_0()
+                    .when(mode == Mode::Browse, |d| {
+                        if self.source == "bin"
+                            && !self.location.read(cx).focus_handle(cx).is_focused(w)
+                        {
+                            d.child(
+                                div()
+                                    .id("bin-location")
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .px_3()
+                                    .h(px(33.))
+                                    .bg(p.panel)
+                                    .border_1()
+                                    .border_color(p.edge)
+                                    .rounded_md()
+                                    .text_size(px(13.))
+                                    .child(glyph("\u{e74d}").text_color(p.active))
+                                    .child(t("回收站", "Recycle Bin"))
+                                    .on_click(
+                                        cx.listener(|s, _, w, cx| {
+                                            s.focus_input(&s.location, w, cx)
+                                        }),
+                                    ),
+                            )
+                        } else {
+                            d.child(self.breadcrumbs(p, w, cx))
+                        }
+                    })
+                    .when(mode != Mode::Browse, |d| {
+                        d.child(Input::new(&self.location))
+                    }),
+            )
+            .when(mode == Mode::Browse, |d| {
+                d.child(self.favorite_action(p, cx))
+            })
+            .child(
+                div()
+                    .w(px(self.filter_width()))
+                    .child(Input::new(&self.filter)),
+            )
+            .when(self.session.recipient.is_some(), |d| {
+                d.child(
+                    action(
+                        "system-dialog",
+                        t("使用系统窗口", "Use system dialog"),
+                        p,
+                        false,
+                    )
+                    .gap_2()
+                    .ml_1()
+                    .child(div().text_size(px(11.)).text_color(p.dim).child("F12"))
+                    .on_click(cx.listener(|s, _, _, _| {
+                        if !s.saving {
+                            picker::return_native();
+                        }
+                    })),
+                )
+            })
+    }
+    pub(super) fn sidebar_view(
+        &mut self,
+        p: Palette,
+        shelf_open: bool,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let mut side = div()
+            .id("sidebar")
+            .map(|d| {
+                if self.session.mode == Mode::Browse {
+                    d.flex_1().min_h_0().w_full()
+                } else {
+                    d.w(px(166.))
+                        .h_full()
+                        .flex_shrink_0()
+                        .border_r_1()
+                        .border_color(p.edge)
+                }
+            })
+            .flex()
+            .flex_col()
+            .gap_1()
+            .px_2()
+            .py_3()
+            .bg(p.panel)
+            .overflow_y_scroll();
+        let sources = [
+            ("search", "\u{e721}", t("全盘搜索", "Search")),
+            ("tabs", "\u{e8a7}", t("标签页", "Folder tabs")),
+            ("recent", "\u{e81c}", t("最近", "Recent")),
+            ("shelf", "\u{e7b8}", t("暂存", "Shelf")),
+            ("bin", "\u{e74d}", t("回收站", "Recycle Bin")),
+        ];
+        let compact = self.session.mode == Mode::Browse && self.session.roots.is_empty();
+        for (id, icon, title) in sources {
+            if compact && id != "search" {
+                continue;
+            }
+            if (self.session.mode == Mode::Browse && id == "tabs")
+                || (self.session.mode != Mode::Browse && id == "bin")
+            {
+                continue;
+            }
+            let active = self.source == id || (shelf_open && id == "shelf");
+            side = side.child(
+                div()
+                    .id(id)
+                    .rounded_md()
+                    .h(px(34.))
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .px_3()
+                    .flex_shrink_0()
+                    .cursor_pointer()
+                    .when(active, |d| d.bg(p.soft).text_color(p.active))
+                    .hover(move |d| d.bg(if active { p.soft } else { p.over }))
+                    .child(glyph(icon).text_color(if active || id == "search" {
+                        p.active
+                    } else {
+                        p.dim
+                    }))
+                    .child(div().truncate().child(title))
+                    .when(self.session.mode == Mode::Browse && id == "shelf", |d| {
+                        d.tooltip(|w, cx| {
+                            Tooltip::new(t("切换暂存栏  F3", "Toggle shelf  F3")).build(w, cx)
+                        })
+                    })
+                    .when(id == "search", |d| {
+                        d.tooltip(|w, cx| {
+                            Tooltip::new(t("全盘搜索", "Search all drives")).build(w, cx)
+                        })
+                    })
+                    .on_click(cx.listener(move |s, _, w, cx| s.browse_source(id, w, cx))),
+            );
+        }
+        side = side.child(
+            div()
+                .mt_3()
+                .px_3()
+                .mb_1()
+                .text_size(px(12.))
+                .text_color(p.dim)
+                .child(t("常用位置", "Favorites")),
+        );
+        if compact {
+            side = side.child(self.quick_folders(p, shelf_open, cx));
+        }
+        for (i, (title, path)) in self.sidebar.iter().enumerate() {
+            let path = path.clone();
+            let active = path.eq_ignore_ascii_case(&self.session.path) && self.source.is_empty();
+            let icon = self.icons.icon(&path, true, cx);
+            side = side.child(
+                div()
+                    .id(("place", i))
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .flex_shrink_0()
+                    .rounded_md()
+                    .px_3()
+                    .h(px(34.))
+                    .cursor_pointer()
+                    .when(active, |d| d.bg(p.soft).text_color(p.active))
+                    .hover(move |d| d.bg(if active { p.soft } else { p.over }))
+                    .child(icon)
+                    .child(div().truncate().child(title.clone()))
+                    .on_click(cx.listener(move |s, _, w, cx| s.go(path.clone(), w, cx))),
+            );
+        }
+        if compact {
+            side = side.child(self.drive_panel(p, cx));
+        }
+        side
+    }
+    fn heading(&self, p: Palette, cx: &mut Context<Self>) -> Div {
+        let browse = self.session.mode == Mode::Browse;
+        let cols = DetailColumns::new(self.pane_width, browse);
+        let mut header = div()
+            .h(px(if browse { 30. } else { 35. }))
+            .flex()
+            .items_center()
+            .flex_shrink_0()
+            .px_2()
+            .when(browse, |d| d.pl(px(10.)))
+            .border_b_1()
+            .border_color(p.edge)
+            .text_size(px(12.))
+            .text_color(p.dim);
+        for (idx, (sort, title, width)) in [
+            (Sort::Name, t("名称", "Name"), 0.),
+            (
+                Sort::Time,
+                if browse {
+                    t("修改日期", "Date modified")
+                } else {
+                    t("修改时间", "Modified")
+                },
+                cols.modified,
+            ),
+            (Sort::Type, t("类型", "Type"), cols.kind),
+            (Sort::Size, t("大小", "Size"), cols.size),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            if sort != Sort::Name && width == 0. {
+                continue;
+            }
+            let search = self.source == "search" && self.session.mode == Mode::Browse;
+            let (active, descending) = if search {
+                self.search
+                    .query
+                    .order
+                    .map_or((false, false), |(key, desc)| (sort == key, desc))
+            } else {
+                (sort == self.sort, self.reverse)
+            };
+            header = header.child(
+                div()
+                    .id(("column", idx))
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .h_full()
+                    .px_2()
+                    .when(width == 0., |d| d.flex_1().min_w_0())
+                    .when(width != 0., |d| d.w(px(width)).flex_shrink_0())
+                    .when(browse && width != 0., |d| {
+                        d.border_l_1().border_color(p.edge)
+                    })
+                    .when(sort == Sort::Size, |d| d.justify_end())
+                    .cursor_pointer()
+                    .hover(move |d| {
+                        d.bg(p.over)
+                            .text_color(if active { p.active } else { p.ink })
+                    })
+                    .when(active, |d| d.text_color(p.active))
+                    .child(div().min_w_0().truncate().child(title))
+                    .when(active, |d| {
+                        d.child(
+                            glyph(if descending { "\u{e70d}" } else { "\u{e70e}" })
+                                .text_size(px(10.)),
+                        )
+                    })
+                    .on_click(cx.listener(move |s, _, w, cx| {
+                        cx.stop_propagation();
+                        if search {
+                            s.search.query.order = Some((
+                                sort,
+                                if active {
+                                    !descending
+                                } else {
+                                    matches!(sort, Sort::Time | Sort::Size)
+                                },
+                            ));
+                            s.search.query.offset = 0;
+                            s.reload(w, cx);
+                            return;
+                        }
+                        s.reverse = if s.sort == sort {
+                            !s.reverse
+                        } else {
+                            matches!(sort, Sort::Time | Sort::Size)
+                        };
+                        let last = s.cursor.and_then(|i| s.shown.get(i)).copied();
+                        s.sort = sort;
+                        s.shown.sort_unstable();
+                        s.order();
+                        s.cursor = last.and_then(|v| s.shown.iter().position(|n| *n == v));
+                        s.anchor = s.cursor;
+                        if let Some(pos) = s.cursor {
+                            s.scroll
+                                .scroll_to_item(pos / s.columns(), ScrollStrategy::Nearest);
+                        }
+                        cx.notify();
+                    })),
+            );
+        }
+        header
+    }
+    fn list_view(&mut self, p: Palette, w: &Window, cx: &mut Context<Self>) -> Div {
+        let mut body = div()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .h_full()
+            .flex()
+            .flex_col();
+        if self.source == "search" && self.session.mode == Mode::Browse {
+            body = body.child(self.search_controls(p, w, cx));
+        } else if self.is_shelf_panel() {
+            body = body.child(self.shelf_header(p, cx));
+            if self.rows.is_empty() && !self.busy && self.error.is_empty() {
+                return body.child(self.shelf_empty(p));
+            }
+        } else if !self.source.is_empty() {
+            let title = match self.source.as_str() {
+                "tabs" => t("标签页", "Folder tabs"),
+                "search" => t("全盘搜索", "Search all drives"),
+                "recent" => t("最近", "Recent"),
+                "shelf" => t("暂存", "Shelf"),
+                "downloads" => t("下载", "Downloads"),
+                _ => t("常用位置", "Favorites"),
+            };
+            body = body.child(
+                div()
+                    .px_4()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .flex_shrink_0()
+                    .h(px(35.))
+                    .bg(p.soft)
+                    .text_color(p.active)
+                    .child(title)
+                    .child(
+                        icon_button("close-source", "\u{e711}", p)
+                            .on_click(cx.listener(|s, _, w, cx| s.history(true, w, cx))),
+                    ),
+            );
+        }
+        body = body.child(self.heading(p, cx));
+        if self.shown.is_empty() {
+            self.sizes.suspend();
+            let text = if self.busy {
+                t("加载中…", "Loading…")
+            } else if !self.error.is_empty() {
+                ""
+            } else if self.source == "search" && self.session.mode == Mode::Browse {
+                self.search_empty_label()
+            } else if self.source == "search" && self.filter.read(cx).value().is_empty() {
+                t("搜索文件名", "Search file names")
+            } else {
+                t("没有符合条件的项目", "No matching items")
+            };
+            return body.child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .items_center()
+                    .justify_center()
+                    .text_color(p.dim)
+                    .child(text),
+            );
+        }
+        if self.tile_edge > 0 && self.session.mode == Mode::Browse {
+            self.schedule_sizes(0..0, cx);
+            return body.child(self.grid_view(p, cx));
+        }
+        let list = uniform_list(
+            "rows",
+            self.shown.len(),
+            cx.processor(move |s, range: std::ops::Range<usize>, window, cx| {
+                let browse = s.session.mode == Mode::Browse;
+                let cols = DetailColumns::new(s.pane_width, browse);
+                let height = s.detail_row_height();
+                s.size_viewport(
+                    if cols.size > 0. { range.clone() } else { 0..0 },
+                    window,
+                    cx,
+                );
+                range
+                    .map(|i| {
+                        let idx = s.shown[i];
+                        let row = &s.rows[idx];
+                        let selected = s.selected.contains(&idx);
+                        let icon = s.icons.icon(&row.path, row.dir, cx);
+                        let multi = !s.source.is_empty() && s.source != "downloads";
+                        let label = div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .child(div().truncate().child({
+                                let name = display_name(
+                                    row,
+                                    s.session.mode != Mode::Browse || s.session.options.extensions,
+                                );
+                                if s.source == "search" && s.session.mode == Mode::Browse {
+                                    let hits =
+                                        literal_hits(&name, s.filter.read(cx).value().as_ref());
+                                    let style = HighlightStyle {
+                                        color: Some(p.active),
+                                        font_weight: Some(FontWeight::BOLD),
+                                        ..Default::default()
+                                    };
+                                    StyledText::new(name)
+                                        .with_highlights(hits.into_iter().map(|r| (r, style)))
+                                        .into_any_element()
+                                } else {
+                                    name.into_any_element()
+                                }
+                            }))
+                            .when(multi, |d| {
+                                let place = Path::new(&row.path)
+                                    .parent()
+                                    .map(|p| p.display().to_string())
+                                    .unwrap_or_default();
+                                d.child(
+                                    div()
+                                        .truncate()
+                                        .text_size(px(11.))
+                                        .text_color(p.dim)
+                                        .child(place),
+                                )
+                            });
+                        let size = if row.dir {
+                            s.folder_reading(idx)
+                                .map(folder_sizes::Reading::label)
+                                .unwrap_or_default()
+                        } else {
+                            bytes(row.bytes)
+                        };
+                        // A virtual row number is reused on page turns and
+                        // index refresh. Bind hover/drag state to the file.
+                        let full_path = SharedString::from(row.path.clone());
+                        let item = div()
+                            .id(full_path.clone())
+                            .when(s.session.options.tips, |d| {
+                                d.tooltip(HoverCard::builder(
+                                    row,
+                                    p,
+                                    &s.session,
+                                    s.folder_reading(idx),
+                                ))
+                            })
+                            .w_full()
+                            .flex()
+                            .items_center()
+                            .h(px(height))
+                            .when(browse, |d| d.text_size(px(13.)).line_height(px(18.)))
+                            .px_2()
+                            .border_l_2()
+                            .border_color(if selected {
+                                p.active
+                            } else {
+                                gpui::transparent_black()
+                            })
+                            .when(selected, |d| d.bg(p.soft))
+                            .hover(move |d| d.bg(if selected { p.soft } else { p.over }))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .min_w_0()
+                                    .flex_1()
+                                    .gap_2()
+                                    .px_2()
+                                    .child(icon)
+                                    .child(label),
+                            )
+                            .when(cols.modified > 0., |d| {
+                                d.child(
+                                    div()
+                                        .px_2()
+                                        .flex_shrink_0()
+                                        .w(px(cols.modified))
+                                        .truncate()
+                                        .when(browse, |d| {
+                                            d.font_family("Segoe UI").text_size(px(12.))
+                                        })
+                                        .text_color(p.dim)
+                                        .child(cols.date(&row.modified).to_owned()),
+                                )
+                            })
+                            .when(cols.kind > 0., |d| {
+                                d.child(
+                                    div()
+                                        .px_2()
+                                        .flex_shrink_0()
+                                        .w(px(cols.kind))
+                                        .text_size(px(12.))
+                                        .text_color(p.dim)
+                                        .truncate()
+                                        .child(type_name(row)),
+                                )
+                            })
+                            .when(cols.size > 0., |d| {
+                                d.child(
+                                    div()
+                                        .px_2()
+                                        .w(px(cols.size))
+                                        .flex_shrink_0()
+                                        .truncate()
+                                        .when(browse, |d| {
+                                            d.font_family("Segoe UI").text_size(px(12.))
+                                        })
+                                        .text_right()
+                                        .text_color(p.dim)
+                                        .child(size),
+                                )
+                            });
+                        s.interactive_item(item, i, cx)
+                    })
+                    .collect::<Vec<_>>()
+            }),
+        )
+        .track_scroll(&self.scroll)
+        .flex_1()
+        .min_h_0()
+        .w_full();
+        body.child(
+            div()
+                .relative()
+                .flex()
+                .flex_1()
+                .min_h_0()
+                .min_w_0()
+                .child(list)
+                .child(Scrollbar::vertical(&self.scroll).viewport_from_layout()),
+        )
+    }
+
+    fn interactive_item(
+        &self,
+        item: Stateful<Div>,
+        i: usize,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let s = self;
+        let item = item
+            .when(s.session.mode == Mode::Browse, |d| {
+                d.on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |this, e: &MouseDownEvent, w, cx| {
+                        cx.stop_propagation();
+                        cx.emit(PaneEvent::Activate);
+                        this.open_context(Some(i), e.position, w, cx);
+                    }),
+                )
+                .on_mouse_down(
+                    MouseButton::Middle,
+                    cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        if let Some(row) = this.shown.get(i).and_then(|id| this.rows.get(*id))
+                            && row.dir
+                        {
+                            cx.emit(PaneEvent::OpenTab(row.path.clone()));
+                        }
+                    }),
+                )
+            })
+            .on_click(cx.listener(move |this, ev: &ClickEvent, w, cx| {
+                cx.stop_propagation();
+                let m = ev.modifiers();
+                if ev.click_count() >= 2 {
+                    this.open_item(i, w, cx);
+                } else {
+                    if this.session.mode == Mode::Browse {
+                        cx.emit(PaneEvent::Activate);
+                    }
+                    this.select(i, m.control, m.shift, w, cx);
+                }
+            }));
+        if s.session.mode == Mode::Browse {
+            s.row(item, i, cx)
+        } else {
+            item
+        }
+    }
+
+    fn grid_view(&self, p: Palette, cx: &mut Context<Self>) -> Div {
+        let cols = self.columns();
+        let edge = self.tile_edge as f32;
+        let compact = edge <= 20.;
+        let height = if compact { edge + 14. } else { edge + 50. };
+        let list = uniform_list(
+            "icon-rows",
+            self.shown.len().div_ceil(cols),
+            cx.processor(move |s, range: std::ops::Range<usize>, _, cx| {
+                s.tiles.begin_frame();
+                range
+                    .map(|n| {
+                        let start = n * cols;
+                        let end = (start + cols).min(s.shown.len());
+                        let mut line = div().w_full().flex().h(px(height)).px_1().py_1();
+                        for i in start..end {
+                            let idx = s.shown[i];
+                            let row = &s.rows[idx];
+                            let image = if compact {
+                                s.icons.sized(&row.path, row.dir, edge, cx)
+                            } else {
+                                s.tiles.preview(row, edge, cx).unwrap_or_else(|| {
+                                    s.icons.sized(&row.path, row.dir, edge.min(64.), cx)
+                                })
+                            };
+                            let selected = s.selected.contains(&idx);
+                            let title = display_name(row, s.session.options.extensions);
+                            let tip = SharedString::from(row.path.clone());
+                            let item = div()
+                                .id(tip.clone())
+                                .flex()
+                                .when(!compact, |v| v.flex_col().justify_center())
+                                .items_center()
+                                .w(relative(1.0 / cols as f32))
+                                .h_full()
+                                .rounded_md()
+                                .px_1()
+                                .gap_1()
+                                .border_1()
+                                .border_color(if selected {
+                                    p.active.opacity(0.65)
+                                } else {
+                                    transparent_black()
+                                })
+                                .when(selected, |d| d.bg(p.soft))
+                                .hover(move |d| d.bg(if selected { p.soft } else { p.over }))
+                                .when(s.session.options.tips, |d| {
+                                    d.tooltip(HoverCard::builder(
+                                        row,
+                                        p,
+                                        &s.session,
+                                        s.folder_reading(idx),
+                                    ))
+                                })
+                                .child(
+                                    div()
+                                        .h(px(edge))
+                                        .when(!compact, |v| v.w_full())
+                                        .when(compact, |v| v.w(px(edge + 6.)).flex_none())
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .child(image),
+                                )
+                                .child(
+                                    div()
+                                        .when(compact, |v| v.flex_1().min_w_0())
+                                        .when(!compact, |v| v.w_full().text_center())
+                                        .truncate()
+                                        .text_size(px(13.))
+                                        .child(title),
+                                );
+                            line = line.child(s.interactive_item(item, i, cx));
+                        }
+                        line
+                    })
+                    .collect::<Vec<_>>()
+            }),
+        )
+        .track_scroll(&self.scroll)
+        .flex_1()
+        .min_h_0()
+        .w_full();
+        div()
+            .relative()
+            .flex()
+            .flex_1()
+            .min_h_0()
+            .min_w_0()
+            .child(list)
+            .child(Scrollbar::vertical(&self.scroll).viewport_from_layout())
+    }
+
+    fn layouts(&self, p: Palette, cx: &mut Context<Self>) -> Div {
+        let mut strip = div().flex().items_center().gap_1().flex_shrink_0();
+        for (id, edge, symbol, title) in [
+            ("details", 0, "\u{e9d2}", t("详细信息", "Details")),
+            ("list", 20, "\u{e8fd}", t("列表", "List")),
+            ("small", 16, "\u{f0e2}", t("小图标", "Small icons")),
+            ("medium", 56, "\u{eca5}", t("中图标", "Medium icons")),
+            ("large", 96, "\u{e91b}", t("大图标", "Large icons")),
+        ] {
+            let active = self.tile_edge == edge;
+            strip = strip.child(
+                icon_button(id, symbol, p)
+                    .size(px(24.))
+                    .when(active, |d| d.text_color(p.active).bg(p.soft))
+                    .tooltip(move |w, cx| Tooltip::new(format!("{title}    F7")).build(w, cx))
+                    .on_click(cx.listener(move |s, _, _, cx| s.change_view(edge, cx))),
+            );
+        }
+        strip
+    }
+    fn footer(&mut self, p: Palette, cx: &mut Context<Self>) -> Div {
+        let mode = self.session.mode;
+        let mut bottom = div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .px_4()
+            .py_3()
+            .flex_shrink_0()
+            .bg(p.panel)
+            .border_t_1()
+            .border_color(p.edge);
+        if !self.error.is_empty() {
+            bottom = bottom.child(
+                div()
+                    .text_color(p.danger)
+                    .truncate()
+                    .child(self.error.clone()),
+            );
+        }
+        if mode == Mode::Browse {
+            bottom = bottom.py_1().px_3().min_h(px(30.)).justify_center();
+            let detail = if self.selected.len() > 1 {
+                self.selection_size()
+            } else {
+                self.at()
+                    .map(|r| {
+                        if self.pane_width < 610. {
+                            r.name.clone()
+                        } else {
+                            r.path.clone()
+                        }
+                    })
+                    .unwrap_or_default()
+            };
+            return bottom.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .text_color(p.dim)
+                    .text_size(px(12.))
+                    .child(if self.selected.is_empty() {
+                        format!("{} {}", self.shown.len(), t("项", "items"))
+                    } else {
+                        format!("{}  /  {}", self.selected.len(), self.shown.len())
+                    })
+                    .child(div().flex_1().truncate().child(detail))
+                    .when(self.pane_width > 550., |d| {
+                        d.child(t("空格预览", "Space to preview"))
+                    })
+                    .child(self.layouts(p, cx)),
+            );
+        }
+        let info = &self.session.config;
+        let dialog = info["returnToDialog"] == true;
+        let folder = mode == Mode::Folder;
+        let dir = self.active_dir().is_some() && !folder;
+        let label = if dir {
+            t("打开", "Open")
+        } else if self.session.recipient.is_some() {
+            match mode {
+                Mode::Save => t("保存", "Save"),
+                Mode::Folder => t("选择文件夹", "Select folder"),
+                _ => t("打开", "Open"),
+            }
+        } else if dialog {
+            t("填入原窗口", "Fill original dialog")
+        } else {
+            mode.title()
+        };
+        let filter = info["filter"]
+            .as_str()
+            .filter(|f| *f != "*.*")
+            .unwrap_or(t("所有文件", "All files"));
+        let mut row = div()
+            .flex()
+            .items_center()
+            .gap_3()
+            .child(if folder {
+                t("文件夹", "Folder")
+            } else {
+                t("文件名", "File name")
+            })
+            .child(div().flex_1().min_w_0().child(Input::new(&self.name)))
+            .when(!folder, |d| {
+                d.child(
+                    div()
+                        .max_w(px(105.))
+                        .truncate()
+                        .text_color(p.dim)
+                        .child(filter.to_owned()),
+                )
+            });
+        let editable = self.typed_path(cx);
+        let mut path = if self.typed || (mode == Mode::Save && self.selected.is_empty()) {
+            editable
+        } else {
+            self.at()
+                .map(|r| r.path.clone())
+                .unwrap_or_else(|| self.session.path.clone())
+        };
+        if mode == Mode::Save
+            && !dir
+            && !path.is_empty()
+            && Path::new(&path).extension().is_none()
+            && let Some(ext) = filter.split(';').next().and_then(|s| s.strip_prefix("*."))
+        {
+            path.push('.');
+            path.push_str(ext);
+        }
+        let missing = (self.typed || mode == Mode::Save) && path.is_empty()
+            || (!self.typed
+                && self.selected.is_empty()
+                && (mode == Mode::File || (folder && !self.source.is_empty())));
+        let valid_type = dir
+            || folder
+            || missing
+            || self
+                .session
+                .picker
+                .as_ref()
+                .is_none_or(|picker| picker.matches(&path));
+        let ready = !missing && !self.saving;
+        row = row
+            .child(
+                action("accept", label, p, true)
+                    .when(!ready, |b| b.opacity(0.45))
+                    .on_click(cx.listener(move |s, _, w, cx| {
+                        if ready {
+                            s.accept(w, cx);
+                        }
+                    })),
+            )
+            .child(
+                action("cancel", t("取消", "Cancel"), p, false)
+                    .on_click(|_, _, _| picker::cancel()),
+            );
+        let tip = if !valid_type {
+            t(
+                "文件类型不符合当前筛选条件。",
+                "The file type does not match the current filter.",
+            )
+            .to_owned()
+        } else if let Some(app) = &self.session.recipient {
+            crate::i18n::fmt!("交给 {app}", "Send to {app}"; app)
+        } else if dialog {
+            t("请在原窗口确认。", "Confirm in the original window.").to_owned()
+        } else {
+            t("空格预览", "Space to preview").to_owned()
+        };
+        bottom.child(row).child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .text_size(px(12.))
+                .text_color(p.dim)
+                .child(glyph("\u{e8b7}").text_color(p.active))
+                .child(div().flex_1().truncate().child(path))
+                .child(
+                    div()
+                        .max_w(px(300.))
+                        .truncate()
+                        .when(self.session.recipient.is_some(), |d| d.text_color(p.active))
+                        .when(!valid_type, |d| d.text_color(p.danger))
+                        .child(tip),
+                ),
+        )
+    }
+}
+impl Render for Browser {
+    fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = Palette::new(self.session.dark);
+        let content = div()
+            .size_full()
+            .relative()
+            .flex()
+            .flex_col()
+            .bg(p.bg)
+            .text_color(p.ink)
+            .text_size(px(14.))
+            .track_focus(&self.focus)
+            .when(self.session.mode != Mode::Browse, |d| {
+                d.capture_key_down(cx.listener(Self::keyboard))
+                    .child(self.toolbar(p, w, cx))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_h_0()
+                            .flex()
+                            .child(self.sidebar_view(p, false, cx))
+                            .child(self.list_view(p, w, cx)),
+                    )
+            })
+            .when(
+                self.session.mode == Mode::Browse && self.source == "bin",
+                |d| d.child(self.bin_view(p, cx)),
+            )
+            .when(
+                self.session.mode == Mode::Browse && self.source != "bin",
+                |d| {
+                    let area = div()
+                        .id("pane-body")
+                        .flex()
+                        .flex_1()
+                        .min_h_0()
+                        .min_w_0()
+                        .relative()
+                        .capture_any_mouse_down(
+                            cx.listener(|s, e, w, cx| s.marquee_begin(e, w, cx)),
+                        )
+                        .child(self.list_view(p, w, cx))
+                        .when_some(self.marquee_layer(p, cx), |d, layer| d.child(layer))
+                        .on_mouse_down(
+                            MouseButton::Right,
+                            cx.listener(|s, e: &MouseDownEvent, w, cx| {
+                                cx.emit(PaneEvent::Activate);
+                                s.open_context(None, e.position, w, cx);
+                            }),
+                        )
+                        .on_click(cx.listener(|s, _, w, cx| {
+                            cx.emit(PaneEvent::Activate);
+                            if !s.ops.modal() && s.marquee.is_none() {
+                                s.clear_selection(w, cx);
+                                s.focus.focus(w, cx);
+                                cx.notify();
+                            }
+                        }));
+                    d.child(self.drop_area(area, None, cx))
+                },
+            )
+            .when(self.source != "bin", |d| d.child(self.footer(p, cx)));
+        if self.session.mode == Mode::Browse {
+            return content;
+        }
+        self.with_modals(content, p, cx)
+    }
+}
+
+impl Browser {
+    pub(super) fn with_modals(&mut self, content: Div, p: Palette, cx: &mut Context<Self>) -> Div {
+        if self.creating {
+            return content.child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .bg(rgba(0x00000075))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .occlude()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .p_5()
+                            .gap_4()
+                            .w(px(400.))
+                            .rounded_lg()
+                            .bg(p.bg)
+                            .child(t("新建文件夹", "New folder"))
+                            .child(Input::new(&self.folder_input))
+                            .when(!self.error.is_empty(), |d| {
+                                d.child(div().text_color(p.danger).child(self.error.clone()))
+                            })
+                            .child(
+                                div()
+                                    .flex()
+                                    .justify_end()
+                                    .gap_2()
+                                    .child(
+                                        action("dismiss", t("取消", "Cancel"), p, false).on_click(
+                                            cx.listener(|s, _, w, cx| {
+                                                if !s.saving {
+                                                    s.cancel_folder(w, cx);
+                                                }
+                                            }),
+                                        ),
+                                    )
+                                    .child(
+                                        action("create", t("创建", "Create"), p, true).on_click(
+                                            cx.listener(|s, _, w, cx| s.make_folder(w, cx)),
+                                        ),
+                                    ),
+                            ),
+                    ),
+            );
+        }
+        if let Some(path) = &self.overwrite {
+            content.child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .bg(rgba(0x00000075))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .occlude()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .p_5()
+                            .gap_4()
+                            .w(px(410.))
+                            .rounded_lg()
+                            .bg(p.bg)
+                            .child(t(
+                                "同名文件已存在，是否替换？",
+                                "Replace the existing file?",
+                            ))
+                            .child(
+                                div()
+                                    .text_color(p.dim)
+                                    .child(path.as_str().unwrap_or_default().to_owned()),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .justify_end()
+                                    .gap_2()
+                                    .child(action("keep", t("取消", "Cancel"), p, false).on_click(
+                                        cx.listener(|s, _, _, cx| {
+                                            s.overwrite = None;
+                                            cx.notify();
+                                        }),
+                                    ))
+                                    .child(
+                                        action("replace", t("替换", "Replace"), p, true)
+                                            .on_click(cx.listener(|s, _, w, cx| s.accept(w, cx))),
+                                    ),
+                            ),
+                    ),
+            )
+        } else {
+            content
+        }
+    }
+}

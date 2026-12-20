@@ -119,7 +119,7 @@ fn cancelled() -> String {
     t("请求已更新。", "The request was superseded.").into()
 }
 
-fn read_block(input: &mut impl Read, limit: usize) -> io::Result<Vec<u8>> {
+pub(crate) fn read_block(input: &mut impl Read, limit: usize) -> io::Result<Vec<u8>> {
     let mut size = [0; 4];
     input.read_exact(&mut size)?;
     let len = u32::from_le_bytes(size) as usize;
@@ -131,7 +131,7 @@ fn read_block(input: &mut impl Read, limit: usize) -> io::Result<Vec<u8>> {
     Ok(block)
 }
 
-fn write_block(out: &mut impl Write, block: &[u8], limit: usize) -> io::Result<()> {
+pub(crate) fn write_block(out: &mut impl Write, block: &[u8], limit: usize) -> io::Result<()> {
     if block.len() > limit {
         return Err(io::ErrorKind::InvalidData.into());
     }
@@ -142,6 +142,11 @@ fn write_block(out: &mut impl Write, block: &[u8], limit: usize) -> io::Result<(
 // There is deliberately no generic dispatch here. This entry point handles
 // one typed read request from a pipe; it cannot perform file operations.
 pub(crate) fn serve() -> io::Result<()> {
+    require_pipes()?;
+    serve_request()
+}
+
+pub(crate) fn require_pipes() -> io::Result<()> {
     use windows_sys::Win32::Storage::FileSystem::{FILE_TYPE_PIPE, GetFileType};
     use windows_sys::Win32::System::Console::{GetStdHandle, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE};
     unsafe {
@@ -151,6 +156,10 @@ pub(crate) fn serve() -> io::Result<()> {
             return Err(io::ErrorKind::InvalidInput.into());
         }
     }
+    Ok(())
+}
+
+fn serve_request() -> io::Result<()> {
     let mut input = io::stdin().lock();
     let (locale, work): (String, Work) =
         serde_json::from_slice(&read_block(&mut input, REQUEST_LIMIT)?)?;
@@ -263,10 +272,10 @@ pub(crate) fn serve() -> io::Result<()> {
     Ok(())
 }
 
-struct Process {
+pub(crate) struct Process {
     // Drop the job first so that even a blocked decoder cannot be orphaned.
     _job: OwnedHandle,
-    child: Child,
+    pub(crate) child: Child,
 }
 
 impl Process {
@@ -304,6 +313,12 @@ impl Process {
     }
 
     fn start(exe: &Path) -> io::Result<Self> {
+        Self::isolated(exe, "--preview-worker")
+    }
+    pub(crate) fn player() -> io::Result<Self> {
+        Self::isolated(&std::env::current_exe()?, "--native-media-worker")
+    }
+    fn isolated(exe: &Path, task: &'static str) -> io::Result<Self> {
         let job = unsafe {
             let job = CreateJobObjectW(null(), null());
             if job.is_null() {
@@ -327,7 +342,7 @@ impl Process {
             return Err(io::Error::last_os_error());
         }
         let mut child = Command::new(exe)
-            .arg("--preview-worker")
+            .arg(task)
             .creation_flags(0x08000000)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

@@ -60,6 +60,7 @@ enum Dir {
 
 #[derive(Clone, Copy)]
 enum Kind {
+    FolderSizes,
     Recent,
     Shelf,
     DesktopLayout,
@@ -145,6 +146,7 @@ fn kind(parent: Dir, name: &str) -> Option<Kind> {
     use Dir::*;
     Some(match (parent, name) {
         (Rust | Scoped, "settings.json") => Kind::Settings,
+        (Rust | Scoped, crate::native_picker::folder_sizes::cache::FILE_NAME) => Kind::FolderSizes,
         (Rust | Scoped, crate::recent::FILE_NAME) => Kind::Recent,
         (Rust | Scoped, crate::shelf::FILE_NAME) => Kind::Shelf,
         (Rust | Scoped, crate::desktop_data::FILE_NAME) => Kind::DesktopLayout,
@@ -186,6 +188,7 @@ fn recognizable(kind: Kind, path: &Path, file: &File, len: u64) -> bool {
         use Kind::*;
         match kind {
             CopyLog => return Some(crate::copy_log::owns(path, file)),
+            FolderSizes => return Some(crate::native_picker::folder_sizes::cache::owns(file)),
             Recent => return Some(crate::recent::owns(file)),
             Shelf => return Some(crate::shelf::owns(file)),
             DesktopLayout => return Some(crate::desktop_data::owns(file)),

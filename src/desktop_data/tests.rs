@@ -1,5 +1,15 @@
 use super::*;
 
+#[test]
+fn widget_title_preserves_explicit_names_and_single_folder_labels() {
+    let default = t("桌面组件", "Desktop widget");
+    assert_eq!(widget_title(None, None), default);
+    assert_eq!(widget_title(Some(" "), Some("")), default);
+    assert_eq!(widget_title(Some(""), Some("Game")), "Game");
+    assert_eq!(widget_title(Some("个人应用"), Some("Game")), "个人应用");
+    assert_eq!(widget_title(Some("桌面窗口"), None), "桌面窗口");
+}
+
 // Build an old, already-imported profile without reintroducing an import
 // command into the user-facing API.
 fn old_profile(fixture: &Fixture, folder: &Path) -> Result<Desktop> {
@@ -144,6 +154,110 @@ impl Fixture {
         req["revision"] = self.run(json!({"action":"status"}))["revision"].clone();
         self.run(req)
     }
+}
+
+#[test]
+fn settings_defaults_are_read_only_and_scoped() {
+    let f = Fixture::new();
+    let other = Fixture::new();
+    let status = json!({"action":"status"});
+    let defaults = json!({"revision":0,"desktopSize":"medium","hidden":false,
+        "hideOnDoubleClick":true,"windowCount":0});
+    assert_eq!(preferences(&f.profile, &status).unwrap(), defaults);
+    assert!(!f.file().exists());
+    let saved = preferences(
+        &f.profile,
+        &json!({"action":"set","revision":0,
+        "desktopSize":"large","hidden":true,"hideOnDoubleClick":false}),
+    )
+    .unwrap();
+    assert_eq!(
+        saved,
+        json!({"revision":1,"desktopSize":"large","hidden":true,
+        "hideOnDoubleClick":false,"windowCount":0})
+    );
+    assert_eq!(preferences(&f.profile, &status).unwrap(), saved);
+    assert_eq!(preferences(&other.profile, &status).unwrap(), defaults);
+    assert!(!other.file().exists());
+    let surface = f.run(status);
+    assert_eq!(surface["hidden"], true);
+    assert_eq!(surface["layout"]["desktopSize"], "large");
+    assert_eq!(surface["layout"]["hideOnDoubleClick"], false);
+}
+
+#[test]
+fn settings_preserve_mapped_windows_and_reject_stale_writes_from_either_side() {
+    let f = Fixture::new();
+    let folder = f.profile.join("Mapped");
+    fs::create_dir(&folder).unwrap();
+    let a = f.change(json!({"action":"addGroup","path":folder}));
+    let saved = f.change(json!({"action":"save","layout":{
+        "desktopSize":"small", "spots":{"recycle-bin":{"screen":1,"col":2,"row":3}},
+        "windows":[{"id":"board","ids":[a["addedId"]],"opacity":0.6}]
+    }}));
+    let before = fs::read(f.file()).unwrap();
+    assert!(
+        preferences(
+            &f.profile,
+            &json!({"action":"set","revision":a["revision"],"hidden":true})
+        )
+        .is_err()
+    );
+    assert_eq!(fs::read(f.file()).unwrap(), before);
+    let updated = preferences(
+        &f.profile,
+        &json!({"action":"set","revision":saved["revision"],"hidden":true}),
+    )
+    .unwrap();
+    assert_eq!(
+        updated,
+        json!({"revision":3,"desktopSize":"small","hidden":true,
+        "hideOnDoubleClick":true,"windowCount":1})
+    );
+    assert!(
+        request(
+            &f.profile,
+            &json!({"action":"save","revision":saved["revision"],"layout":{"windows":[]}})
+        )
+        .is_err()
+    );
+    let mut expected: Value = serde_json::from_slice(&before).unwrap();
+    expected["revision"] = updated["revision"].clone();
+    expected["desktop"]["hidden"] = true.into();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&fs::read(f.file()).unwrap()).unwrap(),
+        expected
+    );
+}
+
+#[test]
+fn settings_reject_invalid_fields_or_another_installation() {
+    let f = Fixture::new();
+    for req in [
+        json!({"action":"set","hidden":true}),
+        json!({"action":"set","revision":0}),
+        json!({"action":"set","revision":0,"hidden":null}),
+        json!({"action":"set","revision":0,"hideOnDoubleClick":"false"}),
+        json!({"action":"set","revision":0,"desktopSize":"tiny"}),
+        json!({"action":"set","revision":0,"windows":[],"hidden":true}),
+        json!({"action":"save","revision":0,"layout":{}}),
+    ] {
+        assert!(preferences(&f.profile, &req).is_err());
+    }
+    let settings = json!({"active":0,"prefs":{},"tabs":[],"favorites":[],
+        "background":{"owner":f.profile.join("other.exe"),"desktop":true}});
+    fs::write(f.profile.join("settings.json"), settings.to_string()).unwrap();
+    let profile = crate::background::Profile::new(
+        f.profile.clone(),
+        vec![],
+        Some(f.profile.join("test.exe")),
+    );
+    assert!(
+        profile
+            .desktop_preferences(&json!({"action":"set","revision":0,"hidden":true}))
+            .is_err()
+    );
+    assert!(!f.file().exists());
 }
 
 #[test]
@@ -597,4 +711,31 @@ fn failed_tab_expansion_and_duplicate_window_patches_are_atomic() {
     assert_eq!(ids.len(), 24);
     assert_eq!(ids.last(), Some(&last));
     fails(json!({"action":"mapChildren","windowId":"one","groupId":ids[0]}));
+}
+#[test]
+fn select_tab_updates_just_one_window_without_returning_a_listing() {
+    let f = Fixture::new();
+    let mut ids = vec![];
+    for name in ["A", "B", "C"] {
+        let dir = f.profile.join(name);
+        fs::create_dir(&dir).unwrap();
+        let row = f.change(json!({"action":"addGroup","path":dir}));
+        ids.push(row["addedId"].clone());
+    }
+    let windows =
+        json!([{"id":"first","ids":[ids[0],ids[1]],"opacity":0.72},{"id":"second","ids":[ids[2]]}]);
+    let saved = f.change(json!({"action":"save","layout":{"windows":windows}}));
+    let request_tab = json!({"action":"selectTab","windowId":"first","groupId":ids[1],"revision":saved["revision"]});
+    let ack = f.run(request_tab.clone());
+    assert_eq!(ack.as_object().unwrap().len(), 1);
+    assert_eq!(
+        ack["revision"].as_u64().unwrap(),
+        saved["revision"].as_u64().unwrap() + 1
+    );
+    assert!(request(&f.profile, &request_tab).is_err());
+    assert!(request(&f.profile,&json!({"action":"selectTab","windowId":"first","groupId":ids[2],"revision":ack["revision"]})).is_err());
+    let state = f.state();
+    assert_eq!(state["layout"]["windows"][0]["selectedGroupId"], ids[1]);
+    assert_eq!(state["layout"]["windows"][0]["opacity"], 0.72);
+    assert_eq!(state["layout"]["windows"][1], saved["layout"]["windows"][1]);
 }

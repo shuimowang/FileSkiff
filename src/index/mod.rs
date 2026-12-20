@@ -38,9 +38,22 @@ enum MatchMode {
     Pinyin,
 }
 
+// The default keeps the fast posting order. Sort only when explicitly
+// requested; always break ties with the immutable row id in SQL.
+#[derive(Deserialize, Clone, Copy, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+enum ResultOrder {
+    Name,
+    Size,
+    Modified,
+    Type,
+}
+
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
 struct Request {
+    order: Option<ResultOrder>,
+    descending: bool,
     match_mode: MatchMode,
     fuzzy_fallback: bool,
     action: Option<String>,
@@ -192,6 +205,13 @@ impl IndexService {
     }
 
     pub fn request(&self, args: &Value) -> Result<Value, String> {
+        self.request_while(args, None)
+    }
+    pub(crate) fn request_while(
+        &self,
+        args: &Value,
+        cancelled: Option<Arc<AtomicBool>>,
+    ) -> Result<Value, String> {
         let request: Request = serde_json::from_value(args.clone())
             .map_err(|_| t("本机索引请求无效。", "Invalid local index request."))?;
         if let Some(scopes) = &request.scopes {
@@ -249,6 +269,11 @@ impl IndexService {
                 "The local index is busy. Try again in a moment.",
             )
         })?;
+        // Stamp the native poller with the version *before* its read.
+        // An update committed while the query runs must trigger a follow-up.
+        let observed = cancelled
+            .as_ref()
+            .and_then(|_| self.shared.state.lock().ok().map(|s| s.version));
         if channel.is_none() {
             if !self.database.is_file() {
                 return self.status(Vec::new(), false, request.include_count.then_some(0));
@@ -256,22 +281,38 @@ impl IndexService {
             match Store::reader(&self.database) {
                 Ok(reader) => *channel = Some(reader),
                 Err(error) => {
-                    if self
+                    let (building, passive) = self
                         .shared
                         .state
                         .lock()
-                        .map(|s| s.building)
-                        .unwrap_or(false)
-                    {
+                        .map(|s| (s.building, s.passive))
+                        .unwrap_or_default();
+                    if building {
                         return self.status(Vec::new(), false, request.include_count.then_some(0));
+                    }
+                    // Another process may hold the writer lease but still be
+                    // creating the schema. Backoff happens off the reader lock.
+                    if passive && cancelled.is_some() {
+                        let mut status = self.status(Vec::new(), false, None)?;
+                        status["readerError"] = error.into();
+                        return Ok(status);
                     }
                     return Err(error);
                 }
             }
         }
         let database = channel.as_ref().expect("reader was opened");
-        let page = database.search_request(&request, limit)?;
+        // A reader belongs to one request until the mutex guard drops.
+        // Never interrupt another pane's search or the writer.
+        let page = if let Some(cancelled) = cancelled {
+            database.search_while(&request, limit, cancelled)?
+        } else {
+            database.search_request(&request, limit)?
+        };
         let mut response = self.status(page.items, page.has_more, page.count)?;
+        if let Some(v) = observed {
+            response["version"] = v.into();
+        }
         response["scopeCovered"] = page.scope_covered.into();
         response["canSuggest"] = page.can_suggest.into();
         if pinyin && (!database.has_pinyin()? || database.spellings_pending()?) {
@@ -339,7 +380,7 @@ impl IndexService {
             .collect::<Vec<_>>();
         Ok(
             json!({"items":items,"hasMore":has_more,"count":count,"status":label,"version":state.version,
-            "indexedCount":state.count,"building":state.building,"journalRoots":state.journal_roots,"error":null}),
+            "indexedCount":state.count,"building":state.building,"passive":state.passive,"journalRoots":state.journal_roots,"error":null}),
         )
     }
 }

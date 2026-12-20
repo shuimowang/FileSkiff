@@ -1,0 +1,456 @@
+//! Filesystem adapter shared by the native browser and picker. All observations
+//! here are read-only. Picker::submit revalidates the selection at commit time.
+use crate::{automation, files, i18n::t, picker::Picker, preferences::Preferences, recent, shelf};
+use serde_json::{Value, json};
+use std::{
+    collections::HashSet,
+    path::{Component, Path},
+};
+use windows_sys::Win32::{
+    Foundation::{FILETIME, SYSTEMTIME},
+    System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTimeEx},
+};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Row {
+    pub name: String,
+    pub path: String,
+    pub dir: bool,
+    pub bytes: u64,
+    pub modified: String,
+    /// The exact item and snapshot shown to the user (id, revision).
+    pub shelf: Option<(u64, u64)>,
+}
+
+impl Row {
+    pub(super) fn folder(path: String) -> Self {
+        Self {
+            name: label(&path).to_owned(),
+            path,
+            dir: true,
+            bytes: 0,
+            modified: String::new(),
+            shelf: None,
+        }
+    }
+
+    pub(super) fn from_index(item: &Value) -> Option<Self> {
+        let path = item["path"].as_str()?;
+        if files::staging::writing(path) {
+            return None;
+        }
+        Some(Self {
+            name: item["name"]
+                .as_str()
+                .unwrap_or_else(|| label(path))
+                .to_owned(),
+            path: path.to_owned(),
+            dir: item["isDir"].as_bool()?,
+            bytes: item["size"].as_u64().unwrap_or_default(),
+            modified: modified(item["modifiedUnixMs"].as_i64().filter(|&ms| ms != 0)),
+            shelf: None,
+        })
+    }
+}
+
+fn label(path: &str) -> &str {
+    Path::new(path)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or(path)
+}
+
+pub(super) fn modified(ms: Option<i64>) -> String {
+    // FILETIME uses 100 ns ticks from 1601. Do not render an absent timestamp
+    // as the Unix epoch or localize the filename itself.
+    let Some(raw) = ms
+        .and_then(|v| v.checked_add(11_644_473_600_000))
+        .and_then(|v| v.checked_mul(10_000))
+        .and_then(|v| u64::try_from(v).ok())
+    else {
+        return String::new();
+    };
+    let time = FILETIME {
+        dwLowDateTime: raw as u32,
+        dwHighDateTime: (raw >> 32) as u32,
+    };
+    let mut utc = SYSTEMTIME::default();
+    let mut local = SYSTEMTIME::default();
+    unsafe {
+        if FileTimeToSystemTime(&time, &mut utc) == 0
+            || SystemTimeToTzSpecificLocalTimeEx(std::ptr::null(), &utc, &mut local) == 0
+        {
+            return String::new();
+        }
+    }
+    format!(
+        "{:04}-{:02}-{:02} {:02}:{:02}",
+        local.wYear, local.wMonth, local.wDay, local.wHour, local.wMinute
+    )
+}
+
+fn accepts(picker: Option<&Picker>, dir: bool, name: &str) -> bool {
+    dir || picker.is_none_or(|p| p.matches(name))
+}
+
+pub(super) fn list(
+    path: &str,
+    picker: Option<&Picker>,
+    show_hidden: bool,
+) -> Result<Vec<Row>, String> {
+    list_files(path, picker, show_hidden, false, &[])
+}
+pub(super) fn list_files(
+    path: &str,
+    picker: Option<&Picker>,
+    show_hidden: bool,
+    show_protected: bool,
+    revealed: &[String],
+) -> Result<Vec<Row>, String> {
+    // Same directory-first natural ordering, attributes and filename checks as
+    // the existing browser. Reuse DirEntry metadata instead of statting again.
+    let entries = files::list_directory(
+        path,
+        show_hidden,
+        show_hidden && show_protected,
+        &revealed.iter().map(String::as_str).collect::<HashSet<_>>(),
+    )?
+    .entries;
+    Ok(entries
+        .into_iter()
+        .filter(|e| !files::staging::writing(&e.path) && accepts(picker, e.is_dir, &e.name))
+        .map(|e| Row {
+            name: e.name,
+            path: e.path,
+            dir: e.is_dir,
+            bytes: e.size.unwrap_or_default(),
+            modified: modified(e.modified),
+            shelf: None,
+        })
+        .collect())
+}
+
+// Scoped launches must not supplement an empty test profile with actual known
+// folders, drive letters or paths from other windows. Compare path components,
+// so e.g. D:\case-other never matches D:\case.
+pub(super) fn in_scope(path: &str, roots: &[String]) -> bool {
+    let p = Path::new(path);
+    if !p.is_absolute() || path.contains('\0') || p.components().any(|c| c == Component::ParentDir)
+    {
+        return false;
+    }
+    if roots.is_empty() {
+        return true;
+    }
+    let key = files::path_key(p);
+    roots.iter().any(|root| {
+        let root = files::path_key(Path::new(root));
+        !root.is_empty() && Path::new(&key).starts_with(root)
+    })
+}
+
+fn favorites(state: &Value, roots: &[String], places: &[files::Place]) -> Vec<Row> {
+    let mut rows = Vec::new();
+    let mut seen = HashSet::new();
+    let mut add = |path: &str, name: Option<&str>| {
+        if in_scope(path, roots) && seen.insert(files::path_key(Path::new(path))) {
+            let mut row = Row::folder(path.to_owned());
+            if let Some(alias) = name.filter(|s| !s.trim().is_empty()) {
+                row.name = alias.to_owned();
+            }
+            rows.push(row);
+        }
+    };
+    if let Some(saved) = state["favorites"].as_array() {
+        for place in saved {
+            if let Some(path) = place["path"].as_str() {
+                add(path, place["name"].as_str());
+            }
+        }
+    } else if roots.is_empty() {
+        for place in crate::import_favorites(places, roots) {
+            if let Some(path) = place["path"].as_str() {
+                add(path, place["name"].as_str());
+            }
+        }
+    } else {
+        for path in roots {
+            add(path, None);
+        }
+    }
+    rows
+}
+
+fn locations(roots: &[String]) -> Vec<files::Place> {
+    if roots.is_empty() {
+        files::locations()
+    } else {
+        Vec::new()
+    }
+}
+
+pub(super) fn sidebar(storage: &Path, roots: &[String]) -> Vec<(String, String)> {
+    let places = locations(roots);
+    let (state, _) = Preferences::new(storage.to_owned(), true).load();
+    let mut rows = Vec::new();
+    let mut seen = HashSet::new();
+    let mut add = |name: String, path: String| {
+        if seen.insert(files::path_key(Path::new(&path))) {
+            rows.push((name, path));
+        }
+    };
+    for root in roots {
+        add(label(root).to_owned(), root.clone());
+    }
+    for place in &places {
+        if matches!(place.kind, "desktop" | "downloads" | "documents") {
+            add(place.name.clone(), place.path.clone());
+        }
+    }
+    for row in favorites(&state, roots, &places) {
+        add(row.name, row.path);
+    }
+    for place in places {
+        if matches!(place.kind, "drive" | "systemDrive") {
+            add(place.name, place.path);
+        }
+    }
+    rows
+}
+
+pub(super) fn downloads(_storage: &Path, roots: &[String]) -> Option<String> {
+    if !roots.is_empty() {
+        return roots
+            .iter()
+            .find(|p| label(p).eq_ignore_ascii_case("Downloads"))
+            .cloned()
+            .or_else(|| {
+                roots
+                    .iter()
+                    .map(|p| Path::new(p).join("Downloads"))
+                    .find(|p| p.is_dir())
+                    .and_then(|p| p.into_os_string().into_string().ok())
+            })
+            .or_else(|| roots.first().cloned());
+    }
+    files::locations()
+        .into_iter()
+        .find(|p| p.kind == "downloads")
+        .map(|p| p.path)
+}
+
+pub(super) fn sources(
+    kind: &str,
+    storage: &Path,
+    roots: &[String],
+    picker: Option<&Picker>,
+) -> Result<Vec<Row>, String> {
+    match kind {
+        "tabs" => Ok(automation::open_folders(roots)
+            .into_iter()
+            .filter(|path| in_scope(path, roots))
+            .map(Row::folder)
+            .collect()),
+        "favorites" | "downloads" => {
+            let (state, error) = Preferences::new(storage.to_owned(), true).load();
+            if let Some(e) = error {
+                return Err(e);
+            }
+            if kind == "favorites" {
+                return Ok(favorites(&state, roots, &locations(roots)));
+            }
+            let Some(dir) = downloads(storage, roots) else {
+                return Ok(Vec::new());
+            };
+            list(
+                &dir,
+                picker,
+                state["prefs"]["showHidden"].as_bool().unwrap_or(false),
+            )
+        }
+        "shelf" | "recent" => {
+            // Recent entries are references. Rendering them must not touch
+            // remote shares or removable media just to obtain size and dates.
+            let on_shelf = kind == "shelf";
+            let result = if on_shelf {
+                shelf::request(&json!({"action":"check"}))?
+            } else {
+                recent::request(storage, &json!({"action":"list"}))?
+            };
+            Ok(result["items"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|item| {
+                    if item["issue"].as_str().is_some_and(|s| !s.is_empty()) {
+                        return None;
+                    }
+                    let path = item["path"].as_str()?;
+                    let dir = item["isDir"].as_bool()?;
+                    let name = label(path);
+                    if !in_scope(path, roots) || !accepts(picker, dir, name) {
+                        return None;
+                    }
+                    Some(Row {
+                        name: name.to_owned(),
+                        path: path.to_owned(),
+                        dir,
+                        bytes: item["size"].as_u64().unwrap_or_default(),
+                        modified: modified(item["modified"].as_i64()),
+                        shelf: if on_shelf {
+                            Some((item["id"].as_u64()?, result["revision"].as_u64()?))
+                        } else {
+                            None
+                        },
+                    })
+                })
+                .collect())
+        }
+        _ => Err(t("请求格式无效。", "Invalid request.").into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{fs, sync::Arc};
+    use tempfile::tempdir;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_SYSTEM, SetFileAttributesW,
+    };
+
+    fn picker(args: &[&str]) -> Arc<Picker> {
+        let args = args.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        crate::picker::parse(&args).unwrap().unwrap()
+    }
+
+    #[test]
+    fn native_listing_shares_natural_sort_visibility_and_compound_filters() {
+        let root = tempdir().unwrap();
+        let path = root.path().to_str().unwrap();
+        for name in ["Folder 10", "Folder 2"] {
+            fs::create_dir(root.path().join(name)).unwrap();
+        }
+        for name in [
+            "a10.tar.gz",
+            "a2.TAR.GZ",
+            "file.gz",
+            "隐藏.zip",
+            "desktop.ini",
+        ] {
+            fs::write(root.path().join(name), b"sample").unwrap();
+        }
+        for (name, flags) in [
+            ("隐藏.zip", FILE_ATTRIBUTE_HIDDEN),
+            ("desktop.ini", FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM),
+        ] {
+            let name = crate::user_registry::wide(root.path().join(name).to_str().unwrap());
+            assert_ne!(unsafe { SetFileAttributesW(name.as_ptr(), flags) }, 0);
+        }
+        let all = list(path, None, false).unwrap();
+        assert_eq!(all.len(), 5);
+        assert_eq!(all[2].bytes, 6);
+        assert_eq!(all[2].modified.len(), 16);
+        assert_eq!(list(path, None, true).unwrap().len(), 6);
+        let files = picker(&["--pick-file", "--filter", "*.tar.gz;*.zip"]);
+        let shown = list(path, Some(&files), false).unwrap();
+        assert_eq!(
+            shown.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(),
+            ["Folder 2", "Folder 10", "a2.TAR.GZ", "a10.tar.gz"]
+        );
+        let folders = picker(&["--pick-folder"]);
+        assert_eq!(list(path, Some(&folders), true).unwrap().len(), 2);
+        assert!(list("not-an-absolute-path", None, true).is_err());
+        for name in ["隐藏.zip", "desktop.ini"] {
+            let name = crate::user_registry::wide(root.path().join(name).to_str().unwrap());
+            assert_ne!(
+                unsafe { SetFileAttributesW(name.as_ptr(), FILE_ATTRIBUTE_NORMAL) },
+                0
+            );
+        }
+    }
+
+    #[test]
+    fn scoped_places_recent_and_downloads_cannot_pull_from_the_machine() {
+        let tmp = tempdir().unwrap();
+        let storage = tmp.path();
+        let root = storage.join("case");
+        let paths = vec![root.to_str().unwrap().to_owned()];
+        let downloads = root.join("Downloads");
+        fs::create_dir_all(&downloads).unwrap();
+        fs::write(downloads.join("测试.zip"), b"zip").unwrap();
+        fs::write(downloads.join("note.txt"), b"text").unwrap();
+        assert_eq!(
+            sidebar(storage, &paths),
+            vec![("case".to_owned(), paths[0].clone())]
+        );
+        let outside = storage.join("case-other");
+        let favorites = json!([
+            {"path":outside},{"path":root.join("..").join("other")},
+            {"path":downloads,"name":"Pinned"}, {"path":downloads,"name":"Duplicate"}
+        ]);
+        let data = json!({"prefs":{},"active":0,"tabs":[],"favorites":favorites});
+        fs::write(storage.join("settings.json"), data.to_string()).unwrap();
+        let saved = sources("favorites", storage, &paths, None).unwrap();
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0].name, "Pinned");
+        assert_eq!(sidebar(storage, &paths).len(), 2);
+        let zip = picker(&["--pick-file", "--filter", "*.zip"]);
+        let files = sources("downloads", storage, &paths, Some(&zip)).unwrap();
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].name, "测试.zip");
+        for path in [
+            outside.join("outside.zip"),
+            downloads.join("note.txt"),
+            downloads.join("测试.zip"),
+        ] {
+            recent::request(
+                storage,
+                &json!({"action":"record","path":path,"isDir":false}),
+            )
+            .unwrap();
+        }
+        let recent = sources("recent", storage, &paths, Some(&zip)).unwrap();
+        assert_eq!(recent.len(), 1);
+        assert_eq!(recent[0].path, files[0].path);
+        assert!(recent[0].modified.is_empty());
+        assert!(sources("unknown", storage, &paths, None).is_err());
+    }
+
+    #[test]
+    fn shelf_selection_carries_the_original_identity_and_drops_changed_files() {
+        let _lock = shelf::fixture();
+        let tmp = tempdir().unwrap();
+        let storage = tmp.path();
+        shelf::set_storage(storage);
+        let source = storage.join("report.zip");
+        let roots = vec![storage.to_str().unwrap().to_owned()];
+        fs::write(&source, b"initial").unwrap();
+        shelf::request(&json!({"action":"add","paths":[source]})).unwrap();
+        let picker = picker(&["--pick-file"]);
+        let entries = sources("shelf", storage, &roots, Some(&picker)).unwrap();
+        let (id, revision) = entries[0].shelf.unwrap();
+        let args = json!({"paths":[source],"shelf":{"ids":[id],"revision":revision}});
+        assert_eq!(picker.submit(&args).unwrap()["paths"], json!([source]));
+        fs::write(&source, b"changed content").unwrap();
+        assert!(picker.submit(&args).is_err());
+        assert!(
+            sources("shelf", storage, &roots, Some(&picker))
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn index_rows_preserve_unicode_and_unknown_dates() {
+        let path = r"D:\test\照片 😀.jpg";
+        let row =
+            Row::from_index(&json!({"path":path,"isDir":false,"size":314,"modifiedUnixMs":0}))
+                .unwrap();
+        assert_eq!(row.name, "照片 😀.jpg");
+        assert_eq!(row.bytes, 314);
+        assert!(row.modified.is_empty());
+        assert!(modified(Some(i64::MAX)).is_empty());
+        assert!(Row::from_index(&Value::Null).is_none());
+    }
+}

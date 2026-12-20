@@ -2,7 +2,6 @@
   "use strict";
 
   const { t, quantity, choices, locale, onChange, setLanguage } = window.FileSkiffI18n;
-  const desktopWarm = document.documentElement.hasAttribute("data-desktop-warm");
   const byId = id => document.getElementById(id);
   const el = (tag, cls, text) => {
     const node = document.createElement(tag);
@@ -464,7 +463,6 @@
     renderPanes();
     // The initial directory reply builds the tabs and sidebar. Do not
     // lay out the empty variants first while this HWND is still hidden.
-    if (desktopWarm && !sessionReady && !changed && activePane()?.loading) return;
     if (changed) {
       focusDirectory(activePane());
       transition(dom.workspace, "translateY(3px)");
@@ -2168,54 +2166,38 @@
     const epoch = ++previewEpoch;
     const preview = window.QingyuPreview;
     if (previous) preview.clear(previous);
-    if (dom.preview.hidden) return;
-    const heading = el("div", "preview-header", t("文件预览", "Preview"));
-    const copy = button(t("复制路径", "Copy path"), "tool-button");
-    copy.dataset.action = "copyPath";
-    copy.disabled = !items.length;
-    const close = button("", "icon-button close-inline");
-    close.append(glyph("close"));
-    close.title = window.FileSkiffShortcuts.title("preview", t("关闭预览", "Close preview"));
-    close.setAttribute("aria-label", t("关闭预览", "Close preview"));
-    close.addEventListener("click", togglePreview);
-    heading.append(copy, close);
-    dom.preview.replaceChildren(heading);
-    if (items.length !== 1) {
-      dom.preview.append(el("p", "empty", items.length ? selectedCount(items.length) : t("选择一个项目以预览。", "Select an item to preview.")));
-      return;
-    }
-    dom.preview.append(el("h2", "", item.name), el("p", "preview-meta", typeOf(item) + "　" + (item.isDir ? "" : formatSize(item.size))));
-    const body = el("div", "preview-content");
-    body.dataset.entry = key;
-    dom.preview.append(body);
-    if (!preview.supports(item)) {
-      preview.info(body, item);
-      return;
-    }
+    if (dom.preview.hidden) { dom.preview.replaceChildren(); return; }
+    const canRead = !!item && preview.supports(item);
+    const {body, showIcon} = window.FileSkiffInspector.mount(dom.preview, items, key, canRead, togglePreview);
+    if (!canRead) return;
     body.textContent = t("正在预览…", "Loading preview…");
     body.dataset.pending = "true";
     const playbackEpoch = preview.playbackEpoch();
     const playMedia = !searchOpen() && !document.querySelector("dialog:modal");
+    let pageRequest = 0;
     function load(page = 0) {
       body.dataset.pending = "true";
+      const requestId = ++pageRequest;
       preview.request(item, page, false, "inline-preview", body).then(data => {
-        if (epoch !== previewEpoch) {
+        if (epoch !== previewEpoch || requestId !== pageRequest) {
           preview.release(data);
           return;
         }
-        if (!data) { preview.info(body, item); return; }
+        if (!data) { showIcon(); return; }
+        if (data.kind === "folder" && !data.items?.length) {
+          showIcon(t("该文件夹为空。", "This folder is empty.")); return;
+        }
         preview.render(body, data, item, {page, onPage:load, playMedia:playMedia && playbackEpoch === preview.playbackEpoch(),
           onArchive:() => window.QingyuArchive.show(item.path, otherPane()?.path),
           onItem:entry => preview.show(entry, {nested:true})});
       }).catch(error => {
-        if (epoch === previewEpoch) preview.failure(body, error, () => load(page));
+        if (epoch !== previewEpoch || requestId !== pageRequest) return;
+        if (error.previewTimeout || error.code === "preview_timeout") preview.failure(body, error, () => load(page));
+        else { preview.clear(body); showIcon(error.message); }
       }).finally(() => {
-        if (epoch === previewEpoch) delete body.dataset.pending;
+        if (epoch === previewEpoch && requestId === pageRequest) delete body.dataset.pending;
       });
     }
-    const full = button(t("完整预览", "Quick Look"), "tool-button");
-    full.addEventListener("click", () => window.QingyuPreview.show(item));
-    dom.preview.append(full);
     // Delay work while the selection is moving quickly. After stepping
     // in Quick Look, the visible viewer owns the decoder until it closes.
     function whenVisible() {
@@ -3124,7 +3106,6 @@
       const target=op.target || {folder:pane.path,selection:[],hidden:[]};
       pane.startup=null;
       const task=browse(pane,target.folder,{command:target,skipReveal:true,reset:true,refresh:true});
-      if (desktopWarm && !sessionReady) pane.loadTask=task;
       op.epoch=pane.epoch;
       return task;
     });
@@ -3251,23 +3232,11 @@
       if (sessionReady) publishContext();
       // A status request starts the index service. Desktop opens leave it
       // dormant until showSearch issues its first query or status request.
-      if (!api.picker && !desktopWarm) rpc("search", { action: "status", slot: "index-status" }).then(data => {
+      if (!api.picker) rpc("search", { action: "status", slot: "index-status" }).then(data => {
         if (!data || search.epoch) return;
         search.status = data.status; search.version = data.version; search.building = data.building;
       }).catch(() => {});
-      if (desktopWarm) {
-        // A hidden WebView may suspend animation frames. Mount file names
-        // (or the empty/error view) before presenting, without waiting for
-        // thumbnails, other tabs or the command acknowledgement.
-        const pane = activePane();
-        await pane?.loadTask;
-        if (pane?.viewport?.isConnected && pane === activePane()) {
-          if (pane.error) {renderTabs();renderSidebar();renderChrome();}
-          renderRows(pane);
-        }
-      }
       rpc("ready").catch(() => {});
-      if (desktopWarm) document.dispatchEvent(new Event("fileskiff:desktop-activated"));
       requestAnimationFrame(() => {
         if (!api.picker && !launch.length && state.prefs.setupPending) window.FileSkiffWelcome.show();
       });
@@ -3278,18 +3247,6 @@
   }
   // The native reply can arrive before the last inline module is parsed.
   window.addEventListener("DOMContentLoaded", () => {
-    if (!desktopWarm) return boot();
-    // Install the one-shot entry point before announcing readiness. Until
-    // claimed, the page must not open a directory or write a session.
-    window.fileSkiffActivate = function activate() {
-      if (window.fileSkiffActivate !== activate) return;
-      delete window.fileSkiffActivate;
-      document.documentElement.removeAttribute("data-desktop-warm");
-      return boot();
-    };
-    // Resolve the initial styles and font metrics before the first click.
-    // No session data or directory has been requested yet.
-    void document.body.offsetWidth;
-    rpc("desktop_prepared").catch(report);
+    return boot();
   }, { once:true });
 })();

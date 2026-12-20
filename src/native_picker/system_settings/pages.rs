@@ -1,0 +1,798 @@
+use super::*;
+
+fn card(p: Palette) -> Div {
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .flex_shrink_0()
+        .rounded(px(10.))
+        .bg(p.panel)
+        .border_1()
+        .border_color(p.edge)
+        .px(px(15.))
+        .text_color(p.ink)
+}
+fn separator(p: Palette) -> Div {
+    div().w_full().h(px(1.)).bg(p.edge)
+}
+fn note(text: impl Into<SharedString>, p: Palette) -> Div {
+    let text: SharedString = text.into();
+    div()
+        .text_size(px(12.5))
+        .line_height(px(18.))
+        .text_color(p.dim)
+        .child(text)
+}
+fn row(
+    title: &'static str,
+    hint: &str,
+    symbol: &'static str,
+    control: impl IntoElement,
+    p: Palette,
+) -> Div {
+    let copy = div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap(px(3.))
+        .text_size(px(14.))
+        .child(div().font_weight(FontWeight::MEDIUM).child(title))
+        .when(!hint.is_empty(), |d| d.child(note(hint.to_owned(), p)));
+    div()
+        .flex()
+        .items_center()
+        .gap(px(12.))
+        .py(px(13.))
+        .w_full()
+        .flex_shrink_0()
+        .when(!symbol.is_empty(), |d| {
+            d.child(glyph(symbol).text_color(p.dim).flex_shrink_0())
+        })
+        .child(copy)
+        .child(control)
+}
+
+impl SystemSettings {
+    fn switch(
+        &self,
+        id: &'static str,
+        title: &'static str,
+        on: bool,
+        allowed: bool,
+        change: Change,
+        p: Palette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let enabled = allowed && self.can_edit();
+        Switch::new(id)
+            .checked(on)
+            .disabled(!enabled)
+            .color(p.active)
+            .accessibility_label(title)
+            .on_change(cx.listener(move |s, value: &bool, _, cx| {
+                if enabled && *value != on {
+                    s.run(Some(change.clone()), cx);
+                }
+            }))
+    }
+    fn standby_switch(
+        &self,
+        key: &'static str,
+        title: &'static str,
+        p: Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let data = &self.state.background;
+        let active = match key {
+            "desktop" => data["desktopActive"] == true,
+            "winE" => data["winEActive"] == true,
+            "dialogs" => data["dialogsActive"] == true,
+            _ => false,
+        };
+        let checked = active || data[key] == true;
+        let enabled = data[key].is_boolean()
+            && !(key == "startup" && data["startupError"].is_string())
+            && !(key == "desktop" && self.state.busy());
+        let payload = if matches!(key, "dialogAuto" | "dialogKeys") {
+            json!({"action":"dialogs",(key):!checked})
+        } else {
+            json!({"action":key,"value":!checked})
+        };
+        self.switch(
+            key,
+            title,
+            checked,
+            enabled,
+            Change::Background(payload),
+            p,
+            cx,
+        )
+        .into_any_element()
+    }
+    fn retry(
+        &self,
+        id: &'static str,
+        text: &'static str,
+        p: Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let enabled = self.can_edit() && self.state.background.is_object();
+        action(id, text, p, false)
+            .when(!enabled, |d| d.opacity(0.4).cursor_default())
+            .when(enabled, |d| {
+                d.on_click(cx.listener(|s, _, _, cx| {
+                    s.run(Some(Change::Background(json!({"action":"retry"}))), cx)
+                }))
+            })
+            .into_any_element()
+    }
+    fn general(&self, p: Palette, cx: &mut Context<Self>) -> Div {
+        let login = t("登录 Windows 时启动", "Start when I sign in to Windows");
+        let bg = &self.state.background;
+        let hint = bg["startupError"].as_str().unwrap_or_else(|| {
+            t(
+                "登录后静默启动，自动恢复已启用的文件夹监控。",
+                "Start in the background and resume enabled folder monitors.",
+            )
+        });
+        let button = if !self.services.scoped() && bg["tray"] == false {
+            self.retry("resume", t("恢复后台", "Resume standby"), p, cx)
+        } else {
+            div()
+                .text_size(px(12.))
+                .text_color(p.active)
+                .when(bg["tray"] == true, |b| b.child(t("运行中", "Running")))
+                .into_any_element()
+        };
+        card(p).child(row(login,hint,"\u{e768}",self.standby_switch("startup",login,p,cx),p))
+            .child(separator(p))
+            .child(row(t("关闭所有窗口后仍在系统托盘运行","FileSkiff stays in the system tray when all windows close"),
+                t("单击托盘图标可重新打开。右键选择「退出青屿」可停止监控并完全退出。","Click the tray icon to reopen FileSkiff. Right-click it and choose Exit FileSkiff to stop monitoring and quit."),
+                "\u{e70e}",button,p))
+    }
+    fn desktop(&self, p: Palette, cx: &mut Context<Self>) -> Div {
+        let bg = &self.state.background;
+        let layout = &self.state.desktop;
+        let on = bg["desktop"] == true;
+        let paused = on && bg["desktopState"] == "paused";
+        let name = t("启用青屿桌面", "Enable FileSkiff desktop");
+        let hint = if paused {
+            t(
+                "桌面尚未就绪，请重试或关闭青屿桌面。",
+                "Desktop is not ready. Retry or turn off FileSkiff desktop.",
+            )
+        } else if self.state.busy() {
+            t("正在应用更改…", "Applying changes…")
+        } else if on {
+            t(
+                "关闭后恢复 Windows 桌面，保留已设置的布局。",
+                "Turn it off to restore the Windows desktop. Your layout is saved.",
+            )
+        } else {
+            t(
+                "保留壁纸，在桌面上整理文件夹、拖放和预览文件。",
+                "Keep your wallpaper and put folders on your desktop to drag, drop and preview files.",
+            )
+        };
+        let controls = div()
+            .flex()
+            .gap_2()
+            .items_center()
+            .when(paused, |d| {
+                d.child(self.retry("retry-desktop", t("重试", "Retry"), p, cx))
+            })
+            .child(self.standby_switch("desktop", name, p, cx));
+        let main = card(p).child(row(name, hint, "\u{e91b}", controls, p));
+        let can_edit = self.can_edit() && layout["revision"].is_u64() && !self.state.busy();
+        let patch = |key: &str, value: Value| {
+            Change::Layout(json!({"action":"set","revision":layout["revision"],(key):value}))
+        };
+        let visible = t("显示桌面图标和组件", "Show desktop icons and widgets");
+        let double = t(
+            "双击空白处显示或隐藏",
+            "Double-click empty space to show or hide",
+        );
+        let hide = layout["hidden"] == true;
+        let dbl = layout["hideOnDoubleClick"] == true;
+        let mut sizes = div().flex().flex_wrap().gap_1().items_center().py_2();
+        for (size, label) in [
+            ("small", t("小图标", "Small icons")),
+            ("medium", t("中图标", "Medium icons")),
+            ("large", t("大图标", "Large icons")),
+        ] {
+            let current = layout["desktopSize"] == size;
+            let change = patch("desktopSize", json!(size));
+            let button = div()
+                .id(size)
+                .flex()
+                .items_center()
+                .justify_center()
+                .px_3()
+                .py(px(6.))
+                .text_size(px(12.5))
+                .rounded_md()
+                .when(current, |b| b.bg(p.soft).text_color(p.active))
+                .when(!can_edit, |b| b.opacity(0.6))
+                .when(!current && can_edit, |b| {
+                    b.cursor_pointer()
+                        .hover(move |d| d.bg(p.over))
+                        .on_click(cx.listener(move |s, _, _, cx| s.run(Some(change.clone()), cx)))
+                })
+                .child(label);
+            sizes = sizes.child(button);
+        }
+        let options = card(p)
+            .when(!on, |d| {
+                d.child(
+                    note(
+                        t(
+                            "以下设置在启用青屿桌面后生效。",
+                            "The settings below take effect when you enable FileSkiff desktop.",
+                        ),
+                        p,
+                    )
+                    .pt_3(),
+                )
+            })
+            .child(row(
+                visible,
+                t(
+                    "隐藏后可右键桌面，选择「显示桌面图标」恢复。",
+                    "To bring them back, right-click the desktop and choose Show desktop icons.",
+                ),
+                "",
+                self.switch(
+                    "desktop-visible",
+                    visible,
+                    !hide && layout.is_object(),
+                    can_edit,
+                    patch("hidden", json!(!hide)),
+                    p,
+                    cx,
+                ),
+                p,
+            ))
+            .child(separator(p))
+            .child(row(
+                double,
+                "",
+                "",
+                self.switch(
+                    "desktop-double",
+                    double,
+                    dbl,
+                    can_edit,
+                    patch("hideOnDoubleClick", json!(!dbl)),
+                    p,
+                    cx,
+                ),
+                p,
+            ))
+            .child(separator(p))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .py_1()
+                    .child(
+                        div()
+                            .text_size(px(14.))
+                            .child(t("桌面图标大小", "Desktop icon size")),
+                    )
+                    .child(sizes),
+            );
+        let tip=div().flex().items_start().gap_2().child(glyph("\u{e8b7}").text_color(p.active))
+            .child(note(t("在桌面空白处右键选择「映射文件夹」，用标签页整理多个文件夹。选中文件后按空格预览。",
+                "Right-click the desktop and choose Map folder to organize folders in tabs. Select a file and press Space to preview it."),p).min_w_0().flex_1());
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .child(main)
+            .child(options)
+            .child(card(p).child(row(t("原生映射窗口","Native folder board"),
+                t("用 GPUI 在独立窗口浏览已有映射，桌面布局保持不变。","Browse mapped folders in a separate GPUI window without changing the desktop layout."),
+                "\u{e8b7}",action("gpui-board",t("打开","Open"),p,false)
+                    .on_click(cx.listener(|s,_,_,cx|{
+                        if let Err(e)=super::super::mapping_trial(&s.services.roots,None){s.message=e;cx.notify();}
+                    })),p)))
+            .child(tip)
+    }
+    fn shell_card(&self, path: bool, p: Palette, cx: &mut Context<Self>) -> Div {
+        let data = &self.state.shell;
+        let state = shell_state(data, path);
+        let title = if path {
+            t("将 fileskiff 加入用户 PATH", "Add fileskiff to your PATH")
+        } else {
+            t("Windows 右键菜单", "Windows context menu")
+        };
+        let enabled = state["enabled"] == true;
+        let allowed = writable(data, path);
+        let repair = state["stale"] == true || state["partial"] == true;
+        let elsewhere = path && repair && !enabled && state["available"] == true;
+        let conflict = state["conflict"] == true;
+        let change = |enable| Change::Shell {
+            path,
+            enable,
+            previous: state.clone(),
+        };
+        let hint = if path {
+            t(
+                "重新打开终端后，即可在任意目录运行 fileskiff。",
+                "Reopen your terminal to run fileskiff from any folder.",
+            )
+        } else {
+            t(
+                "在文件夹、文件夹空白处和磁盘的右键菜单中显示「用青屿打开此目录」。",
+                "Show “Open in FileSkiff” when you right-click a folder, empty space in a folder, or a drive.",
+            )
+        };
+        let controls = if allowed && repair {
+            let title = if elsewhere {
+                t("绑定当前版本", "Use this version")
+            } else if path {
+                t("修复命令", "Repair command")
+            } else {
+                t("修复菜单", "Repair menu")
+            };
+            let set = change(true);
+            let unset = change(false);
+            div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .child(
+                    action(if path { "fix-path" } else { "fix-menu" }, title, p, false)
+                        .on_click(cx.listener(move |s, _, _, cx| s.run(Some(set.clone()), cx))),
+                )
+                .child(
+                    action(
+                        if path { "remove-path" } else { "remove-menu" },
+                        t("移除", "Remove"),
+                        p,
+                        false,
+                    )
+                    .on_click(cx.listener(move |s, _, _, cx| s.run(Some(unset.clone()), cx))),
+                )
+                .into_any_element()
+        } else {
+            self.switch(
+                if path { "user-path" } else { "shell-menu" },
+                title,
+                enabled,
+                allowed,
+                change(!enabled),
+                p,
+                cx,
+            )
+            .into_any_element()
+        };
+        let mut group = card(p).child(row(
+            title,
+            hint,
+            if path { "\u{e756}" } else { "\u{e8a5}" },
+            controls,
+            p,
+        ));
+        let failure = state["error"]
+            .as_str()
+            .or_else(|| state["menuError"].as_str());
+        let info = if let Some(e) = failure {
+            e
+        } else if conflict && path {
+            t(
+                "命令目录中有其他文件，青屿无法修改或移除它。",
+                "The command folder contains other files. FileSkiff cannot change or remove it.",
+            )
+        } else if conflict {
+            t(
+                "同名菜单项含有其他程序的内容，青屿无法修改或移除它。",
+                "This menu entry contains data from another app. FileSkiff cannot change or remove it.",
+            )
+        } else if elsewhere {
+            t(
+                "命令已指向另一份青屿。需要切换时再绑定当前版本。",
+                "The command points to another installation. Switch only if you want to use this one.",
+            )
+        } else if repair && path {
+            t(
+                "命令缺失或已过期，请修复以使用当前程序。",
+                "The command is missing or outdated. Repair it to use the current EXE.",
+            )
+        } else if repair {
+            t(
+                "菜单与当前程序不一致。更新菜单可同步程序路径和显示名称。",
+                "Update the menu to match the current EXE path and display name.",
+            )
+        } else if path && state["shadowed"] == true {
+            t(
+                "PATH 中的其他同名程序可能优先运行。请检查 PATH 顺序，或使用完整的 EXE 路径。",
+                "Another fileskiff command on your PATH may run first. Check your PATH order or use the full EXE path.",
+            )
+        } else if path && state["external"] == true {
+            t(
+                "此目录已在 PATH 中。关闭时只移除青屿创建的命令，保留原有 PATH 项。",
+                "This folder is already on your PATH. Turning this off removes only the FileSkiff command and keeps your existing PATH entry.",
+            )
+        } else {
+            ""
+        };
+        if !info.is_empty() {
+            group = group.child(
+                note(info.to_owned(), p)
+                    .pb_3()
+                    .when(conflict || failure.is_some(), |d| d.text_color(p.danger)),
+            );
+        }
+        group
+    }
+
+    fn dialogs(&self, p: Palette, cx: &mut Context<Self>) -> Div {
+        let state = &self.state.background;
+        let name = t("用青屿选择文件", "Choose with FileSkiff");
+        let hint = t(
+            "在兼容的「打开」「另存为」和「选择文件夹」窗口中，确认一次即可把选择交给原应用。系统和应用仍会提示覆盖或请求权限。",
+            "Confirm once in FileSkiff for supported Open, Save As and folder dialogs. Windows and the original app still handle overwrite and permission prompts.",
+        );
+        let mut group = card(p).child(row(
+            name,
+            hint,
+            "\u{e8b7}",
+            self.standby_switch("dialogs", name, p, cx),
+            p,
+        ));
+        if state["dialogs"] != true && state["dialogsActive"] != true && !self.services.scoped() {
+            return group;
+        }
+        let auto = t("自动用青屿选择", "Open the FileSkiff picker automatically");
+        let keys = t("在文件窗口中使用快捷键", "Use shortcuts in file dialogs");
+        let auto_hint = if state["dialogAuto"] == true {
+            t(
+                "点「取消」结束本次选择。按 F12 或点「使用系统窗口」可切回 Windows。",
+                "Cancel ends the selection. Press F12 or choose “Use system dialog” to switch back to Windows.",
+            )
+        } else {
+            t(
+                "先显示 Windows 窗口。按 Ctrl+Shift+O 唤起青屿，按 F12 切回。",
+                "Windows opens first. Press Ctrl+Shift+O to use FileSkiff and F12 to switch back.",
+            )
+        };
+        let key_hint = if state["dialogKeys"] == true {
+            format!(
+                "Ctrl+Shift+O   {}\nCtrl+G   {}",
+                name,
+                t("切换到青屿当前目录", "Go to the active FileSkiff folder")
+            )
+        } else {
+            String::new()
+        };
+        group = group
+            .child(separator(p))
+            .child(row(
+                auto,
+                auto_hint,
+                "",
+                self.standby_switch("dialogAuto", auto, p, cx),
+                p,
+            ))
+            .child(separator(p))
+            .child(row(
+                keys,
+                &key_hint,
+                "",
+                self.standby_switch("dialogKeys", keys, p, cx),
+                p,
+            ));
+        let names = state["dialogExcluded"]
+            .as_array()
+            .map_or(&[][..], |v| v.as_slice());
+        let enabled = self.can_edit() && state["dialogs"] == true;
+        let disclosure = div()
+            .id("exclusions")
+            .flex()
+            .gap_2()
+            .items_center()
+            .py_3()
+            .text_size(px(13.))
+            .cursor_pointer()
+            .text_color(p.active)
+            .child(
+                glyph(if self.show_exclusions {
+                    "\u{e70d}"
+                } else {
+                    "\u{e76c}"
+                })
+                .text_size(px(11.)),
+            )
+            .child(t("排除的应用", "Excluded apps"))
+            .when(!names.is_empty(), |d| d.child(names.len().to_string()))
+            .on_click(cx.listener(|s, _, _, cx| {
+                s.show_exclusions = !s.show_exclusions;
+                cx.notify();
+            }));
+        group = group.child(separator(p)).child(disclosure);
+        if self.show_exclusions {
+            let add = action("exclude-add", t("添加", "Add"), p, false)
+                .when(!enabled, |d| d.opacity(0.45).cursor_default())
+                .when(enabled, |d| {
+                    d.on_click(cx.listener(|s, _, _, cx| s.add_exclusion(cx)))
+                });
+            let mut sub = div()
+                .flex()
+                .flex_col()
+                .pb_3()
+                .gap_2()
+                .child(note(
+                    t(
+                        "这些应用只使用原生窗口，青屿不会自动唤起或接管快捷键。",
+                        "Excluded apps use their own dialogs without FileSkiff tools or shortcuts.",
+                    ),
+                    p,
+                ))
+                .child(
+                    div()
+                        .flex()
+                        .gap_2()
+                        .items_center()
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(Input::new(&self.excluded).disabled(!enabled)),
+                        )
+                        .child(add),
+                );
+            for (i, name) in names.iter().filter_map(Value::as_str).enumerate() {
+                let name = name.to_owned();
+                let remove = icon_button("exclude-remove", "\u{e711}", p).when(enabled, |d| {
+                    d.on_click(cx.listener({
+                        let app = name.clone();
+                        move |s, _, _, cx| s.change_exclusions(None, Some(&app), cx)
+                    }))
+                });
+                sub = sub.child(
+                    div()
+                        .id(("exclude-entry", i))
+                        .flex()
+                        .items_center()
+                        .rounded_md()
+                        .bg(p.bg)
+                        .pl_2()
+                        .child(div().flex_1().truncate().text_size(px(13.)).child(name))
+                        .child(remove),
+                );
+            }
+            group = group.child(sub);
+        }
+        group
+    }
+    fn examples(&self, p: Palette, cx: &mut Context<Self>) -> Div {
+        use gpui_component::tooltip::Tooltip;
+        let info = &self.state.shell;
+        let mut heading = div().flex().items_center().gap_2().child(
+            div()
+                .flex_1()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(t("命令示例", "Command examples")),
+        );
+        if let Some(path) = info["programPath"].as_str() {
+            let path = path.to_owned();
+            heading = heading.child(
+                action(
+                    "copy-shell-path",
+                    if self.copied == Some("exe") {
+                        t("已复制", "Copied")
+                    } else {
+                        t("复制程序路径", "Copy program path")
+                    },
+                    p,
+                    false,
+                )
+                .on_click(cx.listener(move |s, _, _, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(path.clone()));
+                    s.copied = Some("exe");
+                    cx.notify();
+                })),
+            );
+        }
+        let hint = if info["shortCommands"] == true {
+            t(
+                "点击命令查看用法，点击右侧图标复制。",
+                "Click a command for details or use its copy icon.",
+            )
+        } else {
+            t(
+                "点击命令可查看用法。在终端运行短命令前，请先绑定上方 PATH。",
+                "Click a command for details. Link PATH above to run short commands in a terminal.",
+            )
+        };
+        let mut body = card(p).py_3().gap_2().child(heading).child(note(hint, p));
+        for (i, (key, label, field, sample)) in [
+            (
+                "open",
+                t("打开当前目录", "Open current folder"),
+                "openCommand",
+                "fileskiff --open .",
+            ),
+            (
+                "select",
+                t("定位文件", "Locate file"),
+                "selectCommand",
+                r#"fileskiff --select "C:\Windows\notepad.exe""#,
+            ),
+            (
+                "preview",
+                t("快速预览", "Quick Look"),
+                "previewCommand",
+                r#"fileskiff --preview "C:\Windows\win.ini""#,
+            ),
+            (
+                "query",
+                t("查询活动窗口", "Query active window"),
+                "queryCommand",
+                "fileskiff --query active --json",
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let command = info[field].as_str().unwrap_or(sample).to_owned();
+            let copied = self.copied == Some(key);
+            body = body.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .text_size(px(12.5))
+                    .child(div().w(px(113.)).text_color(p.dim).child(label))
+                    .child(
+                        div()
+                            .id(("example-help", i))
+                            .flex_1()
+                            .min_w_0()
+                            .cursor_pointer()
+                            .font_family("Consolas")
+                            .rounded_md()
+                            .px_2()
+                            .py_1()
+                            .bg(p.bg)
+                            .hover(move |d| d.bg(p.over))
+                            .child(command.clone())
+                            .on_click(cx.listener(move |_, _, _, cx| cx.emit(HelpTopic(key)))),
+                    )
+                    .child(
+                        div()
+                            .id(("example-copy", i))
+                            .rounded_md()
+                            .p_1()
+                            .cursor_pointer()
+                            .hover(move |d| d.bg(p.over))
+                            .text_color(if copied { p.active } else { p.dim })
+                            .child(glyph(if copied { "\u{e73e}" } else { "\u{e8c8}" }))
+                            .tooltip(move |w, cx| {
+                                Tooltip::new(if copied {
+                                    t("已复制", "Copied")
+                                } else {
+                                    t("复制", "Copy")
+                                })
+                                .build(w, cx)
+                            })
+                            .on_click(cx.listener(move |s, _, _, cx| {
+                                cx.write_to_clipboard(ClipboardItem::new_string(command.clone()));
+                                s.copied = Some(key);
+                                cx.notify();
+                            })),
+                    ),
+            );
+        }
+        body
+    }
+    fn integration(&self, p: Palette, cx: &mut Context<Self>) -> Div {
+        let bg = &self.state.background;
+        let name = t("使用 Win+E 打开青屿", "Use Win+E to open FileSkiff");
+        let hint = if bg["winEActive"] == true {
+            t(
+                "关闭所有窗口后，按 Win+E 仍可唤出青屿。关闭此开关或从托盘退出青屿后，Win+E 恢复打开资源管理器。",
+                "Win+E reopens FileSkiff even after all windows close. Turn this off or quit from the tray to restore File Explorer.",
+            )
+        } else if bg["winE"] == true {
+            t(
+                "Win+E 已暂停，恢复前仍打开 Windows 资源管理器。",
+                "Win+E is paused. File Explorer handles it until you resume.",
+            )
+        } else {
+            t(
+                "开启后，按 Win+E 即可打开青屿或唤回最近使用的窗口。",
+                "Use Win+E to open FileSkiff or bring back your most recent window.",
+            )
+        };
+        let win = card(p).child(row(
+            name,
+            hint,
+            "\u{e765}",
+            self.standby_switch("winE", name, p, cx),
+            p,
+        ));
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .child(self.shell_card(false, p, cx))
+            .child(win)
+            .child(self.dialogs(p, cx))
+            .child(self.shell_card(true, p, cx))
+            .child(self.examples(p, cx))
+    }
+}
+impl Render for SystemSettings {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = Palette::new(self.dark);
+        let base = div()
+            .w_full()
+            .flex_shrink_0()
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .text_color(p.ink);
+        let controls = match self.page {
+            Section::General => self.general(p, cx),
+            Section::Desktop => self.desktop(p, cx),
+            Section::Integration => self.integration(p, cx),
+            Section::Hidden => return base,
+        };
+        let mut messages = self.state.issues.clone();
+        if !self.message.is_empty() {
+            messages.push(self.message.clone());
+        }
+        let bg = &self.state.background;
+        let retry = self.page == Section::Integration
+            && ((bg["dialogs"] == true && bg["dialogsActive"] != true)
+                || (bg["winE"] == true && bg["winEActive"] != true));
+        if retry && let Some(message) = bg["warning"].as_str() {
+            messages.push(message.to_owned());
+        }
+        let mut panel = base;
+        let normal = self.page == Section::General;
+        let scoped = self.services.scoped();
+        if scoped {
+            panel = panel.child(note(protected(), p).text_color(p.dim));
+        }
+        let problem = !messages.is_empty();
+        if !normal || problem {
+            let text = if problem {
+                messages.join("\n")
+            } else if self.writing {
+                t("正在应用更改…", "Applying changes…").into()
+            } else if self.loading {
+                t("正在读取状态…", "Reading status…").into()
+            } else {
+                String::new()
+            };
+            let update = action("system-refresh", t("刷新状态", "Refresh status"), p, false)
+                .when(!self.loading && !self.writing, |d| {
+                    d.on_click(cx.listener(|s, _, _, cx| s.run(None, cx)))
+                });
+            panel = panel.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        note(text, p)
+                            .flex_1()
+                            .min_w_0()
+                            .when(problem, |d| d.text_color(p.danger)),
+                    )
+                    .when(retry && !scoped, |d| {
+                        d.child(self.retry("resume-services", t("重试", "Retry"), p, cx))
+                    })
+                    .child(update),
+            );
+        }
+        panel.child(controls)
+    }
+}

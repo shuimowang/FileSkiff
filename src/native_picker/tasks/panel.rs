@@ -1,0 +1,586 @@
+use super::*;
+
+fn caption(r: &Running) -> &'static str {
+    let v = &r.snapshot;
+    if r.stopped || v["cancelled"] == true {
+        t("正在取消…", "Cancelling…")
+    } else if v["conflict"].is_object() {
+        t("有同名项目", "Name conflict")
+    } else if v["paused"] == true {
+        t("已暂停", "Paused")
+    } else if v["shell"] == true {
+        t("由 Windows 处理", "Handled by Windows")
+    } else if v.is_null() {
+        t("准备中", "Preparing")
+    } else {
+        t("进行中", "In progress")
+    }
+}
+fn action_button(
+    id: &'static str,
+    label: &'static str,
+    p: Palette,
+    primary: bool,
+) -> Stateful<Div> {
+    action(id, label, p, primary).h(px(31.)).px_3()
+}
+fn title(info: &Info, tag: &'static str, color: Hsla, p: Palette) -> Div {
+    let name = Path::new(&info.source)
+        .file_name()
+        .and_then(|f| f.to_str())
+        .unwrap_or(&info.source);
+    let count = info.count;
+    let label = if count <= 1 {
+        format!("{}   {}", info.kind.title(), name)
+    } else {
+        format!(
+            "{}   {}  ·  {}",
+            info.kind.title(),
+            name,
+            crate::i18n::fmt!("{count} 项","{count} items";count)
+        )
+    };
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .h(px(24.))
+        .flex_none()
+        .child(glyph(info.kind.icon()).text_color(p.active))
+        .child(
+            div()
+                .min_w_0()
+                .flex_1()
+                .truncate()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_size(px(14.))
+                .child(label),
+        )
+        .child(
+            div()
+                .flex_none()
+                .text_size(px(12.))
+                .text_color(color)
+                .child(tag),
+        )
+}
+fn paths(info: &Info, p: Palette) -> Div {
+    let mut view = div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .text_size(px(12.))
+        .text_color(p.dim);
+    for (label, dir) in [
+        (t("来源", "From"), &info.source),
+        (t("目标", "To"), &info.dest),
+    ] {
+        let tip = dir.clone();
+        view = view.child(
+            div()
+                .id(label)
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(div().w(px(48.)).flex_none().child(label))
+                .child(div().truncate().min_w_0().flex_1().child(dir.clone()))
+                .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx)),
+        );
+    }
+    view
+}
+fn card(id: usize, p: Palette) -> Stateful<Div> {
+    div()
+        .id(("task", id))
+        .flex()
+        .flex_col()
+        .flex_none()
+        .gap_2()
+        .p_4()
+        .border_1()
+        .border_color(p.edge)
+        .bg(p.bg)
+        .rounded_lg()
+}
+
+fn metrics(r: &Running) -> String {
+    let v = &r.snapshot;
+    let mut text = vec![];
+    let (total, completed) = (number(v, "total"), processed(v));
+    if total > 0 {
+        text.push(format!(
+            "{} / {}",
+            bytes(completed.min(total)),
+            bytes(total)
+        ))
+    } else if completed > 0 {
+        text.push(bytes(completed))
+    }
+    let groups = number(v, "groups");
+    let count = number(v, "count");
+    if groups > 1 {
+        text.push(format!(
+            "{} / {}",
+            (number(v, "published") + 1).min(groups),
+            groups
+        ));
+    } else if count > 1 {
+        let n = number(v, "position").max(number(v, "completed")).min(count);
+        text.push(crate::i18n::fmt!("{n} / {count} 项","{n} / {count} items";n,count));
+    }
+    if !blocked(v) && r.speed > 0. {
+        text.push(format!("{}/s", bytes(r.speed as u64)));
+        if total > completed && r.speed > 1. {
+            let left = ((total - completed) as f64 / r.speed).ceil() as u64;
+            if (1..=86400).contains(&left) {
+                let time = if left < 3600 {
+                    format!("{}:{:02}", left / 60, left % 60)
+                } else {
+                    format!("{}:{:02}:{:02}", left / 3600, (left / 60) % 60, left % 60)
+                };
+                text.push(crate::i18n::fmt!("约剩 {time}","About {time} left";time));
+            }
+        }
+    }
+    text.join("   ·   ")
+}
+
+impl Center {
+    pub(in super::super) fn badge(&self) -> (String, bool) {
+        let name = t("任务", "Tasks");
+        if let Some(r) = &self.running {
+            let v = &r.snapshot;
+            let state = if v["conflict"].is_object() || v["paused"] == true {
+                caption(r).to_owned()
+            } else if let Some(ratio) = fraction(v) {
+                format!("{:.0}%", (ratio * 100.).floor().min(99.))
+            } else {
+                (self.waiting.len() + 1).to_string()
+            };
+            (format!("{name}  {state}"), v["conflict"].is_object())
+        } else {
+            (name.to_owned(), false)
+        }
+    }
+
+    fn progress(&self, r: &Running, p: Palette, cx: &Context<Self>) -> Stateful<Div> {
+        let id = r.job.info.id;
+        let v = &r.snapshot;
+        let paused = v["paused"] == true;
+        let conflict = &v["conflict"];
+        let tone = if conflict.is_object() {
+            p.danger
+        } else if paused {
+            p.dim
+        } else {
+            p.active
+        };
+        let mut active = card(id, p)
+            .child(title(&r.job.info, caption(r), tone, p))
+            .child(paths(&r.job.info, p));
+        if let Some(f) = fraction(v) {
+            active = active.child(
+                div()
+                    .h(px(5.))
+                    .rounded_full()
+                    .my_1()
+                    .bg(p.edge)
+                    .child(div().h_full().w(relative(f)).rounded_full().bg(tone)),
+            );
+        }
+        let mut controls = div().flex().items_center().gap_2().child(
+            div()
+                .min_w_0()
+                .flex_1()
+                .truncate()
+                .text_color(p.dim)
+                .text_size(px(12.))
+                .child(metrics(r)),
+        );
+        if !r.stopped && v["canPause"] == true {
+            controls = controls.child(
+                action_button(
+                    "pause",
+                    if paused {
+                        t("继续", "Resume")
+                    } else {
+                        t("暂停", "Pause")
+                    },
+                    p,
+                    paused,
+                )
+                .on_click(cx.listener(move |s, _, _, cx| s.change(id, "pause", cx))),
+            );
+        }
+        if !r.stopped && v["canCancel"] == true {
+            controls = controls.child(
+                action_button("cancel", t("取消任务", "Cancel task"), p, false)
+                    .on_click(cx.listener(move |s, _, _, cx| s.change(id, "cancel", cx))),
+            );
+        }
+        if v["shell"] == true {
+            active = active.child(div().text_size(px(12.)).text_color(p.dim).child(t(
+                "如需中止，请使用 Windows 文件操作窗口。",
+                "To stop this operation, use the Windows file dialog.",
+            )));
+        } else if let Some(name) = v["name"]
+            .as_str()
+            .filter(|s| !s.is_empty() && (r.job.info.count != 1 || number(v, "count") > 1))
+        {
+            active = active.child(div().truncate().text_size(px(12.)).child(name.to_owned()));
+        }
+        active = active.child(controls);
+        if let Some(target) = conflict["target"].as_str() {
+            let src = conflict["sourceInfo"].as_str().unwrap_or_default();
+            let dst = conflict["targetInfo"].as_str().unwrap_or_default();
+            let info = if src.is_empty() || dst.is_empty() {
+                conflict["source"].as_str().unwrap_or_default().to_owned()
+            } else {
+                format!(
+                    "{}   {src}      {}   {dst}",
+                    t("来源", "From"),
+                    t("目标", "To")
+                )
+            };
+            let name = Path::new(target)
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned();
+            let question = crate::i18n::fmt!("目标中已有「{name}」","“{name}” already exists";name);
+            let mut answers = div().flex().items_center().gap_2().flex_wrap();
+            let checked = r.all;
+            if r.job.info.count > 1 {
+                answers = answers.child(
+                    div()
+                        .id("all-conflicts")
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .cursor_pointer()
+                        .child(
+                            glyph(if checked { "\u{e73a}" } else { "\u{e739}" })
+                                .text_color(p.active),
+                        )
+                        .child(t(
+                            "应用到本次所有冲突",
+                            "Apply to all conflicts in this task",
+                        ))
+                        .on_click(cx.listener(move |s, _, _, cx| s.change(id, "all", cx))),
+                );
+            }
+            answers = answers
+                .child(div().flex_1())
+                .child(
+                    action_button("skip", t("跳过", "Skip"), p, false)
+                        .on_click(cx.listener(move |s, _, _, cx| s.change(id, "skip", cx))),
+                )
+                .child(
+                    action_button("keep", t("保留两者", "Keep both"), p, true)
+                        .on_click(cx.listener(move |s, _, _, cx| s.change(id, "keep", cx))),
+                );
+            active = active.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .p_3()
+                    .bg(p.soft)
+                    .rounded_md()
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .truncate()
+                            .child(question),
+                    )
+                    .child(div().text_size(px(12.)).line_clamp(2).child(info))
+                    .child(div().text_size(px(12.)).text_color(p.dim).child(t(
+                        "保留两者会给新项目自动编号。已有内容不会被覆盖。",
+                        "Keep both adds a number to the new item. Existing items stay intact.",
+                    )))
+                    .child(answers),
+            );
+        }
+        active
+    }
+    fn history_card(&self, receipt: &Receipt, p: Palette, cx: &Context<Self>) -> Stateful<Div> {
+        let (name, tone) = match receipt.outcome {
+            ResultKind::Complete => (t("已完成", "Completed"), p.active),
+            ResultKind::Partial => (t("部分完成或跳过", "Partial or skipped"), p.dim),
+            ResultKind::Cancelled => (t("已取消", "Cancelled"), p.dim),
+            ResultKind::Failed => (t("失败", "Failed"), p.danger),
+        };
+        let mut result = card(receipt.info.id, p)
+            .child(title(&receipt.info, name, tone, p))
+            .child(paths(&receipt.info, p));
+        if receipt.outcome != ResultKind::Complete {
+            result = result.child(
+                div()
+                    .text_size(px(12.))
+                    .text_color(tone)
+                    .child(receipt.detail.clone()),
+            );
+        }
+        let secs = receipt.took.as_secs_f64();
+        let dest = receipt.info.dest.clone();
+        let targets = receipt.outputs.clone();
+        let folder = Path::new(&receipt.info.source)
+            .parent()
+            .map(|v| v.to_string_lossy().to_string());
+        let mut actions = div().flex().items_center().gap_2().justify_end().child(
+            div()
+                .flex_1()
+                .text_color(p.dim)
+                .text_size(px(12.))
+                .child(if secs == 0. {
+                    String::new()
+                } else {
+                    if secs < 1. {
+                        format!("{} ms", receipt.took.as_millis().max(1))
+                    } else {
+                        format!("{secs:.1} s")
+                    }
+                }),
+        );
+        if let Some(folder) = folder {
+            let source = receipt.info.source.clone();
+            actions = actions.child(
+                action_button("source", t("定位来源", "Show source"), p, false).on_click(
+                    cx.listener(move |_, _, _, cx| {
+                        cx.emit(Event::Location(folder.clone(), vec![source.clone()]))
+                    }),
+                ),
+            );
+        }
+        actions = actions.child(
+            action_button("results", t("打开目标目录", "Open destination"), p, false).on_click(
+                cx.listener(move |_, _, _, cx| {
+                    cx.emit(Event::Location(dest.clone(), targets.clone()))
+                }),
+            ),
+        );
+        result.child(actions)
+    }
+    fn tab(
+        &self,
+        done: bool,
+        title: &'static str,
+        n: usize,
+        p: Palette,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let selected = done == self.finished;
+        div()
+            .id(("task-filter", done as usize))
+            .h(px(31.))
+            .px_3()
+            .flex()
+            .items_center()
+            .rounded_md()
+            .cursor_pointer()
+            .text_color(if selected { p.active } else { p.dim })
+            .when(selected, |d| d.bg(p.soft).font_weight(FontWeight::SEMIBOLD))
+            .hover(move |d| d.bg(if selected { p.soft } else { p.over }))
+            .child(format!("{title}  {n}"))
+            .on_click(cx.listener(move |s, _, _, cx| {
+                s.finished = done;
+                s.scroll = ScrollHandle::new();
+                cx.notify();
+            }))
+    }
+}
+impl Render for Center {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = Palette::new(self.dark);
+        let active = self.waiting.len() + self.running.is_some() as usize;
+        let heading = div()
+            .h(px(58.))
+            .px_5()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(glyph("\u{e896}").text_color(p.active))
+            .child(
+                div()
+                    .text_size(px(18.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(t("文件操作中心", "File operations")),
+            )
+            .child(div().flex_1())
+            .child(
+                icon_button("hide-tasks", "\u{e711}", p)
+                    .tooltip(|w, cx| {
+                        Tooltip::new(t("收起任务中心  Esc", "Hide file operations  Esc"))
+                            .build(w, cx)
+                    })
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(Event::Close))),
+            );
+        let mut tools = div()
+            .flex()
+            .items_center()
+            .h(px(42.))
+            .px_5()
+            .gap_1()
+            .flex_none()
+            .child(self.tab(false, t("当前任务", "Active"), active, p, cx))
+            .child(self.tab(
+                true,
+                t("本次记录", "This session"),
+                self.history.len(),
+                p,
+                cx,
+            ))
+            .child(div().flex_1());
+        if self.finished && !self.history.is_empty() {
+            tools = tools.child(
+                action_button("clear", t("清除记录", "Clear list"), p, false).on_click(
+                    cx.listener(|s, _, _, cx| {
+                        s.history.clear();
+                        s.finished = false;
+                        cx.notify();
+                    }),
+                ),
+            );
+        }
+        let mut content = div().flex().flex_col().px_5().pt_3().pb_5().gap_3();
+        if self.finished {
+            for row in &self.history {
+                content = content.child(self.history_card(row, p, cx));
+            }
+        } else {
+            if let Some(job) = self.running.as_ref() {
+                content = content.child(self.progress(job, p, cx));
+            }
+            for row in &self.waiting {
+                let id = row.info.id;
+                content = content.child(
+                    card(id, p)
+                        .child(title(&row.info, t("等待中", "Queued"), p.dim, p))
+                        .child(paths(&row.info, p))
+                        .child(
+                            div().flex().justify_end().child(
+                                action_button(
+                                    "remove",
+                                    t("移出队列", "Remove from queue"),
+                                    p,
+                                    false,
+                                )
+                                .on_click(cx.listener(move |s, _, _, cx| s.remove(id, cx))),
+                            ),
+                        ),
+                );
+            }
+        }
+        if if self.finished {
+            self.history.is_empty()
+        } else {
+            !self.busy()
+        } {
+            content = content.child(
+                div()
+                    .flex()
+                    .h(px(260.))
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap_3()
+                    .text_color(p.dim)
+                    .child(glyph("\u{e8fd}").text_size(px(32.)).text_color(p.active))
+                    .child(if self.finished {
+                        t("本次还没有完成的任务", "No tasks finished this session")
+                    } else {
+                        t("当前没有文件任务", "No active tasks")
+                    })
+                    .child(div().text_size(px(12.)).child(t(
+                        "复制、移动、压缩和解压任务会显示在这里。",
+                        "Copy, move, archive and extract tasks appear here.",
+                    ))),
+            );
+        }
+        let note = if self.closing {
+            t(
+                "还有未完成的文件任务。请先完成或取消，再关闭窗口。",
+                "Finish or cancel pending tasks before closing this window.",
+            )
+        } else if self.finished {
+            t(
+                "只保留最近 40 条。清除记录不会删除文件。",
+                "Only the last 40 tasks are shown. Clearing this list keeps your files.",
+            )
+        } else {
+            t(
+                "任务按顺序执行。收起后仍会继续。",
+                "Tasks run in order and continue when this panel is hidden.",
+            )
+        };
+        div()
+            .id("operations-center")
+            .absolute()
+            .inset_0()
+            .occlude()
+            .track_focus(&self.focus)
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(rgba(0x040b1688))
+            .text_size(px(13.))
+            .text_color(p.ink)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .overflow_hidden()
+                    .rounded_xl()
+                    .shadow_lg()
+                    .bg(p.panel)
+                    .border_1()
+                    .border_color(p.edge)
+                    .w(px(732.))
+                    .h(px(520.))
+                    .max_w(relative(0.965))
+                    .max_h(relative(0.96))
+                    .child(heading)
+                    .child(tools)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_h_0()
+                            .relative()
+                            .child(
+                                div()
+                                    .id("task-scroll")
+                                    .size_full()
+                                    .overflow_y_scroll()
+                                    .track_scroll(&self.scroll)
+                                    .child(content),
+                            )
+                            .child(Scrollbar::vertical(&self.scroll).viewport_from_layout()),
+                    )
+                    .child(
+                        div()
+                            .h(px(43.))
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .gap_3()
+                            .px_5()
+                            .border_t_1()
+                            .border_color(p.edge)
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .flex_1()
+                                    .truncate()
+                                    .text_size(px(12.))
+                                    .text_color(if self.closing { p.danger } else { p.dim })
+                                    .child(note),
+                            )
+                            .child(
+                                action_button("collapse", t("收起", "Hide"), p, false)
+                                    .on_click(cx.listener(|_, _, _, cx| cx.emit(Event::Close))),
+                            ),
+                    ),
+            )
+    }
+}

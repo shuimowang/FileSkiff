@@ -1,9 +1,12 @@
 //! One resident per profile serves Win+E, dialog assistance, the tray and
 //! configured folder monitors without keeping a browser or disk index open.
 mod dialogs;
+pub(crate) use dialogs::can_present_picker;
 pub(crate) mod login;
 mod monitor_pipe;
 mod resident;
+mod restore;
+pub(crate) use restore::restore_desktop;
 pub(crate) mod surface;
 mod win_e;
 
@@ -66,8 +69,8 @@ fn other_copy() -> String {
 fn status_error(code: usize) -> String {
     match code {
         DIALOG_UNAVAILABLE => t(
-            "未能启用文件选择窗口增强，请重试。",
-            "Could not enable file dialog tools. Try again.",
+            "未能启用青屿文件选择器，请重试。",
+            "Could not enable the FileSkiff picker. Try again.",
         )
         .into(),
         WIN_E_UNAVAILABLE => t(
@@ -118,16 +121,16 @@ struct Options {
     desktop: bool,
     #[serde(
         default = "enabled",
-        rename = "dialogToolbar",
-        skip_serializing_if = "is_enabled"
-    )]
-    dialog_toolbar: bool,
-    #[serde(
-        default = "enabled",
         rename = "dialogKeys",
         skip_serializing_if = "is_enabled"
     )]
     dialog_keys: bool,
+    #[serde(
+        default = "enabled",
+        rename = "dialogAuto",
+        skip_serializing_if = "is_enabled"
+    )]
+    dialog_auto: bool,
     #[serde(
         default,
         rename = "dialogExcluded",
@@ -143,8 +146,8 @@ impl Default for Options {
             win_e: false,
             dialogs: false,
             desktop: false,
-            dialog_toolbar: true,
             dialog_keys: true,
+            dialog_auto: true,
             dialog_excluded: vec![],
         }
     }
@@ -178,35 +181,30 @@ fn exclusions(values: &[String]) -> Result<Vec<String>> {
 }
 impl Options {
     fn from_saved(mut raw: Value) -> Result<Self> {
-        // The tray now belongs to the running app, not a preference.
+        // Retired preferences must not block loading unrelated background features.
         if let Some(fields) = raw.as_object_mut() {
             fields.remove("hotkey");
             fields.remove("tray");
             fields.remove("desktopHotkey");
+            fields.remove("dialogToolbar");
         }
         let mut options: Self = serde_json::from_value(raw).map_err(|_| unavailable())?;
         options.dialog_excluded = exclusions(&options.dialog_excluded)?;
         Ok(options)
     }
     fn update_dialogs(&mut self, args: &Value) -> Result<()> {
-        // Apply only fields explicitly changed by this window. In particular
-        // switching off the toolbar must not undo another window's exclusions.
-        for (key, field) in [
-            ("dialogs", &mut self.dialogs),
-            ("dialogToolbar", &mut self.dialog_toolbar),
-            ("dialogKeys", &mut self.dialog_keys),
-        ] {
-            if let Some(value) = args.get(key) {
-                *field = value.as_bool().ok_or_else(unavailable)?;
-            }
-        }
-        if let Some(value) = args.get("value") {
-            self.dialogs = value.as_bool().ok_or_else(unavailable)?;
-        }
-        if !self.dialog_toolbar && !self.dialog_keys {
+        // Merge a partial edit only after validating it against the live settings.
+        let flag = |key: &str, current| match args.get(key) {
+            Some(value) => value.as_bool().ok_or_else(unavailable),
+            None => Ok(current),
+        };
+        let dialogs = flag("value", flag("dialogs", self.dialogs)?)?;
+        let keys = flag("dialogKeys", self.dialog_keys)?;
+        let auto = flag("dialogAuto", self.dialog_auto)?;
+        if !keys && !auto {
             return Err(t(
-                "请至少保留工具栏或快捷键，也可以关闭整个增强功能。",
-                "Keep the toolbar or shortcuts enabled, or turn off file dialog tools.",
+                "请保留自动选择或快捷键中的一项。要停用青屿文件选择器，请关闭总开关。",
+                "Keep automatic opening or shortcuts enabled. To disable the FileSkiff picker, turn off the main switch.",
             )
             .into());
         }
@@ -220,13 +218,16 @@ impl Options {
                 serde_json::from_value(value.clone()).map_err(|_| unavailable())?;
             self.dialog_excluded = exclusions(&list)?;
         }
+        self.dialogs = dialogs;
+        self.dialog_keys = keys;
+        self.dialog_auto = auto;
         Ok(())
     }
     fn stored(&self) -> Value {
         if self.win_e
             || self.desktop
             || self.dialogs
-            || !self.dialog_toolbar
+            || !self.dialog_auto
             || !self.dialog_keys
             || !self.dialog_excluded.is_empty()
         {
@@ -453,10 +454,37 @@ impl Profile {
             }
         }
     }
+    pub(crate) fn desktop_preferences(&self, args: &Value) -> Result<Value> {
+        // Serialize owner checks with standby changes, without starting or
+        // reconfiguring standby just to inspect the desktop layout.
+        let _lock = self.lock()?;
+        let (raw, current) = self.read()?;
+        if args["action"] == "set" {
+            if !crate::window_context::ordinary_client() {
+                return Err(unavailable());
+            }
+            let h = self.window();
+            if (!h.is_null() && !Self::owner(h))
+                || raw["owner"]
+                    .as_str()
+                    .is_some_and(|owner| Path::new(owner) != current.owner.as_path())
+            {
+                return Err(other_copy());
+            }
+        }
+        crate::desktop_data::preferences(&self.storage, args)
+    }
     pub(crate) fn request(&self, a: &Value) -> Result<Value> {
         let _lock = self.lock()?;
         let action = crate::text(a, "action")?;
         let (raw, old) = self.read()?;
+        if action == "desktop"
+            && raw["owner"]
+                .as_str()
+                .is_some_and(|owner| Path::new(owner) != old.owner)
+        {
+            return Err(other_copy());
+        }
         let mut next = old.clone();
         let login = self.startup();
         let before = login.as_ref().ok().copied().unwrap_or(false);
@@ -486,6 +514,15 @@ impl Profile {
             if update_profile {
                 preferences::replace_background(&self.storage, &raw, &updated)?;
             }
+            // An explicit switch back to Windows earns a return path. Never
+            // register it on first run, in a scoped picker, or on uninstall.
+            // Failure to add the shortcut must not prevent leaving the desktop.
+            let restore_verb =
+                if self.roots.is_empty() && action == "desktop" && old.desktop && !next.desktop {
+                    crate::shell_menu::restore::set(&old.owner, true)
+                } else {
+                    Ok(())
+                };
             if let Err(error) = self.synchronize() {
                 // A conflict in some other setting must never reverse an
                 // explicit opt-out. Keep the switch off even on an IPC timeout.
@@ -511,6 +548,7 @@ impl Profile {
                     return Err(error);
                 }
             }
+            restore_verb?;
         }
         let h = self.window();
         let state = if h.is_null() || !Self::owner(h) {
@@ -537,7 +575,7 @@ impl Profile {
             "desktop":next.desktop, "desktopActive":desktop_active,
             "desktopState":surface::phase(next.desktop, desktop_state),
             "dialogs":next.dialogs,"dialogsActive":dialogs_active,
-            "dialogToolbar":next.dialog_toolbar,"dialogKeys":next.dialog_keys,"dialogExcluded":next.dialog_excluded,
+            "dialogKeys":next.dialog_keys,"dialogAuto":next.dialog_auto,"dialogExcluded":next.dialog_excluded,
             "winE":next.win_e,"winEActive":win_e_active,"warning":warning,"startupError":login.err(),"scoped":!self.roots.is_empty()}))
     }
 }
@@ -607,10 +645,10 @@ pub(crate) fn standby(args: Vec<String>) -> Result<()> {
 mod tests {
     use super::*;
     #[test]
-    fn file_dialog_tools_are_opt_in_and_independent_of_win_e() {
+    fn file_picker_is_opt_in_and_independent_of_win_e() {
         let old = json!({"owner":"C:\\Apps\\FileSkiff.exe","winE":true});
         let mut options = Options::from_saved(old.clone()).unwrap();
-        assert!(!options.dialogs && options.dialog_toolbar && options.dialog_keys);
+        assert!(!options.dialogs && options.dialog_auto && options.dialog_keys);
         assert!(options.dialog_excluded.is_empty());
         assert_eq!(options.stored(), old);
         options.update_dialogs(&json!({"dialogs":true})).unwrap();
@@ -623,14 +661,69 @@ mod tests {
         let mut restored = Options::from_saved(options.stored()).unwrap();
         assert_eq!(options, restored);
         restored.update_dialogs(&json!({"value":true})).unwrap();
-        assert!(restored.dialogs && !restored.dialog_keys);
+        assert!(restored.dialogs && restored.dialog_auto && !restored.dialog_keys);
         restored.win_e = false;
         assert_eq!(restored.stored()["dialogs"], true);
         assert!(
             restored
-                .update_dialogs(&json!({"dialogToolbar":false}))
+                .update_dialogs(&json!({"dialogAuto":false}))
                 .is_err()
         );
+        assert!(restored.dialog_auto);
+    }
+
+    #[test]
+    fn picker_upgrades_toolbar_settings_without_opt_in_or_duplicate_controls() {
+        for enabled in [true, false] {
+            for toolbar in [true, false] {
+                let old = json!({
+                    "owner":"FileSkiff.exe", "winE":true, "desktop":true,
+                    "dialogs":enabled, "dialogToolbar":toolbar,
+                    "dialogKeys":false, "dialogExcluded":["chrome.exe"]
+                });
+                let options = Options::from_saved(old).unwrap();
+                assert_eq!(options.dialogs, enabled);
+                assert!(
+                    options.desktop && options.win_e && options.dialog_auto && !options.dialog_keys
+                );
+                assert_eq!(options.dialog_excluded, ["chrome.exe"]);
+                let clean = options.stored();
+                assert!(clean.get("dialogToolbar").is_none());
+                assert!(clean.get("dialogAuto").is_none());
+                assert_eq!(Options::from_saved(clean).unwrap(), options);
+            }
+        }
+    }
+
+    #[test]
+    fn shortcuts_only_picker_survives_disabling_and_reenabling() {
+        let mut options = Options::default();
+        options.update_dialogs(&json!({"dialogs":true})).unwrap();
+        assert!(options.dialog_auto);
+        options
+            .update_dialogs(&json!({"dialogAuto":false}))
+            .unwrap();
+        options.update_dialogs(&json!({"dialogs":false})).unwrap();
+        assert_eq!(options.stored()["dialogAuto"], false);
+        let mut restored = Options::from_saved(options.stored()).unwrap();
+        assert!(!restored.dialog_auto && !restored.dialogs && restored.dialog_keys);
+        restored.update_dialogs(&json!({"dialogs":true})).unwrap();
+        assert!(restored.dialogs && !restored.dialog_auto);
+        assert!(
+            restored
+                .update_dialogs(&json!({"dialogAuto":"yes"}))
+                .is_err()
+        );
+        assert!(
+            restored
+                .update_dialogs(&json!({"dialogKeys":false}))
+                .is_err()
+        );
+        assert!(restored.dialog_keys && !restored.dialog_auto);
+        restored
+            .update_dialogs(&json!({"dialogAuto":true,"dialogKeys":false}))
+            .unwrap();
+        assert!(restored.dialog_auto && !restored.dialog_keys);
     }
 
     #[test]

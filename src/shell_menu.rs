@@ -1,5 +1,6 @@
 //! Opt-in, per-user Explorer verbs. Never change the default verb or any
 //! association. Register the three locations together in a single transaction.
+pub(crate) mod restore;
 use crate::i18n::t;
 use crate::user_registry::{Key, Transaction, check, failure, wide};
 use serde_json::{Value, json};
@@ -316,6 +317,7 @@ impl Upgrade {
 pub(crate) struct Cleanup {
     exe: String,
     mask: u8,
+    restore: Option<String>,
 }
 
 impl Menu<'_> {
@@ -401,21 +403,28 @@ impl Menu<'_> {
 }
 
 pub(crate) fn cleanup(exe: &std::path::Path) -> Result<(Option<Cleanup>, bool)> {
+    let restore = restore::cleanup_target(exe);
+    let restore_skipped = restore.is_err();
+    let restore = restore.unwrap_or_default();
     let exe = exe
         .to_str()
         .ok_or_else(crate::integration_cleanup::changed)?;
     let (mask, skipped) = Menu { root: CLASSES, exe }.cleanup_mask(None)?;
     Ok((
-        (mask != 0).then(|| Cleanup {
+        (mask != 0 || restore.is_some()).then(|| Cleanup {
             exe: exe.to_string(),
             mask,
+            restore,
         }),
-        skipped,
+        skipped || restore_skipped,
     ))
 }
 
 impl Cleanup {
     pub(crate) fn stage(&self, tx: &Transaction) -> Result<()> {
+        if let Some(exe) = &self.restore {
+            restore::remove_checked(exe, tx)?;
+        }
         Menu {
             root: CLASSES,
             exe: &self.exe,

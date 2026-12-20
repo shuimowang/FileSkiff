@@ -83,6 +83,10 @@ impl Topic {
 
     fn notes(&self) -> Vec<&'static str> {
         let note = match self.name {
+            "gpui" => t(
+                "--gpui 必须放在首位。多个目录分别打开为标签页。紧跟 --split 时前两个目录并排显示。",
+                "Put --gpui first. Each folder opens in its own tab. Add --split immediately after --gpui to show the first two folders side by side.",
+            ),
             "pick-file" | "pick-folder" | "save-file" => t(
                 "等待用户确认，默认返回一行 JSON。取消时 cancelled=true，退出码为 1。",
                 "Waits for confirmation and prints one JSON line by default. Cancel returns cancelled=true and exit code 1.",
@@ -629,17 +633,20 @@ mod tests {
                 }
             }
         }
-        assert_eq!(names.len(), 41);
+        assert_eq!(names.len(), 44);
         assert!(names.contains("errors"));
     }
 
     #[test]
     fn topics_are_never_dispatched_as_commands() {
         for name in [
+            "gpui",
+            "mappings",
             "pick-file",
             "pick-folder",
             "save-file",
             "initial-dir",
+            "close-on-stdin-eof",
             "multiple",
             "filter",
             "name",

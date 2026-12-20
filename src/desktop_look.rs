@@ -35,7 +35,7 @@ fn check(request: &Value) -> Result<(), String> {
 }
 
 pub fn read() -> Result<Value, String> {
-    if !crate::automation::prime::parent() {
+    if !crate::automation::trusted_host_parent() {
         return Err(invalid());
     }
     let mut bytes = vec![];
@@ -52,7 +52,7 @@ pub fn read() -> Result<Value, String> {
     Ok(request)
 }
 
-pub fn open(args: &Value, roots: &[String]) -> Result<Value, String> {
+pub(crate) fn native(args: &Value, roots: &[String]) -> Result<Value, String> {
     check(args)?;
     let mut payload = json!({"items":args["items"],"index":args["index"]});
     let mut bytes = serde_json::to_vec(&payload).map_err(|_| invalid())?;
@@ -65,7 +65,7 @@ pub fn open(args: &Value, roots: &[String]) -> Result<Value, String> {
         return Err(invalid());
     }
     let mut child = Command::new(std::env::current_exe().map_err(|e| e.to_string())?);
-    child.arg("--desktop-look");
+    child.arg("--desktop-peek");
     for r in roots {
         child.arg("--index-root").arg(r);
     }

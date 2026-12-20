@@ -9,6 +9,23 @@
     return n;
   };
 
+  const desktop = window.FileSkiffDesktop;
+  const checkDesktop = () => t('请在「设置 → 青屿桌面」中检查桌面状态。','Check the desktop status in Settings → FileSkiff desktop.');
+  // An accepted request can still fail before the desktop surface attaches.
+  // Let the user browse immediately, but report a failed start.
+  async function verifyStart() {
+    const until = performance.now() + 24000;
+    while (performance.now() < until) {
+      await new Promise(resolve => setTimeout(resolve,600));
+      try {
+        const live = await desktop.read();
+        if (!live.desktop || live.desktopActive) return;
+        if (!desktop.pending(live)) break;
+      } catch { break; }
+    }
+    q.toast(checkDesktop(),true);
+  }
+
   function show() {
     if (document.querySelector('dialog:modal')) return;
     const dialog = make('dialog','dialog welcome');
@@ -29,6 +46,20 @@
     head.append(logo,title,lang,close);
     const body = make('div','guide-body');
     const themes = make('div');
+    const card = make('label','guide-desktop');
+    const enable = make('input');
+    enable.type = 'checkbox';
+    enable.id = 'guideDesktop';
+    enable.disabled = true;
+    const copy = make('span','pref-copy');
+    const heading = make('strong');
+    heading.id = 'guideDesktopLabel';
+    const detail = make('span','pref-note');
+    detail.id = 'guideDesktopHint';
+    enable.setAttribute('aria-labelledby',heading.id);
+    enable.setAttribute('aria-describedby',detail.id);
+    copy.append(heading,detail);
+    card.append(enable,copy,desktop.illustration());
     const path = make('div','guide-path');
     const check = make('input');
     check.type = 'checkbox';
@@ -52,10 +83,27 @@
     const start = make('button','primary');
     start.id = 'guideStart';
     footer.append(skip,start);
-    body.append(themes,path,tips,error);
+    body.append(themes,card,path,tips,error);
     dialog.append(head,body,footer);
 
     let entry = null, busy = false;
+    let current, touched = false;
+    enable.onchange = () => { touched = true; };
+    function paintDesktop() {
+      heading.textContent = desktop.title();
+      enable.disabled = busy || !current || desktop.pending(current);
+      if (!touched) enable.checked = !!current?.desktop;
+      card.setAttribute('aria-busy',String(current === undefined || desktop.pending(current)));
+      detail.textContent = current === null || current?.desktopState === 'paused'
+        ? checkDesktop()
+        : desktop.description() + ' ' + t('可在「设置 → 青屿桌面」中关闭。','Turn it off in Settings → FileSkiff desktop.');
+    }
+    async function readDesktop() {
+      try { current = await desktop.read(); } catch { current = null; }
+      if (!dialog.open) return;
+      paintDesktop();
+      if (desktop.pending(current)) setTimeout(() => { if (dialog.open) readDesktop(); },350);
+    }
     // Existing installations, competing aliases and incomplete registrations
     // are managed explicitly in Settings. This guide only offers a fresh opt-in.
     const eligible = e => e?.enabled === false && !e.error && !e.stale &&
@@ -93,6 +141,7 @@
       }
       skip.textContent = t('跳过','Skip');
       start.textContent = t('开始使用','Get started');
+      paintDesktop();
       paintPath();
     }
 
@@ -101,6 +150,7 @@
       dialog.setAttribute('aria-busy',String(active));
       close.disabled = start.disabled = skip.disabled = lang.disabled = active;
       themes.inert = active;
+      paintDesktop();
       paintPath();
     }
     async function status() {
@@ -123,6 +173,9 @@
 
     async function finish(apply) {
       if (busy) return;
+      const changeDesktop = apply && touched && current && enable.checked !== current.desktop;
+      const wanted = enable.checked;
+      let applyingDesktop = false;
       const addPath = apply && check.checked && eligible(entry);
       lock(true);
       error.textContent = '';
@@ -137,9 +190,23 @@
             throw new Error(t('请在「设置 → 系统集成」中检查命令状态。','Check the command in Settings → System integration.'));
           }
         }
+        if (changeDesktop) {
+          // First launch can still be creating the profile needed by the background service.
+          await q.saveNow({propagateError:true});
+          applyingDesktop = true;
+          const latest = await desktop.read();
+          current = latest.desktop === wanted ? latest : await desktop.setEnabled(wanted);
+          if (current.desktop !== wanted || current.desktopState === 'paused')
+            throw new Error(desktop.pausedMessage());
+          if (wanted && desktop.pending(current)) void verifyStart();
+          touched = false;
+        }
       } catch (err) {
         entry = await status();
-        check.checked = false;
+        if (applyingDesktop) {
+          touched = false;
+          await readDesktop();
+        }
         error.textContent = err.message;
         lock(false);
         error.scrollIntoView({block:'nearest'});
@@ -167,6 +234,7 @@
     document.body.append(dialog);
     dialog.showModal();
     start.focus({preventScroll:true});
+    readDesktop();
     status().then(value=>{if(dialog.open){entry=value;paintPath();}});
   }
   window.FileSkiffWelcome = {show};

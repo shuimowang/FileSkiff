@@ -249,11 +249,16 @@ pub(crate) fn summon(roots: &[String], monitor: bool) -> bool {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         GetLastActivePopup, SW_RESTORE, SetForegroundWindow, ShowWindowAsync,
     };
-    for w in candidates(roots, true, !monitor) {
+    // The GPUI workspace does not install the old window message hook.
+    // Let the caller use its --monitor-panel entry instead.
+    if monitor {
+        return false;
+    }
+    for w in candidates(roots, true, true) {
         if !w.alive() {
             continue;
         }
-        if !monitor && prop(w.hwnd, STARTING) == w.nonce {
+        if prop(w.hwnd, STARTING) == w.nonce {
             // The requested window will present itself once its page is ready.
             return true;
         }
@@ -269,22 +274,10 @@ pub(crate) fn summon(roots: &[String], monitor: bool) -> bool {
                 hwnd
             };
             SetForegroundWindow(target);
-            if monitor {
-                windows_sys::Win32::UI::WindowsAndMessaging::PostMessageW(
-                    hwnd,
-                    crate::background::SHOW_MONITOR,
-                    0,
-                    0,
-                );
-            }
         }
         return true;
     }
     false
-}
-
-pub(super) fn has_browser(roots: &[String]) -> bool {
-    !candidates(roots, true, true).is_empty()
 }
 
 fn has_folder(state: &Value, folder: &str) -> bool {

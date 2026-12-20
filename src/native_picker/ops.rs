@@ -1,0 +1,1118 @@
+//! Commands for the native browser only. All mutations go through the same
+//! clipboard, history, collision handling and recycling code as the full UI.
+use super::{
+    view::{Palette, action, glyph, icon_button},
+    *,
+};
+use gpui_component::tooltip::Tooltip;
+
+#[derive(Clone, Copy, PartialEq)]
+enum Op {
+    Open,
+    NewTab,
+    Locate,
+    Preview,
+    NewFolder,
+    Cut,
+    Copy,
+    Paste,
+    CopyPath,
+    Rename,
+    Dissolve,
+    Pack,
+    Extract,
+    Recycle,
+    Terminal,
+    Properties,
+    Reload,
+    Shelf,
+    Unshelve,
+}
+use Op::*;
+
+impl Op {
+    fn details(self) -> (&'static str, &'static str, &'static str) {
+        match self {
+            Open => (t("打开", "Open"), "\u{e8e5}", "Enter"),
+            NewTab => (t("在新标签页中打开", "Open in new tab"), "\u{e8a7}", ""),
+            Locate => (
+                t("打开所在位置", "Open file location"),
+                "\u{e8da}",
+                "Ctrl+Enter",
+            ),
+            Preview => (t("预览", "Preview"), "\u{e890}", t("空格", "Space")),
+            NewFolder => (t("新建文件夹", "New folder"), "\u{e8f4}", "Ctrl+Shift+N"),
+            Cut => (t("剪切", "Cut"), "\u{e8c6}", "Ctrl+X"),
+            Copy => (t("复制", "Copy"), "\u{e8c8}", "Ctrl+C"),
+            Paste => (t("粘贴", "Paste"), "\u{e77f}", "Ctrl+V"),
+            CopyPath => (t("复制路径", "Copy path"), "\u{e71b}", "Ctrl+Shift+C"),
+            Rename => (t("重命名", "Rename"), "\u{e8ac}", "F2"),
+            Dissolve => (t("解散文件夹", "Dissolve folder"), "\u{e74a}", ""),
+            Pack => (t("压缩", "Archive"), "\u{e7b8}", ""),
+            Extract => (t("解压", "Extract"), "\u{e896}", ""),
+            Recycle => (t("移入回收站", "Move to Recycle Bin"), "\u{e74d}", "Del"),
+            Terminal => (t("在终端中打开", "Open in terminal"), "\u{e756}", ""),
+            Properties => (t("属性", "Properties"), "\u{e946}", "Alt+Enter"),
+            Reload => (t("刷新", "Refresh"), "\u{e72c}", "F5"),
+            Shelf => (t("加入暂存", "Add to shelf"), "\u{e7b8}", ""),
+            Unshelve => (t("从暂存移除", "Remove from shelf"), "\u{e738}", "Del"),
+        }
+    }
+}
+struct Menu {
+    position: Point<Pixels>,
+    cursor: Option<usize>,
+    actions: Vec<Op>,
+    generation: u64,
+    paths: Vec<String>,
+}
+
+// Keep the identity captured when the editor was opened across failed
+// attempts. An unrelated file could be placed at the old path while typing.
+#[derive(Clone)]
+struct RenameDraft {
+    path: String,
+    initial: Arc<OnceLock<Result<Stamp, String>>>,
+}
+#[derive(PartialEq, Eq)]
+struct Stamp {
+    identity: Option<files::identity::Identity>,
+    created: u64,
+    kind: std::fs::FileType,
+}
+impl RenameDraft {
+    fn read(&self) -> Result<Stamp, String> {
+        use std::os::windows::fs::MetadataExt;
+        let path = Path::new(&self.path);
+        let meta = std::fs::symlink_metadata(path).map_err(|err| err.to_string())?;
+        Ok(Stamp {
+            identity: files::identity::inspect(path),
+            created: meta.creation_time(),
+            kind: meta.file_type(),
+        })
+    }
+    fn capture(&self) -> &Result<Stamp, String> {
+        self.initial.get_or_init(|| self.read())
+    }
+    fn apply(&self, name: &str) -> Result<String, String> {
+        let before = self.capture().as_ref().map_err(Clone::clone)?;
+        if &self.read()? != before {
+            return Err(t(
+                "此路径的项目已变化或无法核实，请重新选择。",
+                "The item changed or could not be verified. Select it again.",
+            )
+            .into());
+        }
+        files::rename(&self.path, name)
+    }
+}
+
+pub(super) struct State {
+    pub(super) center: Option<Entity<tasks::Center>>,
+    menu: Option<Menu>,
+    rename: Option<RenameDraft>,
+    failures: Option<RecycleReview>,
+    input: Entity<InputState>,
+    pending: Option<&'static str>,
+    // Keep operation feedback independent of navigation errors.
+    notice: Option<(String, bool)>,
+    serial: u64,
+}
+
+impl State {
+    pub(super) fn new(window: &mut Window, cx: &mut Context<Browser>) -> Self {
+        let input = cx.new(|cx| InputState::new(window, cx));
+        cx.subscribe_in(&input, window, |s, _, event: &InputEvent, w, cx| {
+            if s.ops.rename.is_some() {
+                match event {
+                    InputEvent::PressEnter { .. } => s.apply_rename(w, cx),
+                    InputEvent::Change => {
+                        s.ops.notice = None;
+                        cx.notify();
+                    }
+                    _ => (),
+                }
+            }
+        })
+        .detach();
+        Self {
+            center: None,
+            menu: None,
+            rename: None,
+            failures: None,
+            input,
+            pending: None,
+            notice: None,
+            serial: 0,
+        }
+    }
+    pub(super) fn active(&self) -> bool {
+        self.pending.is_some()
+    }
+    pub(super) fn modal(&self) -> bool {
+        self.menu.is_some() || self.rename.is_some() || self.failures.is_some()
+    }
+    pub(super) fn dismiss_menu(&mut self) {
+        self.menu = None;
+    }
+}
+
+fn name_parts(name: &str, dir: bool) -> usize {
+    if dir {
+        return name.len();
+    }
+    Path::new(name)
+        .file_stem()
+        .and_then(|v| v.to_str())
+        .map_or(name.len(), str::len)
+}
+
+include!("recycle_review.rs");
+
+fn recycle_result(v: &Value) -> Result<(), String> {
+    if let Some(first) = v["failures"].as_array().and_then(|f| f.first()) {
+        let count = v["failures"].as_array().unwrap().len();
+        let file = first["path"]
+            .as_str()
+            .and_then(|s| Path::new(s).file_name())
+            .and_then(|s| s.to_str())
+            .unwrap_or_default();
+        let reason = first["reason"].as_str().unwrap_or_default();
+        return Err(format!(
+            "{} · {count} · {file} · {reason}",
+            t("未能移入回收站", "Could not recycle")
+        ));
+    }
+    Ok(())
+}
+
+// The Shell can report a copied directory and every descendant. Only reveal
+// the top-level results it actually returned, including numbered duplicates.
+fn output_paths(mut paths: Vec<String>, destination: &str) -> Vec<String> {
+    let folder = files::path_key(Path::new(destination));
+    let mut seen = std::collections::HashSet::new();
+    paths.retain(|p| {
+        let path = Path::new(p);
+        path.is_absolute()
+            && path
+                .parent()
+                .is_some_and(|parent| files::path_key(parent) == folder)
+            && seen.insert(files::path_key(path))
+    });
+    paths
+}
+
+impl Browser {
+    pub(super) fn operation_paths(&self) -> Vec<String> {
+        self.selected
+            .iter()
+            .filter_map(|id| self.rows.get(*id).map(|r| r.path.clone()))
+            .collect()
+    }
+    pub(super) fn shelf_request(&self) -> Value {
+        let mut ids = Vec::new();
+        let mut revision = None;
+        for i in &self.selected {
+            if let Some((id, rev)) = self.rows.get(*i).and_then(|r| r.shelf) {
+                ids.push(id);
+                revision = Some(rev);
+            }
+        }
+        json!({"ids":ids,"revision":revision})
+    }
+    fn other_modal(&self) -> bool {
+        self.bulk.modal() || self.archives.modal() || self.bin.modal()
+    }
+    fn can_perform(&self, op: Op) -> bool {
+        if self.session.mode != Mode::Browse
+            || self.other_modal()
+            || self.creating
+            || self.ops.active()
+            || self.ops.rename.is_some()
+        {
+            return false;
+        }
+        let folder = self.source.is_empty();
+        let shelf = self.source == "shelf";
+        let n = self.selected.len();
+        let single = n == 1 && self.at().is_some();
+        match op {
+            Reload => true,
+            NewFolder | Paste => folder && !self.busy,
+            Open | Preview | Locate => single,
+            Cut | Recycle | Shelf => n > 0 && !shelf,
+            Unshelve => n > 0 && shelf,
+            Copy => n > 0,
+            Rename => {
+                n > 0
+                    && !shelf
+                    && (n > 1
+                        || self
+                            .at()
+                            .is_some_and(|r| Path::new(&r.path).parent().is_some()))
+            }
+            Dissolve => {
+                single
+                    && !shelf
+                    && self
+                        .at()
+                        .is_some_and(|r| r.dir && Path::new(&r.path).parent().is_some())
+            }
+            Pack => n > 0,
+            Extract => n > 0 && self.can_extract(),
+            NewTab => {
+                if single {
+                    self.at().is_some_and(|r| r.dir)
+                } else {
+                    n == 0 && folder
+                }
+            }
+            CopyPath | Terminal => n > 0 || folder,
+            Properties => single || (n == 0 && folder),
+        }
+    }
+    pub(super) fn notify_operation(
+        &mut self,
+        text: String,
+        is_error: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.ops.serial = self.ops.serial.wrapping_add(1);
+        let serial = self.ops.serial;
+        self.ops.notice = Some((text, is_error));
+        cx.notify();
+        if !is_error {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor()
+                    .timer(Duration::from_millis(2200))
+                    .await;
+                let _ = this.update(cx, |s, cx| {
+                    if s.ops.serial == serial {
+                        s.ops.notice = None;
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+        }
+    }
+    // Never read the then-current selection in a worker. Commands bind to
+    // the snapshot the user saw when invoking the operation.
+    pub(super) fn perform_job(
+        &mut self,
+        label: &'static str,
+        success: &'static str,
+        refresh: bool,
+        operation: impl FnOnce() -> Result<(), String> + Send + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        self.output_job(
+            label,
+            success,
+            refresh,
+            move || operation().map(|_| Vec::new()),
+            cx,
+        );
+    }
+    fn output_job(
+        &mut self,
+        label: &'static str,
+        success: &'static str,
+        refresh: bool,
+        operation: impl FnOnce() -> Result<Vec<String>, String> + Send + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        if self.ops.active() {
+            return;
+        }
+        self.ops.pending = Some(label);
+        self.ops.notice = None;
+        cx.notify();
+        let task = cx.background_executor().spawn(async move { operation() });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |s, cx| {
+                s.ops.pending = None;
+                match result {
+                    Ok(paths) => {
+                        if !success.is_empty() {
+                            s.notify_operation(success.into(), false, cx);
+                        }
+                        if !paths.is_empty() {
+                            cx.emit(PaneEvent::Reveal(paths));
+                        } else if refresh {
+                            cx.emit(PaneEvent::Refresh);
+                        }
+                    }
+                    Err(err) => {
+                        s.notify_operation(err, true, cx);
+                        if refresh {
+                            cx.emit(PaneEvent::Refresh);
+                        }
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn transfer_to(
+        &mut self,
+        dest: String,
+        moving: bool,
+        _w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.can_perform(Copy) || self.ops.modal() {
+            return;
+        }
+        let paths = self.operation_paths();
+        let shelf = (self.source == "shelf").then(|| self.shelf_request());
+        self.queue_transfer(paths, dest, moving, shelf, cx);
+    }
+
+    fn queue_transfer(
+        &mut self,
+        paths: Vec<String>,
+        dest: String,
+        moving: bool,
+        shelf: Option<Value>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(center) = self.ops.center.clone() else {
+            return;
+        };
+        let selected = paths.clone();
+        let output_dir = dest.clone();
+        let ticket = tasks::Ticket::transfer(&paths, dest, moving, move || {
+            let outputs = if let Some(mut args) = shelf {
+                args["action"] = json!(if moving { "move" } else { "copy" });
+                args["path"] = json!(output_dir);
+                let response = crate::shelf::request(&args)?;
+                if let Some(v) = response["warning"].as_str().filter(|v| !v.is_empty()) {
+                    return Err(v.to_owned());
+                }
+                crate::strings(&response, "outputs")?
+            } else {
+                files::transfer(&selected, &output_dir, moving)?
+            };
+            Ok(output_paths(outputs, &output_dir))
+        });
+        center.update(cx, |c, cx| c.enqueue(ticket, cx));
+    }
+    fn queue_paste(&mut self, cx: &mut Context<Self>) {
+        let Some(center) = self.ops.center.clone() else {
+            return;
+        };
+        let dest = self.session.path.clone();
+        self.ops.pending = Some(t("粘贴", "Paste"));
+        cx.notify();
+        let work = cx.background_spawn(async move {
+            let (paths, moving, apply) = files::paste_snapshot(&dest)?;
+            let target = dest.clone();
+            Ok::<_, String>(tasks::Ticket::transfer(&paths, dest, moving, move || {
+                apply().map(|p| output_paths(p, &target))
+            }))
+        });
+        cx.spawn(async move |this, cx| {
+            let result = work.await;
+            let _ = this.update(cx, |s, cx| {
+                s.ops.pending = None;
+                match result {
+                    Ok(job) => center.update(cx, |c, cx| c.enqueue(job, cx)),
+                    Err(e) => s.notify_operation(e, true, cx),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn cancel_rename(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.ops.active() {
+            return;
+        }
+        self.ops.rename = None;
+        self.ops.notice = None;
+        self.focus.focus(w, cx);
+        cx.notify();
+    }
+    fn apply_rename(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.ops.active() {
+            return;
+        }
+        let Some(draft) = self.ops.rename.clone() else {
+            return;
+        };
+        let name = self.ops.input.read(cx).value().to_string();
+        if Path::new(&draft.path).file_name().and_then(|v| v.to_str()) == Some(name.as_str()) {
+            return self.cancel_rename(w, cx);
+        }
+        if let Err(err) = files::child_path(Path::new(""), &name) {
+            self.notify_operation(err, true, cx);
+            return;
+        }
+        self.ops.pending = Some(t("重命名", "Rename"));
+        self.ops.notice = None;
+        cx.notify();
+        let task = cx
+            .background_executor()
+            .spawn(async move { draft.apply(&name) });
+        cx.spawn_in(w, async move |this, cx| {
+            let result = task.await;
+            let _ = this.update_in(cx, |s, w, cx| {
+                s.ops.pending = None;
+                match result {
+                    Ok(path) => {
+                        s.ops.rename = None;
+                        s.focus.focus(w, cx);
+                        s.notify_operation(t("完成", "Done").to_owned(), false, cx);
+                        cx.emit(PaneEvent::Reveal(vec![path]));
+                    }
+                    Err(err) => {
+                        // Preserve the attempted name, including its extension,
+                        // and leave the caret ready to resolve a name collision.
+                        s.notify_operation(err, true, cx);
+                        s.ops.input.update(cx, |input, cx| input.focus(w, cx));
+                        cx.emit(PaneEvent::Refresh);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+    fn dispatch_op(&mut self, op: Op, w: &mut Window, cx: &mut Context<Self>) {
+        if let Some(m) = self.ops.menu.take() {
+            cx.notify();
+            if self.generation != m.generation || self.operation_paths() != m.paths {
+                return;
+            }
+        }
+        if !self.can_perform(op) {
+            return;
+        }
+        self.ops.notice = None;
+        let paths = self.operation_paths();
+        let path = paths
+            .first()
+            .cloned()
+            .unwrap_or_else(|| self.session.path.clone());
+        let label = op.details().0;
+        match op {
+            Open => self.accept(w, cx),
+            Preview => self.preview(cx),
+            NewTab => cx.emit(PaneEvent::OpenTab(path)),
+            Locate if self.is_shelf_panel() => {
+                if let Some(folder) = Path::new(&path).parent() {
+                    cx.emit(PaneEvent::ShelfFolder(
+                        folder.to_string_lossy().into_owned(),
+                        Some(path),
+                    ))
+                }
+            }
+            Locate if self.source == "search" => self.locate_result(w, cx),
+            Locate => {
+                if let Some(parent) = Path::new(&path).parent() {
+                    self.go(parent.to_string_lossy().into_owned(), w, cx);
+                    self.session.reveal = vec![path];
+                }
+            }
+            Reload => self.reload(w, cx),
+            NewFolder => self.ask_folder(w, cx),
+            Terminal => {
+                let dir = if paths.len() == 1 && self.at().is_some_and(|r| r.dir) {
+                    path
+                } else if !self.source.is_empty()
+                    && let Some(parent) = Path::new(&path).parent()
+                {
+                    parent.to_string_lossy().into_owned()
+                } else {
+                    self.session.path.clone()
+                };
+                self.perform_job(
+                    label,
+                    "",
+                    false,
+                    move || files::open_terminal(&dir, "auto"),
+                    cx,
+                );
+            }
+            Properties => {
+                self.perform_job(label, "", false, move || files::show_properties(&path), cx)
+            }
+            Dissolve => self.start_bulk(true, w, cx),
+            Pack | Extract => self.archive_start(op == Extract, w, cx),
+            Rename if paths.len() > 1 => self.start_bulk(false, w, cx),
+            Rename => {
+                let Some(row) = self.at() else {
+                    return;
+                };
+                let name = row.name.clone();
+                let end = name_parts(&name, row.dir);
+                let draft = RenameDraft {
+                    path,
+                    initial: Arc::new(OnceLock::new()),
+                };
+                self.ops.rename = Some(draft.clone());
+                cx.background_executor()
+                    .spawn(async move {
+                        let _ = draft.capture();
+                    })
+                    .detach();
+                self.ops.input.update(cx, |input, cx| {
+                    input.set_value(name, w, cx);
+                    input.focus(w, cx);
+                    input.set_selected_range(0..end, cx);
+                });
+                cx.notify();
+            }
+            Cut | Copy => {
+                let shelf = (self.source == "shelf").then(|| self.shelf_request());
+                let ok = if op == Cut {
+                    t("已剪切", "Cut to clipboard")
+                } else {
+                    t("已复制", "Copied")
+                };
+                self.perform_job(
+                    label,
+                    ok,
+                    false,
+                    move || {
+                        if let Some(mut ticket) = shelf {
+                            ticket["action"] = json!("clipboard");
+                            crate::shelf::request(&ticket).map(drop)
+                        } else {
+                            files::copy_file_paths(&paths, op == Cut)
+                        }
+                    },
+                    cx,
+                );
+            }
+            CopyPath => {
+                let value = if paths.is_empty() {
+                    path
+                } else {
+                    paths.join("\r\n")
+                };
+                self.perform_job(
+                    label,
+                    t("已复制路径", "Path copied"),
+                    false,
+                    move || files::copy_text(&value),
+                    cx,
+                );
+            }
+            Paste => self.queue_paste(cx),
+            Recycle => self.recycle_native(paths, None, cx),
+            Shelf => self.add_to_shelf(paths, cx),
+            Unshelve => {
+                let mut ticket = self.shelf_request();
+                ticket["action"] = json!("remove");
+                self.mutate_shelf(ticket, false, cx);
+            }
+        }
+    }
+
+    pub(super) fn mutate_shelf(&mut self, args: Value, add: bool, cx: &mut Context<Self>) {
+        if self.ops.active() || self.session.mode != Mode::Browse {
+            return;
+        }
+        self.ops.pending = Some(t("暂存", "Shelf"));
+        cx.notify();
+        let task = cx.background_spawn(async move { crate::shelf::request(&args) });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |s, cx| {
+                s.ops.pending = None;
+                match result {
+                    Ok(data) => {
+                        let n = data["added"].as_u64().unwrap_or_default();
+                        let note = if add && n == 0 {
+                            t("已在暂存中", "Already on the shelf").to_owned()
+                        } else if add {
+                            crate::i18n::fmt!("已暂存 {n} 项","Added {n} to shelf";n)
+                        } else {
+                            t(
+                                "已从暂存移除，源文件未变。",
+                                "Removed from the shelf. Source files kept.",
+                            )
+                            .to_owned()
+                        };
+                        s.notify_operation(note, false, cx);
+                        cx.emit(PaneEvent::ShelfUpdated(add));
+                    }
+                    Err(e) => {
+                        s.notify_operation(e, true, cx);
+                        cx.emit(PaneEvent::ShelfUpdated(false));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn import_paths(
+        &mut self,
+        paths: Vec<String>,
+        dest: String,
+        _w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.session.mode != Mode::Browse
+            || self.other_modal()
+            || self.ops.active()
+            || self.ops.modal()
+            || self.creating
+            || paths.is_empty()
+        {
+            return;
+        }
+        self.queue_transfer(paths, dest, false, None, cx);
+    }
+
+    pub(super) fn ops_key(
+        &mut self,
+        e: &KeyDownEvent,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.session.mode != Mode::Browse || self.creating || self.other_modal() {
+            return false;
+        }
+        let key = e.keystroke.key.as_str();
+        if self.ops.failures.is_some() {
+            if key == "escape" && !self.ops.active() {
+                self.ops.failures = None;
+                cx.notify();
+            }
+            cx.stop_propagation();
+            return true;
+        }
+        if self.ops.rename.is_some() {
+            if self.ops.active() {
+                cx.stop_propagation();
+            } else if key == "escape" {
+                self.cancel_rename(w, cx);
+                cx.stop_propagation();
+            } else if key == "enter" && e.is_held {
+                cx.stop_propagation();
+            }
+            // Let InputState consume editing shortcuts.
+            return true;
+        }
+        if let Some(menu) = self.ops.menu.as_mut() {
+            let count = menu.actions.len();
+            match key {
+                "up" | "down" | "home" | "end" => {
+                    menu.cursor = Some(match key {
+                        "up" => menu.cursor.map_or(count - 1, |i| (i + count - 1) % count),
+                        "down" => menu.cursor.map_or(0, |i| (i + 1) % count),
+                        "home" => 0,
+                        _ => count - 1,
+                    });
+                    cx.notify();
+                }
+                "enter" if !e.is_held => {
+                    if let Some(i) = menu.cursor {
+                        let op = menu.actions[i];
+                        self.dispatch_op(op, w, cx);
+                    }
+                }
+                "escape" => {
+                    self.ops.dismiss_menu();
+                    cx.notify();
+                }
+                _ => (),
+            }
+            cx.stop_propagation();
+            return true;
+        }
+        if !self.focus.is_focused(w) {
+            return false;
+        }
+        let m = e.keystroke.modifiers;
+        let op = match (m.control, m.shift, m.alt, key) {
+            (true, false, false, "c") => Copy,
+            (true, false, false, "x") => Cut,
+            (true, false, false, "v") => Paste,
+            (true, true, false, "c") => CopyPath,
+            (false, false, false, "f2") => Rename,
+            (false, false, false, "delete") => {
+                if self.source == "shelf" {
+                    Unshelve
+                } else {
+                    Recycle
+                }
+            }
+            (false, false, true, "enter") => Properties,
+            (false, true, false, "f10") | (false, false, false, "contextmenu") => {
+                self.open_context(self.cursor, w.mouse_position(), w, cx);
+                cx.stop_propagation();
+                return true;
+            }
+            (false, false, false, "escape") if self.ops.notice.is_some() => {
+                self.ops.notice = None;
+                cx.notify();
+                cx.stop_propagation();
+                return true;
+            }
+            _ => return false,
+        };
+        // Holding Delete should never remove the next item after an automatic refresh.
+        if !e.is_held {
+            self.dispatch_op(op, w, cx);
+        }
+        cx.stop_propagation();
+        true
+    }
+
+    pub(super) fn open_context(
+        &mut self,
+        row: Option<usize>,
+        pos: Point<Pixels>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.session.mode != Mode::Browse
+            || self.other_modal()
+            || self.creating
+            || self.ops.active()
+            || self.ops.rename.is_some()
+        {
+            return;
+        }
+        self.ops.notice = None;
+        self.focus.focus(w, cx);
+        if let Some(pos) = row {
+            let Some(id) = self.shown.get(pos).copied() else {
+                return;
+            };
+            if !self.selected.contains(&id) {
+                self.select(pos, false, false, w, cx);
+            } else {
+                self.cursor = Some(pos);
+            }
+        } else {
+            self.clear_selection(w, cx);
+        }
+        let choices: &[Op] = if row.is_none() {
+            &[
+                NewFolder, Paste, Reload, NewTab, CopyPath, Terminal, Properties,
+            ]
+        } else {
+            &[
+                Open, NewTab, Locate, Preview, Cut, Copy, CopyPath, Shelf, Rename, Dissolve, Pack,
+                Extract, Recycle, Unshelve, Terminal, Properties,
+            ]
+        };
+        let actions = choices
+            .iter()
+            .copied()
+            .filter(|op| self.can_perform(*op) && (*op != Locate || !self.source.is_empty()))
+            .collect::<Vec<_>>();
+        if !actions.is_empty() {
+            self.ops.menu = Some(Menu {
+                position: pos,
+                cursor: None,
+                actions,
+                generation: self.generation,
+                paths: self.operation_paths(),
+            });
+        }
+        cx.notify();
+    }
+    pub(super) fn ops_toolbar(&self, cx: &mut Context<Self>) -> AnyElement {
+        let p = Palette::new(self.session.dark);
+        let mut tools = div().flex().items_center().gap_1().flex_shrink_0();
+        for (id, op) in [
+            ("create-folder", NewFolder),
+            ("cut", Cut),
+            ("copy", Copy),
+            ("paste", Paste),
+            ("rename", Rename),
+            (
+                "recycle",
+                if self.source == "shelf" {
+                    Unshelve
+                } else {
+                    Recycle
+                },
+            ),
+            ("terminal", Terminal),
+        ] {
+            let (title, icon, key) = op.details();
+            let tip = if key.is_empty() {
+                title.to_owned()
+            } else {
+                format!("{title}    {key}")
+            };
+            let enabled = self.can_perform(op);
+            if op == Cut || op == Terminal {
+                tools = tools.child(div().bg(p.edge).h(px(17.)).w(px(1.)));
+            }
+            let button = icon_button(id, icon, p)
+                .w(px(27.))
+                .h(px(28.))
+                .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
+                .when(!enabled, |d| d.opacity(0.32).cursor_default())
+                .when(enabled, |d| {
+                    d.when(op == Recycle, |d| d.hover(move |d| d.text_color(p.danger)))
+                        .on_click(cx.listener(move |s, _, w, cx| s.dispatch_op(op, w, cx)))
+                });
+            tools = tools.child(button);
+        }
+        tools.into_any_element()
+    }
+    pub(super) fn ops_overlay(
+        &mut self,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let p = Palette::new(self.session.dark);
+        if self.ops.failures.is_some() {
+            return Some(self.review_overlay(p, cx));
+        }
+        if let Some(menu) = &self.ops.menu {
+            let mut panel = div()
+                .flex()
+                .flex_col()
+                .w(px(260.))
+                .p_1()
+                .bg(p.bg)
+                .text_color(p.ink)
+                .text_size(px(13.))
+                .border_1()
+                .border_color(p.edge)
+                .rounded_lg()
+                .shadow_lg()
+                .occlude()
+                .on_mouse_down_out(cx.listener(|s, _, _, cx| {
+                    s.ops.dismiss_menu();
+                    cx.notify();
+                }))
+                .on_scroll(|_, _, cx| cx.stop_propagation());
+            for (i, op) in menu.actions.iter().copied().enumerate() {
+                let (title, mark, key) = op.details();
+                let title = if op == Rename && self.selected.len() > 1 {
+                    t("批量重命名", "Batch rename")
+                } else {
+                    title
+                };
+                if i > 0 && matches!(op, Cut | Rename | Terminal) {
+                    panel = panel.child(div().mx_2().my_1().h(px(1.)).bg(p.edge));
+                }
+                let row = div()
+                    .id(("ops-row", i))
+                    .flex()
+                    .h(px(if w.viewport_size().height < px(500.) {
+                        25.
+                    } else {
+                        29.
+                    }))
+                    .items_center()
+                    .px_2()
+                    .gap_2()
+                    .cursor_pointer()
+                    .rounded_md()
+                    .when(menu.cursor == Some(i), |d| d.bg(p.soft))
+                    .hover(move |d| d.bg(p.over))
+                    .child(glyph(mark).w(px(21.)).text_color(if op == Recycle {
+                        p.danger
+                    } else {
+                        p.dim
+                    }))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(title)
+                            .when(op == Recycle, |d| d.text_color(p.danger)),
+                    )
+                    .child(div().text_size(px(11.)).text_color(p.dim).child(key))
+                    .on_click(cx.listener(move |s, _, w, cx| {
+                        cx.stop_propagation();
+                        s.dispatch_op(op, w, cx);
+                    }));
+                panel = panel.child(row);
+            }
+            let menu = anchored()
+                .position(menu.position)
+                .snap_to_window_with_margin(px(8.))
+                .child(panel);
+            return Some(deferred(menu).with_priority(3).into_any_element());
+        }
+        if let Some(draft) = &self.ops.rename {
+            let field = Input::new(&self.ops.input);
+            let panel = div()
+                .flex()
+                .flex_col()
+                .w(px(416.))
+                .rounded_lg()
+                .bg(p.bg)
+                .text_color(p.ink)
+                .p_5()
+                .gap_3()
+                .shadow_lg()
+                .child(
+                    div()
+                        .text_size(px(16.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(t("重命名", "Rename")),
+                )
+                .child(
+                    div()
+                        .text_color(p.dim)
+                        .text_size(px(12.))
+                        .truncate()
+                        .child(draft.path.clone()),
+                )
+                .child(field)
+                .when_some(self.ops.notice.as_ref(), |d, (msg, _)| {
+                    d.child(
+                        div()
+                            .text_color(p.danger)
+                            .text_size(px(12.))
+                            .child(msg.clone()),
+                    )
+                })
+                .child(
+                    div()
+                        .flex()
+                        .justify_end()
+                        .gap_2()
+                        .child(
+                            action("cancel-rename", t("取消", "Cancel"), p, false)
+                                .on_click(cx.listener(|s, _, w, cx| s.cancel_rename(w, cx))),
+                        )
+                        .child(
+                            action("apply-rename", t("重命名", "Rename"), p, true)
+                                .when(self.ops.active(), |d| d.opacity(0.4))
+                                .on_click(cx.listener(|s, _, w, cx| s.apply_rename(w, cx))),
+                        ),
+                );
+            return Some(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .flex()
+                    .justify_center()
+                    .items_center()
+                    .bg(rgba(0x00000065))
+                    .occlude()
+                    .child(panel)
+                    .into_any_element(),
+            );
+        }
+        let (message, error) = if let Some(label) = self.ops.pending {
+            (label.to_owned(), false)
+        } else {
+            self.ops.notice.clone()?
+        };
+        let note = div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .px_3()
+            .py_2()
+            .text_size(px(13.))
+            .max_w(px(525.))
+            .bg(p.bg)
+            .rounded_lg()
+            .border_1()
+            .border_color(p.edge)
+            .shadow_md()
+            .text_color(if error { p.danger } else { p.ink })
+            .child(glyph(if error {
+                "\u{e7ba}"
+            } else if self.ops.active() {
+                "\u{e823}"
+            } else {
+                "\u{e73e}"
+            }))
+            .child(div().min_w_0().child(message))
+            .when(!self.ops.active(), |d| {
+                d.child(
+                    icon_button("close-toast", "\u{e711}", p).on_click(cx.listener(
+                        |s, _, _, cx| {
+                            s.ops.notice = None;
+                            cx.notify();
+                        },
+                    )),
+                )
+            });
+        let anchor = point(
+            w.viewport_size().width - px(20.),
+            w.viewport_size().height - px(48.),
+        );
+        Some(
+            deferred(
+                anchored()
+                    .position(anchor)
+                    .anchor(Anchor::BottomRight)
+                    .snap_to_window_with_margin(px(10.))
+                    .child(note),
+            )
+            .with_priority(2)
+            .into_any_element(),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{RenameDraft, name_parts, output_paths, recycle_result};
+    use serde_json::json;
+    #[test]
+    fn filename_stem_selection_uses_real_utf8_byte_offsets() {
+        for (name, dir, selected) in [
+            ("新建文档 📎.zip", false, "新建文档 📎"),
+            ("目录.xxx", true, "目录.xxx"),
+            (".env", false, ".env"),
+            ("备份.tar.gz", false, "备份.tar"),
+            ("No suffix", false, "No suffix"),
+        ] {
+            assert_eq!(&name[..name_parts(name, dir)], selected);
+        }
+    }
+    #[test]
+    fn partial_recycling_reports_failure_not_success() {
+        assert!(recycle_result(&json!({"completed":1,"failures":[]})).is_ok());
+        let failed = recycle_result(
+            &json!({"completed":1,"failures":[{"path":"D:\\locked.txt","reason":"in use"}]}),
+        )
+        .unwrap_err();
+        assert!(failed.contains("locked.txt") && failed.contains("in use"));
+    }
+    #[test]
+    fn reveal_uses_only_actual_distinct_destination_roots() {
+        let names = [
+            r"D:\收件\文件 (2).txt",
+            r"D:\收件\目录",
+            r"D:\收件\目录\内部项目",
+            r"E:\源\文件.txt",
+            r"D:\收件\目录",
+        ];
+        let items = names.iter().map(|s| s.to_string()).collect();
+        assert_eq!(output_paths(items, r"d:\收件\"), &names[..2]);
+    }
+    #[test]
+    fn stale_rename_cannot_rename_a_replacement() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("original.txt");
+        std::fs::write(&source, b"original").unwrap();
+        let draft = RenameDraft {
+            path: source.to_str().unwrap().to_owned(),
+            initial: Default::default(),
+        };
+        assert!(draft.capture().is_ok());
+        std::fs::rename(&source, root.path().join("retained.txt")).unwrap();
+        std::fs::create_dir(&source).unwrap();
+        assert!(draft.apply("requested.txt").is_err());
+        assert!(source.is_dir());
+        assert!(!root.path().join("requested.txt").exists());
+    }
+}
