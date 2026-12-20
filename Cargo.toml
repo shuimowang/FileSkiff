@@ -1,6 +1,6 @@
 [package]
 name = "fileskiff"
-version = "2.0.0-preview.82"
+version = "2.0.0-preview.83"
 edition = "2024"
 description = "FileSkiff, a dual-pane Windows file manager with local search and file previews"
 license = "GPL-3.0-only"
@@ -25,7 +25,7 @@ if-addrs = "0.13"
 lzma-rust2 = { version = "0.26", default-features = false, features = ["std", "xz"] }
 notify = "8.2"
 pinyin = { version = "=0.10.0", default-features = false, features = ["plain"] }
-png = "0.17"
+png = "0.18"
 quick-xml = "0.41"
 rusqlite = { version = "0.37", features = ["bundled", "hooks"] }
 semver = "1.0"
@@ -48,3 +48,40 @@ zstd = { version = "0.13", default-features = false }
 flate2 = "1.1"
 serde_json = "1"
 winresource = "0.1"
+
+# Keep the native single-file build compact. Retain unwinding so a failing
+# worker can still be joined and its errors handled by the application.
+[profile.release]
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+strip = "symbols"
+
+# Keep the tight loops for local search, archives and image previews fast.
+[profile.release.package.libsqlite3-sys]
+opt-level = 3
+
+[profile.release.package.zlib-rs]
+opt-level = 3
+
+[profile.release.package.crc32fast]
+opt-level = 3
+
+[profile.release.package.lzma-rust2]
+opt-level = 3
+
+[profile.release.package.fdeflate]
+opt-level = 3
+
+[profile.release.package.png]
+opt-level = 3
+
+# The isolated preview worker transports image data over a JSON pipe.
+[profile.release.package.base64]
+opt-level = 3
+
+[profile.release.package.serde_json]
+opt-level = 3
+
+[profile.release.package.miniz_oxide]
+opt-level = 3

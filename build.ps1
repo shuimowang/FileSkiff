@@ -18,4 +18,9 @@ $exe = Join-Path $targetDir 'release\fileskiff.exe'
 [void][IO.Directory]::CreateDirectory($OutputDirectory)
 $destination = Join-Path $OutputDirectory 'FileSkiff.exe'
 Copy-Item -LiteralPath $exe -Destination $destination
-Get-Item -LiteralPath $destination
+$artifact = Get-Item -LiteralPath $destination
+# The size goal applies to the portable EXE before any download compression.
+if ($artifact.Length -ge 30MB) {
+    Write-Warning ('FileSkiff.exe is {0:N2} MiB. Check the release profile and new dependencies against the 30 MiB goal.' -f ($artifact.Length / 1MB))
+}
+$artifact

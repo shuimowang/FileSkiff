@@ -385,16 +385,6 @@ fn extract(path: &Path, side: i32, flags: SIIGBF) -> Result<String, String> {
     } else {
         (width, height)
     };
-    let mut png = Vec::new();
-    {
-        let mut encoder = png::Encoder::new(&mut png, width as u32, height as u32);
-        encoder.set_color(png::ColorType::Rgba);
-        encoder.set_depth(png::BitDepth::Eight);
-        encoder.set_compression(png::Compression::Fast);
-        let mut writer = encoder.write_header().map_err(|error| error.to_string())?;
-        writer
-            .write_image_data(&pixels)
-            .map_err(|error| error.to_string())?;
-    }
+    let png = crate::previews::encode_rgba_png(&pixels, width as u32, height as u32)?;
     Ok(format!("data:image/png;base64,{}", STANDARD.encode(png)))
 }

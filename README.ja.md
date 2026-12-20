@@ -2,7 +2,7 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[FileSkiff.exe をダウンロード · Windows x64 · 45.14 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.82/FileSkiff.exe) · [2.0.0-preview.82 リリースノート](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.82) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.82/SHA256SUMS.txt)
+[FileSkiff.exe をダウンロード · Windows x64 · 26.86 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.83/FileSkiff.exe) · [2.0.0-preview.83 リリースノート](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.83) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.83/SHA256SUMS.txt)
 
 FileSkiff は Rust と GPUI で開発した Windows 向けファイルマネージャーです。**Ctrl+F** でファイルを探し、**スペースキー** で中身を確認できます。別々のフォルダーからファイルを集めるときは、**F3** で開く一時リストにドラッグしておき、保存先を決めてからまとめてコピーできます。
 
@@ -14,11 +14,15 @@ FileSkiff は Rust と GPUI で開発した Windows 向けファイルマネー�
 2. このプレビュー版は**未署名**です。Windows で発行元が不明と表示されることがあります。PowerShell で `Get-FileHash .\FileSkiff.exe -Algorithm SHA256` を実行し、次のハッシュ値と照合できます。
 3. 初回起動時に FileSkiff デスクトップを有効にしたり、`fileskiff` をユーザーの PATH に追加したりできます。どちらも任意です。後からサイドバー下部の「設定」または **F10** で変更できます。表示言語は既定でシステムに従い、日本語、英語、簡体字中国語、繁体字中国語、韓国語に対応しています。
 
-**FileSkiff.exe 2.0.0-preview.82 の SHA-256**
+**FileSkiff.exe 2.0.0-preview.83 の SHA-256**
 
-`9514B341B1EB7F52F37A8D120BF6FD4C2591DACC3F37136482502BE7BD5DB70A`
+`63163BCBBA2460DEC459A1FC6165A5471054DD50A7B6827BE44BA4EA52D5B052`
 
-## 今回の新機能 · フォルダーのサイズ
+## 今回の変更 · ダウンロードサイズの縮小
+
+Windows x64 版の実行ファイルは、前のバージョンから **18.28 MiB（40.50%）** 小さくなり、**26.86 MiB** になりました。ローカル検索、ファイルのプレビュー、ZIP と 7z の圧縮・展開、FileSkiff デスクトップは引き続き 1 つの EXE に含まれています。サムネイルと回転後のプレビューには共通の PNG エンコーダーを使い、画質を損なわずに画像を圧縮します。
+
+## フォルダーのサイズを確認する
 
 ローカルフォルダーを開くと、まず一覧を表示し、画面内のフォルダーから順にバックグラウンドでサイズを集計します。「サイズ」で並べ替えると、画面外のフォルダーも集計します。右のプレビューには集計日時、複数選択時のステータスバーには合計が表示されます。集計が完了した結果は最長 10 分間キャッシュされます。下位のフォルダーでファイルを変更した場合は **F5** で再計算できます。
 
@@ -86,7 +90,7 @@ fileskiff --query active --json
 Windows x64 に [Rust stable MSVC](https://rustup.rs/)、Visual Studio Build Tools の「C++ によるデスクトップ開発」ワークロードと Windows SDK をインストールし、開発者用 PowerShell で次のコマンドを実行してください。
 
 ```powershell
-git clone --branch v2.0.0-preview.82 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.83 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1

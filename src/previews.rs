@@ -26,6 +26,7 @@ mod word;
 
 pub(crate) mod worker;
 pub use media::release_media;
+pub(crate) use picture::encode as encode_rgba_png;
 pub use text::{copy_text, save_text};
 
 use crate::i18n::t;
@@ -899,7 +900,7 @@ mod tests {
                 .strip_prefix("data:image/png;base64,")
                 .unwrap();
             let bytes = STANDARD.decode(payload).unwrap();
-            let mut decoder = png::Decoder::new(bytes.as_slice());
+            let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes.as_slice()));
             let info = decoder.read_header_info().unwrap();
             assert_eq!(result["width"], info.width);
             assert_eq!(result["height"], info.height);

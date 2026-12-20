@@ -2,7 +2,7 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[下載 FileSkiff.exe · Windows x64 · 45.14 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.82/FileSkiff.exe) · [2.0.0-preview.82 版本說明](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.82) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.82/SHA256SUMS.txt)
+[下載 FileSkiff.exe · Windows x64 · 26.86 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.83/FileSkiff.exe) · [2.0.0-preview.83 版本說明](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.83) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.83/SHA256SUMS.txt)
 
 青嶼是以 Rust 和 GPUI 開發的 Windows 檔案管理器。按 **Ctrl+F** 尋找檔案，按 **空白鍵** 確認內容，再用 **F3** 開啟暫存欄。先收集散落在各資料夾的檔案，選好目的地後再一起複製。
 
@@ -14,11 +14,15 @@
 2. 此預覽版**尚未簽署**，Windows 可能顯示「未知的發行者」。在 PowerShell 執行 `Get-FileHash .\FileSkiff.exe -Algorithm SHA256`，即可與下方的雜湊值比對。
 3. 初次啟動時，可選擇啟用青嶼桌面，或將 `fileskiff` 加入使用者 PATH。之後可按側邊欄底部的「設定」或按 **F10** 調整。語言預設跟隨系統，支援繁體中文、簡體中文、英文、日文和韓文。
 
-**FileSkiff.exe 2.0.0-preview.82 的 SHA-256**
+**FileSkiff.exe 2.0.0-preview.83 的 SHA-256**
 
-`9514B341B1EB7F52F37A8D120BF6FD4C2591DACC3F37136482502BE7BD5DB70A`
+`63163BCBBA2460DEC459A1FC6165A5471054DD50A7B6827BE44BA4EA52D5B052`
 
-## 本版新增資料夾大小
+## 本次更新 · 更輕巧的單檔版
+
+Windows x64 版的執行檔縮小至 **26.86 MiB**，比上一版少了 **18.28 MiB（40.50%）**。一個 EXE 仍包含本機搜尋、檔案預覽、ZIP 與 7z 壓縮及解壓縮，以及青嶼桌面。縮圖和旋轉預覽現在共用同一套無損 PNG 編碼器。
+
+## 查看資料夾大小
 
 開啟本機目錄時會先顯示清單，再於背景分批統計可見的資料夾。按「大小」排序也會統計畫面外的資料夾。右側預覽會顯示統計時間，多選時狀態列會顯示合計。完整結果在本機快取最多 10 分鐘。若子目錄深處的檔案有變更，請按 **F5** 立即重新統計。
 
@@ -86,7 +90,7 @@ fileskiff --query active --json
 請在 Windows x64 安裝 [Rust stable MSVC](https://rustup.rs/)、Visual Studio Build Tools 的「使用 C++ 的桌面開發」工作負載和 Windows SDK，然後在開發人員 PowerShell 執行以下命令。
 
 ```powershell
-git clone --branch v2.0.0-preview.82 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.83 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1

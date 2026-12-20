@@ -129,7 +129,7 @@ fn png_preview(uri: &Value, renderer: SvgRenderer, expanded: bool) -> Option<Arc
     }
     let bytes = STANDARD.decode(encoded).ok()?;
     {
-        let mut decoder = png::Decoder::new(bytes.as_slice());
+        let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes.as_slice()));
         let info = decoder.read_header_info().ok()?;
         if info.width == 0
             || info.height == 0

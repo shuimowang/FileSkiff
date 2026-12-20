@@ -239,7 +239,7 @@ fn render_pdf(sheet: &PdfPage, edge: u32, local: bool) -> windows::core::Result<
     let mut result = json!({"kind":"pdf"});
     if local {
         // Report actual pixels separately from DIPs, without decoding the bitmap again.
-        let mut decoder = png::Decoder::new(image.as_slice());
+        let mut decoder = png::Decoder::new(std::io::Cursor::new(image.as_slice()));
         let Ok(info) = decoder.read_header_info() else {
             return Ok(external(&super::worker::failed()));
         };

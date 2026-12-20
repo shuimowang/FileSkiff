@@ -222,7 +222,7 @@ impl Edit {
 
     // Only inspect the header in the host. Pixel decoding stays in the worker.
     pub(super) fn verify_output(self, bytes: &[u8]) -> Result<(), String> {
-        let mut decoder = png::Decoder::new(bytes);
+        let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
         let info = decoder
             .read_header_info()
             .map_err(|_| super::worker::failed())?;
@@ -460,13 +460,16 @@ pub(super) fn clipboard_formats(
     Ok((png, rgba))
 }
 
-pub(super) fn encode(pixels: &[u8], w: u32, h: u32) -> Result<Vec<u8>, String> {
+pub(crate) fn encode(pixels: &[u8], w: u32, h: u32) -> Result<Vec<u8>, String> {
     let mut encoded = Vec::new();
     {
         let mut encoder = png::Encoder::new(&mut encoded, w, h);
         encoder.set_color(png::ColorType::Rgba);
         encoder.set_depth(png::BitDepth::Eight);
         encoder.set_compression(png::Compression::Fast);
+        // png 0.18 changed Fast to try several filters on each row. Keep
+        // the previous fixed Sub filter for lossless, low-latency previews.
+        encoder.set_filter(png::Filter::Sub);
         let mut writer = encoder.write_header().map_err(|e| e.to_string())?;
         writer.write_image_data(pixels).map_err(|e| e.to_string())?;
     }
@@ -671,7 +674,9 @@ mod tests {
         let expected = [input[0], input[3], input[1], input[4], input[2], input[5]].concat();
         assert_eq!(rgba, expected);
         let (png, dib) = clipboard_formats(rgba, w, h).unwrap();
-        let mut decoder = png::Decoder::new(png.as_slice()).read_info().unwrap();
+        let mut decoder = png::Decoder::new(std::io::Cursor::new(png.as_slice()))
+            .read_info()
+            .unwrap();
         let mut restored = vec![0; expected.len()];
         let frame = decoder.next_frame(&mut restored).unwrap();
         assert_eq!((frame.width, frame.height), (w, h));
@@ -718,7 +723,9 @@ mod tests {
         // Rotate clockwise then mirror -> transpose. Bottom row is blue and transparent.
         let bytes = render(src, &stamp, 0, 1, true, edit).unwrap();
         edit.verify_output(&bytes).unwrap();
-        let mut decoder = png::Decoder::new(bytes.as_slice()).read_info().unwrap();
+        let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes.as_slice()))
+            .read_info()
+            .unwrap();
         let mut pixel = [0; 4];
         decoder.next_frame(&mut pixel).unwrap();
         assert_eq!(pixel, [0, 0, 255, 128]);

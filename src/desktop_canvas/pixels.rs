@@ -56,8 +56,10 @@ impl Tile {
             return None;
         }
         let bytes = STANDARD.decode(url).ok()?;
-        let mut decoder =
-            png::Decoder::new_with_limits(bytes.as_slice(), png::Limits { bytes: 8 << 20 });
+        let mut decoder = png::Decoder::new_with_limits(
+            std::io::Cursor::new(bytes.as_slice()),
+            png::Limits { bytes: 8 << 20 },
+        );
         decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
         let info = decoder.read_header_info().ok()?;
         if !(1..=MAX_EDGE).contains(&info.width)
@@ -67,7 +69,7 @@ impl Tile {
             return None;
         }
         let mut reader = decoder.read_info().ok()?;
-        let n = reader.output_buffer_size();
+        let n = reader.output_buffer_size()?;
         if n > 4 * MAX_EDGE as usize * MAX_EDGE as usize {
             return None;
         }

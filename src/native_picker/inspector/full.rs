@@ -140,15 +140,7 @@ fn rotate(source: &RenderImage, turns: u8, renderer: SvgRenderer) -> Option<Arc<
         size.height.0 as usize,
         turns,
     )?;
-    let mut output = vec![];
-    {
-        let mut encoder = png::Encoder::new(&mut output, w as u32, h as u32);
-        encoder.set_color(png::ColorType::Rgba);
-        encoder.set_depth(png::BitDepth::Eight);
-        encoder.set_compression(png::Compression::Fast);
-        let mut stream = encoder.write_header().ok()?;
-        stream.write_image_data(&rgba).ok()?;
-    }
+    let output = crate::previews::encode_rgba_png(&rgba, w as u32, h as u32).ok()?;
     drop(rgba);
     Image::from_bytes(ImageFormat::Png, output)
         .to_image_data(renderer)
