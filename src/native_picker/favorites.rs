@@ -60,6 +60,28 @@ fn change(storage: &Path, roots: &[String], path: &str, add: bool) -> Result<(),
         )
         .into());
     }
+    edit_pins(storage, roots, |rows| {
+        let requested = key(path);
+        let matches = |item: &Value| item["path"].as_str().is_some_and(|s| key(s) == requested);
+        if add == rows.iter().any(matches) {
+            return false;
+        }
+        if add {
+            rows.push(
+                json!({"name":Row::folder(path.to_owned()).name,"path":path,"kind":"folder"}),
+            );
+        } else {
+            rows.retain(|item| !matches(item));
+        }
+        true
+    })
+}
+
+fn edit_pins(
+    storage: &Path,
+    roots: &[String],
+    edit: impl FnOnce(&mut Vec<Value>) -> bool,
+) -> Result<(), String> {
     let prefs = Preferences::new(storage.to_owned(), true);
     let mut base = load(&prefs, roots)?;
     // Record the in-memory baseline without publishing it. A second window
@@ -70,17 +92,56 @@ fn change(storage: &Path, roots: &[String], path: &str, add: bool) -> Result<(),
     let rows = base["favorites"]
         .as_array_mut()
         .ok_or_else(|| t("设置正忙。", "Settings are busy.").to_string())?;
-    let requested = key(path);
-    let matches = |item: &Value| item["path"].as_str().is_some_and(|s| key(s) == requested);
-    if add == rows.iter().any(matches) {
+    if !edit(rows) {
         return Ok(());
     }
-    if add {
-        rows.push(json!({"name":Row::folder(path.to_owned()).name,"path":path,"kind":"folder"}));
-    } else {
-        rows.retain(|item| !matches(item));
-    }
     prefs.save(2, &base).map(drop)
+}
+
+// Re-resolve both endpoints under the same merge protocol as pinning.
+// Never reorder by stale row number or reconstruct a favorite from its label.
+fn reorder(storage: &Path, roots: &[String], original: &str, target: &str) -> Result<(), String> {
+    edit_pins(storage, roots, |rows| {
+        let position = |path: &str| {
+            let requested = key(path);
+            rows.iter()
+                .position(|r| r["path"].as_str().is_some_and(|p| key(p) == requested))
+        };
+        let (Some(from), Some(to)) = (position(original), position(target)) else {
+            return false;
+        };
+        if from == to {
+            return false;
+        }
+        let item = rows.remove(from);
+        rows.insert(to, item);
+        true
+    })
+}
+
+enum Edit {
+    Pin(String, bool),
+    Move(String, String),
+}
+
+#[derive(Clone)]
+struct DragPin {
+    path: String,
+    title: String,
+    storage: PathBuf,
+    p: Palette,
+}
+impl Render for DragPin {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .rounded_md()
+            .bg(self.p.soft)
+            .text_color(self.p.ink)
+            .p_2()
+            .max_w(px(218.))
+            .truncate()
+            .child(self.title.clone())
+    }
 }
 
 fn snapshot(storage: &Path, roots: &[String]) -> Result<Pins, String> {
@@ -121,7 +182,7 @@ fn refresh(
     shared: &Entity<Shared>,
     storage: PathBuf,
     roots: Vec<String>,
-    request: Option<(String, bool)>,
+    request: Option<Edit>,
     cx: &mut App,
 ) {
     if request.is_some() {
@@ -133,7 +194,13 @@ fn refresh(
     }
     let target = shared.downgrade();
     let task = cx.background_executor().spawn(async move {
-        let err = request.and_then(|(path, add)| change(&storage, &roots, &path, add).err());
+        let err = request.and_then(|edit| {
+            match edit {
+                Edit::Pin(path, add) => change(&storage, &roots, &path, add),
+                Edit::Move(from, to) => reorder(&storage, &roots, &from, &to),
+            }
+            .err()
+        });
         (snapshot(&storage, &roots), err)
     });
     cx.spawn(async move |cx| {
@@ -212,25 +279,26 @@ impl State {
 
 impl Browser {
     fn favorite_state(&self, cx: &App) -> Option<bool> {
+        self.is_favorite_path(&self.session.path, cx)
+    }
+    pub(super) fn is_favorite_path(&self, path: &str, cx: &App) -> Option<bool> {
         let current = self.favorites.0.as_ref()?.read(cx);
-        Some(
-            current
-                .current
-                .as_ref()?
-                .keys
-                .contains(&key(&self.session.path)),
-        )
+        Some(current.current.as_ref()?.keys.contains(&key(path)))
     }
     pub(super) fn toggle_favorite(&mut self, cx: &mut Context<Self>) {
+        if self.source.is_empty() {
+            self.toggle_favorite_path(self.session.path.clone(), cx);
+        }
+    }
+    pub(super) fn toggle_favorite_path(&mut self, path: String, cx: &mut Context<Self>) {
         if self.session.mode != Mode::Browse
             || self.favorites.saving(cx)
-            || !self.source.is_empty()
             || self.creating
             || self.ops.modal()
         {
             return;
         }
-        let Some(add) = self.favorite_state(cx).map(|set| !set) else {
+        let Some(add) = self.is_favorite_path(&path, cx).map(|set| !set) else {
             return;
         };
         let Some(shared) = &self.favorites.0 else {
@@ -240,10 +308,56 @@ impl Browser {
             shared,
             self.session.storage.clone(),
             self.session.roots.clone(),
-            Some((self.session.path.clone(), add)),
+            Some(Edit::Pin(path, add)),
             cx,
         );
     }
+    pub(super) fn pin_drag(
+        &self,
+        row: Stateful<Div>,
+        path: String,
+        title: String,
+        p: Palette,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        if self.is_favorite_path(&path, cx) != Some(true) || self.favorites.saving(cx) {
+            return row;
+        }
+        let storage = self.session.storage.clone();
+        let target = path.clone();
+        row.on_drag(
+            DragPin {
+                path: path.clone(),
+                title,
+                storage: storage.clone(),
+                p,
+            },
+            |d, _, _, cx| cx.new(|_| d.clone()),
+        )
+        .drag_over::<DragPin>(move |style, drag, _, _| {
+            if drag.storage == storage && drag.path != target {
+                style.bg(p.soft).border_b_2().border_color(p.active)
+            } else {
+                style
+            }
+        })
+        .on_drop(cx.listener(move |s, drag: &DragPin, _, cx| {
+            cx.stop_propagation();
+            if drag.storage != s.session.storage || drag.path == path || s.favorites.saving(cx) {
+                return;
+            }
+            if let Some(shared) = &s.favorites.0 {
+                refresh(
+                    shared,
+                    s.session.storage.clone(),
+                    s.session.roots.clone(),
+                    Some(Edit::Move(drag.path.clone(), path.clone())),
+                    cx,
+                );
+            }
+        }))
+    }
+
     pub(super) fn favorite_action(&self, p: Palette, cx: &mut Context<Self>) -> AnyElement {
         let current = self.favorite_state(cx);
         let enabled = current.is_some() && !self.favorites.saving(cx) && self.source.is_empty();
@@ -281,6 +395,28 @@ impl Browser {
 mod tests {
     use super::{Preferences, change, load};
     use serde_json::json;
+    #[test]
+    fn reorder_moves_whole_records_and_ignores_stale_drag_targets() {
+        let tmp = tempfile::tempdir().unwrap();
+        let p = tmp.path();
+        let one = p.join("one");
+        let other = p.join("other");
+        let initial = json!({"prefs":{"unrelated":true},"active":0,"tabs":[],"favorites":[
+            {"name":"custom","path":one,"color":"blue"},{"name":"other","path":other}]});
+        std::fs::write(
+            p.join("settings.json"),
+            serde_json::to_vec(&initial).unwrap(),
+        )
+        .unwrap();
+        let prefs = Preferences::new(p.to_owned(), true);
+        super::reorder(p, &[], one.to_str().unwrap(), other.to_str().unwrap()).unwrap();
+        let moved = load(&prefs, &[]).unwrap();
+        assert_eq!(moved["favorites"][1], initial["favorites"][0]);
+        assert_eq!(moved["prefs"], initial["prefs"]);
+        super::reorder(p, &[], one.to_str().unwrap(), "gone").unwrap();
+        assert_eq!(load(&prefs, &[]).unwrap(), moved);
+    }
+
     #[test]
     fn unreadable_settings_are_never_replaced_by_favorites() {
         let root = tempfile::tempdir().unwrap();

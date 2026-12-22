@@ -336,8 +336,10 @@ impl Browser {
                 && self.filter.read(cx).focus_handle(cx).is_focused(w)
             {
                 self.select(0, false, false, w, cx);
-                if locate {
-                    self.locate_result(w, cx);
+                match locate {
+                    Some(true) => self.locate_new_tab(cx),
+                    Some(false) => self.locate_result(w, cx),
+                    None => {}
                 }
             }
         }
@@ -371,19 +373,23 @@ impl Browser {
                 && self.filter.read(cx).focus_handle(cx).is_focused(w)
             {
                 self.search.select_first = true;
-                self.search.locate_first = true;
+                self.search.locate_first = Some(m.shift);
                 return true;
             }
             if self.cursor.is_none() && !self.shown.is_empty() {
                 self.select(0, false, false, w, cx);
             }
-            if self.selected.len() == 1 && !self.busy {
-                self.locate_result(w, cx)
+            if self.selected.len() == 1 && !self.busy && !e.is_held {
+                if m.shift {
+                    self.locate_new_tab(cx)
+                } else {
+                    self.locate_result(w, cx)
+                }
             }
         } else if key == "down" && self.filter.read(cx).focus_handle(cx).is_focused(w) && self.busy
         {
             self.search.select_first = true;
-            self.search.locate_first = false;
+            self.search.locate_first = None;
         } else {
             return false;
         }

@@ -1,6 +1,8 @@
 //! Native workspaces keep pane entities alive across tab changes. The modal
 //! pickers use a single Browser without this workspace or its file actions.
 mod caption;
+mod resizer;
+mod tab_actions;
 use super::view::{Palette, glyph, icon_button};
 use super::*;
 use inspector::Inspector;
@@ -63,12 +65,14 @@ pub(super) struct Workspace {
     sequence: usize,
     closed: Vec<Reopen>,
     tab_scroll: ScrollHandle,
+    tab_menu: Option<tab_actions::Menu>,
     preview: Entity<Inspector>,
     viewer: Option<Entity<quick_view::Viewer>>,
     settings: Option<Entity<settings::Settings>>,
     center: Entity<tasks::Center>,
     task_panel: bool,
     preview_open: bool,
+    widths: resizer::Widths,
     rail: bool,
     drawer: bool,
     index: Arc<OnceLock<crate::index::IndexService>>,
@@ -144,11 +148,13 @@ impl Workspace {
             viewer: None,
             settings: None,
             preview_open: session.options.preview,
+            widths: resizer::Widths::default(),
             rail: session.config["sidebarHidden"] != true,
             drawer: false,
             status: String::new(),
             title_path: String::new(),
             tab_scroll: ScrollHandle::new(),
+            tab_menu: None,
             index: Arc::new(OnceLock::new()),
             watch: super::watch::DirectoryWatch::new(w, cx),
         };
@@ -156,6 +162,7 @@ impl Workspace {
             workspace.bridge_activation(w, cx);
             if !w.is_window_active() && !workspace.tabs.is_empty() {
                 workspace.drawer = false;
+                workspace.tab_menu = None;
                 workspace.current().update(cx, |b, cx| {
                     if b.marquee.is_some() {
                         b.cancel_marquee(true);
@@ -259,6 +266,7 @@ impl Workspace {
             }
             match e {
                 PaneEvent::Shelf => workspace.toggle_shelf(w, cx),
+                PaneEvent::Services(monitor) => workspace.open_services(*monitor, w, cx),
                 PaneEvent::ShelfUpdated(open) => {
                     if let Some(shelf) = &workspace.shelf {
                         shelf.view.update(cx, |b, cx| b.refresh_preserving(w, cx));
@@ -283,7 +291,23 @@ impl Workspace {
                         b.session.reveal = reveal.iter().cloned().collect();
                     });
                 }
-                PaneEvent::OpenTab(path) => workspace.new_tab(path.clone(), w, cx),
+                PaneEvent::OpenTab(path) => {
+                    workspace.drawer = false;
+                    workspace.new_tab(path.clone(), w, cx);
+                }
+                PaneEvent::PlaceMenu(path, at) => {
+                    workspace.place_menu(path.clone(), *at, cx);
+                }
+                PaneEvent::LocateTab(path) => {
+                    if let Some(dir) = Path::new(path).parent().filter(|p| p.is_absolute()) {
+                        workspace.new_tab_at(
+                            dir.to_string_lossy().into_owned(),
+                            Some(path.clone()),
+                            w,
+                            cx,
+                        );
+                    }
+                }
                 PaneEvent::Preview => {
                     if workspace.current().entity_id() == pane.entity_id() {
                         workspace.show_viewer(w, cx);
@@ -493,6 +517,7 @@ impl Workspace {
         let b = v.read(cx);
         b.saving
             || b.creating
+            || b.history_menu.is_some()
             || b.ops.modal()
             || b.bulk.modal()
             || b.archives.modal()
@@ -656,13 +681,23 @@ impl Workspace {
         self.activate(self.active, right, w, cx);
     }
     fn new_tab(&mut self, path: String, w: &mut Window, cx: &mut Context<Self>) {
+        self.new_tab_at(path, None, w, cx);
+    }
+    fn new_tab_at(
+        &mut self,
+        path: String,
+        reveal: Option<String>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.tabs.len() >= 24 {
             self.status = t("最多打开 24 个标签页。", "You can open up to 24 tabs.").into();
             cx.notify();
             return;
         }
         let mut s = self.current().read(cx).session.clone();
-        s.reveal.clear();
+        s.reveal = reveal.into_iter().collect();
+        s.preview = false;
         s.path = path;
         self.push(s, None, w, cx);
         self.activate(self.tabs.len() - 1, false, w, cx);
@@ -940,6 +975,10 @@ impl Workspace {
         cx.notify();
     }
     fn keyboard(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
+        if self.tab_menu.is_some() {
+            self.menu_key(e, w, cx);
+            return;
+        }
         if let Some(panel) = &self.services {
             panel.update(cx, |p, cx| p.key(e, cx));
             return;
@@ -1046,7 +1085,9 @@ impl Workspace {
                     cx.notify();
                 }
             }
-            ("f3", false, false, false) if !e.is_held => self.toggle_shelf(w, cx),
+            ("f3", false, false, false) | ("s", true, true, false) if !e.is_held => {
+                self.toggle_shelf(w, cx)
+            }
             ("f6", false, false, false) if self.shelf.is_some() => {
                 let target = if self.shelf_focus {
                     self.tab().current()
@@ -1113,7 +1154,7 @@ fn toggle(
 impl Workspace {
     // Only the locations scroll. Keep the footer anchored in both the
     // permanent rail and the drawer, outside the picker's navigation.
-    fn navigation(&self, p: Palette, cx: &mut Context<Self>) -> Div {
+    fn navigation(&self, width: f32, p: Palette, cx: &mut Context<Self>) -> Div {
         let locations = self
             .current()
             .update(cx, |b, cx| b.sidebar_view(p, self.shelf.is_some(), cx));
@@ -1150,7 +1191,7 @@ impl Workspace {
             .flex()
             .flex_col()
             .flex_none()
-            .w(px(RAIL_WIDTH))
+            .w(px(width))
             .h_full()
             .bg(p.panel)
             .border_r_1()
@@ -1221,6 +1262,7 @@ impl Workspace {
             tabs = tabs.child(
                 div()
                     .id(("tab", tab.id))
+                    .map(|row| self.tab_controls(row, tab.id, title.clone(), p, cx))
                     .flex()
                     .flex_shrink_0()
                     .items_center()
@@ -1358,15 +1400,14 @@ impl Workspace {
                     .on_click(cx.listener(|s, _, w, cx| s.open_services(false, w, cx))),
             )
     }
-    fn commands(&self, p: Palette, w: &Window, cx: &mut Context<Self>) -> Div {
+    fn commands(&self, p: Palette, available: f32, cx: &mut Context<Self>) -> Div {
         let pane = self.current();
         let path = pane.read(cx).session.path.clone();
         let ready = self
             .side_path(cx)
             .is_some_and(|d| self.shelf_focus || !path.eq_ignore_ascii_case(&d))
             && !pane.read(cx).selected.is_empty();
-        let width = f32::from(w.viewport_size().width);
-        let compact = width < 1060.;
+        let compact = available < 1060. - RAIL_WIDTH;
         if pane.read(cx).source == "bin" {
             return pane.update(cx, |b, cx| b.bin_commands(p, cx));
         }
@@ -1409,7 +1450,8 @@ impl Workspace {
                 );
             }
         }
-        let action_labels = width >= 1100. && !self.tab().split && !self.shelf_focus;
+        let action_labels =
+            available >= 1100. - RAIL_WIDTH && !self.tab().split && !self.shelf_focus;
         let busy = pane.read(cx).ops.active() || pane.read(cx).busy;
         let can_create = !busy && !pane.read(cx).selected.is_empty();
         let can_extract = !busy && pane.read(cx).can_extract();
@@ -1522,7 +1564,8 @@ impl Workspace {
         }
         div()
             .id(("file-pane", id))
-            .flex_1()
+            .flex_none()
+            .w(px(sizing))
             .flex()
             .flex_col()
             .h_full()
@@ -1585,14 +1628,11 @@ impl Render for Workspace {
             self.drawer = false;
         }
         let rail = self.rail && !compact;
-        let available = width - if rail { RAIL_WIDTH } else { 0. };
-        let preview_width = if self.preview_open {
-            (width * 0.286).clamp(285., 388.)
-        } else {
-            0.
-        };
-        let pane_width =
-            (available - preview_width - if split { 1. } else { 0. }) / if split { 2. } else { 1. };
+        let layout =
+            self.widths
+                .layout(width, rail, self.preview_open, split, self.shelf.is_some());
+        let available = width - layout.rail;
+        let grips = self.can_resize(cx);
         let mut center = div()
             .flex()
             .flex_col()
@@ -1600,17 +1640,20 @@ impl Render for Workspace {
             .flex_1()
             .min_w_0()
             .child(active.update(cx, |b, cx| {
-                b.address_width = (available - 214. - b.filter_width()).max(75.);
+                b.history_origin = layout.rail + 8.;
+                b.address_width =
+                    (available - if width >= 850. { 238. } else { 214. } - b.filter_width())
+                        .max(75.);
                 b.toolbar(p, w, cx)
             }))
-            .child(self.commands(p, w, cx));
-        let mut body = div().min_h_0().flex_1().flex().child(self.frame(
+            .child(self.commands(p, available, cx));
+        let mut body = div().relative().min_h_0().flex_1().flex().child(self.frame(
             if self.shelf.is_some() {
                 &self.tab().current().view
             } else {
                 &self.tab().left.view
             },
-            pane_width,
+            layout.left,
             p,
             cx,
         ));
@@ -1618,8 +1661,8 @@ impl Render for Workspace {
             && split
         {
             body = body
-                .child(div().w(px(1.)).bg(p.edge).h_full())
-                .child(self.frame(&right.view, pane_width, p, cx));
+                .child(div().flex_none().w(px(1.)).bg(p.edge).h_full())
+                .child(self.frame(&right.view, layout.right, p, cx));
         }
         if self.preview_open {
             body = body.child(
@@ -1629,10 +1672,21 @@ impl Render for Workspace {
                     .border_color(p.edge)
                     .min_w_0()
                     .min_h_0()
-                    .w(px(preview_width))
+                    .w(px(layout.preview))
                     .h_full()
                     .child(self.preview.clone()),
             );
+        }
+        if grips && split {
+            let edge = if self.shelf.is_some() {
+                resizer::Edge::Shelf
+            } else {
+                resizer::Edge::Split
+            };
+            body = body.child(self.grip(edge, layout.left, p, cx));
+        }
+        if grips && self.preview_open {
+            body = body.child(self.grip(resizer::Edge::Preview, available - layout.preview, p, cx));
         }
         center = center.child(body);
         if !self.status.is_empty() {
@@ -1652,8 +1706,11 @@ impl Render for Workspace {
             .flex()
             .relative()
             .bg(p.bg)
-            .when(rail, |d| d.child(self.navigation(p, cx)))
-            .child(center);
+            .when(rail, |d| d.child(self.navigation(layout.rail, p, cx)))
+            .child(center)
+            .when(rail && grips, |d| {
+                d.child(self.grip(resizer::Edge::Rail, layout.rail, p, cx))
+            });
         if self.drawer && compact && !self.locked(cx) {
             root = root.child(
                 div()
@@ -1670,7 +1727,7 @@ impl Render for Workspace {
                         s.drawer = false;
                         cx.notify();
                     }))
-                    .child(self.navigation(p, cx)),
+                    .child(self.navigation(RAIL_WIDTH, p, cx)),
             );
         }
         if let Some(overlay) = active.update(cx, |b, cx| {
@@ -1713,6 +1770,7 @@ impl Render for Workspace {
                         || s.viewer.is_some()
                         || s.task_panel
                         || s.drawer
+                        || s.tab_menu.is_some()
                         || s.locked(cx)
                         || s.current().read(cx).marquee.is_some()
                         || cx.has_active_drag()
@@ -1729,5 +1787,6 @@ impl Render for Workspace {
             }))
             .when(!w.is_fullscreen(), |d| d.child(self.caption(p, w, cx)))
             .child(root)
+            .children(self.render_tab_menu(p, cx))
     }
 }

@@ -2120,5 +2120,6 @@
   "Already in use": "已被使用",
   "This key is used for editing text. Try another.": "此按鍵用於編輯文字，請換一個。",
   "Use a Ctrl or Alt shortcut, or F1–F24.": "請用 Ctrl 或 Alt 組合鍵，或 F1 到 F24。",
-  "This shortcut is already assigned to this command.": "這個命令已經有此快捷鍵。"
+  "This shortcut is already assigned to this command.": "這個命令已經有此快捷鍵。",
+  "Toggle focused item selection": "切換焦點項目的選取狀態"
 }

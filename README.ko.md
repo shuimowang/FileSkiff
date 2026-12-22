@@ -2,7 +2,7 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[FileSkiff.exe 다운로드 · Windows x64 · 27.04 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.89/FileSkiff.exe) · [2.0.0-preview.89 릴리스 노트](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.89) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.89/SHA256SUMS.txt)
+[FileSkiff.exe 다운로드 · Windows x64 · 27.14 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.90/FileSkiff.exe) · [2.0.0-preview.90 릴리스 노트](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.90) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.90/SHA256SUMS.txt)
 
 FileSkiff는 Rust와 GPUI로 만든 Windows 파일 관리자입니다. **Ctrl+F**로 파일을 찾고 **스페이스바**로 내용을 확인하세요. 여러 폴더에 흩어진 파일은 **F3**으로 연 임시 목록에 모아 두었다가 대상 폴더를 정한 뒤 한꺼번에 복사할 수 있습니다.
 
@@ -14,11 +14,25 @@ FileSkiff는 Rust와 GPUI로 만든 Windows 파일 관리자입니다. **Ctrl+F*
 2. 이 미리 보기 버전은 **디지털 서명이 없습니다**. Windows에서 게시자를 알 수 없다는 메시지가 표시될 수 있습니다. PowerShell에서 `Get-FileHash .\FileSkiff.exe -Algorithm SHA256`을 실행하고 아래 해시와 비교하세요.
 3. 처음 시작할 때 FileSkiff 바탕 화면을 켜거나 사용자 PATH에 `fileskiff`를 추가할 수 있습니다. 두 설정 모두 나중에 사이드바 아래의 설정 또는 **F10**으로 변경할 수 있습니다. 표시 언어는 기본적으로 시스템을 따르며 한국어, 영어, 일본어, 중국어 간체와 번체를 지원합니다.
 
-**FileSkiff.exe 2.0.0-preview.89의 SHA-256**
+**FileSkiff.exe 2.0.0-preview.90의 SHA-256**
 
-`FA831F15B214B0DDD8E113343650D6848E1A79A6FDFB8000708F58B985FB19CB`
+`CB76A48B186990132B8B336A7FF4E1E23578E15F0E8C396863410139896BA03D`
 
-## 이번 버전의 변경 사항 · 마우스 측면 버튼으로 폴더 이동
+## 이번 버전의 변경 사항 · 파일 선택과 화면 배치
+
+**이름 앞부분으로 이동하기.** 파일 목록을 클릭하고 `am`을 입력하면 다른 항목도 그대로 표시된 상태에서 `Amber`가 선택됩니다. `a`를 연달아 누르면 `Alpha`, `Amber`, `Atlas` 순으로 선택이 이동한 뒤 처음으로 돌아갑니다.
+
+**일치하는 항목만 보기.** **Ctrl+K**로 현재 폴더의 목록을 필터링하세요. **Esc**를 누르면 필터가 해제되고 목록으로 돌아갑니다. 컴퓨터 전체를 검색하려면 **Ctrl+F**를 누르세요.
+
+| 작업 | 사용 방법 |
+| --- | --- |
+| 뒤로 가기와 상위 폴더 열기 | **Backspace**로 직전 위치로 돌아가고 **Alt+↑**로 상위 폴더를 엽니다. **Alt+↓**를 누르면 탐색 기록에서 이동할 위치를 고를 수 있습니다. |
+| 탭과 즐겨찾기 정리 | 탭이나 사이드바의 즐겨찾기 항목을 드래그해 순서를 바꿀 수 있습니다. 즐겨찾기, 드라이브 또는 주소 표시줄의 폴더를 마우스 가운데 버튼으로 클릭하면 새 탭에서 열립니다. |
+| 키보드로 여러 항목 선택 | **Ctrl+방향키**로 기존 선택을 유지한 채 포커스만 옮기고 **Ctrl+스페이스바**로 해당 항목을 선택하거나 해제합니다. **Alt+S**를 누르면 선택한 항목이 임시 목록에 추가됩니다. |
+| 보기와 너비 조절 | 파일 목록에서 **Ctrl**을 누른 채 휠을 돌리면 다섯 가지 보기 방식이 전환됩니다. 사이드바, 미리 보기, 두 창 보기, 임시 목록의 구분선을 드래그해 너비를 조절하고 더블 클릭해 기본값으로 되돌릴 수 있습니다. 조절한 너비는 현재 창을 닫을 때까지 유지됩니다. |
+| 파일 하나의 이름 변경 | `보고서.pdf`에서 **F2**를 누르면 먼저 `보고서`가 선택됩니다. 다시 누를 때마다 `pdf`, 전체 파일 이름, `보고서` 순으로 바뀝니다. **Esc**로 취소할 수 있습니다. |
+
+## 마우스 측면 버튼으로 폴더 이동
 
 파일 목록에 포인터를 놓고 마우스의 **뒤로 가기(X1)** 버튼을 누르면 이전 위치로 돌아가며 당시의 선택 상태도 복원됩니다. **앞으로 가기(X2)** 버튼을 누르면 방금 나왔던 폴더로 다시 이동합니다.
 
@@ -114,7 +128,7 @@ fileskiff --query active --json
 Windows x64에 [Rust stable MSVC](https://rustup.rs/), Visual Studio Build Tools의 **C++를 사용한 데스크톱 개발** 워크로드와 Windows SDK를 설치합니다. 개발자 PowerShell에서 다음 명령을 실행하세요.
 
 ```powershell
-git clone --branch v2.0.0-preview.89 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.90 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1

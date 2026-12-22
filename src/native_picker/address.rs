@@ -143,6 +143,7 @@ impl Browser {
             group = group.child(
                 div()
                     .id(("crumb", slot.index))
+                    .map(|row| self.place_controls(row, path.clone(), cx))
                     .flex()
                     .items_center()
                     .justify_center()

@@ -343,7 +343,7 @@ impl Page {
 pub(super) struct Search {
     cancelled: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     pub(super) select_first: bool,
-    locate_first: bool,
+    locate_first: Option<bool>,
     last: Option<(String, Query)>,
     started_ms: u128,
     pub(super) query: Query,
@@ -377,7 +377,7 @@ impl Search {
             last: None,
             cancelled: None,
             select_first: false,
-            locate_first: false,
+            locate_first: None,
             started_ms: 0,
             query: Query::default(),
             page: Page::default(),
@@ -443,7 +443,7 @@ impl Search {
             old.store(true, std::sync::atomic::Ordering::Release);
         }
         self.select_first = false;
-        self.locate_first = false;
+        self.locate_first = None;
     }
 }
 impl Drop for Search {

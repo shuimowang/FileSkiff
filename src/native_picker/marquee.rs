@@ -75,13 +75,7 @@ impl Browser {
         let scroll = self.scroll.0.borrow();
         let bounds = scroll.base_handle.bounds();
         let offset = f32::from(scroll.base_handle.offset().y);
-        let height = if matches!(self.tile_edge, 16 | 20) {
-            self.tile_edge as f32 + 14.
-        } else if self.tile_edge > 0 {
-            self.tile_edge as f32 + 50.
-        } else {
-            self.detail_row_height()
-        };
+        let height = self.row_height();
         (
             bounds,
             offset,
@@ -258,6 +252,8 @@ impl Browser {
             .copied()
             .filter(|i| selected.contains(&self.shown[*i]))
             .or_else(|| self.shown.iter().position(|idx| selected.contains(idx)));
+        self.jump.clear();
+        self.focus_only = None;
         self.anchor = hits.first().copied().or(self.cursor);
         self.selected = selected;
         cx.notify();

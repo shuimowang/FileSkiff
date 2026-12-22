@@ -2,7 +2,7 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[下載 FileSkiff.exe · Windows x64 · 27.04 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.89/FileSkiff.exe) · [2.0.0-preview.89 版本說明](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.89) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.89/SHA256SUMS.txt)
+[下載 FileSkiff.exe · Windows x64 · 27.14 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.90/FileSkiff.exe) · [2.0.0-preview.90 版本說明](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.90) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.90/SHA256SUMS.txt)
 
 青嶼是以 Rust 和 GPUI 開發的 Windows 檔案管理器。按 **Ctrl+F** 尋找檔案，按 **空白鍵** 確認內容，再用 **F3** 開啟暫存欄。先收集散落在各資料夾的檔案，選好目的地後再一起複製。
 
@@ -14,11 +14,25 @@
 2. 此預覽版**尚未簽署**，Windows 可能顯示「未知的發行者」。在 PowerShell 執行 `Get-FileHash .\FileSkiff.exe -Algorithm SHA256`，即可與下方的雜湊值比對。
 3. 初次啟動時，可選擇啟用青嶼桌面，或將 `fileskiff` 加入使用者 PATH。之後可按側邊欄底部的「設定」或按 **F10** 調整。語言預設跟隨系統，支援繁體中文、簡體中文、英文、日文和韓文。
 
-**FileSkiff.exe 2.0.0-preview.89 的 SHA-256**
+**FileSkiff.exe 2.0.0-preview.90 的 SHA-256**
 
-`FA831F15B214B0DDD8E113343650D6848E1A79A6FDFB8000708F58B985FB19CB`
+`CB76A48B186990132B8B336A7FF4E1E23578E15F0E8C396863410139896BA03D`
 
-## 本次更新 · 用滑鼠側鍵往返資料夾
+## 本次更新 · 快速選取檔案與調整版面
+
+**跳到指定項目。** 點一下檔案清單，直接輸入 `am` 就能選取 `Amber`，其他項目仍會顯示。連按 `a`，可在 `Alpha`、`Amber`、`Atlas` 之間循環切換。
+
+**只顯示符合條件的項目。** 按 **Ctrl+K** 篩選目前的資料夾，按 **Esc** 清除篩選並回到清單。**Ctrl+F** 仍可搜尋整台電腦。
+
+| 操作 | 用法 |
+| --- | --- |
+| 返回與上一層 | **Backspace** 回到剛才瀏覽的位置，**Alt+↑** 開啟上一層資料夾，**Alt+↓** 展開瀏覽記錄，直接選擇要前往的位置。 |
+| 整理分頁與常用位置 | 拖曳分頁或側邊欄的常用位置即可調整順序。用滑鼠中鍵按一下常用位置、磁碟機或網址列中的任一層資料夾，即可在新分頁開啟。 |
+| 用鍵盤選取多個項目 | **Ctrl+方向鍵** 只移動焦點框，**Ctrl+空白鍵** 切換焦點項目的選取狀態，**Alt+S** 將已選項目加入暫存欄。 |
+| 調整檢視 | 在檔案清單中用 **Ctrl+滑鼠滾輪** 切換五種檢視。拖曳側邊欄、預覽窗格、雙欄或暫存欄的分隔線可調整寬度，按兩下即可還原。寬度只在目前視窗保留。 |
+| 重新命名單一檔案 | 以 `報告.pdf` 為例，按 **F2** 先選取 `報告`，繼續按會依序選取 `pdf`、完整檔名，再回到 `報告`。按 **Esc** 取消。 |
+
+## 用滑鼠側鍵往返資料夾
 
 在檔案清單中按滑鼠的**上一頁鍵（X1）**，即可回到前一個位置並還原當時的選取狀態。按**下一頁鍵（X2）**可再次進入剛才的資料夾。
 
@@ -114,7 +128,7 @@ fileskiff --query active --json
 請在 Windows x64 安裝 [Rust stable MSVC](https://rustup.rs/)、Visual Studio Build Tools 的「使用 C++ 的桌面開發」工作負載和 Windows SDK，然後在開發人員 PowerShell 執行以下命令。
 
 ```powershell
-git clone --branch v2.0.0-preview.89 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.90 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1

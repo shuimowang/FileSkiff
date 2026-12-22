@@ -26,6 +26,11 @@ const SLOTS: &[(Scope, &str, &[&str])] = &[
             "F10",
             "F12",
             "Ctrl+Enter",
+            "Ctrl+Shift+Enter",
+            "Ctrl+Space",
+            "Ctrl+K",
+            "Alt+S",
+            "Alt+↓",
             "Alt+PageUp",
             "Alt+PageDown",
             "Ctrl+N",
@@ -84,6 +89,7 @@ const SLOTS: &[(Scope, &str, &[&str])] = &[
             "Alt+Enter",
             "Shift+F10",
             "F3",
+            "Ctrl+Shift+S",
             "Space",
         ],
     ),
@@ -117,6 +123,9 @@ pub(crate) fn in_picker(key: &str) -> bool {
             | "Alt+←"
             | "Alt+→"
             | "Alt+↑"
+            | "Alt+↓"
+            | "Ctrl+K"
+            | "Ctrl+Space"
             | "Backspace"
             | "Ctrl+R"
             | "F5"
@@ -367,6 +376,33 @@ impl Keymap {
                 command,
             });
         }
+        // These defaults were added after customization shipped. If an
+        // older profile already uses one of them, keep the user's binding
+        // and leave just the new command unassigned. Explicit conflicts
+        // still go through the validation below.
+        for original in [
+            "Ctrl+Shift+Enter",
+            "Ctrl+Space",
+            "Ctrl+K",
+            "Alt+S",
+            "Alt+↓",
+            "Ctrl+Shift+S",
+        ] {
+            if !obj.contains_key(&storage_key(Main, original))
+                && edits.iter().any(|c| {
+                    overlaps((Main, original), (c.scope, c.original))
+                        && c.bound.iter().any(|v| v == original)
+                })
+                && let Some(command) = parse(original)
+            {
+                edits.push(Change {
+                    scope: Main,
+                    original,
+                    bound: vec![],
+                    command,
+                });
+            }
+        }
         let map = Self(Arc::new(edits));
         // A damaged or hand-edited profile must never dispatch an ambiguous
         // (possibly destructive) command. Validate the entire final assignment.
@@ -555,6 +591,8 @@ pub(crate) fn browser<'a>(
                         | "Delete"
                         | "Alt+Enter"
                         | "Shift+F10"
+                        | "Ctrl+Space"
+                        | "Alt+S"
                 )
             {
                 return false;
@@ -719,6 +757,18 @@ mod tests {
         assert!(Keymap::read(&serde_json::json!({"main:Delete":["Ctrl+C","F1"]})).is_default());
         assert!(Keymap::read(&serde_json::json!({"main:Delete":["F1","F1"]})).is_default());
     }
+    #[test]
+    fn previously_assigned_new_default_preserves_user_shortcuts() {
+        let map = Keymap::read(
+            &serde_json::json!({"main:Ctrl+T":["Ctrl+T","Ctrl+K"],"main:Ctrl+W":"F1"}),
+        );
+        assert_eq!(map.label(Main, "Ctrl+K"), "");
+        assert_eq!(press(&map, Main, "Ctrl+K").as_deref(), Some("Ctrl+T"));
+        assert_eq!(press(&map, Main, "F1").as_deref(), Some("Ctrl+W"));
+        let saved = Keymap::read(&map.value());
+        assert_eq!(press(&saved, Main, "Ctrl+K").as_deref(), Some("Ctrl+T"));
+    }
+
     #[test]
     fn every_slot_is_round_trippable_and_independently_remappable() {
         let original = Keymap::default();

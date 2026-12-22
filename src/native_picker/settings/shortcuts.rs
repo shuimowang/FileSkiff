@@ -156,9 +156,27 @@ fn bindings() -> Vec<Binding> {
         t("编辑地址", "Edit address"),
         &["Ctrl+L", "Alt+D", "F4"],
     );
-    add(Scope::Main, nav, t("后退", "Back"), &["Alt+←"]);
+    add(
+        Scope::Main,
+        nav,
+        t("筛选当前目录", "Filter this folder"),
+        &["Ctrl+K"],
+    );
+    add(
+        Scope::Main,
+        nav,
+        t("浏览记录", "Folder history"),
+        &["Alt+↓"],
+    );
+    add(
+        Scope::Main,
+        nav,
+        t("在新标签页中定位", "Locate in new tab"),
+        &["Ctrl+Shift+Enter"],
+    );
+    add(Scope::Main, nav, t("后退", "Back"), &["Alt+←", "Backspace"]);
     add(Scope::Main, nav, t("前进", "Forward"), &["Alt+→"]);
-    add(Scope::Main, nav, t("上一级", "Up"), &["Alt+↑", "Backspace"]);
+    add(Scope::Main, nav, t("上一级", "Up"), &["Alt+↑"]);
     add(Scope::Main, nav, t("刷新", "Refresh"), &["Ctrl+R", "F5"]);
     add(
         Scope::Main,
@@ -251,6 +269,18 @@ fn bindings() -> Vec<Binding> {
         t("移入回收站", "Move to Recycle Bin"),
         &["Delete"],
     );
+    add(
+        Scope::Main,
+        file,
+        t("加入暂存清单", "Add to file shelf"),
+        &["Alt+S"],
+    );
+    add(
+        Scope::Main,
+        file,
+        t("切换焦点项选中状态", "Toggle focused item selection"),
+        &["Ctrl+Space"],
+    );
     add(Scope::Main, file, t("压缩", "Compress"), &["Ctrl+Shift+Z"]);
     add(Scope::Main, file, t("解压", "Extract"), &["Ctrl+Shift+E"]);
     add(Scope::Main, file, t("撤销", "Undo"), &["Ctrl+Z"]);
@@ -266,7 +296,7 @@ fn bindings() -> Vec<Binding> {
         Scope::Main,
         layout,
         t("切换暂存栏", "Toggle shelf"),
-        &["F3"],
+        &["F3", "Ctrl+Shift+S"],
     );
     add(
         Scope::Shelf,

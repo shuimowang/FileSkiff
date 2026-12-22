@@ -55,6 +55,35 @@ fn known_locations(cx: &mut App) -> Entity<Places> {
 }
 
 impl Browser {
+    pub(super) fn place_controls(
+        &self,
+        row: Stateful<Div>,
+        path: String,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        if self.session.mode != Mode::Browse {
+            return row;
+        }
+        let middle = path.clone();
+        let row = self.drop_area(row, Some(path.clone()), cx);
+        row.on_mouse_down(
+            MouseButton::Middle,
+            cx.listener(move |_, _, w, cx| {
+                w.prevent_default();
+                cx.stop_propagation();
+                cx.emit(PaneEvent::OpenTab(middle.clone()));
+            }),
+        )
+        .on_mouse_down(
+            MouseButton::Right,
+            cx.listener(move |_, e: &MouseDownEvent, w, cx| {
+                w.prevent_default();
+                cx.stop_propagation();
+                cx.emit(PaneEvent::PlaceMenu(path.clone(), e.position));
+            }),
+        )
+    }
+
     fn quick_folders(&mut self, p: Palette, shelf_open: bool, cx: &mut Context<Self>) -> Div {
         let places = known_locations(cx);
         if self.places_watch.is_none() {
@@ -87,6 +116,9 @@ impl Browser {
                 strip = strip.child(
                     div()
                         .id(id)
+                        .when_some(target.clone(), |row, path| {
+                            self.place_controls(row, path, cx)
+                        })
                         .flex_1()
                         .min_w_0()
                         .flex()
@@ -151,6 +183,7 @@ impl Browser {
             );
             let mut row = div()
                 .id(("volume", i))
+                .map(|row| self.place_controls(row, path.clone(), cx))
                 .flex()
                 .flex_col()
                 .justify_center()

@@ -267,8 +267,15 @@ impl Browser {
                     "back",
                     "\u{e72b}",
                     t("后退", "Back"),
-                    "Alt+←",
+                    "Alt+← · Backspace",
                     !self.back.is_empty() || !self.source.is_empty(),
+                )
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(|s, _, w, cx| {
+                        cx.stop_propagation();
+                        s.show_history(w, cx);
+                    }),
                 )
                 .on_click(cx.listener(|s, _, w, cx| s.history(true, w, cx))),
             )
@@ -280,14 +287,37 @@ impl Browser {
                     "Alt+→",
                     !self.forward.is_empty(),
                 )
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(|s, _, w, cx| {
+                        cx.stop_propagation();
+                        s.show_history(w, cx);
+                    }),
+                )
                 .on_click(cx.listener(|s, _, w, cx| s.history(false, w, cx))),
+            )
+            .when(
+                w.viewport_size().width >= px(850.) && !self.is_shelf_panel(),
+                |d| {
+                    d.child(
+                        nav(
+                            "folder-history",
+                            "\u{e70d}",
+                            t("浏览记录", "Folder history"),
+                            "Alt+↓",
+                            !self.back.is_empty() || !self.forward.is_empty(),
+                        )
+                        .w(px(20.))
+                        .on_click(cx.listener(|s, _, w, cx| s.show_history(w, cx))),
+                    )
+                },
             )
             .child(
                 nav(
                     "up",
                     "\u{e74a}",
                     t("上一级", "Up"),
-                    "Alt+↑ · Backspace",
+                    "Alt+↑",
                     !self.source.is_empty() || Path::new(&self.session.path).parent().is_some(),
                 )
                 .on_click(cx.listener(|s, _, w, cx| s.up(w, cx))),
@@ -365,7 +395,9 @@ impl Browser {
             .child(
                 div()
                     .w(px(self.filter_width()))
-                    .child(Input::new(&self.filter)),
+                    .id("folder-filter")
+                    .tooltip(hint(t("筛选当前目录", "Filter this folder"), "Ctrl+K"))
+                    .child(Input::new(&self.filter).cleanable(true)),
             )
             .when(self.session.recipient.is_some(), |d| {
                 d.child(
@@ -488,6 +520,8 @@ impl Browser {
             side = side.child(
                 div()
                     .id(("place", i))
+                    .map(|row| self.pin_drag(row, path.clone(), title.clone(), p, cx))
+                    .map(|row| self.place_controls(row, path.clone(), cx))
                     .flex()
                     .items_center()
                     .gap_2()
@@ -599,6 +633,8 @@ impl Browser {
                         } else {
                             matches!(sort, Sort::Time | Sort::Size)
                         };
+                        s.focus_only = None;
+                        s.jump.clear();
                         let last = s.cursor.and_then(|i| s.shown.get(i)).copied();
                         s.sort = sort;
                         s.shown.sort_unstable();
@@ -769,7 +805,8 @@ impl Browser {
                             .when(browse, |d| d.text_size(px(13.)).line_height(px(18.)))
                             .px_2()
                             .border_l_2()
-                            .border_color(if selected {
+                            .when(s.focus_only == Some(i), |d| d.border_1().border_l_2())
+                            .border_color(if selected || s.focus_only == Some(i) {
                                 p.active
                             } else {
                                 gpui::transparent_black()
@@ -882,7 +919,20 @@ impl Browser {
                 cx.stop_propagation();
                 let m = ev.modifiers();
                 if ev.click_count() >= 2 {
-                    this.open_item(i, w, cx);
+                    if this.session.mode == Mode::Browse && m.alt {
+                        this.item_properties(i, w, cx);
+                    } else if this.session.mode == Mode::Browse
+                        && m.control
+                        && let Some(dir) = this
+                            .shown
+                            .get(i)
+                            .and_then(|idx| this.rows.get(*idx))
+                            .filter(|row| row.dir)
+                    {
+                        cx.emit(PaneEvent::OpenTab(dir.path.clone()));
+                    } else {
+                        this.open_item(i, w, cx);
+                    }
                 } else {
                     if this.session.mode == Mode::Browse {
                         cx.emit(PaneEvent::Activate);
@@ -936,7 +986,9 @@ impl Browser {
                                 .px_1()
                                 .gap_1()
                                 .border_1()
-                                .border_color(if selected {
+                                .border_color(if s.focus_only == Some(i) {
+                                    p.active
+                                } else if selected {
                                     p.active.opacity(0.65)
                                 } else {
                                     transparent_black()
@@ -1005,7 +1057,12 @@ impl Browser {
                     .size(px(24.))
                     .when(active, |d| d.text_color(p.active).bg(p.soft))
                     .tooltip(hint(
-                        format!("{} · {}", title, t("切换视图", "Change view")),
+                        format!(
+                            "{} · {} {}",
+                            title,
+                            t("切换视图", "Change view"),
+                            t("（Ctrl+滚轮切换视图）", "(Ctrl+wheel to change view)")
+                        ),
                         "F7",
                     ))
                     .on_click(cx.listener(move |s, _, _, cx| s.change_view(edge, cx))),
@@ -1227,6 +1284,7 @@ impl Render for Browser {
                             cx.listener(|s, e, w, cx| s.marquee_begin(e, w, cx)),
                         )
                         .child(self.list_view(p, w, cx))
+                        .child(self.view_wheel(cx))
                         .when_some(self.marquee_layer(p, cx), |d, layer| d.child(layer))
                         .on_mouse_down(
                             MouseButton::Right,
@@ -1256,6 +1314,9 @@ impl Render for Browser {
 
 impl Browser {
     pub(super) fn with_modals(&mut self, content: Div, p: Palette, cx: &mut Context<Self>) -> Div {
+        if let Some(menu) = self.history_popup(p, cx) {
+            return content.child(menu);
+        }
         if self.creating {
             return content.child(
                 div()

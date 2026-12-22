@@ -2,7 +2,7 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[FileSkiff.exe をダウンロード · Windows x64 · 27.04 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.89/FileSkiff.exe) · [2.0.0-preview.89 リリースノート](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.89) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.89/SHA256SUMS.txt)
+[FileSkiff.exe をダウンロード · Windows x64 · 27.14 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.90/FileSkiff.exe) · [2.0.0-preview.90 リリースノート](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.90) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.90/SHA256SUMS.txt)
 
 FileSkiff は Rust と GPUI で開発した Windows 向けファイルマネージャーです。**Ctrl+F** でファイルを探し、**スペースキー** で中身を確認できます。別々のフォルダーからファイルを集めるときは、**F3** で開く一時リストにドラッグしておき、保存先を決めてからまとめてコピーできます。
 
@@ -14,11 +14,25 @@ FileSkiff は Rust と GPUI で開発した Windows 向けファイルマネー�
 2. このプレビュー版は**未署名**です。Windows で発行元が不明と表示されることがあります。PowerShell で `Get-FileHash .\FileSkiff.exe -Algorithm SHA256` を実行し、次のハッシュ値と照合できます。
 3. 初回起動時に FileSkiff デスクトップを有効にしたり、`fileskiff` をユーザーの PATH に追加したりできます。どちらも任意です。後からサイドバー下部の「設定」または **F10** で変更できます。表示言語は既定でシステムに従い、日本語、英語、簡体字中国語、繁体字中国語、韓国語に対応しています。
 
-**FileSkiff.exe 2.0.0-preview.89 の SHA-256**
+**FileSkiff.exe 2.0.0-preview.90 の SHA-256**
 
-`FA831F15B214B0DDD8E113343650D6848E1A79A6FDFB8000708F58B985FB19CB`
+`CB76A48B186990132B8B336A7FF4E1E23578E15F0E8C396863410139896BA03D`
 
-## 今回の変更 · マウスのサイドボタンで移動
+## 今回の変更 · ファイルの選択とレイアウトの調整
+
+**名前の先頭を入力して選択。** ファイル一覧をクリックして `am` と入力すると、一覧を表示したまま `Amber` を選択できます。`a` を続けて押すと、`Alpha`、`Amber`、`Atlas` の順に選択が移り、最初に戻ります。
+
+**一覧を絞り込む。** **Ctrl+K** で現在のフォルダーを絞り込み、**Esc** で絞り込みを解除して一覧に戻ります。パソコン全体を検索するには **Ctrl+F** を使います。
+
+| 操作 | 使い方 |
+| --- | --- |
+| 戻る・上の階層へ移動する | **Backspace** で直前の場所に戻り、**Alt+↑** で親フォルダーを開きます。**Alt+↓** で履歴から移動先を選べます。 |
+| タブとお気に入りを整理する | タブやサイドバーのお気に入りはドラッグで並べ替えられます。お気に入り、ドライブ、アドレスバーの各フォルダーを中クリックすると、新しいタブで開きます。 |
+| 複数の項目を選択する | **Ctrl+矢印キー** で選択を保ったままフォーカスを移し、**Ctrl+スペース** でその項目の選択を切り替えます。**Alt+S** で選択中の項目を一時リストに追加できます。 |
+| 表示と幅を変える | 一覧上で **Ctrl** を押しながらホイールを回すと、5 種類の表示を切り替えられます。サイドバー、プレビュー、左右のペイン、一時リストの境界線をドラッグして幅を調整し、ダブルクリックで既定値に戻せます。幅はそのウィンドウを閉じるまで保持されます。 |
+| ファイル名を変更する | `報告書.pdf` で **F2** を押すと、まず `報告書` が選択されます。押すたびに `pdf`、ファイル名全体、`報告書` の順に切り替わります。**Esc** でキャンセルできます。 |
+
+## マウスのサイドボタンで移動
 
 ファイル一覧にポインターを置き、マウスの **「戻る」（X1）** を押すと、直前の場所に戻り、前回の選択状態が復元されます。**「進む」（X2）** を押すと、元のフォルダーに移動できます。
 
@@ -114,7 +128,7 @@ fileskiff --query active --json
 Windows x64 に [Rust stable MSVC](https://rustup.rs/)、Visual Studio Build Tools の「C++ によるデスクトップ開発」ワークロードと Windows SDK をインストールし、開発者用 PowerShell で次のコマンドを実行してください。
 
 ```powershell
-git clone --branch v2.0.0-preview.89 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.90 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1

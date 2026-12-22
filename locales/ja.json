@@ -2120,5 +2120,6 @@
   "Already in use": "使用中",
   "This key is used for editing text. Try another.": "テキスト編集用のキーです。他のキーを選んでください。",
   "Use a Ctrl or Alt shortcut, or F1–F24.": "Ctrl または Alt を含む組み合わせ、または F1～F24 を押してください。",
-  "This shortcut is already assigned to this command.": "このコマンドにはすでに割り当てられています。"
+  "This shortcut is already assigned to this command.": "このコマンドにはすでに割り当てられています。",
+  "Toggle focused item selection": "フォーカスした項目の選択を切り替える"
 }

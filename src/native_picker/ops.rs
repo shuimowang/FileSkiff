@@ -16,6 +16,10 @@ enum Op {
     Copy,
     Paste,
     CopyPath,
+    Favorite,
+    Unfavorite,
+    Monitor,
+    SendFiles,
     Rename,
     Dissolve,
     Pack,
@@ -52,6 +56,10 @@ impl Op {
             Copy => (t("复制", "Copy"), "\u{e8c8}", "Ctrl+C"),
             Paste => (t("粘贴", "Paste"), "\u{e77f}", "Ctrl+V"),
             CopyPath => (t("复制路径", "Copy path"), "\u{e71b}", "Ctrl+Shift+C"),
+            Favorite => (t("添加到常用位置", "Add to favorites"), "\u{e734}", ""),
+            Unfavorite => (t("从常用位置移除", "Remove from favorites"), "\u{e735}", ""),
+            Monitor => (t("文件夹监控", "Folder monitor"), "\u{e9d9}", ""),
+            SendFiles => (t("局域网互传", "LAN transfer"), "\u{e968}", ""),
             Rename => (t("重命名", "Rename"), "\u{e8ac}", "F2"),
             Dissolve => (t("解散文件夹", "Dissolve folder"), "\u{e74a}", ""),
             Pack => (t("压缩", "Archive"), "\u{e7b8}", "Ctrl+Shift+Z"),
@@ -60,7 +68,7 @@ impl Op {
             Terminal => (t("在终端中打开", "Open in terminal"), "\u{e756}", ""),
             Properties => (t("属性", "Properties"), "\u{e946}", "Alt+Enter"),
             Reload => (t("刷新", "Refresh"), "\u{e72c}", "F5"),
-            Shelf => (t("加入暂存", "Add to shelf"), "\u{e7b8}", ""),
+            Shelf => (t("加入暂存", "Add to shelf"), "\u{e7b8}", "Alt+S"),
             Unshelve => (t("从暂存移除", "Remove from shelf"), "\u{e738}", "Del"),
         }
     }
@@ -78,6 +86,7 @@ struct Menu {
 #[derive(Clone)]
 struct RenameDraft {
     path: String,
+    dir: bool,
     initial: Arc<OnceLock<Result<Stamp, String>>>,
 }
 #[derive(PartialEq, Eq)]
@@ -171,6 +180,21 @@ fn name_parts(name: &str, dir: bool) -> usize {
         .file_stem()
         .and_then(|v| v.to_str())
         .map_or(name.len(), str::len)
+}
+
+fn rename_range(name: &str, dir: bool, current: std::ops::Range<usize>) -> std::ops::Range<usize> {
+    let stem = name_parts(name, dir);
+    if stem + 1 >= name.len() {
+        return 0..name.len();
+    }
+    let suffix = stem + 1..name.len();
+    if current == (0..stem) {
+        suffix
+    } else if current == suffix {
+        0..name.len()
+    } else {
+        0..stem
+    }
 }
 
 include!("recycle_review.rs");
@@ -274,6 +298,16 @@ impl Browser {
                 }
             }
             CopyPath | Terminal => n > 0 || folder,
+            Favorite | Unfavorite | Monitor => {
+                folder && (n == 0 || (single && self.at().is_some_and(|r| r.dir)))
+            }
+            SendFiles => {
+                (1..=128).contains(&n)
+                    && self
+                        .selected
+                        .iter()
+                        .all(|id| self.rows.get(*id).is_some_and(|r| !r.dir))
+            }
             Properties => single || (n == 0 && folder),
         }
     }
@@ -489,6 +523,20 @@ impl Browser {
         })
         .detach();
     }
+    pub(super) fn item_properties(&mut self, pos: usize, w: &mut Window, cx: &mut Context<Self>) {
+        if self.session.mode != Mode::Browse
+            || self.source == "bin"
+            || self.creating
+            || self.other_modal()
+            || self.ops.modal()
+            || self.ops.active()
+            || self.shown.get(pos).is_none()
+        {
+            return;
+        }
+        self.select(pos, false, false, w, cx);
+        self.dispatch_op(Properties, w, cx);
+    }
     fn dispatch_op(&mut self, op: Op, w: &mut Window, cx: &mut Context<Self>) {
         if let Some(m) = self.ops.menu.take() {
             cx.notify();
@@ -526,6 +574,13 @@ impl Browser {
                 }
             }
             Reload => self.reload(w, cx),
+            Favorite | Unfavorite => {
+                // Another pane can change the pin while this menu is open.
+                if self.is_favorite_path(&path, cx) == Some(op == Unfavorite) {
+                    self.toggle_favorite_path(path, cx);
+                }
+            }
+            Monitor | SendFiles => cx.emit(PaneEvent::Services(op == Monitor)),
             NewFolder => self.ask_folder(w, cx),
             Terminal => {
                 let dir = if paths.len() == 1 && self.at().is_some_and(|r| r.dir) {
@@ -555,10 +610,19 @@ impl Browser {
                 let Some(row) = self.at() else {
                     return;
                 };
-                let name = row.name.clone();
+                // Recent items and search results can have display names that
+                // aren't the filename on disk. Always edit the actual basename.
+                let Some(name) = Path::new(&path)
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .map(str::to_owned)
+                else {
+                    return;
+                };
                 let end = name_parts(&name, row.dir);
                 let draft = RenameDraft {
                     path,
+                    dir: row.dir,
                     initial: Arc::new(OnceLock::new()),
                 };
                 self.ops.rename = Some(draft.clone());
@@ -703,6 +767,16 @@ impl Browser {
             } else if key == "escape" {
                 self.cancel_rename(w, cx);
                 cx.stop_propagation();
+            } else if key == "f2" && e.keystroke.modifiers == Modifiers::default() {
+                if !e.is_held {
+                    let dir = self.ops.rename.as_ref().is_some_and(|r| r.dir);
+                    self.ops.input.update(cx, |input, cx| {
+                        let name = input.value().to_string();
+                        let range = rename_range(&name, dir, input.selected_range());
+                        input.set_selected_range(range, cx);
+                    });
+                }
+                cx.stop_propagation();
             } else if key == "enter" && e.is_held {
                 cx.stop_propagation();
             }
@@ -745,6 +819,10 @@ impl Browser {
             (true, false, false, "x") => Cut,
             (true, false, false, "v") => Paste,
             (true, true, false, "c") => CopyPath,
+            (false, false, true, "s") if !self.selected.is_empty() => Shelf,
+            (true, false, false, "enter") if matches!(self.source.as_str(), "recent" | "shelf") => {
+                Locate
+            }
             (false, false, false, "f2") => Rename,
             (false, false, false, "delete") => {
                 if self.source == "shelf" {
@@ -754,8 +832,12 @@ impl Browser {
                 }
             }
             (false, false, true, "enter") => Properties,
-            (false, true, false, "f10") | (false, false, false, "contextmenu") => {
-                self.open_context(self.cursor, w.mouse_position(), w, cx);
+            (false, true, false, "f10") | (false, false, false, "menu" | "contextmenu") => {
+                if !e.is_held {
+                    let row = menu_selection(self.cursor, &self.shown, &self.selected);
+                    let pos = self.keyboard_menu_position(row);
+                    self.open_context(row, pos, w, cx);
+                }
                 cx.stop_propagation();
                 return true;
             }
@@ -775,6 +857,30 @@ impl Browser {
         true
     }
 
+    fn keyboard_menu_position(&self, row: Option<usize>) -> Point<Pixels> {
+        // Use this pane's viewport, even when the pointer is on another screen.
+        let scroll = self.scroll.0.borrow();
+        let bounds = scroll.base_handle.bounds();
+        let offset = scroll.base_handle.offset();
+        let Some(index) = row else {
+            return bounds.origin + point(px(24.), px(24.));
+        };
+        let cols = self.columns();
+        let rows = self.shown.len().div_ceil(cols).max(1);
+        let height = scroll
+            .last_item_size
+            .map_or(self.detail_row_height(), |size| {
+                f32::from(size.contents.height) / rows as f32
+            });
+        let x =
+            24. + (index % cols) as f32 * (f32::from(bounds.size.width) - 8.).max(0.) / cols as f32;
+        let y = f32::from(offset.y) + (index / cols + 1) as f32 * height;
+        bounds.origin
+            + point(
+                px(x),
+                px(y.clamp(0., f32::from(bounds.size.height).max(0.))),
+            )
+    }
     pub(super) fn open_context(
         &mut self,
         row: Option<usize>,
@@ -799,6 +905,7 @@ impl Browser {
             if !self.selected.contains(&id) {
                 self.select(pos, false, false, w, cx);
             } else {
+                self.focus_only = None;
                 self.cursor = Some(pos);
             }
         } else {
@@ -806,18 +913,33 @@ impl Browser {
         }
         let choices: &[Op] = if row.is_none() {
             &[
-                NewFolder, Paste, Reload, NewTab, CopyPath, Terminal, Properties,
+                NewFolder, Paste, Reload, NewTab, CopyPath, Favorite, Unfavorite, Monitor,
+                Terminal, Properties,
             ]
         } else {
             &[
-                Open, NewTab, Locate, Preview, Cut, Copy, CopyPath, Shelf, Rename, Dissolve, Pack,
-                Extract, Recycle, Unshelve, Terminal, Properties,
+                Open, NewTab, Locate, Preview, Favorite, Unfavorite, Monitor, Cut, Copy, CopyPath,
+                Shelf, SendFiles, Rename, Dissolve, Pack, Extract, Recycle, Unshelve, Terminal,
+                Properties,
             ]
+        };
+        let pinned = if self.can_perform(Favorite) {
+            let path = self
+                .at()
+                .map_or(self.session.path.as_str(), |r| r.path.as_str());
+            self.is_favorite_path(path, cx)
+        } else {
+            None
         };
         let actions = choices
             .iter()
             .copied()
             .filter(|op| self.can_perform(*op) && (*op != Locate || !self.source.is_empty()))
+            .filter(|op| match op {
+                Favorite => pinned == Some(false),
+                Unfavorite => pinned == Some(true),
+                _ => true,
+            })
             .collect::<Vec<_>>();
         if !actions.is_empty() {
             self.ops.menu = Some(Menu {
@@ -850,6 +972,11 @@ impl Browser {
             ("terminal", Terminal),
         ] {
             let (title, icon, key) = op.details();
+            let title = if op == Rename && self.selected.len() > 1 {
+                t("批量重命名", "Batch rename")
+            } else {
+                title
+            };
             let enabled = self.can_perform(op);
             if op == Cut || op == Terminal {
                 tools = tools.child(div().bg(p.edge).h(px(17.)).w(px(1.)));
@@ -877,6 +1004,12 @@ impl Browser {
             return Some(self.review_overlay(p, cx));
         }
         if let Some(menu) = &self.ops.menu {
+            // Keep the last actions reachable on short displays. Reserve
+            // space for the window margin, padding and three separators.
+            let row_height = ((f32::from(w.viewport_size().height) - 60.)
+                / menu.actions.len() as f32)
+                .floor()
+                .clamp(20., 29.);
             let mut panel = div()
                 .flex()
                 .flex_col()
@@ -909,11 +1042,7 @@ impl Browser {
                 let row = div()
                     .id(("ops-row", i))
                     .flex()
-                    .h(px(if w.viewport_size().height < px(500.) {
-                        25.
-                    } else {
-                        29.
-                    }))
+                    .h(px(row_height))
                     .items_center()
                     .px_2()
                     .gap_2()
@@ -1064,10 +1193,48 @@ impl Browser {
     }
 }
 
+// Keyboard context menus must not turn a stale cursor into a new selection.
+fn menu_selection(
+    cursor: Option<usize>,
+    shown: &[usize],
+    selected: &BTreeSet<usize>,
+) -> Option<usize> {
+    if selected.is_empty() {
+        return None;
+    }
+    cursor
+        .filter(|i| shown.get(*i).is_some_and(|id| selected.contains(id)))
+        .or_else(|| shown.iter().position(|id| selected.contains(id)))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{RenameDraft, name_parts, output_paths, recycle_result};
+    use super::{
+        RenameDraft, menu_selection, name_parts, output_paths, recycle_result, rename_range,
+    };
     use serde_json::json;
+    #[test]
+    fn keyboard_menu_targets_only_selected_rows_after_sorting() {
+        let selected = [3, 8].into_iter().collect();
+        let shown = [7, 8, 3];
+        assert_eq!(menu_selection(Some(2), &shown, &selected), Some(2));
+        for cursor in [None, Some(0), Some(8)] {
+            assert_eq!(menu_selection(cursor, &shown, &selected), Some(1));
+        }
+        assert_eq!(menu_selection(Some(0), &shown, &Default::default()), None);
+    }
+    #[test]
+    fn repeated_f2_selects_suffix_then_full_name_then_stem() {
+        let name = "示例🦀.tar.附件";
+        let stem = 0..name_parts(name, false);
+        let suffix = rename_range(name, false, stem.clone());
+        assert_eq!(&name[suffix.clone()], "附件");
+        let full = rename_range(name, false, suffix);
+        assert_eq!(full, 0..name.len());
+        assert_eq!(rename_range(name, false, full), stem);
+        assert_eq!(rename_range(name, true, 0..0), 0..name.len());
+        assert_eq!(rename_range(".env", false, 0..4), 0..4);
+    }
     #[test]
     fn filename_stem_selection_uses_real_utf8_byte_offsets() {
         for (name, dir, selected) in [
@@ -1108,6 +1275,7 @@ mod tests {
         std::fs::write(&source, b"original").unwrap();
         let draft = RenameDraft {
             path: source.to_str().unwrap().to_owned(),
+            dir: false,
             initial: Default::default(),
         };
         assert!(draft.capture().is_ok());

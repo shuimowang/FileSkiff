@@ -9,8 +9,10 @@ pub(crate) mod desktop_prompt;
 mod favorites;
 mod filters;
 pub(crate) mod folder_sizes;
+mod history_menu;
 mod icons;
 mod inspector;
+mod interaction;
 mod journal;
 mod keys;
 mod mapped;
@@ -468,6 +470,9 @@ enum PaneEvent {
     ShelfFolder(String, Option<String>),
     Preview,
     OpenTab(String),
+    PlaceMenu(String, Point<Pixels>),
+    LocateTab(String),
+    Services(bool),
     Refresh,
     Reveal(Vec<String>),
     Activate,
@@ -510,6 +515,10 @@ struct Browser {
     sidebar: Vec<(String, String)>,
     places_watch: Option<Subscription>,
     source: String,
+    jump: interaction::TypeJump,
+    focus_only: Option<usize>,
+    history_menu: Option<history_menu::HistoryMenu>,
+    history_origin: f32,
     back: Vec<Visit>,
     forward: Vec<Visit>,
     sort: Sort,
@@ -606,6 +615,10 @@ impl Browser {
             Some(s) => s.to_owned(),
         };
         let mut app = Self {
+            jump: Default::default(),
+            focus_only: None,
+            history_menu: None,
+            history_origin: 8.,
             sizes: Default::default(),
             shelf_panel: Default::default(),
             ops: ops::State::new(window, cx),
@@ -701,12 +714,11 @@ impl Browser {
             return;
         }
         self.cancel_marquee(false);
+        let anchor = self.view_anchor();
         self.tiles.begin_frame();
         self.tile_edge = edge;
-        self.scroll.scroll_to_item_strict(
-            self.cursor.unwrap_or(0) / self.columns(),
-            ScrollStrategy::Nearest,
-        );
+        self.scroll
+            .scroll_to_item_strict(anchor / self.columns(), ScrollStrategy::Nearest);
         cx.emit(PaneEvent::Activate);
         cx.notify();
     }
@@ -915,6 +927,8 @@ impl Browser {
     }
     fn clear_selection(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.selected.clear();
+        self.focus_only = None;
+        self.jump.clear();
         self.cursor = None;
         self.anchor = None;
         self.overwrite = None;
@@ -1106,6 +1120,7 @@ impl Browser {
         );
     }
     fn navigate(&mut self, v: Visit, restore: bool, w: &mut Window, cx: &mut Context<Self>) {
+        self.history_menu = None;
         self.session.path = v.path.clone();
         self.source = v.source;
         self.search.restore(v.search, w, cx);
@@ -1134,6 +1149,8 @@ impl Browser {
         cx: &mut Context<Self>,
     ) {
         self.next_selection.clear();
+        self.focus_only = None;
+        self.jump.clear();
         let Some(&i) = self.shown.get(pos) else {
             return;
         };
@@ -1142,7 +1159,8 @@ impl Browser {
             self.selected.clear();
         }
         if range && multiple {
-            let a = self.anchor.unwrap_or(pos);
+            let a = self.anchor.filter(|a| *a < self.shown.len()).unwrap_or(pos);
+            self.anchor = Some(a);
             for n in a.min(pos)..=a.max(pos) {
                 self.selected.insert(self.shown[n]);
             }
@@ -1403,7 +1421,8 @@ impl Browser {
         };
         w.prevent_default();
         cx.stop_propagation();
-        if self.saving
+        if self.history_menu.is_some()
+            || self.saving
             || self.creating
             || self.overwrite.is_some()
             || self.is_shelf_panel()
@@ -1478,6 +1497,10 @@ impl Browser {
         }
     }
     fn keyboard(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
+        if self.history_menu.is_some() {
+            self.history_key(e, w, cx);
+            return;
+        }
         // Browsers are already routed by Workspace. A modal picker owns its
         // own input scope and shares just the folder navigation commands.
         let routed;
@@ -1552,6 +1575,17 @@ impl Browser {
             }
             return;
         }
+        if m.alt
+            && !m.control
+            && !m.shift
+            && key == "down"
+            && !self.saving
+            && self.overwrite.is_none()
+        {
+            self.show_history(w, cx);
+            cx.stop_propagation();
+            return;
+        }
         if self.session.mode == Mode::Browse && self.source == "search" && self.search_key(e, w, cx)
         {
             cx.stop_propagation();
@@ -1584,6 +1618,18 @@ impl Browser {
             self.focus_input(&self.name, w, cx);
         } else if m.control && m.shift && key == "n" {
             self.ask_folder(w, cx);
+        } else if m.control && !m.alt && !m.shift && key == "k" {
+            self.focus_input(&self.filter, w, cx);
+        } else if m.control
+            && m.shift
+            && !m.alt
+            && key == "enter"
+            && !edit
+            && self.session.mode == Mode::Browse
+        {
+            if !e.is_held && self.selected.len() == 1 {
+                self.locate_new_tab(cx);
+            }
         } else if m.control && key == "f" {
             self.browse_source("search", w, cx);
         } else if (m.control && key == "r") || key == "f5" {
@@ -1601,6 +1647,11 @@ impl Browser {
         } else if key == "escape" {
             if self.session.mode != Mode::Browse {
                 picker::cancel();
+            } else if self.source.is_empty()
+                && (!edit || self.filter.read(cx).focus_handle(cx).is_focused(w))
+                && !self.filter.read(cx).value().is_empty()
+            {
+                self.clear_folder_filter(w, cx);
             } else if edit {
                 self.focus.focus(w, cx);
             } else if !self.source.is_empty() {
@@ -1631,27 +1682,13 @@ impl Browser {
                 cx.write_to_clipboard(ClipboardItem::new_string(paths.join("\r\n")));
             }
         } else {
+            if self.list_key(e, w, cx) {
+                cx.stop_propagation();
+                return;
+            }
             match key {
-                "up" | "down" | "home" | "end" | "pageup" | "pagedown" | "left" | "right"
-                    if !self.shown.is_empty()
-                        && (self.tile_edge != 0 || !matches!(key, "left" | "right")) =>
-                {
-                    let end = self.shown.len() - 1;
-                    let i = self.cursor.unwrap_or(0);
-                    let at = match key {
-                        "up" => i.saturating_sub(self.columns()),
-                        "down" => self.cursor.map_or(0, |n| n + self.columns()).min(end),
-                        "left" => i.saturating_sub(1),
-                        "right" => self.cursor.map_or(0, |n| n + 1).min(end),
-                        "home" => 0,
-                        "end" => end,
-                        "pageup" => i.saturating_sub(10),
-                        _ => (i + 10).min(end),
-                    };
-                    self.select(at, false, m.shift, w, cx);
-                }
                 "enter" => self.accept(w, cx),
-                "backspace" => self.up(w, cx),
+                "backspace" => self.history(true, w, cx),
                 "space" if !e.is_held => self.preview(cx),
                 _ => return,
             }

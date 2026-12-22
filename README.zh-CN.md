@@ -2,7 +2,7 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[下载 FileSkiff.exe · Windows x64 · 27.04 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.89/FileSkiff.exe) · [2.0.0-preview.89 发布说明](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.89) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.89/SHA256SUMS.txt)
+[下载 FileSkiff.exe · Windows x64 · 27.14 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.90/FileSkiff.exe) · [2.0.0-preview.90 发布说明](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.90) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.90/SHA256SUMS.txt)
 
 青屿把文件搜索、预览和整理放在同一个 Windows 窗口里。按 **Ctrl+F** 找文件，按 **空格** 看内容，用 **F3** 把散落在不同目录的项目放到暂存栏，最后选好目标文件夹再一起复制。
 
@@ -14,11 +14,25 @@
 2. 此预览版未签名，Windows 可能提示「未知发布者」。可用 PowerShell 运行 `Get-FileHash .\FileSkiff.exe -Algorithm SHA256`，与下方校验值核对。
 3. 首次向导可选择启用青屿桌面、将 `fileskiff` 加入用户 PATH。也可以先跳过，之后点侧栏底部的「设置」或按 **F10**。语言默认跟随系统，支持简体中文、繁体中文、英语、日语和韩语。
 
-**2.0.0-preview.89 · SHA-256**
+**2.0.0-preview.90 · SHA-256**
 
-`FA831F15B214B0DDD8E113343650D6848E1A79A6FDFB8000708F58B985FB19CB`
+`CB76A48B186990132B8B336A7FF4E1E23578E15F0E8C396863410139896BA03D`
 
-## 本次更新 · 用鼠标侧键前进和后退
+## 本次更新 · 定位文件与调整布局
+
+**跳到某个文件。** 点一下文件列表，直接输入 `am` 就能选中 `Amber`，其他项目仍然可见。连续按 `a`，可在 `Alpha`、`Amber`、`Atlas` 之间循环。
+
+**只看匹配项。** 按 **Ctrl+K** 筛选当前目录，按 **Esc** 清空筛选并回到列表。**Ctrl+F** 仍是全盘搜索。
+
+| 操作 | 用法 |
+| --- | --- |
+| 返回与上一级 | **Backspace** 回到刚才浏览的位置，**Alt+↑** 打开父目录，**Alt+↓** 展开历史记录，直接选一个位置跳转。 |
+| 整理标签和常用位置 | 拖动标签页或侧栏中的常用位置可调整顺序。用鼠标中键点常用位置、驱动器或地址栏里的任一层目录，可在新标签页打开。 |
+| 键盘多选 | **Ctrl+方向键** 只移动焦点框，**Ctrl+空格** 选中或取消选中焦点项，**Alt+S** 将已选项目加入暂存。 |
+| 调整视图 | 在文件列表中用 **Ctrl+滚轮** 切换五种视图。拖动侧栏、预览栏、双栏或暂存栏的分隔线可调整宽度，双击恢复默认值。宽度只在当前窗口内保留。 |
+| 单个文件改名 | 以 `报告.pdf` 为例，按 **F2** 先选中 `报告`，继续按会依次选中 `pdf`、完整文件名，再回到 `报告`。按 **Esc** 取消。 |
+
+## 用鼠标侧键前进和后退
 
 在文件列表里按鼠标的**后退键（X1）**，就能回到上一处并恢复之前的选区。按**前进键（X2）**可重新进入刚才的目录。
 
@@ -114,7 +128,7 @@ fileskiff --query active --json
 在 Windows x64 安装 [Rust stable MSVC](https://rustup.rs/)、Visual Studio Build Tools 的「使用 C++ 的桌面开发」工作负载及 Windows SDK，在开发者 PowerShell 中运行以下命令。
 
 ```powershell
-git clone --branch v2.0.0-preview.89 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.90 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1
