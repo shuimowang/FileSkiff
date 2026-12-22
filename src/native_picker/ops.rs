@@ -4,7 +4,6 @@ use super::{
     view::{Palette, action, glyph, icon_button},
     *,
 };
-use gpui_component::tooltip::Tooltip;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Op {
@@ -31,6 +30,13 @@ enum Op {
 use Op::*;
 
 impl Op {
+    fn scope(self) -> keys::Scope {
+        if self == Unshelve {
+            keys::Scope::Shelf
+        } else {
+            keys::Scope::Main
+        }
+    }
     fn details(self) -> (&'static str, &'static str, &'static str) {
         match self {
             Open => (t("打开", "Open"), "\u{e8e5}", "Enter"),
@@ -48,8 +54,8 @@ impl Op {
             CopyPath => (t("复制路径", "Copy path"), "\u{e71b}", "Ctrl+Shift+C"),
             Rename => (t("重命名", "Rename"), "\u{e8ac}", "F2"),
             Dissolve => (t("解散文件夹", "Dissolve folder"), "\u{e74a}", ""),
-            Pack => (t("压缩", "Archive"), "\u{e7b8}", ""),
-            Extract => (t("解压", "Extract"), "\u{e896}", ""),
+            Pack => (t("压缩", "Archive"), "\u{e7b8}", "Ctrl+Shift+Z"),
+            Extract => (t("解压", "Extract"), "\u{e896}", "Ctrl+Shift+E"),
             Recycle => (t("移入回收站", "Move to Recycle Bin"), "\u{e74d}", "Del"),
             Terminal => (t("在终端中打开", "Open in terminal"), "\u{e756}", ""),
             Properties => (t("属性", "Properties"), "\u{e946}", "Alt+Enter"),
@@ -844,11 +850,6 @@ impl Browser {
             ("terminal", Terminal),
         ] {
             let (title, icon, key) = op.details();
-            let tip = if key.is_empty() {
-                title.to_owned()
-            } else {
-                format!("{title}    {key}")
-            };
             let enabled = self.can_perform(op);
             if op == Cut || op == Terminal {
                 tools = tools.child(div().bg(p.edge).h(px(17.)).w(px(1.)));
@@ -856,7 +857,7 @@ impl Browser {
             let button = icon_button(id, icon, p)
                 .w(px(27.))
                 .h(px(28.))
-                .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
+                .tooltip(super::view::hint_in(op.scope(), title, key))
                 .when(!enabled, |d| d.opacity(0.32).cursor_default())
                 .when(enabled, |d| {
                     d.when(op == Recycle, |d| d.hover(move |d| d.text_color(p.danger)))
@@ -896,6 +897,7 @@ impl Browser {
                 .on_scroll(|_, _, cx| cx.stop_propagation());
             for (i, op) in menu.actions.iter().copied().enumerate() {
                 let (title, mark, key) = op.details();
+                let key = keys::caption(cx, op.scope(), key);
                 let title = if op == Rename && self.selected.len() > 1 {
                     t("批量重命名", "Batch rename")
                 } else {
@@ -1036,12 +1038,12 @@ impl Browser {
             .child(div().min_w_0().child(message))
             .when(!self.ops.active(), |d| {
                 d.child(
-                    icon_button("close-toast", "\u{e711}", p).on_click(cx.listener(
-                        |s, _, _, cx| {
+                    icon_button("close-toast", "\u{e711}", p)
+                        .tooltip(super::view::hint(t("关闭", "Close"), "Esc"))
+                        .on_click(cx.listener(|s, _, _, cx| {
                             s.ops.notice = None;
                             cx.notify();
-                        },
-                    )),
+                        })),
                 )
             });
         let anchor = point(

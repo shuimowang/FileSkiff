@@ -1,6 +1,7 @@
 //! A local text draft lives in the full viewer. Saving revalidates the original
 //! file through the existing revision-aware writer; archive members stay read-only.
 use super::*;
+use crate::native_picker::keys::{self, Scope};
 use gpui_component::input::{Textarea, TextareaState};
 
 pub(super) struct Draft {
@@ -135,7 +136,11 @@ impl Inspector {
     }
     pub(super) fn editor_key(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
         match e.keystroke.key.as_str() {
-            "s" if e.keystroke.modifiers.control => {
+            "s" if e.keystroke.modifiers.control
+                && !e.keystroke.modifiers.alt
+                && !e.keystroke.modifiers.shift
+                && !e.keystroke.modifiers.platform =>
+            {
                 if !e.is_held {
                     self.save_draft(w, cx)
                 }
@@ -183,11 +188,16 @@ impl Inspector {
                         })),
                 );
         } else {
+            let save_key = keys::label(cx, Scope::Preview, "Ctrl+S");
             bar = bar.child(
                 div()
                     .flex_1()
                     .text_color(p.dim)
-                    .child(format!("{}   ·   Ctrl+S", self.page.badge)),
+                    .child(if save_key.is_empty() {
+                        self.page.badge.clone()
+                    } else {
+                        format!("{}   ·   {save_key}", self.page.badge)
+                    }),
             );
         }
         if d.saving {
@@ -205,10 +215,23 @@ impl Inspector {
                         p,
                         false,
                     )
+                    .tooltip(crate::native_picker::view::fixed_hint(
+                        if d.confirm {
+                            t("继续编辑", "Keep editing")
+                        } else {
+                            t("取消", "Cancel")
+                        },
+                        "Esc",
+                    ))
                     .on_click(cx.listener(|s, _, w, cx| s.cancel_edit(w, cx))),
                 )
                 .child(
                     action("save-text", t("保存", "Save"), p, true)
+                        .tooltip(crate::native_picker::view::hint_in(
+                            Scope::Preview,
+                            t("保存", "Save"),
+                            "Ctrl+S",
+                        ))
                         .on_click(cx.listener(|s, _, w, cx| s.save_draft(w, cx))),
                 );
         }

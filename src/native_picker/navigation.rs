@@ -98,7 +98,7 @@ impl Browser {
                         .cursor_pointer()
                         .when(active, |v| v.bg(p.soft))
                         .hover(move |d| d.bg(if active { p.soft } else { p.over }))
-                        .tooltip(move |w, cx| Tooltip::new(title.clone()).build(w, cx))
+                        .tooltip(hint(title, if id == "shelf" { "F3" } else { "" }))
                         .child(glyph(icon).text_color(rgb(color)).text_size(px(17.)))
                         .child(
                             div()

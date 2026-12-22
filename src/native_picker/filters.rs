@@ -602,10 +602,15 @@ impl Browser {
             )
             .child(button(8, 0, t("重置", "Reset"), false))
             .child(
-                icon_button("end-search", "\u{e711}", p).on_click(cx.listener(|s, _, w, cx| {
-                    cx.stop_propagation();
-                    s.history(true, w, cx);
-                })),
+                icon_button("end-search", "\u{e711}", p)
+                    .tooltip(crate::native_picker::view::hint(
+                        t("关闭搜索", "Close search"),
+                        "Alt+←",
+                    ))
+                    .on_click(cx.listener(|s, _, w, cx| {
+                        cx.stop_propagation();
+                        s.history(true, w, cx);
+                    })),
             );
         let mut panel = div()
             .flex()
@@ -732,10 +737,15 @@ impl Browser {
         }
         let mut out = div().flex().flex_col().flex_shrink_0().child(panel);
         let info = page.status.clone();
-        let icon = |id: &'static str, symbol: &'static str, label: &'static str, row, col| {
+        let icon = |id: &'static str,
+                    symbol: &'static str,
+                    label: &'static str,
+                    key: &'static str,
+                    row,
+                    col| {
             icon_button(id, symbol, p)
                 .h(px(26.))
-                .tooltip(move |w, cx| Tooltip::new(label).build(w, cx))
+                .tooltip(crate::native_picker::view::hint(label, key))
                 .on_click(cx.listener(move |s, _, w, cx| {
                     cx.stop_propagation();
                     s.filter_click(row, col, w, cx)
@@ -820,6 +830,7 @@ impl Browser {
                 "reset-sort",
                 "\u{e8cb}",
                 t("恢复默认结果顺序", "Restore default result order"),
+                "",
                 12,
                 0,
             ));
@@ -828,7 +839,8 @@ impl Browser {
             stats = stats.child(icon(
                 "locate-hit",
                 "\u{e8da}",
-                t("打开所在位置  Ctrl+Enter", "Open file location  Ctrl+Enter"),
+                t("打开所在位置", "Open file location"),
+                "Ctrl+Enter",
                 10,
                 0,
             ));
@@ -838,6 +850,7 @@ impl Browser {
                 "check-index",
                 "\u{e895}",
                 t("重新核对本机索引", "Recheck local index"),
+                "",
                 11,
                 0,
             ));
@@ -847,7 +860,8 @@ impl Browser {
                 stats = stats.child(icon(
                     "prev-results",
                     "\u{e76b}",
-                    t("上一页  Alt+PageUp", "Previous page  Alt+PageUp"),
+                    t("上一页", "Previous page"),
+                    "Alt+PageUp",
                     9,
                     0,
                 ));
@@ -864,7 +878,8 @@ impl Browser {
                 stats = stats.child(icon(
                     "next-results",
                     "\u{e76c}",
-                    t("下一页  Alt+PageDown", "Next page  Alt+PageDown"),
+                    t("下一页", "Next page"),
+                    "Alt+PageDown",
                     9,
                     1,
                 ));

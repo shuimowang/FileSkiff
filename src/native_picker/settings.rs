@@ -6,13 +6,10 @@ use super::{
     view::{Palette, glyph, icon_button},
     *,
 };
-use gpui_component::{
-    Disableable,
-    radio::{Radio, RadioGroup},
-    switch::Switch,
-    tooltip::Tooltip,
-};
+use gpui_component::{Disableable, switch::Switch, tooltip::Tooltip};
 mod about;
+mod choice;
+use choice::{Choices, Field};
 mod commands;
 mod maintenance;
 mod shortcuts;
@@ -20,6 +17,7 @@ mod welcome;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Options {
+    pub(super) shortcuts: keys::Keymap,
     pub(super) extensions: bool,
     pub(super) protected: bool,
     pub(super) tips: bool,
@@ -34,6 +32,7 @@ pub(super) struct Options {
 impl Options {
     pub(super) fn read(p: &Value) -> Self {
         Self {
+            shortcuts: keys::Keymap::read(&p["shortcuts"]),
             extensions: p["showExtensions"] != false,
             tips: p["showTips"] != false,
             protected: p["showProtected"] == true,
@@ -112,6 +111,7 @@ pub(super) struct Settings {
     close_pending: bool,
     error: String,
     scroll: ScrollHandle,
+    choices: Choices,
 }
 fn pages() -> [(&'static str, &'static str, &'static str); 7] {
     [
@@ -160,6 +160,11 @@ impl Settings {
         )
         .detach();
         let about = cx.new(|cx| about::About::new(dark, !roots.is_empty(), cx));
+        let shortcuts = cx.new(|cx| shortcuts::Shortcuts::new(w, cx));
+        cx.subscribe_in(&shortcuts, w, |s, _, map: &keys::Keymap, w, cx| {
+            s.request(Some(("shortcuts", map.value())), w, cx);
+        })
+        .detach();
         cx.observe(&about, |s, _, cx| {
             if s.close_pending && !s.busy(cx) {
                 s.close(cx);
@@ -175,7 +180,7 @@ impl Settings {
             focus,
             page: "general",
             dark,
-            shortcuts: cx.new(|cx| shortcuts::Shortcuts::new(w, cx)),
+            shortcuts,
             about,
             maintenance: maintenance::Maintenance::new(),
             wizard: welcome::Wizard::default(),
@@ -184,6 +189,7 @@ impl Settings {
             close_pending: false,
             error: String::new(),
             scroll: ScrollHandle::new(),
+            choices: Choices::new(cx),
         };
         s.update_page(w, cx);
         s.request(None, w, cx);
@@ -215,9 +221,30 @@ impl Settings {
         }
         cx.emit(Event::Close);
     }
-    pub(super) fn key(&mut self, e: &KeyDownEvent, cx: &mut Context<Self>) {
-        let k = &e.keystroke;
-        if k.key == "escape" || k.key == "f10" || (k.key == "," && k.modifiers.control) {
+    pub(super) fn key(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
+        if self.page == "shortcuts" && self.shortcuts.update(cx, |s, cx| s.key(e, w, cx)) {
+            cx.stop_propagation();
+            w.prevent_default();
+            return;
+        }
+        if self.choice_key(e, w, cx) {
+            cx.stop_propagation();
+            w.prevent_default();
+            return;
+        }
+        let Some(event) = keys::route(e, cx, |scope, key| {
+            scope == keys::Scope::Main && matches!(key, "F10" | "Ctrl+,")
+        }) else {
+            return;
+        };
+        let k = &event.keystroke;
+        if k.key == "escape"
+            || (k.key == "f10" && !k.modifiers.modified())
+            || (matches!(k.key.as_str(), "," | "comma")
+                && k.modifiers.control
+                && !k.modifiers.shift
+                && !k.modifiers.alt)
+        {
             if !e.is_held {
                 self.close(cx)
             }
@@ -228,6 +255,7 @@ impl Settings {
         if self.page == page {
             return;
         }
+        self.choices.dismiss();
         self.page = page;
         self.maintenance.confirm = false;
         self.error.clear();
@@ -250,9 +278,10 @@ impl Settings {
         self.system
             .update(cx, |s, cx| s.select(self.page, self.dark, cx));
         match self.page {
-            "shortcuts" => self
-                .shortcuts
-                .update(cx, |s, cx| s.select(self.dark, w, cx)),
+            "shortcuts" => self.shortcuts.update(cx, |s, cx| {
+                s.sync(&self.options.shortcuts, self.pending, cx);
+                s.select(self.dark, w, cx);
+            }),
             "commands" => self.commands.update(cx, |s, cx| s.select(self.dark, w, cx)),
             "about" => self.about.update(cx, |s, cx| s.select(self.dark, cx)),
             _ => {}
@@ -268,6 +297,8 @@ impl Settings {
             return;
         }
         self.pending = true;
+        self.shortcuts
+            .update(cx, |s, cx| s.sync(&self.options.shortcuts, true, cx));
         self.error.clear();
         cx.notify();
         let storage = self.storage.clone();
@@ -282,10 +313,15 @@ impl Settings {
                 match result {
                     Ok(new) => {
                         if new != s.options || new.dark(cx) != s.dark {
+                            let appearance_changed =
+                                s.options.language != new.language || s.dark != new.dark(cx);
                             s.dark = new.dark(cx);
                             crate::i18n::select(new.language);
+                            keys::install(new.shortcuts.clone(), cx);
                             s.options = new.clone();
-                            s.update_page(w, cx);
+                            if s.page != "shortcuts" || appearance_changed {
+                                s.update_page(w, cx);
+                            }
                             cx.emit(Event::Changed(new));
                         }
                     }
@@ -294,6 +330,8 @@ impl Settings {
                         s.close_pending = false;
                     }
                 }
+                s.shortcuts
+                    .update(cx, |v, cx| v.sync(&s.options.shortcuts, false, cx));
                 if s.close_pending {
                     s.close(cx)
                 }
@@ -313,6 +351,23 @@ impl Settings {
         cx: &mut Context<Self>,
     ) -> Div {
         let enabled = !self.pending && (key != "showProtected" || self.options.hidden);
+        let detail = match key {
+            "showHidden" => Some((keys::Scope::Main, "Ctrl+H")),
+            "preview" => Some((keys::Scope::Main, "F8")),
+            "autoPlay" => Some((keys::Scope::Media, "K")),
+            _ => None,
+        }
+        .map_or_else(
+            || detail.to_string(),
+            |(scope, slot)| {
+                let text = self.options.shortcuts.label(scope, slot);
+                if text.is_empty() {
+                    String::new()
+                } else {
+                    detail.replace(slot, &text)
+                }
+            },
+        );
         div()
             .flex()
             .items_center()
@@ -328,7 +383,9 @@ impl Settings {
                     .flex_col()
                     .gap_1()
                     .child(div().font_weight(FontWeight::MEDIUM).child(title))
-                    .child(div().text_size(px(12.5)).text_color(p.dim).child(detail)),
+                    .when(!detail.is_empty(), |d| {
+                        d.child(div().text_size(px(12.5)).text_color(p.dim).child(detail))
+                    }),
             )
             .child(
                 Switch::new(key)
@@ -423,54 +480,6 @@ impl Settings {
             )
     }
 
-    fn startup_window(&self, p: Palette, cx: &mut Context<Self>) -> Div {
-        let choices = [
-            (
-                "remember",
-                t("记住上次的窗口状态", "Remember last window state"),
-            ),
-            ("maximized", t("最大化", "Maximized")),
-            ("centered", t("默认大小并居中", "Default size, centered")),
-        ];
-        let selected = choices
-            .iter()
-            .position(|(key, _)| *key == self.options.startup_window);
-        div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .px_4()
-            .py_3()
-            .border_b_1()
-            .border_color(p.edge)
-            .child(
-                div()
-                    .font_weight(FontWeight::MEDIUM)
-                    .child(t("启动时的窗口状态", "Window state on startup")),
-            )
-            .child(
-                RadioGroup::horizontal("startupWindow")
-                    .flex_none()
-                    .w_full()
-                    .selected_index(selected)
-                    .disabled(self.pending)
-                    .children(choices.map(|(key, label)| {
-                        Radio::new(key).label(label).py_1().text_color(
-                            if key == self.options.startup_window {
-                                p.active
-                            } else {
-                                p.ink
-                            },
-                        )
-                    }))
-                    .on_change(cx.listener(move |s, index: &usize, w, cx| {
-                        if let Some((key, _)) = choices.get(*index) {
-                            s.request(Some(("startupWindow", json!(key))), w, cx)
-                        }
-                    })),
-            )
-    }
-
     fn general(&self, p: Palette, cx: &mut Context<Self>) -> Div {
         let mut choices = div().flex().gap_3();
         for (key, title) in [
@@ -533,38 +542,6 @@ impl Settings {
                     })),
             );
         }
-        let mut languages = div().flex().flex_wrap().gap_1();
-        for (index, (key, title)) in [
-            ("system", t("跟随系统", "System")),
-            ("zh-CN", "简体中文"),
-            ("zh-TW", "繁體中文"),
-            ("en", "English"),
-            ("ja", "日本語"),
-            ("ko", "한국어"),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let active = key == self.options.language;
-            languages = languages.child(
-                div()
-                    .id(("lang", index))
-                    .px_2()
-                    .py_1()
-                    .rounded_md()
-                    .cursor_pointer()
-                    .text_size(px(13.))
-                    .text_color(if active { p.active } else { p.ink })
-                    .when(active, |d| d.bg(p.soft).font_weight(FontWeight::SEMIBOLD))
-                    .hover(move |d| d.bg(p.over))
-                    .child(title)
-                    .on_click(cx.listener(move |s, _, w, cx| {
-                        if !active {
-                            s.request(Some(("language", json!(key))), w, cx)
-                        }
-                    })),
-            );
-        }
         div()
             .flex()
             .flex_col()
@@ -575,22 +552,11 @@ impl Settings {
                     .child(t("外观", "Appearance")),
             )
             .child(choices)
-            .child(
-                card(p)
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap_3()
-                            .p_4()
-                            .border_b_1()
-                            .border_color(p.edge)
-                            .child(div().flex_none().child(t("语言", "Language")))
-                            .child(languages),
-                    )
-                    .when(self.page != "welcome", |d| {
-                        d.child(self.startup_window(p, cx)).child(self.switch(
+            .child(card(p).child(self.choice_row(Field::Language, p, cx)).when(
+                self.page != "welcome",
+                |d| {
+                    d.child(self.choice_row(Field::Startup, p, cx))
+                        .child(self.switch(
                             "restoreTabs",
                             self.options.restore,
                             t("启动时恢复标签页", "Restore tabs on startup"),
@@ -601,8 +567,8 @@ impl Settings {
                             p,
                             cx,
                         ))
-                    }),
-            )
+                },
+            ))
             .when(self.page != "welcome", |d| d.child(self.system.clone()))
     }
 }
@@ -765,9 +731,7 @@ impl Render for Settings {
             })
             .child(
                 icon_button("close-settings", "\u{e711}", p)
-                    .tooltip(|w, cx| {
-                        Tooltip::new(t("关闭设置  Esc", "Close settings  Esc")).build(w, cx)
-                    })
+                    .tooltip(super::view::hint(t("关闭设置", "Close settings"), "Esc"))
                     .on_click(cx.listener(|s, _, _, cx| s.close(cx))),
             );
         let mut page = div()
@@ -822,6 +786,11 @@ impl Render for Settings {
                             .size_full()
                             .overflow_y_scroll()
                             .track_scroll(&self.scroll)
+                            .on_scroll(cx.listener(|s, _, _, cx| {
+                                if s.choices.dismiss() {
+                                    cx.notify();
+                                }
+                            }))
                             .child(div().px(px(22.)).pb_5().child(body)),
                     )
                     .child(
@@ -832,6 +801,7 @@ impl Render for Settings {
         }
         div()
             .id("native-settings")
+            .tab_group()
             .absolute()
             .inset_0()
             .occlude()
@@ -858,6 +828,7 @@ impl Render for Settings {
                     .when(!welcome, |d| d.child(nav))
                     .child(page.when(welcome, |d| d.child(self.welcome_buttons(p, cx)))),
             )
+            .children(self.choice_popup(p, cx))
     }
 }
 

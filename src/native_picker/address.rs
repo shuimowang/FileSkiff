@@ -6,7 +6,7 @@ use super::{
 };
 use crate::i18n::t;
 use gpui::{prelude::*, *};
-use gpui_component::{input::Input, tooltip::Tooltip};
+use gpui_component::input::Input;
 use std::path::Path;
 
 const GAP: f32 = 13.;
@@ -154,7 +154,7 @@ impl Browser {
                     .cursor_pointer()
                     .hover(move |d| d.bg(p.soft).text_color(p.active))
                     .when(last, |d| d.font_weight(FontWeight::SEMIBOLD))
-                    .tooltip(move |w, cx| Tooltip::new(title.clone()).build(w, cx))
+                    .tooltip(super::view::hint(title, if last { "Ctrl+L" } else { "" }))
                     .child(div().min_w_0().truncate().child(label))
                     .on_click(cx.listener(move |s, _, w, cx| {
                         cx.stop_propagation();
@@ -195,9 +195,10 @@ impl Browser {
                     .text_color(p.dim)
                     .cursor_pointer()
                     .child(glyph("\u{e8b7}"))
-                    .tooltip(|w, cx| {
-                        Tooltip::new(t("编辑地址 (Ctrl+L)", "Edit address (Ctrl+L)")).build(w, cx)
-                    }),
+                    .tooltip(super::view::hint(
+                        t("编辑地址", "Edit address"),
+                        "Ctrl+L · Alt+D · F4",
+                    )),
             );
         }
         bar = bar.child(group);
@@ -207,7 +208,14 @@ impl Browser {
                     .h(px(26.))
                     .w(px(28.))
                     .text_color(p.dim)
-                    .tooltip(|w, cx| Tooltip::new(t("复制路径", "Copy path")).build(w, cx))
+                    .tooltip(super::view::hint(
+                        t("复制当前目录路径", "Copy current folder path"),
+                        if self.selected.is_empty() && self.source.is_empty() {
+                            "Ctrl+Shift+C"
+                        } else {
+                            ""
+                        },
+                    ))
                     .on_click(cx.listener(|s, _, _, cx| {
                         cx.stop_propagation();
                         cx.write_to_clipboard(ClipboardItem::new_string(s.session.path.clone()));

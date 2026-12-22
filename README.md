@@ -2,7 +2,7 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[Download FileSkiff.exe · Windows x64 · 27.00 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.84/FileSkiff.exe) · [2.0.0-preview.84 release notes](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.84) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.84/SHA256SUMS.txt)
+[Download FileSkiff.exe · Windows x64 · 27.04 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.88/FileSkiff.exe) · [2.0.0-preview.88 release notes](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.88) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.88/SHA256SUMS.txt)
 
 FileSkiff is a Windows file manager built with Rust and GPUI. Find a file with **Ctrl+F**, press **Space** to check its contents, then drag it onto the **F3** shelf. Collect files from several folders before choosing where to copy them.
 
@@ -14,19 +14,29 @@ FileSkiff is a Windows file manager built with Rust and GPUI. Find a file with *
 2. This preview build is **unsigned**. Windows may identify the publisher as unknown. Run `Get-FileHash .\FileSkiff.exe -Algorithm SHA256` in PowerShell and compare the result with the checksum below.
 3. The first-run wizard offers FileSkiff Desktop and a `fileskiff` command on your user PATH. Both are optional. Open Settings at the bottom of the sidebar or press **F10** to revisit them. The interface follows Windows by default and supports English, Simplified Chinese, Traditional Chinese, Japanese and Korean.
 
-**SHA-256 for FileSkiff.exe · 2.0.0-preview.84**
+**SHA-256 for FileSkiff.exe · 2.0.0-preview.88**
 
-`B5E2AACC3C18015E061697E9E12E74E10C15D356F73F5CAA7DA7BA9F5CC00E1A`
+`6BF82F83917A18D578AADFC9D64DCED16CA5DA9DDD86A2782B52ADE6B2AA7F99`
 
-## New in this preview · Window placement
+## New in this preview · Multiple shortcuts per command
 
-Press **F10** and open **General → Window state on startup**. This setting works independently of **Restore tabs on startup**.
+Press **F10**, open **Settings → Keyboard shortcuts**, and search for **New tab** or `Ctrl+T`. Click **＋** at the end of the row and press **F1**. Now both **Ctrl+T** and **F1** open a new tab. FileSkiff records the shortcut and shows any conflicts in that row. Press **Esc** to cancel.
+
+![FileSkiff settings in Simplified Chinese with Ctrl+T and F1 both assigned to New tab.](docs/screenshots/zh-shortcuts-88.png)
+
+- Click an existing shortcut to replace it. Click its **×** to remove just that shortcut. If another command already uses the key, FileSkiff names the command and leaves both bindings unchanged.
+- Use the reset icon beside a command to restore its defaults, or choose **Reset all** and confirm to restore every shortcut.
+- Hover over a toolbar button to see what it does and which shortcuts currently apply. Tooltips reflect your changes. This guide uses the default keys.
+
+## General settings and permissions
+
+Under **Settings → General**, use the drop-down menus to choose a language and the window state on startup. Window placement works independently of **Restore tabs on startup**.
 
 - **Remember last window state** (default) restores the main window’s size, position and maximized state. If you close it while minimized, it reopens as it was before you minimized it.
 - **Maximized** opens each new main window maximized.
 - **Default size, centered** opens the main window at its default size in the center of the work area.
 
-FileSkiff now explains why system and background settings may be read-only. If it’s running as administrator, exit FileSkiff and double-click the EXE in File Explorer to reopen it normally. If the permission check fails, FileSkiff shows the Windows error code. Click **Refresh status** to try again.
+FileSkiff explains why system and background settings may be read-only. If it’s running as administrator, exit FileSkiff and double-click the EXE in File Explorer to reopen it normally. If the permission check fails, FileSkiff shows the Windows error code. Click **Refresh status** to try again.
 
 ## Folder sizes
 
@@ -96,7 +106,7 @@ Closing the last window leaves FileSkiff in the tray so monitoring can continue.
 On Windows x64, install [stable Rust with the MSVC toolchain](https://rustup.rs/), the Visual Studio Build Tools **Desktop development with C++** workload and the Windows SDK. Run these commands in Developer PowerShell.
 
 ```powershell
-git clone --branch v2.0.0-preview.84 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.88 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1

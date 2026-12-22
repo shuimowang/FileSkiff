@@ -17,6 +17,7 @@ fn button(
         .id(id)
         .role(Role::Button)
         .aria_label(label)
+        .tooltip(view::hint(label, if close { "Alt+F4" } else { "" }))
         .flex()
         .flex_none()
         .items_center()

@@ -308,12 +308,15 @@ impl Browser {
                     .child(t("操作记录", "File history")),
             )
             .child(
-                icon_button("history-refresh", "\u{e72c}", p).when(!locked, |d| {
-                    d.on_click(cx.listener(|s, _, w, cx| s.journal_open(w, cx)))
-                }),
+                icon_button("history-refresh", "\u{e72c}", p)
+                    .tooltip(crate::native_picker::view::hint(t("刷新", "Refresh"), ""))
+                    .when(!locked, |d| {
+                        d.on_click(cx.listener(|s, _, w, cx| s.journal_open(w, cx)))
+                    }),
             )
             .child(
                 icon_button("history-close", "\u{e711}", p)
+                    .tooltip(crate::native_picker::view::hint(t("关闭", "Close"), "Esc"))
                     .on_click(cx.listener(|s, _, w, cx| s.close_journal(w, cx))),
             );
         let mut actions = div().flex().gap_2();

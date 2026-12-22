@@ -194,6 +194,7 @@ pub(super) fn launch(args: Vec<String>, selected: Option<String>) -> Result<(), 
     let options = settings::Options::read(p);
     gpui_platform::application().run(move |cx| {
         gpui_component::init(cx);
+        keys::install(options.shortcuts.clone(), cx);
         let dark = options.dark(cx);
         Theme::change(
             if dark {

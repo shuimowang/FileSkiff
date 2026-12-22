@@ -290,12 +290,15 @@ impl Browser {
         );
     }
     pub(super) fn member_key(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
-        let key = e.keystroke.key.as_str();
-        let m = e.keystroke.modifiers;
         let Some(d) = &self.archives.draft else {
             return;
         };
         if let Some(preview) = d.listing.preview.clone() {
+            let Some(event) = preview.read(cx).preview_event(e, w, cx) else {
+                return;
+            };
+            let e = event.as_ref();
+            let key = e.keystroke.key.as_str();
             if preview.update(cx, |i, cx| i.full_key(e, w, cx)) {
                 return;
             }
@@ -309,6 +312,16 @@ impl Browser {
         }
         let filtering = self.archives.filter.read(cx).focus_handle(cx).is_focused(w);
         let password = self.archives.secret.read(cx).focus_handle(cx).is_focused(w);
+        let Some(mapped) = keys::route(e, cx, |scope, slot| {
+            scope == keys::Scope::Main
+                && self.focus.is_focused(w)
+                && matches!(slot, "Space" | "Alt+↑" | "Backspace")
+        }) else {
+            return;
+        };
+        let e = mapped.as_ref();
+        let key = e.keystroke.key.as_str();
+        let m = e.keystroke.modifiers;
         let list = &d.listing;
         let pos = list.cursor;
         let n = list.shown.len();

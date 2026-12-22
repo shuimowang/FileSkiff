@@ -45,6 +45,10 @@ fn num(v: &Value, k: &str) -> u64 {
     v[k].as_u64().unwrap_or_default()
 }
 impl Comparison {
+    pub(super) fn in_review(&self) -> bool {
+        !self.plan.is_null()
+    }
+
     pub(super) fn new(
         current: &str,
         other: Option<(String, bool)>,

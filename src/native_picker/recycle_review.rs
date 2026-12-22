@@ -223,25 +223,31 @@ impl Browser {
         }
         let mut footer = div().flex().items_center().gap_2();
         if size > 1 {
-            for (id, icon, to) in [
-                ("prev", "\u{e76b}", (n + size - 1) % size),
-                ("next", "\u{e76c}", (n + 1) % size),
+            for (id, icon, to, label) in [
+                (
+                    "prev",
+                    "\u{e76b}",
+                    (n + size - 1) % size,
+                    t("上一项", "Previous item"),
+                ),
+                ("next", "\u{e76c}", (n + 1) % size, t("下一项", "Next item")),
             ] {
                 footer = footer.child(
                     icon_button(id, icon, p)
+                        .tooltip(crate::native_picker::view::hint(label, ""))
                         .on_click(cx.listener(move |s, _, _, cx| s.check_owner(to, None, cx))),
                 );
             }
         }
         footer = footer.child(div().flex_1()).child(
-            action("close-review", t("关闭", "Close"), p, false).on_click(cx.listener(
-                |s, _, _, cx| {
+            action("close-review", t("关闭", "Close"), p, false)
+                .tooltip(crate::native_picker::view::hint(t("关闭", "Close"), "Esc"))
+                .on_click(cx.listener(|s, _, _, cx| {
                     if !s.ops.active() {
                         s.ops.failures = None;
                         cx.notify();
                     }
-                },
-            )),
+                })),
         );
         if let Some(stamp) = item["retry"].as_str().map(str::to_owned)
             && !busy

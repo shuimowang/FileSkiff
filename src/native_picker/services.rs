@@ -504,6 +504,18 @@ impl Render for Panel {
             })
             .child(
                 icon_button("close-service", "\u{e711}", p)
+                    .tooltip(crate::native_picker::view::hint(
+                        t("关闭", "Close"),
+                        if self.pending
+                            || self.prompt.is_some()
+                            || matches!(self.page, Page::Edit | Page::Setup)
+                            || (comparing && self.comparison.in_review())
+                        {
+                            ""
+                        } else {
+                            "Esc"
+                        },
+                    ))
                     .on_click(cx.listener(|s, _, _, cx| s.close(cx))),
             );
         let live = !monitor && !self.status.is_null() && self.status["phase"] != "idle";

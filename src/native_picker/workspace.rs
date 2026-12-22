@@ -949,7 +949,7 @@ impl Workspace {
             return;
         }
         if let Some(settings) = &self.settings {
-            settings.update(cx, |s, cx| s.key(e, cx));
+            settings.update(cx, |s, cx| s.key(e, w, cx));
             return;
         }
         if let Some(viewer) = &self.viewer {
@@ -962,14 +962,20 @@ impl Workspace {
             cx.stop_propagation();
             return;
         }
-        let m = e.keystroke.modifiers;
-        let key = e.keystroke.key.as_str();
         let current = self.current();
         let pane = current.read(cx);
         if self.locked(cx) || pane.marquee.is_some() {
             current.update(cx, |b, cx| b.keyboard(e, w, cx));
             return;
         }
+        let list = pane.focus.is_focused(w);
+        let media = self.preview_open && list && self.preview.read(cx).has_media();
+        let Some(event) = keys::browser(e, cx, &pane.source, list, media) else {
+            return;
+        };
+        let e = event.as_ref();
+        let m = e.keystroke.modifiers;
+        let key = e.keystroke.key.as_str();
         if key == "f12" && !m.control && !m.alt && !m.shift {
             if !e.is_held {
                 self.open_tasks(false, w, cx);
@@ -1100,7 +1106,7 @@ fn toggle(
         .text_color(if on { p.active } else { p.ink })
         .when(on, |d| d.bg(p.soft))
         .hover(move |d| d.bg(if on { p.soft } else { p.over }))
-        .tooltip(move |w, cx| Tooltip::new(format!("{title}    {hotkey}")).build(w, cx))
+        .tooltip(view::hint(title, hotkey))
         .child(glyph(icon))
         .child(title)
 }
@@ -1129,7 +1135,13 @@ impl Workspace {
                     .truncate()
                     .child(t("设置", "Settings")),
             )
-            .child(div().text_size(px(11.)).text_color(p.dim).child("F10"))
+            .child(
+                div()
+                    .text_size(px(11.))
+                    .text_color(p.dim)
+                    .child(keys::label(cx, keys::Scope::Main, "F10")),
+            )
+            .tooltip(view::hint(t("打开设置", "Open settings"), "F10 · Ctrl+,"))
             .on_click(cx.listener(|s, _, w, cx| {
                 cx.stop_propagation();
                 s.open_settings(w, cx);
@@ -1174,9 +1186,7 @@ impl Workspace {
                     .text_color(if attention { p.danger } else { p.active })
             })
             .hover(move |d| d.bg(p.over))
-            .tooltip(|w, cx| {
-                Tooltip::new(format!("{}   F12", t("文件操作中心", "File operations"))).build(w, cx)
-            })
+            .tooltip(view::hint(t("文件操作中心", "File operations"), "F12"))
             .child(glyph("\u{e896}"))
             .when(!narrow || busy, |d| d.child(caption))
             .on_click(cx.listener(|s, _, w, cx| s.open_tasks(false, w, cx)));
@@ -1201,6 +1211,13 @@ impl Workspace {
                 _ => label(&path),
             };
             let selected = i == self.active;
+            let tab_key = if i < 8 {
+                format!("Ctrl+{}", i + 1)
+            } else if i + 1 == self.tabs.len() {
+                "Ctrl+9".to_owned()
+            } else {
+                String::new()
+            };
             tabs = tabs.child(
                 div()
                     .id(("tab", tab.id))
@@ -1223,7 +1240,14 @@ impl Workspace {
                     .cursor_pointer()
                     .when(selected, |d| d.bg(p.bg).font_weight(FontWeight::SEMIBOLD))
                     .hover(move |d| d.bg(if selected { p.bg } else { p.over }))
-                    .tooltip(move |w, cx| Tooltip::new(path.clone()).build(w, cx))
+                    .tooltip(view::hint(
+                        if part.source.is_empty() {
+                            path.clone()
+                        } else {
+                            title.clone()
+                        },
+                        tab_key,
+                    ))
                     .child(
                         glyph(if tab.split {
                             "\u{e89f}"
@@ -1244,6 +1268,10 @@ impl Workspace {
                     .child(
                         div()
                             .id(("close-tab", tab.id))
+                            .tooltip(view::hint(
+                                t("关闭标签页", "Close tab"),
+                                if selected { "Ctrl+W · Ctrl+F4" } else { "" },
+                            ))
                             .flex()
                             .items_center()
                             .justify_center()
@@ -1271,9 +1299,7 @@ impl Workspace {
             );
         }
         let new = icon_button("plus", "\u{e710}", p)
-            .tooltip(|w, cx| {
-                Tooltip::new(format!("{}    Ctrl+T", t("新建标签页", "New tab"))).build(w, cx)
-            })
+            .tooltip(view::hint(t("新建标签页", "New tab"), "Ctrl+T"))
             .on_click(cx.listener(|s, _, w, cx| {
                 let path = s.current().read(cx).session.path.clone();
                 s.new_tab(path, w, cx);
@@ -1294,7 +1320,7 @@ impl Workspace {
             .text_size(px(13.))
             .child(
                 icon_button("sidebar-switch", "\u{e700}", p)
-                    .tooltip(|w, cx| Tooltip::new("Ctrl+B").build(w, cx))
+                    .tooltip(view::hint(t("显示或隐藏侧栏", "Toggle sidebar"), "Ctrl+B"))
                     .on_click(cx.listener(|s, _, w, cx| s.toggle_rail(w, cx))),
             )
             .child(tabs)
@@ -1304,13 +1330,13 @@ impl Workspace {
             .child(
                 if narrow {
                     icon_button("file-history", "\u{e81c}", p)
-                        .tooltip(|w, cx| Tooltip::new(t("操作记录", "File history")).build(w, cx))
+                        .tooltip(view::hint(t("操作记录", "File history"), ""))
                 } else {
                     toggle(
                         "file-history",
                         "\u{e81c}",
                         t("操作记录", "File history"),
-                        "Ctrl+Z · Ctrl+Y",
+                        "",
                         false,
                         p,
                     )
@@ -1323,14 +1349,12 @@ impl Workspace {
             )
             .child(
                 icon_button("monitor", "\u{e9d9}", p)
-                    .tooltip(|w, cx| {
-                        Tooltip::new(t("文件夹监控", "Folder monitoring")).build(w, cx)
-                    })
+                    .tooltip(view::hint(t("文件夹监控", "Folder monitoring"), ""))
                     .on_click(cx.listener(|s, _, w, cx| s.open_services(true, w, cx))),
             )
             .child(
                 icon_button("transfer", "\u{e968}", p)
-                    .tooltip(|w, cx| Tooltip::new(t("局域网互传", "LAN transfer")).build(w, cx))
+                    .tooltip(view::hint(t("局域网互传", "LAN transfer"), ""))
                     .on_click(cx.listener(|s, _, w, cx| s.open_services(false, w, cx))),
             )
     }
@@ -1377,7 +1401,7 @@ impl Workspace {
                         .px_2()
                         .gap_1()
                         .when(!compact, |d| d.child(name))
-                        .tooltip(move |w, cx| Tooltip::new(name).build(w, cx))
+                        .tooltip(view::hint(name, ""))
                         .when(!ready, |d| d.opacity(0.35).cursor_default())
                         .when(ready, |d| {
                             d.on_click(cx.listener(move |s, _, w, cx| s.transfer(moving, w, cx)))
@@ -1411,9 +1435,7 @@ impl Workspace {
             bar = bar.child(
                 icon_button(id, icon, p)
                     .when(action_labels, |d| d.w_auto().px_2().gap_1().child(name))
-                    .tooltip(move |w, cx| {
-                        Tooltip::new(format!("{name}    {shortcut}")).build(w, cx)
-                    })
+                    .tooltip(view::hint(name, shortcut))
                     .when(!enabled, |d| d.opacity(0.36).cursor_default())
                     .when(enabled, |d| {
                         d.on_click(cx.listener(move |s, _, w, cx| {
@@ -1432,13 +1454,10 @@ impl Workspace {
                     p,
                 )
                 .when(hidden, |b| b.bg(p.soft).text_color(p.active))
-                .tooltip(|w, cx| {
-                    Tooltip::new(format!(
-                        "{}    Ctrl+H",
-                        t("显示隐藏文件", "Show hidden files")
-                    ))
-                    .build(w, cx)
-                })
+                .tooltip(view::hint(
+                    t("切换隐藏项的显示", "Toggle hidden items"),
+                    "Ctrl+H",
+                ))
                 .on_click(cx.listener(|s, _, w, cx| {
                     s.current().update(cx, |b, cx| {
                         b.session.show_hidden = !b.session.show_hidden;

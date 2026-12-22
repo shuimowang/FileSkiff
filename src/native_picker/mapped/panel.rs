@@ -1,7 +1,13 @@
 use super::{actions::CommandId as Cmd, *};
 
-fn tool(id: &'static str, symbol: &'static str, label: &'static str, p: Palette) -> Stateful<Div> {
-    icon_button(id, symbol, p).tooltip(move |w, cx| Tooltip::new(label).build(w, cx))
+fn tool(
+    id: &'static str,
+    symbol: &'static str,
+    label: &'static str,
+    key: &'static str,
+    p: Palette,
+) -> Stateful<Div> {
+    icon_button(id, symbol, p).tooltip(crate::native_picker::view::hint(label, key))
 }
 fn theme_line(p: Palette) -> Div {
     div().w(px(1.)).h(px(21.)).mx_1().flex_none().bg(p.edge)
@@ -33,6 +39,10 @@ impl Board {
             .when(multiple, |d| {
                 d.cursor_pointer()
                     .hover(move |d| d.bg(p.over))
+                    .tooltip(crate::native_picker::view::hint(
+                        t("切换桌面组件", "Switch desktop widgets"),
+                        "Ctrl+PageUp / Ctrl+PageDown",
+                    ))
                     .child(glyph("\u{e70d}").text_size(px(11.)))
                     .on_click(cx.listener(|s, _, _, cx| {
                         s.menu = Some((Menu::Sets, point(px(12.), px(46.))));
@@ -64,7 +74,8 @@ impl Board {
                 tool(
                     "plus",
                     "\u{e710}",
-                    t("添加临时文件夹  Ctrl+T", "Add temporary folder  Ctrl+T"),
+                    t("添加临时文件夹", "Add temporary folder"),
+                    "Ctrl+T",
                     p,
                 )
                 .text_color(p.active)
@@ -72,7 +83,7 @@ impl Board {
                 .on_click(cx.listener(|s, _, w, cx| s.action(Cmd::AddFolder, w, cx))),
             )
             .child(
-                tool("refresh", "\u{e72c}", t("刷新  F5", "Refresh  F5"), p)
+                tool("refresh", "\u{e72c}", t("刷新", "Refresh"), "F5", p)
                     .on_click(cx.listener(|s, _, w, cx| s.action(Cmd::Reload, w, cx))),
             )
             .child(theme_line(p))
@@ -91,15 +102,16 @@ impl Board {
                         d.bg(p.soft)
                             .text_color(if attention { p.danger } else { p.active })
                     })
-                    .tooltip(|w, cx| {
-                        Tooltip::new(t("文件操作中心  F12", "File operations  F12")).build(w, cx)
-                    })
+                    .tooltip(crate::native_picker::view::hint(
+                        t("文件操作中心", "File operations"),
+                        "F12",
+                    ))
                     .child(glyph("\u{e896}"))
                     .when(busy, |d| d.child(div().text_size(px(12.)).child(caption)))
                     .on_click(cx.listener(|s, _, w, cx| s.open_tasks(false, w, cx))),
             )
             .child(
-                tool("more", "\u{e712}", t("更多", "More"), p).on_click(cx.listener(
+                tool("more", "\u{e712}", t("更多", "More"), "", p).on_click(cx.listener(
                     |s, _, w, cx| {
                         s.menu = Some((
                             Menu::Options,
@@ -170,13 +182,10 @@ impl Board {
                     d.child(
                         icon_button("close-temp", "\u{e711}", p)
                             .size(px(21.))
-                            .tooltip(|w, cx| {
-                                Tooltip::new(t(
-                                    "关闭临时标签  Ctrl+W",
-                                    "Close temporary tab  Ctrl+W",
-                                ))
-                                .build(w, cx)
-                            })
+                            .tooltip(crate::native_picker::view::hint(
+                                t("关闭临时标签", "Close temporary tab"),
+                                "Ctrl+W",
+                            ))
                             .on_click(cx.listener(|s, _, w, cx| {
                                 cx.stop_propagation();
                                 s.close_temporary(w, cx);
@@ -211,9 +220,15 @@ impl Board {
             .gap_1()
             .text_size(px(13.))
             .child(
-                tool("parent", "\u{e74a}", t("上一级", "Up"), p)
-                    .when(!inside, |d| d.opacity(0.32))
-                    .on_click(cx.listener(|s, _, w, cx| s.up(w, cx))),
+                tool(
+                    "parent",
+                    "\u{e74a}",
+                    t("上一级", "Up"),
+                    "Alt+↑ / Backspace",
+                    p,
+                )
+                .when(!inside, |d| d.opacity(0.32))
+                .on_click(cx.listener(|s, _, w, cx| s.up(w, cx))),
             );
         let mut parts = vec![(
             g.root.clone(),
@@ -256,6 +271,10 @@ impl Board {
                     .text_color(if last { p.ink } else { p.dim })
                     .when(last, |d| {
                         d.cursor_text()
+                            .tooltip(crate::native_picker::view::hint(
+                                t("编辑地址", "Edit address"),
+                                "Ctrl+L / Alt+D / F4",
+                            ))
                             .hover(move |d| d.bg(p.over))
                             .on_click(cx.listener(|s, _, w, cx| s.edit_location(w, cx)))
                     })
@@ -281,25 +300,24 @@ impl Board {
                 trail
             })
             .child(
-                tool(
-                    "copy-current",
-                    "\u{e8c8}",
-                    t("复制当前目录路径", "Copy folder path"),
-                    p,
-                )
-                .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
-                .on_click(cx.listener(|s, _, _, cx| {
-                    if let Some(g) = s.groups.get(s.active) {
-                        cx.write_to_clipboard(ClipboardItem::new_string(g.path.clone()));
-                        s.say(t("路径已复制", "Path copied").into(), cx);
-                    }
-                })),
+                icon_button("copy-current", "\u{e8c8}", p)
+                    .tooltip(crate::native_picker::view::hint(
+                        format!("{}\n{tip}", t("复制当前目录路径", "Copy folder path")),
+                        "",
+                    ))
+                    .on_click(cx.listener(|s, _, _, cx| {
+                        if let Some(g) = s.groups.get(s.active) {
+                            cx.write_to_clipboard(ClipboardItem::new_string(g.path.clone()));
+                            s.say(t("路径已复制", "Path copied").into(), cx);
+                        }
+                    })),
             )
             .child(
                 tool(
                     "open-here",
                     "\u{e8a7}",
                     t("在原生主窗口打开", "Open in native browser"),
+                    "",
                     p,
                 )
                 .on_click(cx.listener(|s, _, w, cx| s.action(Cmd::OpenHere, w, cx))),
@@ -312,7 +330,11 @@ impl Board {
         ] {
             let active = i == self.mode;
             bar = bar.child(
-                tool(["large", "small", "list"][i as usize], symbol, label, p)
+                icon_button(["large", "small", "list"][i as usize], symbol, p)
+                    .tooltip(crate::native_picker::view::hint(
+                        format!("{} · {}", label, t("切换视图", "Change view")),
+                        "F7",
+                    ))
                     .when(active, |d| d.text_color(p.active).bg(p.soft))
                     .on_click(cx.listener(move |s, _, w, cx| {
                         s.mode = i;
@@ -510,7 +532,7 @@ impl Board {
         }
         self.drop_body(surface, cx)
     }
-    fn footer(&self, p: Palette, _cx: &mut Context<Self>) -> Div {
+    fn footer(&self, p: Palette, cx: &mut Context<Self>) -> Div {
         let mut status = String::new();
         if let Some(g) = self.groups.get(self.active) {
             let total = self.shown.len();
@@ -584,7 +606,10 @@ impl Board {
             )
             .child(t("空格预览", "Space preview"))
             .child(theme_line(p))
-            .child(t("F7 切换视图", "F7 changes view"))
+            .child(
+                t("F7 切换视图", "F7 changes view")
+                    .replace("F7", &keys::label(cx, keys::Scope::Main, "F7")),
+            )
     }
     fn menu(
         &self,
@@ -714,7 +739,12 @@ impl Board {
                         .hover(move |d| d.bg(p.over))
                         .child(glyph(icon).text_color(p.dim))
                         .child(div().min_w_0().flex_1().truncate().child(title))
-                        .child(div().text_color(p.dim).text_size(px(11.)).child(hint))
+                        .child(
+                            div()
+                                .text_color(p.dim)
+                                .text_size(px(11.))
+                                .child(keys::caption(cx, keys::Scope::Main, hint)),
+                        )
                         .on_click(cx.listener(move |s, _, w, cx| s.action(cmd, w, cx))),
                 );
                 length += 1;
@@ -777,6 +807,11 @@ impl Board {
                     .border_color(p.edge)
                     .child(
                         icon_button("previous", "\u{e76b}", p)
+                            .tooltip(crate::native_picker::view::hint_in(
+                                keys::Scope::Preview,
+                                t("上一项", "Previous item"),
+                                "← / ↑",
+                            ))
                             .when(pos == 0, |d| d.opacity(0.35))
                             .on_click(cx.listener(move |s, _, _, cx| {
                                 s.preview_to(pos.saturating_sub(1), cx)
@@ -789,6 +824,11 @@ impl Board {
                     )))
                     .child(
                         icon_button("next", "\u{e76c}", p)
+                            .tooltip(crate::native_picker::view::hint_in(
+                                keys::Scope::Preview,
+                                t("下一项", "Next item"),
+                                "→ / ↓",
+                            ))
                             .when(pos + 1 == preview.sequence.len(), |d| d.opacity(0.35))
                             .on_click(cx.listener(move |s, _, _, cx| s.preview_to(pos + 1, cx))),
                     )
@@ -802,6 +842,10 @@ impl Board {
                     )
                     .child(
                         icon_button("close", "\u{e711}", p)
+                            .tooltip(crate::native_picker::view::hint(
+                                t("关闭预览", "Close preview"),
+                                "Esc / Space",
+                            ))
                             .on_click(cx.listener(|s, _, w, cx| s.dismiss(w, cx))),
                     ),
             )
@@ -860,6 +904,10 @@ impl Render for Board {
                             p,
                             true,
                         )
+                        .tooltip(crate::native_picker::view::hint(
+                            t("添加临时文件夹", "Add temporary folder"),
+                            "Ctrl+T",
+                        ))
                         .on_click(cx.listener(|s, _, w, cx| s.add(w, cx))),
                     )
                 });

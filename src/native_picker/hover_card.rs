@@ -24,7 +24,7 @@ impl HoverCard {
                     details.push((t("大小", "Size").into(), bytes(row.bytes)));
                 } else if let Some(value) = folder {
                     details.push((t("大小", "Size").into(), value.label()));
-                    details.push((t("统计", "Measurement").into(), value.note()));
+                    details.push((t("统计", "Measurement").into(), value.note(cx)));
                 }
                 if !row.modified.is_empty() {
                     details.push((t("修改时间", "Modified").into(), row.modified));

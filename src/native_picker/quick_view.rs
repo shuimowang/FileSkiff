@@ -169,10 +169,18 @@ impl Viewer {
         cx.notify();
     }
     pub(super) fn key(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(event) = self.content.read(cx).preview_event(e, w, cx) else {
+            return;
+        };
+        let e = event.as_ref();
         if self.content.update(cx, |i, cx| i.full_key(e, w, cx)) {
             return;
         }
         cx.stop_propagation();
+        let m = e.keystroke.modifiers;
+        if m.control || m.alt || m.platform || m.shift {
+            return;
+        }
         match e.keystroke.key.as_str() {
             "escape" | "space" if !e.is_held => self.close(w, cx),
             "left" | "up" => self.jump(self.pos.saturating_sub(1), w, cx),
@@ -187,8 +195,19 @@ impl Viewer {
         }
     }
 }
-fn tool(id: &'static str, icon: &'static str, tip: &'static str, p: Palette) -> Stateful<Div> {
-    icon_button(id, icon, p).tooltip(move |w, cx| Tooltip::new(tip).build(w, cx))
+fn tool(
+    id: &'static str,
+    icon: &'static str,
+    tip: &'static str,
+    key: &'static str,
+    p: Palette,
+) -> Stateful<Div> {
+    let scope = if id == "dismiss" {
+        keys::Scope::Main
+    } else {
+        keys::Scope::Preview
+    };
+    icon_button(id, icon, p).tooltip(view::hint_in(scope, tip, key))
 }
 impl Render for Viewer {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -203,14 +222,9 @@ impl Render for Viewer {
             .border_b_1()
             .border_color(p.edge)
             .child(
-                tool(
-                    "prev",
-                    "\u{e76b}",
-                    t("上一个文件  ←", "Previous file  ←"),
-                    p,
-                )
-                .when(self.pos == 0, |d| d.opacity(0.35))
-                .on_click(cx.listener(|s, _, w, cx| s.jump(s.pos.saturating_sub(1), w, cx))),
+                tool("prev", "\u{e76b}", t("上一项", "Previous item"), "← / ↑", p)
+                    .when(self.pos == 0, |d| d.opacity(0.35))
+                    .on_click(cx.listener(|s, _, w, cx| s.jump(s.pos.saturating_sub(1), w, cx))),
             )
             .child(div().text_size(px(13.)).text_color(p.dim).child(format!(
                 "{} / {}",
@@ -218,7 +232,7 @@ impl Render for Viewer {
                 self.len
             )))
             .child(
-                tool("next", "\u{e76c}", t("下一个文件  →", "Next file  →"), p)
+                tool("next", "\u{e76c}", t("下一项", "Next item"), "→ / ↓", p)
                     .when(self.pos + 1 == self.len, |d| d.opacity(0.35))
                     .on_click(cx.listener(|s, _, w, cx| s.jump(s.pos + 1, w, cx))),
             )
@@ -232,14 +246,15 @@ impl Render for Viewer {
                     .child(self.row.name.clone()),
             )
             .child(
-                tool("path", "\u{e8c8}", t("复制路径", "Copy path"), p)
+                tool("path", "\u{e8c8}", t("复制路径", "Copy path"), "", p)
                     .on_click(cx.listener(|s, _, _, cx| s.copy(cx))),
             )
             .child(
                 tool(
                     "expand",
                     if self.large { "\u{e73f}" } else { "\u{e740}" },
-                    t("切换全屏预览  F11", "Toggle full view  F11"),
+                    t("切换全屏预览", "Toggle full view"),
+                    "F11",
                     p,
                 )
                 .on_click(cx.listener(|s, _, _, cx| {
@@ -251,7 +266,8 @@ impl Render for Viewer {
                 tool(
                     "dismiss",
                     "\u{e711}",
-                    t("关闭预览  Esc", "Close preview  Esc"),
+                    t("关闭预览", "Close preview"),
+                    "Esc / Space",
                     p,
                 )
                 .on_click(cx.listener(|s, _, w, cx| s.close(w, cx))),

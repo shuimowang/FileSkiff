@@ -2,7 +2,7 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[下載 FileSkiff.exe · Windows x64 · 27.00 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.84/FileSkiff.exe) · [2.0.0-preview.84 版本說明](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.84) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.84/SHA256SUMS.txt)
+[下載 FileSkiff.exe · Windows x64 · 27.04 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.88/FileSkiff.exe) · [2.0.0-preview.88 版本說明](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.88) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.88/SHA256SUMS.txt)
 
 青嶼是以 Rust 和 GPUI 開發的 Windows 檔案管理器。按 **Ctrl+F** 尋找檔案，按 **空白鍵** 確認內容，再用 **F3** 開啟暫存欄。先收集散落在各資料夾的檔案，選好目的地後再一起複製。
 
@@ -14,13 +14,23 @@
 2. 此預覽版**尚未簽署**，Windows 可能顯示「未知的發行者」。在 PowerShell 執行 `Get-FileHash .\FileSkiff.exe -Algorithm SHA256`，即可與下方的雜湊值比對。
 3. 初次啟動時，可選擇啟用青嶼桌面，或將 `fileskiff` 加入使用者 PATH。之後可按側邊欄底部的「設定」或按 **F10** 調整。語言預設跟隨系統，支援繁體中文、簡體中文、英文、日文和韓文。
 
-**FileSkiff.exe 2.0.0-preview.84 的 SHA-256**
+**FileSkiff.exe 2.0.0-preview.88 的 SHA-256**
 
-`B5E2AACC3C18015E061697E9E12E74E10C15D356F73F5CAA7DA7BA9F5CC00E1A`
+`6BF82F83917A18D578AADFC9D64DCED16CA5DA9DDD86A2782B52ADE6B2AA7F99`
 
-## 本次更新 · 啟動時的視窗狀態
+## 本次更新 · 一個命令可設定多組快速鍵
 
-按 **F10** 開啟「設定 → 一般 → 啟動時的視窗狀態」。即使關閉「啟動時還原分頁」，青嶼仍能記住視窗配置。
+按 **F10** 開啟「設定 → 鍵盤快速鍵」，搜尋「新增分頁」或 `Ctrl+T`。點該列右側的 **＋**，再按 **F1**，之後按 **Ctrl+T** 或 **F1** 都能新增分頁。錄製與衝突提示都會顯示在原來的位置，按 **Esc** 可取消。
+
+![青嶼簡體中文設定畫面中，新增分頁同時設有 Ctrl+T 和 F1 兩組快速鍵。](docs/screenshots/zh-shortcuts-88.png)
+
+- 點現有按鍵可重新錄製，點旁邊的 **×** 只會移除該組快速鍵。若按鍵已被使用，青嶼會顯示使用它的命令，原有設定保持不變。
+- 點命令旁的還原按鈕可還原該列的預設值，點「全部重設」並確認可還原所有快速鍵。
+- 將滑鼠指標移到工具列按鈕上，即可查看功能和目前的快速鍵。修改後提示會同步更新。下文列出的是預設按鍵。
+
+## 一般設定與權限
+
+在「設定 → 一般」中，可從下拉式選單選擇語言與啟動時的視窗狀態。視窗狀態與「啟動時還原分頁」分開儲存。
 
 - **記住上次的視窗狀態**（預設）　還原主視窗的大小、位置和最大化狀態。若在最小化時關閉視窗，下次會以最小化前的狀態開啟。
 - **最大化**　每次開啟新的主視窗時自動最大化。
@@ -96,7 +106,7 @@ fileskiff --query active --json
 請在 Windows x64 安裝 [Rust stable MSVC](https://rustup.rs/)、Visual Studio Build Tools 的「使用 C++ 的桌面開發」工作負載和 Windows SDK，然後在開發人員 PowerShell 執行以下命令。
 
 ```powershell
-git clone --branch v2.0.0-preview.84 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.88 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1

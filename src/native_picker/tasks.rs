@@ -497,6 +497,12 @@ impl Center {
     }
     pub(super) fn key(&mut self, e: &KeyDownEvent, cx: &mut Context<Self>) {
         cx.stop_propagation();
+        let Some(event) = crate::native_picker::keys::route(e, cx, |scope, key| {
+            scope == crate::native_picker::keys::Scope::Main && key == "F12"
+        }) else {
+            return;
+        };
+        let e = event.as_ref();
         if !e.is_held && matches!(e.keystroke.key.as_str(), "escape" | "f12") {
             cx.emit(Event::Close);
         }

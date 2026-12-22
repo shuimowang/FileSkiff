@@ -131,9 +131,11 @@ impl Browser {
             .items_center()
             .gap_2()
             .child(
-                icon_button("copy-back", "\u{e72b}", p).on_click(cx.listener(|s, _, _, cx| {
-                    s.journal_back(cx);
-                })),
+                icon_button("copy-back", "\u{e72b}", p)
+                    .tooltip(crate::native_picker::view::hint(t("后退", "Back"), "Esc"))
+                    .on_click(cx.listener(|s, _, _, cx| {
+                        s.journal_back(cx);
+                    })),
             )
             .child(
                 div()
@@ -156,6 +158,7 @@ impl Browser {
             )
             .child(
                 icon_button("copy-close", "\u{e711}", p)
+                    .tooltip(crate::native_picker::view::hint(t("关闭", "Close"), ""))
                     .on_click(cx.listener(|s, _, w, cx| s.close_journal(w, cx))),
             );
         let list =

@@ -456,6 +456,13 @@ impl Browser {
             };
             bar = bar.child(
                 action(id, name, p, false)
+                    .when(kind == Op::Delete, |d| {
+                        d.tooltip(crate::native_picker::view::hint_in(
+                            crate::native_picker::keys::Scope::Bin,
+                            t("永久删除", "Delete permanently"),
+                            "Delete",
+                        ))
+                    })
                     .h(px(30.))
                     .px_2()
                     .text_size(px(12.))
@@ -472,7 +479,11 @@ impl Browser {
         }
         bar.child(
             icon_button("copy-original", "\u{e8c8}", p)
-                .tooltip(|w, cx| Tooltip::new(t("复制原路径", "Copy original path")).build(w, cx))
+                .tooltip(crate::native_picker::view::hint_in(
+                    crate::native_picker::keys::Scope::Bin,
+                    t("复制原路径", "Copy original path"),
+                    "Ctrl+C",
+                ))
                 .when(!selected, |d| d.opacity(0.45))
                 .when(selected, |d| {
                     d.on_click(cx.listener(|s, _, _, cx| s.bin_copy(cx)))
@@ -481,6 +492,7 @@ impl Browser {
         .child(div().flex_1())
         .child(
             icon_button("bin-refresh", "\u{e72c}", p)
+                .tooltip(crate::native_picker::view::hint(t("刷新", "Refresh"), "F5"))
                 .on_click(cx.listener(|s, _, _, cx| s.bin_list(cx))),
         )
     }
@@ -515,6 +527,11 @@ impl Browser {
                     .child(div().flex_1())
                     .child(
                         icon_button("bin-back", "\u{e711}", p)
+                            .tooltip(crate::native_picker::view::hint_in(
+                                crate::native_picker::keys::Scope::Bin,
+                                t("后退", "Back"),
+                                "Backspace",
+                            ))
                             .on_click(cx.listener(|s, _, w, cx| s.history(true, w, cx))),
                     ),
             );

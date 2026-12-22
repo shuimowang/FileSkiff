@@ -543,12 +543,16 @@ impl Board {
     pub(super) fn keyboard(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
         use CommandId::*;
         let key = e.keystroke.key.as_str();
-        let m = e.keystroke.modifiers;
         if self.tasks_open {
             self.tasks.update(cx, |t, cx| t.key(e, cx));
             return;
         }
         if let Some(p) = &self.preview {
+            let Some(event) = p.view.read(cx).preview_event(e, w, cx) else {
+                return;
+            };
+            let e = event.as_ref();
+            let key = e.keystroke.key.as_str();
             if p.view.update(cx, |i, cx| i.full_key(e, w, cx)) {
                 return;
             }
@@ -575,6 +579,13 @@ impl Board {
             cx.stop_propagation();
             return;
         }
+        let list = !self.editing && !self.query.read(cx).focus_handle(cx).is_focused(w);
+        let Some(mapped) = keys::browser(e, cx, "", list, false) else {
+            return;
+        };
+        let e = mapped.as_ref();
+        let key = e.keystroke.key.as_str();
+        let m = e.keystroke.modifiers;
         if (key == "l" && m.control) || (key == "d" && m.alt) || key == "f4" && !m.alt && !m.control
         {
             self.edit_location(w, cx);

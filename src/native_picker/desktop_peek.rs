@@ -5,7 +5,6 @@ use super::{
     view::{Palette, icon_button},
     *,
 };
-use gpui_component::tooltip::Tooltip;
 
 struct Peek {
     content: Entity<Inspector>,
@@ -76,11 +75,13 @@ pub(crate) fn run(args: Vec<String>) -> Result<(), String> {
             .unwrap_or(crate::i18n::FOLLOW_SYSTEM),
     );
     let options = settings::Options::read(&prefs["prefs"]);
+    let shortcuts = keys::Keymap::read(&prefs["prefs"]["shortcuts"]);
     let (rows, pos) = snapshot(&request, &allowed)?;
     let failed = std::rc::Rc::new(std::cell::Cell::new(true));
     let outcome = failed.clone();
     gpui_platform::application().run(move |cx| {
         gpui_component::init(cx);
+        keys::install(shortcuts, cx);
         let dark = options.dark(cx);
         Theme::change(
             if dark {
@@ -197,9 +198,17 @@ impl Peek {
         cx.notify();
     }
     fn key(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(event) = self.content.read(cx).preview_event(e, w, cx) else {
+            return;
+        };
+        let e = event.as_ref();
         // While editing the inspector's search field, leave propagation to
         // the field. First Esc closes Find, second Esc closes the window.
         if self.content.update(cx, |i, cx| i.full_key(e, w, cx)) {
+            return;
+        }
+        let m = e.keystroke.modifiers;
+        if m.control || m.alt || m.platform || m.shift {
             return;
         }
         match e.keystroke.key.as_str() {
@@ -218,8 +227,19 @@ impl Peek {
         cx.stop_propagation();
     }
 }
-fn tool(id: &'static str, symbol: &'static str, label: &'static str, p: Palette) -> Stateful<Div> {
-    icon_button(id, symbol, p).tooltip(move |w, cx| Tooltip::new(label).build(w, cx))
+fn tool(
+    id: &'static str,
+    symbol: &'static str,
+    label: &'static str,
+    key: &'static str,
+    p: Palette,
+) -> Stateful<Div> {
+    let scope = if id == "close" {
+        keys::Scope::Main
+    } else {
+        keys::Scope::Preview
+    };
+    icon_button(id, symbol, p).tooltip(view::hint_in(scope, label, key))
 }
 impl Render for Peek {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -235,14 +255,9 @@ impl Render for Peek {
             .border_b_1()
             .border_color(p.edge)
             .child(
-                tool(
-                    "prev",
-                    "\u{e76b}",
-                    t("上一个文件  ←", "Previous file  ←"),
-                    p,
-                )
-                .when(self.pos == 0, |d| d.opacity(0.35))
-                .on_click(cx.listener(|s, _, w, cx| s.jump(s.pos.saturating_sub(1), w, cx))),
+                tool("prev", "\u{e76b}", t("上一项", "Previous item"), "← / ↑", p)
+                    .when(self.pos == 0, |d| d.opacity(0.35))
+                    .on_click(cx.listener(|s, _, w, cx| s.jump(s.pos.saturating_sub(1), w, cx))),
             )
             .child(div().text_color(p.dim).text_size(px(13.)).child(format!(
                 "{} / {}",
@@ -250,7 +265,7 @@ impl Render for Peek {
                 self.rows.len()
             )))
             .child(
-                tool("next", "\u{e76c}", t("下一个文件  →", "Next file  →"), p)
+                tool("next", "\u{e76c}", t("下一项", "Next item"), "→ / ↓", p)
                     .when(self.pos + 1 == self.rows.len(), |d| d.opacity(0.35))
                     .on_click(cx.listener(|s, _, w, cx| s.jump(s.pos + 1, w, cx))),
             )
@@ -267,6 +282,7 @@ impl Render for Peek {
                     "copy",
                     if self.copied { "\u{e73e}" } else { "\u{e8c8}" },
                     t("复制路径", "Copy path"),
+                    "",
                     p,
                 )
                 .on_click(cx.listener(|s, _, _, cx| {
@@ -283,7 +299,8 @@ impl Render for Peek {
                     } else {
                         "\u{e740}"
                     },
-                    t("切换全屏预览  F11", "Toggle full view  F11"),
+                    t("切换全屏预览", "Toggle full view"),
+                    "F11",
                     p,
                 )
                 .on_click(cx.listener(|_, _, w, _| w.toggle_fullscreen())),
@@ -292,7 +309,8 @@ impl Render for Peek {
                 tool(
                     "close",
                     "\u{e711}",
-                    t("关闭预览  Esc", "Close preview  Esc"),
+                    t("关闭预览", "Close preview"),
+                    "Esc / Space",
                     p,
                 )
                 .on_click(cx.listener(|s, _, w, cx| {

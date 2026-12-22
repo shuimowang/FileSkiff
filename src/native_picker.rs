@@ -12,6 +12,7 @@ pub(crate) mod folder_sizes;
 mod icons;
 mod inspector;
 mod journal;
+mod keys;
 mod mapped;
 mod marquee;
 pub(crate) use mapped::trial as mapping_trial;
@@ -288,6 +289,7 @@ fn run_window(
     };
     gpui_platform::application().run(move |cx: &mut App| {
         gpui_component::init(cx);
+        keys::install(session.options.shortcuts.clone(), cx);
         let dark = session.dark
             || (theme.is_none()
                 && matches!(
@@ -1456,6 +1458,25 @@ impl Browser {
         }
     }
     fn keyboard(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
+        // Browsers are already routed by Workspace. A modal picker owns its
+        // own input scope and shares just the folder navigation commands.
+        let routed;
+        let e = if self.session.mode != Mode::Browse && !self.creating && self.overwrite.is_none() {
+            let list = self.focus.is_focused(w);
+            let Some(event) = keys::route(e, cx, |scope, key| match scope {
+                keys::Scope::Picker => key != "F12" || self.session.recipient.is_some(),
+                keys::Scope::Main => {
+                    keys::in_picker(key) && (list || !matches!(key, "Backspace" | "Space"))
+                }
+                _ => false,
+            }) else {
+                return;
+            };
+            routed = event;
+            routed.as_ref()
+        } else {
+            e
+        };
         if self.marquee.is_some() {
             if e.keystroke.key == "escape" {
                 self.cancel_marquee(true);

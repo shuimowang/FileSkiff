@@ -2,7 +2,7 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[下载 FileSkiff.exe · Windows x64 · 27.00 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.84/FileSkiff.exe) · [2.0.0-preview.84 发布说明](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.84) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.84/SHA256SUMS.txt)
+[下载 FileSkiff.exe · Windows x64 · 27.04 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.88/FileSkiff.exe) · [2.0.0-preview.88 发布说明](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.88) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.88/SHA256SUMS.txt)
 
 青屿把文件搜索、预览和整理放在同一个 Windows 窗口里。按 **Ctrl+F** 找文件，按 **空格** 看内容，用 **F3** 把散落在不同目录的项目放到暂存栏，最后选好目标文件夹再一起复制。
 
@@ -14,13 +14,23 @@
 2. 此预览版未签名，Windows 可能提示「未知发布者」。可用 PowerShell 运行 `Get-FileHash .\FileSkiff.exe -Algorithm SHA256`，与下方校验值核对。
 3. 首次向导可选择启用青屿桌面、将 `fileskiff` 加入用户 PATH。也可以先跳过，之后点侧栏底部的「设置」或按 **F10**。语言默认跟随系统，支持简体中文、繁体中文、英语、日语和韩语。
 
-**2.0.0-preview.84 · SHA-256**
+**2.0.0-preview.88 · SHA-256**
 
-`B5E2AACC3C18015E061697E9E12E74E10C15D356F73F5CAA7DA7BA9F5CC00E1A`
+`6BF82F83917A18D578AADFC9D64DCED16CA5DA9DDD86A2782B52ADE6B2AA7F99`
 
-## 本次更新 · 启动时的窗口状态
+## 本次更新 · 一个命令可以绑定多个快捷键
 
-按 **F10** 打开「设置 → 常规 → 启动时的窗口状态」。即使关闭「启动时恢复标签页」，青屿也能记住窗口布局。
+按 **F10** 打开「设置 → 键盘快捷键」，搜索「新建标签页」或 `Ctrl+T`。点该行右侧的 **＋**，再按 **F1**，就能用 **Ctrl+T** 和 **F1** 两种方式新建标签页。录制和冲突提示都在当前行，按 **Esc** 可取消。
+
+![青屿简体中文设置中，「新建标签页」同时绑定 Ctrl+T 和 F1。](docs/screenshots/zh-shortcuts-88.png)
+
+- 点已有按键可重新录制，点旁边的 **×** 只移除这个按键。若组合键已被占用，青屿会指出对应命令，原有绑定保持不变。
+- 点命令旁的还原按钮可恢复这一行的默认按键，点「恢复全部默认」并确认可重置所有快捷键。
+- 鼠标悬停在工具栏按钮上可查看功能和当前快捷键，改键后提示同步更新。下文列出的是默认按键。
+
+## 常规设置与权限
+
+在「设置 → 常规」中，语言和启动时的窗口状态都可以从下拉框选择。窗口状态与「启动时恢复标签页」分别保存。
 
 - **记住上次的窗口状态**（默认）　恢复主窗口的大小、位置和最大化状态。最小化后关闭窗口，下次会按最小化前的状态打开。
 - **最大化**　每次新建主窗口时自动最大化。
@@ -96,7 +106,7 @@ fileskiff --query active --json
 在 Windows x64 安装 [Rust stable MSVC](https://rustup.rs/)、Visual Studio Build Tools 的「使用 C++ 的桌面开发」工作负载及 Windows SDK，在开发者 PowerShell 中运行以下命令。
 
 ```powershell
-git clone --branch v2.0.0-preview.84 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.88 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1

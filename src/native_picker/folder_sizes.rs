@@ -91,7 +91,13 @@ impl Reading {
             Self::Partial(n) => format!("≥ {}", view::bytes(n)),
         }
     }
-    pub fn note(self) -> String {
+    pub fn note(self, cx: &gpui::App) -> String {
+        let shortcut = super::keys::label(cx, super::keys::Scope::Main, "F5");
+        let refresh = if shortcut.is_empty() {
+            t("刷新", "Refresh")
+        } else {
+            &shortcut
+        };
         match self {
             Self::Complete { at, .. } => {
                 let when = data::modified(i64::try_from(at).ok().and_then(|s| s.checked_mul(1000)));
@@ -99,7 +105,7 @@ impl Reading {
                     "{} {} · {}",
                     t("统计于", "Measured"),
                     when,
-                    t("F5 重新统计", "F5 to recalculate")
+                    t("F5 重新统计", "F5 to recalculate").replace("F5", refresh)
                 )
             }
             Self::Running(_) => t(
@@ -116,7 +122,7 @@ impl Reading {
                 "暂时无法统计此文件夹，按 F5 重试。",
                 "Folder size unavailable. Press F5 to retry.",
             )
-            .into(),
+            .replace("F5", refresh),
         }
     }
 }

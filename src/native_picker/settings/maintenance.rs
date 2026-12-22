@@ -174,7 +174,7 @@ impl Settings {
         }
         let mut old=box_view(p).child(div().flex().items_center().justify_between()
             .child(heading(t("旧版安装包","Old versions"),"\u{e7b8}",p))
-            .when(m.managed && active,|d|d.child(icon_button("scan-old","\u{e72c}",p).on_click(cx.listener(|s,_,_,cx|s.scan(false,cx))))))
+            .when(m.managed && active,|d|d.child(icon_button("scan-old","\u{e72c}",p).tooltip(crate::native_picker::view::hint(t("重新检查", "Recheck"), "")).on_click(cx.listener(|s,_,_,cx|s.scan(false,cx))))))
             .child(if m.managed {t("新版启动后，自动清理此动作中已验证且不再使用的旧版。","After startup, the app removes verified, unused older copies from this action.")}
             else{t("独立版更新后，下次启动时自动移除已验证的旧程序。","Portable updates remove the verified previous copy on the next launch.")});
         if m.managed && !scoped {

@@ -444,6 +444,9 @@ impl Inspector {
         self.player = present;
         self.show(Some(row), 1, cx);
     }
+    pub(super) fn has_media(&self) -> bool {
+        self.player.is_some()
+    }
     pub(super) fn media_key(&self, e: &KeyDownEvent, cx: &mut App) -> bool {
         self.player
             .as_ref()
@@ -778,6 +781,11 @@ impl Inspector {
             nav = nav
                 .child(
                     icon_button("prev-page", "\u{e76b}", p)
+                        .tooltip(crate::native_picker::view::hint_in(
+                            crate::native_picker::keys::Scope::Preview,
+                            t("上一页", "Previous page"),
+                            if self.full.is_some() { "PageUp" } else { "" },
+                        ))
                         .when(n == 0, |d| d.opacity(0.35))
                         .on_click(cx.listener(|s, _, _, cx| {
                             if !s.loading && s.page.current > 0 {
@@ -788,6 +796,11 @@ impl Inspector {
                 .child(format!("{} / {}", n + 1, total))
                 .child(
                     icon_button("next-page", "\u{e76c}", p)
+                        .tooltip(crate::native_picker::view::hint_in(
+                            crate::native_picker::keys::Scope::Preview,
+                            t("下一页", "Next page"),
+                            if self.full.is_some() { "PageDown" } else { "" },
+                        ))
                         .when(n + 1 >= total, |d| d.opacity(0.35))
                         .on_click(cx.listener(|s, _, _, cx| {
                             if !s.loading && s.page.current + 1 < s.page.total {
@@ -952,7 +965,7 @@ impl Render for Inspector {
                     div()
                         .text_size(px(11.))
                         .text_color(p.dim)
-                        .child(size.note()),
+                        .child(size.note(cx)),
                 );
         }
         let created = data::modified(meta["created"].as_i64());
@@ -991,18 +1004,25 @@ impl Render for Inspector {
             .border_t_1()
             .border_color(p.edge)
             .child(
-                action("copy-selected-path", caption, p, false).on_click(cx.listener(
-                    |s, _, _, cx| {
+                action("copy-selected-path", caption, p, false)
+                    .tooltip(crate::native_picker::view::hint(
+                        t("复制路径", "Copy path"),
+                        "Ctrl+Shift+C",
+                    ))
+                    .on_click(cx.listener(|s, _, _, cx| {
                         if let Some(row) = &s.row {
                             cx.write_to_clipboard(ClipboardItem::new_string(row.path.clone()));
                             s.copied = true;
                             cx.notify();
                         }
-                    },
-                )),
+                    })),
             )
             .child(
                 action("quick-look", t("完整预览", "Quick Look"), p, true)
+                    .tooltip(crate::native_picker::view::hint(
+                        t("完整预览", "Quick Look"),
+                        t("空格", "Space"),
+                    ))
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(OpenFull))),
             );
         pane.child(content.child(facts)).child(bar)

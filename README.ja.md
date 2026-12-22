@@ -2,7 +2,7 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[FileSkiff.exe をダウンロード · Windows x64 · 27.00 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.84/FileSkiff.exe) · [2.0.0-preview.84 リリースノート](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.84) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.84/SHA256SUMS.txt)
+[FileSkiff.exe をダウンロード · Windows x64 · 27.04 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.88/FileSkiff.exe) · [2.0.0-preview.88 リリースノート](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.88) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.88/SHA256SUMS.txt)
 
 FileSkiff は Rust と GPUI で開発した Windows 向けファイルマネージャーです。**Ctrl+F** でファイルを探し、**スペースキー** で中身を確認できます。別々のフォルダーからファイルを集めるときは、**F3** で開く一時リストにドラッグしておき、保存先を決めてからまとめてコピーできます。
 
@@ -14,13 +14,23 @@ FileSkiff は Rust と GPUI で開発した Windows 向けファイルマネー�
 2. このプレビュー版は**未署名**です。Windows で発行元が不明と表示されることがあります。PowerShell で `Get-FileHash .\FileSkiff.exe -Algorithm SHA256` を実行し、次のハッシュ値と照合できます。
 3. 初回起動時に FileSkiff デスクトップを有効にしたり、`fileskiff` をユーザーの PATH に追加したりできます。どちらも任意です。後からサイドバー下部の「設定」または **F10** で変更できます。表示言語は既定でシステムに従い、日本語、英語、簡体字中国語、繁体字中国語、韓国語に対応しています。
 
-**FileSkiff.exe 2.0.0-preview.84 の SHA-256**
+**FileSkiff.exe 2.0.0-preview.88 の SHA-256**
 
-`B5E2AACC3C18015E061697E9E12E74E10C15D356F73F5CAA7DA7BA9F5CC00E1A`
+`6BF82F83917A18D578AADFC9D64DCED16CA5DA9DDD86A2782B52ADE6B2AA7F99`
 
-## 今回の変更 · 起動時のウィンドウの状態
+## 今回の変更 · 1 つのコマンドに複数のショートカットを割り当てる
 
-**F10** を押し、「設定 → 全般 → 起動時のウィンドウの状態」を開きます。「起動時にタブを復元」をオフにしても、ウィンドウの状態は記憶されます。
+**F10** を押して「設定 → キーボードショートカット」を開き、「新しいタブ」または `Ctrl+T` を検索します。行の右端にある **＋** をクリックして **F1** を押すと、**Ctrl+T** と **F1** のどちらでも新しいタブを開けます。入力中のキーや競合のメッセージはその行に表示されます。**Esc** でキャンセルできます。
+
+![FileSkiff の簡体字中国語版の設定画面。「新しいタブ」に Ctrl+T と F1 の両方が割り当てられています。](docs/screenshots/zh-shortcuts-88.png)
+
+- 表示中のキーをクリックすると割り当てを変更できます。横の **×** をクリックすると、そのキーだけが解除されます。別のコマンドがすでに使っているキーを押すと、コマンド名が表示され、元の割り当ては変わりません。
+- コマンド横のリセットボタンでその行を既定に戻せます。すべて元に戻すには「すべてリセット」を選んで確認します。
+- ツールバーのボタンにマウスポインターを合わせると、機能と現在のショートカットが表示されます。変更はツールチップにも反映されます。以下の説明では既定のキーを使用します。
+
+## 全般設定と権限
+
+「設定 → 全般」のドロップダウンで、言語と起動時のウィンドウの状態を選べます。ウィンドウの状態は「起動時にタブを復元」とは別に保存されます。
 
 - **前回の状態を復元**（既定）　メインウィンドウのサイズ、位置、最大化の状態を復元します。最小化したまま閉じた場合は、最小化する前の状態で開きます。
 - **最大化**　新しいメインウィンドウを常に最大化して開きます。
@@ -96,7 +106,7 @@ fileskiff --query active --json
 Windows x64 に [Rust stable MSVC](https://rustup.rs/)、Visual Studio Build Tools の「C++ によるデスクトップ開発」ワークロードと Windows SDK をインストールし、開発者用 PowerShell で次のコマンドを実行してください。
 
 ```powershell
-git clone --branch v2.0.0-preview.84 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.88 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1

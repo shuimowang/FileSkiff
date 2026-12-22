@@ -689,6 +689,14 @@ impl Browser {
             )
             .child(
                 icon_button("archive-close", "\u{e711}", p)
+                    .tooltip(crate::native_picker::view::hint(
+                        if self.archives.active() {
+                            t("取消", "Cancel")
+                        } else {
+                            t("关闭", "Close")
+                        },
+                        "Esc",
+                    ))
                     .on_click(cx.listener(|s, _, w, cx| s.archive_close(w, cx))),
             );
         let mut panel = div()
@@ -745,12 +753,14 @@ impl Browser {
         }
         footer = footer.child(
             action("archive-cancel", t("取消", "Cancel"), p, false)
+                .tooltip(crate::native_picker::view::hint(t("取消", "Cancel"), "Esc"))
                 .on_click(cx.listener(|s, _, w, cx| s.archive_close(w, cx))),
         );
         if self.archives.job.is_none() {
             let submit = t("压缩", "Create");
             footer = footer.child(
                 action("archive-apply", submit, p, true)
+                    .tooltip(crate::native_picker::view::hint(submit, "Enter"))
                     .on_click(cx.listener(|s, _, w, cx| s.archive_apply(w, cx))),
             );
         }

@@ -177,7 +177,10 @@ impl Browser {
         }
         head = head.child(
             icon_button("close-shelf", "\u{e711}", p)
-                .tooltip(|w, cx| Tooltip::new(t("收起暂存栏  F3", "Hide shelf  F3")).build(w, cx))
+                .tooltip(crate::native_picker::view::hint(
+                    t("收起暂存栏", "Hide shelf"),
+                    "F3",
+                ))
                 .on_click(cx.listener(|_, _, _, cx| {
                     cx.stop_propagation();
                     cx.emit(PaneEvent::Shelf)

@@ -1,11 +1,13 @@
 //! A bounded native viewer with opt-in text editing. Image transformations operate only on
 //! rasterized worker output. No original file handles or executable HTML.
 use super::*;
+use crate::native_picker::keys::{self, Scope};
 use gpui_component::{
     input::{Input, InputEvent, InputState},
     scroll::Scrollbar,
     tooltip::Tooltip,
 };
+use std::borrow::Cow;
 
 pub(super) struct Reader {
     zoom: f32,
@@ -392,6 +394,41 @@ impl Inspector {
             cx.notify();
         }
     }
+    // Resolve once for the entire preview, including the enclosing viewer's
+    // navigation. A translated key must not be translated again by the player.
+    pub(in super::super) fn preview_event<'a>(
+        &self,
+        e: &'a KeyDownEvent,
+        w: &Window,
+        cx: &App,
+    ) -> Option<Cow<'a, KeyDownEvent>> {
+        let query = self.full.as_ref().and_then(|reader| reader.query.as_ref());
+        let typing = query.is_some_and(|field| field.read(cx).focus_handle(cx).is_focused(w));
+        let editing = self.editing();
+        keys::route(e, cx, |scope, slot| {
+            if editing {
+                return scope == Scope::Preview && slot == "Ctrl+S";
+            }
+            if typing {
+                return scope == Scope::Preview && matches!(slot, "Ctrl+F" | "F3" | "Shift+F3");
+            }
+            match scope {
+                Scope::Main => slot == "Space",
+                Scope::Media => self.has_media(),
+                Scope::Image => self.page.image.is_some() && !self.has_media(),
+                Scope::Preview => match slot {
+                    "Ctrl+S" => false,
+                    "Ctrl+F" | "Ctrl+C" => !self.page.lines.is_empty(),
+                    "Ctrl+E" => self.editable(),
+                    "F3" | "Shift+F3" => query.is_some(),
+                    "PageUp" | "PageDown" => self.page.total > 1 || !self.page.lines.is_empty(),
+                    _ => true,
+                },
+                _ => false,
+            }
+        })
+    }
+
     pub(in super::super) fn full_key(
         &mut self,
         e: &KeyDownEvent,
@@ -414,11 +451,13 @@ impl Inspector {
         }
         let key = e.keystroke.key.as_str();
         let m = e.keystroke.modifiers;
-        if key == "f" && m.control && !self.page.lines.is_empty() {
+        let ctrl = m.control && !m.shift && !m.alt && !m.platform;
+        let plain = !m.control && !m.alt && !m.platform;
+        if key == "f" && ctrl && !self.page.lines.is_empty() {
             self.open_find(w, cx);
         } else if reader.query.is_some() && key == "escape" {
             self.close_find(w, cx);
-        } else if key == "f3" && reader.query.is_some() {
+        } else if key == "f3" && plain && reader.query.is_some() {
             self.find_next(m.shift, cx);
         } else if reader
             .query
@@ -426,13 +465,14 @@ impl Inspector {
             .is_some_and(|field| field.read(cx).focus_handle(cx).is_focused(w))
         {
             return true;
-        } else if key == "e" && m.control && self.editable() {
+        } else if key == "e" && ctrl && self.editable() {
             if !e.is_held {
+                self.close_find(w, cx);
                 self.edit_text(w, cx);
             }
-        } else if key == "c" && m.control && !self.page.lines.is_empty() {
+        } else if key == "c" && ctrl && !self.page.lines.is_empty() {
             self.copy_text(cx);
-        } else if !m.alt {
+        } else if plain {
             match key {
                 "pagedown" => self.page_by(true, cx),
                 "pageup" => self.page_by(false, cx),
@@ -457,8 +497,11 @@ fn tool(
     key: &'static str,
     p: Palette,
 ) -> Stateful<Div> {
-    icon_button(id, icon, p)
-        .tooltip(move |w, cx| Tooltip::new(format!("{title}   {key}")).build(w, cx))
+    let scope = match id {
+        "zoom-out" | "zoom-in" | "rotate" | "fit" => Scope::Image,
+        _ => Scope::Preview,
+    };
+    icon_button(id, icon, p).tooltip(crate::native_picker::view::hint_in(scope, title, key))
 }
 impl Inspector {
     fn controls(&self, p: Palette, cx: &Context<Self>) -> Div {
@@ -879,7 +922,7 @@ impl Inspector {
                             "prev-hit",
                             "\u{e70e}",
                             t("上一处", "Previous match"),
-                            "Shift+Enter",
+                            "Shift+Enter / Shift+F3",
                             p,
                         )
                         .on_click(cx.listener(|s, _, _, cx| s.find_next(true, cx))),
@@ -889,7 +932,7 @@ impl Inspector {
                             "next-hit",
                             "\u{e70d}",
                             t("下一处", "Next match"),
-                            "Enter",
+                            "Enter / F3",
                             p,
                         )
                         .on_click(cx.listener(|s, _, _, cx| s.find_next(false, cx))),

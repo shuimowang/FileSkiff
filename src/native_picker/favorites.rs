@@ -5,7 +5,6 @@ use super::{
     view::{Palette, icon_button},
     *,
 };
-use gpui_component::tooltip::Tooltip;
 use std::collections::{HashMap, HashSet};
 
 #[derive(Default)]
@@ -270,7 +269,7 @@ impl Browser {
             })
         })
         .when(!enabled, |d| d.opacity(0.35).cursor_default())
-        .tooltip(move |w, cx| Tooltip::new(format!("{hint}   Ctrl+D")).build(w, cx))
+        .tooltip(super::view::hint(hint, "Ctrl+D"))
         .when(enabled, |d| {
             d.on_click(cx.listener(|pane, _, _, cx| pane.toggle_favorite(cx)))
         })

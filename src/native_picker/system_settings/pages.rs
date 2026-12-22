@@ -461,6 +461,16 @@ impl SystemSettings {
                 "Windows opens first. Press Ctrl+Shift+O to use FileSkiff and F12 to switch back.",
             )
         };
+        let back =
+            crate::native_picker::keys::label(cx, crate::native_picker::keys::Scope::Picker, "F12");
+        let auto_hint = auto_hint.replace(
+            "F12",
+            if back.is_empty() {
+                t("未设置", "Not set")
+            } else {
+                &back
+            },
+        );
         let key_hint = if state["dialogKeys"] == true {
             format!(
                 "Ctrl+Shift+O   {}\nCtrl+G   {}",
@@ -474,7 +484,7 @@ impl SystemSettings {
             .child(separator(p))
             .child(row(
                 auto,
-                auto_hint,
+                &auto_hint,
                 "",
                 self.standby_switch("dialogAuto", auto, p, cx),
                 p,
@@ -548,12 +558,14 @@ impl SystemSettings {
                 );
             for (i, name) in names.iter().filter_map(Value::as_str).enumerate() {
                 let name = name.to_owned();
-                let remove = icon_button("exclude-remove", "\u{e711}", p).when(enabled, |d| {
-                    d.on_click(cx.listener({
-                        let app = name.clone();
-                        move |s, _, _, cx| s.change_exclusions(None, Some(&app), cx)
-                    }))
-                });
+                let remove = icon_button("exclude-remove", "\u{e711}", p)
+                    .tooltip(crate::native_picker::view::hint(t("移除", "Remove"), ""))
+                    .when(enabled, |d| {
+                        d.on_click(cx.listener({
+                            let app = name.clone();
+                            move |s, _, _, cx| s.change_exclusions(None, Some(&app), cx)
+                        }))
+                    });
                 sub = sub.child(
                     div()
                         .id(("exclude-entry", i))

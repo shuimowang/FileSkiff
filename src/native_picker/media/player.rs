@@ -1,13 +1,15 @@
 //! Native media transport shared by the inspector and Space reader. Only the
 //! current frame is retained and child processes are tied to the view's life.
-use super::super::view::{Palette, action, glyph, icon_button};
+use super::super::{
+    keys::Scope,
+    view::{Palette, action, glyph, hint_in, icon_button},
+};
 use super::{
     Control, Open, Status,
     client::{Client, Packet},
 };
 use crate::i18n::t;
 use gpui::{prelude::*, *};
-use gpui_component::tooltip::Tooltip;
 use std::{
     cell::Cell,
     path::Path,
@@ -278,7 +280,7 @@ impl Player {
     }
     pub(in super::super) fn key(&mut self, e: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
         let m = e.keystroke.modifiers;
-        if m.control || m.alt || m.platform {
+        if m.control || m.alt || m.platform || m.shift {
             return false;
         }
         match e.keystroke.key.as_str() {
@@ -436,7 +438,7 @@ impl Player {
             .cursor_pointer()
             .hover(|d| d.opacity(0.85))
             .child(glyph(icon))
-            .tooltip(move |w, cx| Tooltip::new(format!("{title}    K")).build(w, cx))
+            .tooltip(hint_in(Scope::Media, title, "K"))
             .on_click(cx.listener(|s, _, _, cx| s.toggle(cx)));
         let mut row =
             div()
@@ -505,10 +507,11 @@ impl Player {
                         .text_color(if rate == 1. { p.ink } else { p.active })
                         .hover(move |h| h.bg(p.over))
                         .child(format!("{rate}×"))
-                        .tooltip(|w, cx| {
-                            Tooltip::new(t("切换播放速度  [ / ]", "Change playback speed  [ / ]"))
-                                .build(w, cx)
-                        })
+                        .tooltip(hint_in(
+                            Scope::Media,
+                            t("切换播放速度", "Change playback speed"),
+                            "[ / ]",
+                        ))
                         .on_click(cx.listener(|s, _, _, _| s.speed(true))),
                 )
                 .child(
@@ -654,7 +657,7 @@ fn button(
             .child(if id == "earlier" { "−5s" } else { "+5s" }),
         _ => icon_button(id, sym, p),
     };
-    command.tooltip(move |w, cx| Tooltip::new(format!("{label}    {key}")).build(w, cx))
+    command.tooltip(hint_in(Scope::Media, label, key))
 }
 impl Render for Player {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {

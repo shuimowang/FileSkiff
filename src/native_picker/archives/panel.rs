@@ -1,8 +1,19 @@
 use super::*;
 use gpui_component::{scroll::Scrollbar, tooltip::Tooltip};
 
-fn tool(id: &'static str, sym: &'static str, tip: &'static str, p: Palette) -> Stateful<Div> {
-    icon_button(id, sym, p).tooltip(move |w, cx| Tooltip::new(tip).build(w, cx))
+fn tool(
+    id: &'static str,
+    sym: &'static str,
+    tip: &'static str,
+    key: &'static str,
+    p: Palette,
+) -> Stateful<Div> {
+    let scope = if matches!(id, "prev-member" | "next-member") {
+        keys::Scope::Preview
+    } else {
+        keys::Scope::Main
+    };
+    icon_button(id, sym, p).tooltip(crate::native_picker::view::hint_in(scope, tip, key))
 }
 fn dim(s: impl Into<SharedString>, p: Palette) -> Div {
     div().text_size(px(12.)).text_color(p.dim).child(s.into())
@@ -141,7 +152,7 @@ impl Browser {
             .bg(p.panel)
             .flex_none()
             .child(
-                tool("member-up", "\u{e74a}", t("上一级", "Up"), p)
+                tool("member-up", "\u{e74a}", t("上一级", "Up"), "Alt+↑", p)
                     .when(list.path.is_empty(), |d| d.opacity(0.35))
                     .on_click(cx.listener(|s, _, w, cx| s.member_up(w, cx))),
             )
@@ -432,22 +443,22 @@ impl Browser {
                     tool(
                         "prev-member",
                         "\u{e76b}",
-                        t("上一个文件  ←", "Previous file  ←"),
+                        t("上一项", "Previous item"),
+                        "←",
                         p,
                     )
                     .on_click(cx.listener(|s, _, w, cx| s.preview_step(false, w, cx))),
                 )
                 .child(
-                    tool(
-                        "next-member",
-                        "\u{e76c}",
-                        t("下一个文件  →", "Next file  →"),
-                        p,
-                    )
-                    .on_click(cx.listener(|s, _, w, cx| s.preview_step(true, w, cx))),
+                    tool("next-member", "\u{e76c}", t("下一项", "Next item"), "→", p)
+                        .on_click(cx.listener(|s, _, w, cx| s.preview_step(true, w, cx))),
                 )
                 .child(
                     action("member-return", t("返回列表", "Back to list"), p, false)
+                        .tooltip(crate::native_picker::view::hint(
+                            t("返回列表", "Back to list"),
+                            "Esc",
+                        ))
                         .on_click(cx.listener(|s, _, w, cx| s.dismiss_member(w, cx))),
                 );
         } else {
@@ -473,8 +484,22 @@ impl Browser {
                     )
                 })
                 .child(
-                    tool("close-archive", "\u{e711}", t("关闭", "Close"), p)
-                        .on_click(cx.listener(|s, _, w, cx| s.archive_close(w, cx))),
+                    tool(
+                        "close-archive",
+                        "\u{e711}",
+                        if enabled {
+                            t("关闭", "Close")
+                        } else {
+                            t("取消", "Cancel")
+                        },
+                        if enabled && !list.term.is_empty() {
+                            ""
+                        } else {
+                            "Esc"
+                        },
+                        p,
+                    )
+                    .on_click(cx.listener(|s, _, w, cx| s.archive_close(w, cx))),
                 );
         }
         let mut panel = div()
@@ -512,6 +537,7 @@ impl Browser {
                     .child(dim(text, p))
                     .child(
                         action("cancel-read", t("取消", "Cancel"), p, false)
+                            .tooltip(crate::native_picker::view::hint(t("取消", "Cancel"), "Esc"))
                             .on_click(cx.listener(|s, _, w, cx| s.archive_close(w, cx))),
                     ),
             );
@@ -574,7 +600,7 @@ impl Browser {
             let narrow = f32::from(w.viewport_size().width) < 820.;
             let mut footer = div().flex().flex_wrap().items_center().gap_2();
             if d.stamp.is_some() && !narrow {
-                footer=footer.child(dim(t("双击打开目录或预览文件 · 空格预览 · 重名自动编号","Double-click to browse or preview · Space to preview · Conflicts are numbered"),p).truncate().min_w_0().flex_1());
+                footer=footer.child(dim(t("双击打开目录或预览文件 · 空格预览 · 重名自动编号","Double-click to browse or preview · Space to preview · Conflicts are numbered").replace(t("空格预览", "Space to preview"), &keys::preview_label(cx)),p).truncate().min_w_0().flex_1());
             } else {
                 footer = footer.child(div().flex_1());
             }
@@ -583,6 +609,10 @@ impl Browser {
             {
                 footer = footer.child(
                     action("preview-member", t("预览", "Preview"), p, false)
+                        .tooltip(crate::native_picker::view::hint(
+                            t("预览", "Preview"),
+                            "Space",
+                        ))
                         .on_click(cx.listener(move |s, _, w, cx| s.open_member(pos, w, cx))),
                 );
             }

@@ -162,9 +162,68 @@ pub(super) fn action(
         })
         .child(label)
 }
+/// Command tips use a separate key cap. A command with no binding gets only
+/// its label. File metadata tips are independent of this preference-free UI.
+pub(super) fn hint(
+    label: impl Into<SharedString>,
+    shortcut: impl Into<SharedString>,
+) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    hint_in(keys::Scope::Main, label, shortcut)
+}
+pub(super) fn hint_in(
+    scope: keys::Scope,
+    label: impl Into<SharedString>,
+    shortcut: impl Into<SharedString>,
+) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    let label = label.into();
+    let shortcut = shortcut.into();
+    move |w, cx| {
+        let keys = keys::caption(cx, scope, &shortcut);
+        fixed_hint(label.clone(), keys)(w, cx)
+    }
+}
+pub(super) fn fixed_hint(
+    label: impl Into<SharedString>,
+    shortcut: impl Into<SharedString>,
+) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    let label = label.into();
+    let keys = shortcut.into();
+    move |w, cx| {
+        let label = label.clone();
+        let keys = keys.clone();
+        Tooltip::element(move |_, cx| {
+            use gpui_component::ActiveTheme;
+            let theme = cx.theme();
+            div()
+                .flex()
+                .items_center()
+                .gap_3()
+                .py_1()
+                .text_size(px(13.))
+                .child(div().child(label.clone()))
+                .when(!keys.is_empty(), |row| {
+                    row.child(
+                        div()
+                            .flex_none()
+                            .rounded_sm()
+                            .border_1()
+                            .border_color(theme.border)
+                            .bg(theme.muted)
+                            .px_1p5()
+                            .text_size(px(12.))
+                            .whitespace_nowrap()
+                            .child(keys.clone()),
+                    )
+                })
+        })
+        .build(w, cx)
+    }
+}
+
 pub(super) fn icon_button(id: &'static str, sym: &'static str, p: Palette) -> Stateful<Div> {
     div()
         .id(id)
+        .tooltip_show_delay(Duration::from_millis(350))
         .flex()
         .items_center()
         .justify_center()
@@ -187,6 +246,13 @@ impl Browser {
     }
     pub(super) fn toolbar(&mut self, p: Palette, w: &Window, cx: &mut Context<Self>) -> Div {
         let mode = self.session.mode;
+        let nav = |id, icon, label: &'static str, keys: &'static str, enabled: bool| {
+            icon_button(id, icon, p)
+                .role(Role::Button)
+                .aria_label(label)
+                .tooltip(hint(label, keys))
+                .when(!enabled, |d| d.opacity(0.35).cursor_default())
+        };
         div()
             .flex()
             .flex_shrink_0()
@@ -197,22 +263,44 @@ impl Browser {
             .border_b_1()
             .border_color(p.edge)
             .child(
-                icon_button("back", "\u{e72b}", p)
-                    .when(self.back.is_empty() && self.source.is_empty(), |d| {
-                        d.opacity(0.35)
-                    })
-                    .on_click(cx.listener(|s, _, w, cx| s.history(true, w, cx))),
+                nav(
+                    "back",
+                    "\u{e72b}",
+                    t("后退", "Back"),
+                    "Alt+←",
+                    !self.back.is_empty() || !self.source.is_empty(),
+                )
+                .on_click(cx.listener(|s, _, w, cx| s.history(true, w, cx))),
             )
             .child(
-                icon_button("forward", "\u{e72a}", p)
-                    .when(self.forward.is_empty(), |d| d.opacity(0.35))
-                    .on_click(cx.listener(|s, _, w, cx| s.history(false, w, cx))),
+                nav(
+                    "forward",
+                    "\u{e72a}",
+                    t("前进", "Forward"),
+                    "Alt+→",
+                    !self.forward.is_empty(),
+                )
+                .on_click(cx.listener(|s, _, w, cx| s.history(false, w, cx))),
             )
             .child(
-                icon_button("up", "\u{e74a}", p).on_click(cx.listener(|s, _, w, cx| s.up(w, cx))),
+                nav(
+                    "up",
+                    "\u{e74a}",
+                    t("上一级", "Up"),
+                    "Alt+↑ · Backspace",
+                    !self.source.is_empty() || Path::new(&self.session.path).parent().is_some(),
+                )
+                .on_click(cx.listener(|s, _, w, cx| s.up(w, cx))),
             )
             .child(
-                icon_button("refresh", "\u{e72c}", p).on_click(cx.listener(|s, _, w, cx| {
+                nav(
+                    "refresh",
+                    "\u{e72c}",
+                    t("刷新", "Refresh"),
+                    "F5 · Ctrl+R",
+                    true,
+                )
+                .on_click(cx.listener(|s, _, w, cx| {
                     if s.session.mode == Mode::Browse {
                         s.manual_refresh(w, cx);
                     } else {
@@ -222,8 +310,14 @@ impl Browser {
             )
             .when(mode != Mode::Browse && self.source.is_empty(), |d| {
                 d.child(
-                    icon_button("new-folder", "\u{e8f4}", p)
-                        .on_click(cx.listener(|s, _, w, cx| s.ask_folder(w, cx))),
+                    nav(
+                        "new-folder",
+                        "\u{e8f4}",
+                        t("新建文件夹", "New folder"),
+                        "Ctrl+Shift+N",
+                        true,
+                    )
+                    .on_click(cx.listener(|s, _, w, cx| s.ask_folder(w, cx))),
                 )
             })
             .child(
@@ -283,7 +377,17 @@ impl Browser {
                     )
                     .gap_2()
                     .ml_1()
-                    .child(div().text_size(px(11.)).text_color(p.dim).child("F12"))
+                    .child(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(p.dim)
+                            .child(keys::label(cx, keys::Scope::Picker, "F12")),
+                    )
+                    .tooltip(hint_in(
+                        keys::Scope::Picker,
+                        t("使用系统窗口", "Use system dialog"),
+                        "F12",
+                    ))
                     .on_click(cx.listener(|s, _, _, _| {
                         if !s.saving {
                             picker::return_native();
@@ -355,15 +459,12 @@ impl Browser {
                         p.dim
                     }))
                     .child(div().truncate().child(title))
-                    .when(self.session.mode == Mode::Browse && id == "shelf", |d| {
-                        d.tooltip(|w, cx| {
-                            Tooltip::new(t("切换暂存栏  F3", "Toggle shelf  F3")).build(w, cx)
-                        })
-                    })
-                    .when(id == "search", |d| {
-                        d.tooltip(|w, cx| {
-                            Tooltip::new(t("全盘搜索", "Search all drives")).build(w, cx)
-                        })
+                    .tooltip(match id {
+                        "search" => hint(t("全盘搜索", "Search all drives"), "Ctrl+F"),
+                        "shelf" if self.session.mode == Mode::Browse => {
+                            hint(t("切换暂存栏", "Toggle shelf"), "F3")
+                        }
+                        _ => hint(title, ""),
                     })
                     .on_click(cx.listener(move |s, _, w, cx| s.browse_source(id, w, cx))),
             );
@@ -398,6 +499,7 @@ impl Browser {
                     .when(active, |d| d.bg(p.soft).text_color(p.active))
                     .hover(move |d| d.bg(if active { p.soft } else { p.over }))
                     .child(icon)
+                    .tooltip(hint(path.clone(), ""))
                     .child(div().truncate().child(title.clone()))
                     .on_click(cx.listener(move |s, _, w, cx| s.go(path.clone(), w, cx))),
             );
@@ -550,6 +652,7 @@ impl Browser {
                     .child(title)
                     .child(
                         icon_button("close-source", "\u{e711}", p)
+                            .tooltip(hint(t("后退", "Back"), "Alt+←"))
                             .on_click(cx.listener(|s, _, w, cx| s.history(true, w, cx))),
                     ),
             );
@@ -901,7 +1004,10 @@ impl Browser {
                 icon_button(id, symbol, p)
                     .size(px(24.))
                     .when(active, |d| d.text_color(p.active).bg(p.soft))
-                    .tooltip(move |w, cx| Tooltip::new(format!("{title}    F7")).build(w, cx))
+                    .tooltip(hint(
+                        format!("{} · {}", title, t("切换视图", "Change view")),
+                        "F7",
+                    ))
                     .on_click(cx.listener(move |s, _, _, cx| s.change_view(edge, cx))),
             );
         }
@@ -955,9 +1061,7 @@ impl Browser {
                         format!("{}  /  {}", self.selected.len(), self.shown.len())
                     })
                     .child(div().flex_1().truncate().child(detail))
-                    .when(self.pane_width > 550., |d| {
-                        d.child(t("空格预览", "Space to preview"))
-                    })
+                    .when(self.pane_width > 550., |d| d.child(keys::preview_label(cx)))
                     .child(self.layouts(p, cx)),
             );
         }
@@ -1034,6 +1138,7 @@ impl Browser {
         row = row
             .child(
                 action("accept", label, p, true)
+                    .tooltip(fixed_hint(label, "Enter"))
                     .when(!ready, |b| b.opacity(0.45))
                     .on_click(cx.listener(move |s, _, w, cx| {
                         if ready {
@@ -1043,6 +1148,7 @@ impl Browser {
             )
             .child(
                 action("cancel", t("取消", "Cancel"), p, false)
+                    .tooltip(hint(t("取消", "Cancel"), "Esc"))
                     .on_click(|_, _, _| picker::cancel()),
             );
         let tip = if !valid_type {
@@ -1056,7 +1162,7 @@ impl Browser {
         } else if dialog {
             t("请在原窗口确认。", "Confirm in the original window.").to_owned()
         } else {
-            t("空格预览", "Space to preview").to_owned()
+            keys::preview_label(cx)
         };
         bottom.child(row).child(
             div()

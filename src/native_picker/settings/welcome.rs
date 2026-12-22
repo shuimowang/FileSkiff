@@ -170,6 +170,10 @@ impl Settings {
             (t("空格", "Space"), t("预览文件", "Preview files")),
             ("Ctrl+D", t("收藏当前目录", "Save folder to favorites")),
         ] {
+            let key = keys::caption(cx, keys::Scope::Main, key);
+            if key.is_empty() {
+                continue;
+            }
             hints = hints.child(
                 div()
                     .flex()

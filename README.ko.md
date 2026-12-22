@@ -2,7 +2,7 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[FileSkiff.exe 다운로드 · Windows x64 · 27.00 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.84/FileSkiff.exe) · [2.0.0-preview.84 릴리스 노트](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.84) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.84/SHA256SUMS.txt)
+[FileSkiff.exe 다운로드 · Windows x64 · 27.04 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.88/FileSkiff.exe) · [2.0.0-preview.88 릴리스 노트](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.88) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.88/SHA256SUMS.txt)
 
 FileSkiff는 Rust와 GPUI로 만든 Windows 파일 관리자입니다. **Ctrl+F**로 파일을 찾고 **스페이스바**로 내용을 확인하세요. 여러 폴더에 흩어진 파일은 **F3**으로 연 임시 목록에 모아 두었다가 대상 폴더를 정한 뒤 한꺼번에 복사할 수 있습니다.
 
@@ -14,13 +14,23 @@ FileSkiff는 Rust와 GPUI로 만든 Windows 파일 관리자입니다. **Ctrl+F*
 2. 이 미리 보기 버전은 **디지털 서명이 없습니다**. Windows에서 게시자를 알 수 없다는 메시지가 표시될 수 있습니다. PowerShell에서 `Get-FileHash .\FileSkiff.exe -Algorithm SHA256`을 실행하고 아래 해시와 비교하세요.
 3. 처음 시작할 때 FileSkiff 바탕 화면을 켜거나 사용자 PATH에 `fileskiff`를 추가할 수 있습니다. 두 설정 모두 나중에 사이드바 아래의 설정 또는 **F10**으로 변경할 수 있습니다. 표시 언어는 기본적으로 시스템을 따르며 한국어, 영어, 일본어, 중국어 간체와 번체를 지원합니다.
 
-**FileSkiff.exe 2.0.0-preview.84의 SHA-256**
+**FileSkiff.exe 2.0.0-preview.88의 SHA-256**
 
-`B5E2AACC3C18015E061697E9E12E74E10C15D356F73F5CAA7DA7BA9F5CC00E1A`
+`6BF82F83917A18D578AADFC9D64DCED16CA5DA9DDD86A2782B52ADE6B2AA7F99`
 
-## 이번 버전의 변경 사항 · 시작할 때 창 상태
+## 이번 버전의 변경 사항 · 명령 하나에 여러 단축키 지정
 
-**F10**을 눌러 **설정 → 일반 → 시작할 때 창 상태**를 여세요. **시작할 때 탭 복원**을 꺼도 창 상태를 기억할 수 있습니다.
+**F10**을 눌러 **설정 → 키보드 단축키**를 열고 **새 탭** 또는 `Ctrl+T`를 검색하세요. 행 오른쪽의 **＋** 버튼을 클릭하고 **F1**을 누르면 **Ctrl+T**와 **F1** 중 어느 키를 눌러도 새 탭이 열립니다. 입력한 키와 충돌 안내는 해당 행에 표시됩니다. **Esc**를 누르면 취소됩니다.
+
+![FileSkiff 중국어 간체 설정 화면에서 새 탭 명령에 Ctrl+T와 F1을 함께 지정한 모습.](docs/screenshots/zh-shortcuts-88.png)
+
+- 기존 단축키를 클릭해 다른 키로 바꾸거나 옆의 **×** 버튼을 클릭해 해당 단축키만 삭제할 수 있습니다. 이미 사용 중인 키를 입력하면 해당 명령 이름이 표시되고 기존 설정은 유지됩니다.
+- 명령 옆의 초기화 버튼으로 해당 행만 기본값으로 되돌릴 수 있습니다. 모든 단축키를 복원하려면 **모두 초기화**를 선택하고 확인하세요.
+- 도구 모음 버튼에 마우스 포인터를 올리면 기능과 현재 단축키가 표시됩니다. 단축키를 바꾸면 도움말도 함께 바뀝니다. 아래 설명은 기본 단축키를 기준으로 합니다.
+
+## 일반 설정과 권한
+
+**설정 → 일반**의 드롭다운 메뉴에서 언어와 시작할 때 창 상태를 선택할 수 있습니다. 창 상태는 **시작할 때 탭 복원**과 별도로 저장됩니다.
 
 - **마지막 창 상태 기억**(기본값)　기본 창의 크기, 위치, 최대화 여부를 복원합니다. 최소화한 상태에서 창을 닫으면 다음에 최소화하기 전 상태로 열립니다.
 - **최대화**　새 기본 창을 열 때마다 최대화합니다.
@@ -96,7 +106,7 @@ fileskiff --query active --json
 Windows x64에 [Rust stable MSVC](https://rustup.rs/), Visual Studio Build Tools의 **C++를 사용한 데스크톱 개발** 워크로드와 Windows SDK를 설치합니다. 개발자 PowerShell에서 다음 명령을 실행하세요.
 
 ```powershell
-git clone --branch v2.0.0-preview.84 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.88 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1

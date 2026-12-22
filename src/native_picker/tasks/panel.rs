@@ -410,10 +410,10 @@ impl Render for Center {
             .child(div().flex_1())
             .child(
                 icon_button("hide-tasks", "\u{e711}", p)
-                    .tooltip(|w, cx| {
-                        Tooltip::new(t("收起任务中心  Esc", "Hide file operations  Esc"))
-                            .build(w, cx)
-                    })
+                    .tooltip(crate::native_picker::view::hint(
+                        t("收起任务中心", "Hide file operations"),
+                        "Esc / F12",
+                    ))
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(Event::Close))),
             );
         let mut tools = div()
