@@ -145,6 +145,26 @@ pub(crate) fn replace_background(
     publish(&file, &state)
 }
 
+// A location belongs to the last closed browser, independent of tab restore.
+// Merge only this field into the latest state, including for explicit --open.
+pub(crate) fn record_window(
+    storage: &Path,
+    placement: Value,
+    initial: impl FnOnce() -> Result<Value, String>,
+) -> Result<(), String> {
+    let file = storage.join(SETTINGS_FILE);
+    let _lock = WriteLock::acquire(&file)?;
+    let mut state = match read(&file)? {
+        Some(current) => current,
+        None => initial()?,
+    };
+    if state["windowPlacement"] == placement {
+        return Ok(());
+    }
+    state["windowPlacement"] = placement;
+    publish(&file, &state)
+}
+
 fn publish(path: &Path, data: &Value) -> Result<(), String> {
     let bytes = serde_json::to_vec(data).map_err(|_| invalid())?;
     if bytes.len() > MAX_BYTES {
@@ -435,6 +455,22 @@ mod tests {
           "favorites":[{"path":r"D:\a"},{"path":r"D:\b"}],
           "tabs":[{"left":{"path":r"D:\a"}}],"active":0
         })
+    }
+
+    #[test]
+    fn geometry_and_preferences_do_not_replace_each_other() {
+        let d = tempdir().unwrap();
+        let before = snapshot();
+        let prefs = initialize(d.path(), &before, true);
+        let rect = json!({"x":42,"y":83,"width":960,"height":600});
+        record_window(d.path(), rect.clone(), || panic!("existing settings")).unwrap();
+        let mut changed = before.clone();
+        changed["prefs"]["startupWindow"] = "centered".into();
+        prefs.save(2, &changed).unwrap();
+        let newer = read(&d.path().join(SETTINGS_FILE)).unwrap().unwrap();
+        assert_eq!(newer["windowPlacement"], rect);
+        assert_eq!(newer["prefs"]["startupWindow"], "centered");
+        assert_eq!(newer["favorites"], before["favorites"]);
     }
 
     fn initialize(dir: &Path, data: &Value, external: bool) -> Preferences {

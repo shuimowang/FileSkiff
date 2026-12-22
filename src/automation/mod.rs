@@ -123,6 +123,7 @@ enum Mode {
 struct Options {
     mode: Mode,
     // Set only by our desktop, never by the CLI parser.
+    from_desktop: bool,
     recycle_bin: bool,
     wait: bool,
     window: Option<isize>,
@@ -389,6 +390,8 @@ pub(crate) struct Incoming {
     pub background: bool,
     pub maximized: bool,
     pub wait: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub from_desktop: bool,
     #[serde(default)]
     pub recycle_bin: bool,
 }
@@ -523,6 +526,7 @@ fn perform(mut opt: Options, id: String, budget: &Budget) -> Result<Value> {
         background: opt.background,
         maximized: launch.maximized,
         wait: opt.wait,
+        from_desktop: opt.from_desktop,
         recycle_bin: opt.recycle_bin,
     };
     if serde_json::to_vec(&msg).map_err(Failure::failed)?.len() > LIMIT {
@@ -543,6 +547,7 @@ pub(crate) fn open_from_desktop(
     roots: &[String],
 ) -> std::result::Result<(), String> {
     let mut options = Options {
+        from_desktop: true,
         mode: Mode::Reuse,
         ..Default::default()
     };
@@ -550,7 +555,6 @@ pub(crate) fn open_from_desktop(
         .launch
         .push(if select { "--select" } else { "--open" }.into());
     options.launch.push(path.to_owned());
-    options.launch.push("--maximized".into());
     for root in roots {
         options.launch.extend(["--index-root".into(), root.clone()]);
     }

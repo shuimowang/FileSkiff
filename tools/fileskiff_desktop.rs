@@ -190,7 +190,7 @@ fn run() -> io::Result<()> {
     let mut command = Command::new(&dest);
     let mut args = env::args_os().skip(1).peekable();
     if args.peek().is_none() {
-        command.arg("--maximized");
+        command.args(["--gpui", "--desktop-entry"]);
     }
     command.args(args).spawn()?;
     Ok(())

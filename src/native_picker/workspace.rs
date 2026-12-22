@@ -55,6 +55,7 @@ pub(super) struct Workspace {
     bridge: Option<Bridge>,
     services: Option<Entity<services::Panel>>,
     persistence: Option<SessionWriter>,
+    save_placement: bool,
     tabs: Vec<Tab>,
     shelf: Option<Pane>,
     shelf_focus: bool,
@@ -127,6 +128,10 @@ impl Workspace {
             bridge: None,
             services: None,
             persistence: None,
+            save_placement: !incoming.as_ref().is_some_and(|r| r.background)
+                && !session.preview
+                && session.config["monitor"] != true
+                && session.config["profileError"].is_null(),
             center,
             task_panel: false,
             tabs: vec![],
@@ -563,6 +568,12 @@ impl Workspace {
             self.persistence = None;
             cx.notify();
             return false;
+        }
+        if self.save_placement
+            && let Err(error) = startup::remember(&self.current().read(cx).session, w, cx)
+        {
+            // Window geometry must never prevent a safe close.
+            eprintln!("{error}");
         }
         if let Some(service) = self.index.get() {
             service.request_stop();

@@ -2,7 +2,7 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[下载 FileSkiff.exe · Windows x64 · 26.86 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.83/FileSkiff.exe) · [2.0.0-preview.83 发布说明](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.83) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.83/SHA256SUMS.txt)
+[下载 FileSkiff.exe · Windows x64 · 27.00 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.84/FileSkiff.exe) · [2.0.0-preview.84 发布说明](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.84) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.84/SHA256SUMS.txt)
 
 青屿把文件搜索、预览和整理放在同一个 Windows 窗口里。按 **Ctrl+F** 找文件，按 **空格** 看内容，用 **F3** 把散落在不同目录的项目放到暂存栏，最后选好目标文件夹再一起复制。
 
@@ -14,13 +14,19 @@
 2. 此预览版未签名，Windows 可能提示「未知发布者」。可用 PowerShell 运行 `Get-FileHash .\FileSkiff.exe -Algorithm SHA256`，与下方校验值核对。
 3. 首次向导可选择启用青屿桌面、将 `fileskiff` 加入用户 PATH。也可以先跳过，之后点侧栏底部的「设置」或按 **F10**。语言默认跟随系统，支持简体中文、繁体中文、英语、日语和韩语。
 
-**2.0.0-preview.83 · SHA-256**
+**2.0.0-preview.84 · SHA-256**
 
-`63163BCBBA2460DEC459A1FC6165A5471054DD50A7B6827BE44BA4EA52D5B052`
+`B5E2AACC3C18015E061697E9E12E74E10C15D356F73F5CAA7DA7BA9F5CC00E1A`
 
-## 本次更新 · 更轻巧的单文件版
+## 本次更新 · 启动时的窗口状态
 
-Windows x64 版的 EXE 已缩小到 **26.86 MiB**，比上一版少 **18.28 MiB（40.50%）**。一个 EXE 仍然包含本机搜索、文件预览、ZIP 和 7z 压缩解压以及青屿桌面。缩略图和旋转预览现在共用同一套无损 PNG 编码器。
+按 **F10** 打开「设置 → 常规 → 启动时的窗口状态」。即使关闭「启动时恢复标签页」，青屿也能记住窗口布局。
+
+- **记住上次的窗口状态**（默认）　恢复主窗口的大小、位置和最大化状态。最小化后关闭窗口，下次会按最小化前的状态打开。
+- **最大化**　每次新建主窗口时自动最大化。
+- **默认大小并居中**　按默认尺寸在屏幕工作区中央打开主窗口。
+
+系统和后台设置只读时，青屿会提示具体原因。若正以管理员身份运行，请退出青屿，再从文件资源管理器双击 EXE 正常打开。若权限检查失败，青屿会显示 Windows 错误码，点「刷新状态」可重试。
 
 ## 查看文件夹大小
 
@@ -90,7 +96,7 @@ fileskiff --query active --json
 在 Windows x64 安装 [Rust stable MSVC](https://rustup.rs/)、Visual Studio Build Tools 的「使用 C++ 的桌面开发」工作负载及 Windows SDK，在开发者 PowerShell 中运行以下命令。
 
 ```powershell
-git clone --branch v2.0.0-preview.83 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.84 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1

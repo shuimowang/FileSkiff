@@ -22,6 +22,7 @@ mod quick_view;
 mod services;
 mod settings;
 mod shelf_panel;
+mod startup;
 mod system_settings;
 mod tasks;
 mod tiles;
@@ -105,12 +106,14 @@ pub(crate) fn launch_browser(input: impl IntoIterator<Item = String>) -> Result<
         let id = mode.split_once('=').map(|(_, id)| id.to_string());
         return mapped::launch(args.collect(), id);
     }
+    let desktop_entry = args.next_if(|arg| arg == "--desktop-entry").is_some();
     let bin = args.next_if(|arg| arg == "--desktop-bin").is_some();
     let split = args.next_if(|arg| arg == "--split").is_some();
     run_window(
         launch::parse(args)?,
         None,
         LaunchMode {
+            desktop_entry,
             split,
             bin,
             ..Default::default()
@@ -123,6 +126,7 @@ pub(crate) fn run(args: launch::Launch, picker: Option<Arc<Picker>>) -> Result<(
 
 #[derive(Default)]
 struct LaunchMode {
+    desktop_entry: bool,
     incoming: Option<crate::automation::Incoming>,
     managed_hash: Option<String>,
     split: bool,
@@ -138,10 +142,12 @@ pub(crate) fn workspace(
 ) -> Result<(), String> {
     let split = incoming.as_ref().is_some_and(|r| r.split);
     let bin = incoming.as_ref().is_some_and(|r| r.recycle_bin);
+    let desktop_entry = incoming.as_ref().is_some_and(|r| r.from_desktop);
     run_window(
         args,
         None,
         LaunchMode {
+            desktop_entry,
             incoming,
             managed_hash,
             split,
@@ -157,6 +163,7 @@ fn run_window(
     launch_mode: LaunchMode,
 ) -> Result<(), String> {
     let LaunchMode {
+        desktop_entry,
         incoming,
         managed_hash,
         split,
@@ -246,6 +253,11 @@ fn run_window(
             .unwrap_or_else(|| "C:\\".into());
     }
     let direct = mode != Mode::Browse && config["directDialog"] == true;
+    // The managed Quicker launcher historically adds --maximized. Treat it
+    // as a first-run default, unlike a third-party caller's explicit request.
+    let force_max = args.maximized && managed_hash.is_none();
+    let prefer_max = desktop_entry || (managed_hash.is_some() && args.maximized);
+    let saved = startup::Placement::read(&old["windowPlacement"]);
     let recipient = direct.then(|| placement::recipient(config["dialogApp"].as_str()));
     let session = Session {
         picker,
@@ -260,7 +272,7 @@ fn run_window(
         show_hidden: prefs["showHidden"] == true,
         options: settings::Options::read(prefs),
         dark: matches!(theme, Some(tao::window::Theme::Dark)),
-        maximized: args.maximized,
+        maximized: force_max,
     };
     let maintenance = interactive.then(|| {
         let standby =
@@ -298,17 +310,30 @@ fn run_window(
         if !direct && mode != Mode::Browse && !crate::background::can_present_picker() {
             picker::cancel();
         }
-        let size_px = if mode == Mode::Browse {
-            size(px(1120.), px(720.))
+        let (display_id, bounds) = if mode == Mode::Browse {
+            startup::plan(
+                cx,
+                session.options.startup_window,
+                saved,
+                force_max,
+                prefer_max,
+            )
         } else {
-            size(px(956.), px(618.))
+            let bounds = target.as_ref().map_or_else(
+                || Bounds::centered(None, size(px(956.), px(618.)), cx),
+                placement::Target::bounds,
+            );
+            (
+                target.as_ref().map(|host| host.display),
+                if session.maximized {
+                    WindowBounds::Maximized(bounds)
+                } else {
+                    WindowBounds::Windowed(bounds)
+                },
+            )
         };
-        let bounds = target.as_ref().map_or_else(
-            || Bounds::centered(None, size_px, cx),
-            placement::Target::bounds,
-        );
         let options = WindowOptions {
-            display_id: target.as_ref().map(|host| host.display),
+            display_id,
             // Paint the first frame before exposing the replacement. Never
             // attach it to the host or disable the host's modal dialog.
             show: !direct,
@@ -316,11 +341,7 @@ fn run_window(
             is_minimizable: !direct,
             is_resizable: !direct,
             is_movable: !direct,
-            window_bounds: Some(if session.maximized {
-                WindowBounds::Maximized(bounds)
-            } else {
-                WindowBounds::Windowed(bounds)
-            }),
+            window_bounds: Some(bounds),
             window_min_size: Some(size(px(700.), px(440.))),
             titlebar: Some(TitlebarOptions {
                 title: Some(title.into()),

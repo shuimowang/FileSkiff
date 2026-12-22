@@ -311,7 +311,7 @@ impl SystemSettings {
             t("Windows 右键菜单", "Windows context menu")
         };
         let enabled = state["enabled"] == true;
-        let allowed = writable(data, path);
+        let allowed = self.can_edit() && writable(data, path);
         let repair = state["stale"] == true || state["partial"] == true;
         let elsewhere = path && repair && !enabled && state["available"] == true;
         let conflict = state["conflict"] == true;

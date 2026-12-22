@@ -2,7 +2,7 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[下載 FileSkiff.exe · Windows x64 · 26.86 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.83/FileSkiff.exe) · [2.0.0-preview.83 版本說明](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.83) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.83/SHA256SUMS.txt)
+[下載 FileSkiff.exe · Windows x64 · 27.00 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.84/FileSkiff.exe) · [2.0.0-preview.84 版本說明](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.84) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.84/SHA256SUMS.txt)
 
 青嶼是以 Rust 和 GPUI 開發的 Windows 檔案管理器。按 **Ctrl+F** 尋找檔案，按 **空白鍵** 確認內容，再用 **F3** 開啟暫存欄。先收集散落在各資料夾的檔案，選好目的地後再一起複製。
 
@@ -14,13 +14,19 @@
 2. 此預覽版**尚未簽署**，Windows 可能顯示「未知的發行者」。在 PowerShell 執行 `Get-FileHash .\FileSkiff.exe -Algorithm SHA256`，即可與下方的雜湊值比對。
 3. 初次啟動時，可選擇啟用青嶼桌面，或將 `fileskiff` 加入使用者 PATH。之後可按側邊欄底部的「設定」或按 **F10** 調整。語言預設跟隨系統，支援繁體中文、簡體中文、英文、日文和韓文。
 
-**FileSkiff.exe 2.0.0-preview.83 的 SHA-256**
+**FileSkiff.exe 2.0.0-preview.84 的 SHA-256**
 
-`63163BCBBA2460DEC459A1FC6165A5471054DD50A7B6827BE44BA4EA52D5B052`
+`B5E2AACC3C18015E061697E9E12E74E10C15D356F73F5CAA7DA7BA9F5CC00E1A`
 
-## 本次更新 · 更輕巧的單檔版
+## 本次更新 · 啟動時的視窗狀態
 
-Windows x64 版的執行檔縮小至 **26.86 MiB**，比上一版少了 **18.28 MiB（40.50%）**。一個 EXE 仍包含本機搜尋、檔案預覽、ZIP 與 7z 壓縮及解壓縮，以及青嶼桌面。縮圖和旋轉預覽現在共用同一套無損 PNG 編碼器。
+按 **F10** 開啟「設定 → 一般 → 啟動時的視窗狀態」。即使關閉「啟動時還原分頁」，青嶼仍能記住視窗配置。
+
+- **記住上次的視窗狀態**（預設）　還原主視窗的大小、位置和最大化狀態。若在最小化時關閉視窗，下次會以最小化前的狀態開啟。
+- **最大化**　每次開啟新的主視窗時自動最大化。
+- **預設大小並置中**　以預設大小在螢幕工作區中央開啟主視窗。
+
+系統及背景設定僅供檢視時，青嶼會說明原因。若正以系統管理員身分執行，請結束青嶼，再從檔案總管按兩下 EXE 正常啟動。若無法確認權限，青嶼會顯示 Windows 錯誤碼，按「重新整理狀態」即可重試。
 
 ## 查看資料夾大小
 
@@ -90,7 +96,7 @@ fileskiff --query active --json
 請在 Windows x64 安裝 [Rust stable MSVC](https://rustup.rs/)、Visual Studio Build Tools 的「使用 C++ 的桌面開發」工作負載和 Windows SDK，然後在開發人員 PowerShell 執行以下命令。
 
 ```powershell
-git clone --branch v2.0.0-preview.83 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.84 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1

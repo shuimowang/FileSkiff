@@ -2,7 +2,7 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[FileSkiff.exe 다운로드 · Windows x64 · 26.86 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.83/FileSkiff.exe) · [2.0.0-preview.83 릴리스 노트](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.83) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.83/SHA256SUMS.txt)
+[FileSkiff.exe 다운로드 · Windows x64 · 27.00 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.84/FileSkiff.exe) · [2.0.0-preview.84 릴리스 노트](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.84) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.84/SHA256SUMS.txt)
 
 FileSkiff는 Rust와 GPUI로 만든 Windows 파일 관리자입니다. **Ctrl+F**로 파일을 찾고 **스페이스바**로 내용을 확인하세요. 여러 폴더에 흩어진 파일은 **F3**으로 연 임시 목록에 모아 두었다가 대상 폴더를 정한 뒤 한꺼번에 복사할 수 있습니다.
 
@@ -14,13 +14,19 @@ FileSkiff는 Rust와 GPUI로 만든 Windows 파일 관리자입니다. **Ctrl+F*
 2. 이 미리 보기 버전은 **디지털 서명이 없습니다**. Windows에서 게시자를 알 수 없다는 메시지가 표시될 수 있습니다. PowerShell에서 `Get-FileHash .\FileSkiff.exe -Algorithm SHA256`을 실행하고 아래 해시와 비교하세요.
 3. 처음 시작할 때 FileSkiff 바탕 화면을 켜거나 사용자 PATH에 `fileskiff`를 추가할 수 있습니다. 두 설정 모두 나중에 사이드바 아래의 설정 또는 **F10**으로 변경할 수 있습니다. 표시 언어는 기본적으로 시스템을 따르며 한국어, 영어, 일본어, 중국어 간체와 번체를 지원합니다.
 
-**FileSkiff.exe 2.0.0-preview.83의 SHA-256**
+**FileSkiff.exe 2.0.0-preview.84의 SHA-256**
 
-`63163BCBBA2460DEC459A1FC6165A5471054DD50A7B6827BE44BA4EA52D5B052`
+`B5E2AACC3C18015E061697E9E12E74E10C15D356F73F5CAA7DA7BA9F5CC00E1A`
 
-## 이번 버전의 변경 사항 · 다운로드 용량 감소
+## 이번 버전의 변경 사항 · 시작할 때 창 상태
 
-Windows x64 실행 파일의 크기가 이전 버전보다 **18.28 MiB(40.50%)** 줄어 **26.86 MiB**가 되었습니다. 로컬 검색, 파일 미리 보기, ZIP 및 7z 압축과 압축 풀기, FileSkiff 바탕 화면이 모두 하나의 EXE 파일에 그대로 들어 있습니다. 이제 썸네일과 회전한 이미지의 미리 보기에 동일한 무손실 PNG 인코더를 사용합니다.
+**F10**을 눌러 **설정 → 일반 → 시작할 때 창 상태**를 여세요. **시작할 때 탭 복원**을 꺼도 창 상태를 기억할 수 있습니다.
+
+- **마지막 창 상태 기억**(기본값)　기본 창의 크기, 위치, 최대화 여부를 복원합니다. 최소화한 상태에서 창을 닫으면 다음에 최소화하기 전 상태로 열립니다.
+- **최대화**　새 기본 창을 열 때마다 최대화합니다.
+- **기본 크기로 가운데 표시**　화면 작업 영역의 가운데에 기본 크기로 창을 엽니다.
+
+시스템 및 백그라운드 설정이 읽기 전용이면 그 이유를 알려 줍니다. 관리자 권한으로 실행 중이라면 FileSkiff를 종료하고 파일 탐색기에서 EXE 파일을 두 번 클릭해 일반 권한으로 다시 실행하세요. 권한을 확인할 수 없으면 Windows 오류 코드가 표시됩니다. **상태 새로 고침**을 눌러 다시 시도하세요.
 
 ## 폴더 크기 확인하기
 
@@ -90,7 +96,7 @@ fileskiff --query active --json
 Windows x64에 [Rust stable MSVC](https://rustup.rs/), Visual Studio Build Tools의 **C++를 사용한 데스크톱 개발** 워크로드와 Windows SDK를 설치합니다. 개발자 PowerShell에서 다음 명령을 실행하세요.
 
 ```powershell
-git clone --branch v2.0.0-preview.83 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.84 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1

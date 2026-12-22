@@ -208,13 +208,23 @@ pub(crate) fn process_exists(pid: u32) -> bool {
     true
 }
 
-fn ordinary(process: HANDLE) -> bool {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ProcessElevation {
+    Standard,
+    Elevated,
+    Unknown(u32),
+}
+
+fn process_elevation(process: HANDLE) -> ProcessElevation {
+    use windows_sys::Win32::Foundation::{ERROR_INVALID_DATA, ERROR_INVALID_HANDLE};
     use windows_sys::Win32::Security::{TOKEN_ELEVATION, TokenElevation};
     let mut raw = null_mut();
     if unsafe { OpenProcessToken(process, TOKEN_QUERY, &mut raw) } == 0 {
-        return false;
+        return ProcessElevation::Unknown(unsafe { GetLastError() });
     }
-    let Ok(token) = own(raw) else { return false };
+    let Ok(token) = own(raw) else {
+        return ProcessElevation::Unknown(ERROR_INVALID_HANDLE);
+    };
     let mut info = TOKEN_ELEVATION::default();
     let mut used = 0;
     let read = unsafe {
@@ -226,7 +236,24 @@ fn ordinary(process: HANDLE) -> bool {
             &mut used,
         )
     };
-    read != 0 && info.TokenIsElevated == 0
+    // Capture the error before dropping the token can change GetLastError.
+    if read == 0 {
+        ProcessElevation::Unknown(unsafe { GetLastError() })
+    } else if used != size_of::<TOKEN_ELEVATION>() as u32 {
+        ProcessElevation::Unknown(ERROR_INVALID_DATA)
+    } else if info.TokenIsElevated != 0 {
+        ProcessElevation::Elevated
+    } else {
+        ProcessElevation::Standard
+    }
+}
+
+fn ordinary(process: HANDLE) -> bool {
+    process_elevation(process) == ProcessElevation::Standard
+}
+
+pub(crate) fn client_elevation() -> ProcessElevation {
+    process_elevation(unsafe { GetCurrentProcess() })
 }
 
 pub(crate) fn peer(pid: u32) -> bool {
@@ -252,7 +279,7 @@ pub(crate) fn private_object(
 }
 
 pub(crate) fn ordinary_client() -> bool {
-    ordinary(unsafe { GetCurrentProcess() })
+    client_elevation() == ProcessElevation::Standard
 }
 
 // Restart Manager uses the process creation time as well as the PID.
@@ -658,6 +685,15 @@ mod tests {
         time::{Duration, Instant},
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow};
+
+    #[test]
+    fn unreadable_token_is_never_treated_as_a_known_privilege_level() {
+        assert!(matches!(
+            process_elevation(null_mut()),
+            ProcessElevation::Unknown(_)
+        ));
+        assert!(!ordinary(null_mut()));
+    }
 
     // A hidden, built-in window class keeps these tests independent of the UI.
     struct Window(HWND);

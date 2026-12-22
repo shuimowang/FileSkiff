@@ -2,7 +2,7 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[FileSkiff.exe をダウンロード · Windows x64 · 26.86 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.83/FileSkiff.exe) · [2.0.0-preview.83 リリースノート](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.83) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.83/SHA256SUMS.txt)
+[FileSkiff.exe をダウンロード · Windows x64 · 27.00 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.84/FileSkiff.exe) · [2.0.0-preview.84 リリースノート](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.84) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.84/SHA256SUMS.txt)
 
 FileSkiff は Rust と GPUI で開発した Windows 向けファイルマネージャーです。**Ctrl+F** でファイルを探し、**スペースキー** で中身を確認できます。別々のフォルダーからファイルを集めるときは、**F3** で開く一時リストにドラッグしておき、保存先を決めてからまとめてコピーできます。
 
@@ -14,13 +14,19 @@ FileSkiff は Rust と GPUI で開発した Windows 向けファイルマネー�
 2. このプレビュー版は**未署名**です。Windows で発行元が不明と表示されることがあります。PowerShell で `Get-FileHash .\FileSkiff.exe -Algorithm SHA256` を実行し、次のハッシュ値と照合できます。
 3. 初回起動時に FileSkiff デスクトップを有効にしたり、`fileskiff` をユーザーの PATH に追加したりできます。どちらも任意です。後からサイドバー下部の「設定」または **F10** で変更できます。表示言語は既定でシステムに従い、日本語、英語、簡体字中国語、繁体字中国語、韓国語に対応しています。
 
-**FileSkiff.exe 2.0.0-preview.83 の SHA-256**
+**FileSkiff.exe 2.0.0-preview.84 の SHA-256**
 
-`63163BCBBA2460DEC459A1FC6165A5471054DD50A7B6827BE44BA4EA52D5B052`
+`B5E2AACC3C18015E061697E9E12E74E10C15D356F73F5CAA7DA7BA9F5CC00E1A`
 
-## 今回の変更 · ダウンロードサイズの縮小
+## 今回の変更 · 起動時のウィンドウの状態
 
-Windows x64 版の実行ファイルは、前のバージョンから **18.28 MiB（40.50%）** 小さくなり、**26.86 MiB** になりました。ローカル検索、ファイルのプレビュー、ZIP と 7z の圧縮・展開、FileSkiff デスクトップは引き続き 1 つの EXE に含まれています。サムネイルと回転後のプレビューには共通の PNG エンコーダーを使い、画質を損なわずに画像を圧縮します。
+**F10** を押し、「設定 → 全般 → 起動時のウィンドウの状態」を開きます。「起動時にタブを復元」をオフにしても、ウィンドウの状態は記憶されます。
+
+- **前回の状態を復元**（既定）　メインウィンドウのサイズ、位置、最大化の状態を復元します。最小化したまま閉じた場合は、最小化する前の状態で開きます。
+- **最大化**　新しいメインウィンドウを常に最大化して開きます。
+- **既定のサイズで中央に表示**　画面の作業領域の中央に、既定のサイズで開きます。
+
+システムとバックグラウンドの設定が読み取り専用の場合、理由が表示されます。管理者権限で実行している場合は、FileSkiff を終了し、エクスプローラーで EXE をダブルクリックして通常の権限で起動してください。権限の確認に失敗すると Windows のエラーコードが表示されます。「状態を更新」で再試行できます。
 
 ## フォルダーのサイズを確認する
 
@@ -90,7 +96,7 @@ fileskiff --query active --json
 Windows x64 に [Rust stable MSVC](https://rustup.rs/)、Visual Studio Build Tools の「C++ によるデスクトップ開発」ワークロードと Windows SDK をインストールし、開発者用 PowerShell で次のコマンドを実行してください。
 
 ```powershell
-git clone --branch v2.0.0-preview.83 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.84 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1

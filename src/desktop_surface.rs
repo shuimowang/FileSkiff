@@ -43,14 +43,13 @@ fn invalid() -> String {
 fn open_browser(path: Option<(&str, bool)>, roots: &[String]) -> Result<()> {
     use std::process::{Command, Stdio};
     let mut cmd = Command::new(std::env::current_exe().map_err(|e| e.to_string())?);
-    cmd.arg("--gpui");
+    cmd.args(["--gpui", "--desktop-entry"]);
     if let Some((path, select)) = path {
         cmd.arg(if select { "--select" } else { "--open" })
             .arg(path);
     } else {
         cmd.arg("--desktop-bin");
     }
-    cmd.arg("--maximized");
     for root in roots {
         cmd.arg("--index-root").arg(root);
     }

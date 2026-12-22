@@ -295,6 +295,7 @@ impl Workspace {
                 background: false,
                 maximized: session.maximized,
                 wait: false,
+                from_desktop: false,
                 recycle_bin: false,
             });
             let mut destinations = vec![];

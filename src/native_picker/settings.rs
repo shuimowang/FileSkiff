@@ -6,7 +6,12 @@ use super::{
     view::{Palette, glyph, icon_button},
     *,
 };
-use gpui_component::{Disableable, switch::Switch, tooltip::Tooltip};
+use gpui_component::{
+    Disableable,
+    radio::{Radio, RadioGroup},
+    switch::Switch,
+    tooltip::Tooltip,
+};
 mod about;
 mod commands;
 mod maintenance;
@@ -24,6 +29,7 @@ pub(super) struct Options {
     pub(super) language: &'static str,
     pub(super) autoplay: bool,
     pub(super) restore: bool,
+    pub(super) startup_window: &'static str,
 }
 impl Options {
     pub(super) fn read(p: &Value) -> Self {
@@ -35,6 +41,11 @@ impl Options {
             preview: p["preview"] == true,
             autoplay: p["autoPlay"] != false,
             restore: p["restoreTabs"] != false,
+            startup_window: match p["startupWindow"].as_str() {
+                Some("maximized") => "maximized",
+                Some("centered") => "centered",
+                _ => "remember",
+            },
             theme: match p["theme"].as_str() {
                 Some("dark") => "dark",
                 Some("light") => "light",
@@ -412,6 +423,54 @@ impl Settings {
             )
     }
 
+    fn startup_window(&self, p: Palette, cx: &mut Context<Self>) -> Div {
+        let choices = [
+            (
+                "remember",
+                t("记住上次的窗口状态", "Remember last window state"),
+            ),
+            ("maximized", t("最大化", "Maximized")),
+            ("centered", t("默认大小并居中", "Default size, centered")),
+        ];
+        let selected = choices
+            .iter()
+            .position(|(key, _)| *key == self.options.startup_window);
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .px_4()
+            .py_3()
+            .border_b_1()
+            .border_color(p.edge)
+            .child(
+                div()
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(t("启动时的窗口状态", "Window state on startup")),
+            )
+            .child(
+                RadioGroup::horizontal("startupWindow")
+                    .flex_none()
+                    .w_full()
+                    .selected_index(selected)
+                    .disabled(self.pending)
+                    .children(choices.map(|(key, label)| {
+                        Radio::new(key).label(label).py_1().text_color(
+                            if key == self.options.startup_window {
+                                p.active
+                            } else {
+                                p.ink
+                            },
+                        )
+                    }))
+                    .on_change(cx.listener(move |s, index: &usize, w, cx| {
+                        if let Some((key, _)) = choices.get(*index) {
+                            s.request(Some(("startupWindow", json!(key))), w, cx)
+                        }
+                    })),
+            )
+    }
+
     fn general(&self, p: Palette, cx: &mut Context<Self>) -> Div {
         let mut choices = div().flex().gap_3();
         for (key, title) in [
@@ -531,7 +590,7 @@ impl Settings {
                             .child(languages),
                     )
                     .when(self.page != "welcome", |d| {
-                        d.child(self.switch(
+                        d.child(self.startup_window(p, cx)).child(self.switch(
                             "restoreTabs",
                             self.options.restore,
                             t("启动时恢复标签页", "Restore tabs on startup"),
@@ -804,12 +863,46 @@ impl Render for Settings {
 
 #[cfg(test)]
 mod tests {
-    use super::{Options, json};
+    use super::{Options, edit, json};
     #[test]
     fn fresh_profile_defaults_and_invalid_theme() {
         let o = Options::read(&json!({"theme":"#","language":"?"}));
         assert!(o.extensions && o.tips && !o.hidden && !o.protected && o.follows_system());
         assert_eq!(o.language, "system");
         assert!(!Options::read(&json!({"showExtensions":false})).extensions);
+    }
+
+    #[test]
+    fn startup_window_defaults_to_remember() {
+        for prefs in [
+            json!({}),
+            json!({"startupWindow":"unknown"}),
+            json!({"startupWindow":false}),
+        ] {
+            assert_eq!(Options::read(&prefs).startup_window, "remember");
+        }
+    }
+
+    #[test]
+    fn startup_window_changes_preserve_tab_preferences_and_session() {
+        let tmp = tempfile::tempdir().unwrap();
+        let profile = tmp.path().to_owned();
+        let settings = profile.join("settings.json");
+        let mut expected = json!({
+            "prefs": {"restoreTabs": false, "theme": "dark"},
+            "tabs": [{"left": {"path": profile}}],
+            "active": 0,
+            "favorites": []
+        });
+        std::fs::write(&settings, serde_json::to_vec(&expected).unwrap()).unwrap();
+        for key in ["maximized", "centered", "remember"] {
+            let opts = edit(profile.clone(), &[], Some(("startupWindow", json!(key)))).unwrap();
+            assert_eq!(opts.startup_window, key);
+            assert!(!opts.restore);
+            expected["prefs"]["startupWindow"] = json!(key);
+            let saved: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(&settings).unwrap()).unwrap();
+            assert_eq!(saved, expected);
+        }
     }
 }

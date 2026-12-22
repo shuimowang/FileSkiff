@@ -5,6 +5,7 @@ use super::{
     view::{Palette, action, glyph, icon_button},
     *,
 };
+use crate::window_context::{ProcessElevation, client_elevation};
 use gpui_component::{Disableable, switch::Switch};
 mod pages;
 
@@ -51,6 +52,7 @@ struct Snapshot {
     desktop: Value,
     shell: Value,
     issues: Vec<String>,
+    can_write: bool,
 }
 impl Snapshot {
     fn busy(&self) -> bool {
@@ -66,6 +68,21 @@ fn protected() -> &'static str {
         "独立索引范围内仅可查看，此处不会更改 Windows 或后台设置。",
         "System and background settings are read-only in a separate index scope.",
     )
+}
+
+fn system_access(elevation: ProcessElevation) -> Result<(), String> {
+    match elevation {
+        ProcessElevation::Standard => Ok(()),
+        ProcessElevation::Elevated => Err(t(
+            "青屿正以管理员权限运行，系统和后台设置只读。请退出青屿，再从文件资源管理器双击打开，勿选「以管理员身份运行」。",
+            "FileSkiff is running as administrator. System and background settings are read-only. Quit FileSkiff and double-click it in File Explorer without choosing “Run as administrator”.",
+        )
+        .into()),
+        ProcessElevation::Unknown(code) => Err(crate::i18n::fmt!(
+            "无法确认青屿的运行权限（Windows 错误 {code}）。请点「刷新状态」重试。若仍失败，请反馈此错误码。",
+            "FileSkiff could not check its permissions (Windows error {code}). Click Refresh status to try again. If this persists, report the error code."; code
+        )),
+    }
 }
 
 fn unavailable() -> String {
@@ -124,6 +141,13 @@ impl Services {
         if page == Section::Hidden {
             return result;
         }
+        // Recheck on refresh. Only the Windows controls require a standard process.
+        if !self.scoped() {
+            match system_access(client_elevation()) {
+                Ok(()) => result.can_write = true,
+                Err(e) => result.issues.push(e),
+            }
+        }
         match self.profile() {
             Err(e) => result.issues.push(e),
             Ok(host) => {
@@ -152,13 +176,8 @@ impl Services {
         if self.scoped() {
             return Err(protected().into());
         }
-        if !crate::window_context::ordinary_client() {
-            return Err(t(
-                "系统集成设置需要普通用户权限。",
-                "Open FileSkiff without elevation to change system settings.",
-            )
-            .into());
-        }
+        // A UI snapshot cannot authorize a later write.
+        system_access(client_elevation())?;
         match change {
             Change::Background(args) => {
                 let profile = self.profile()?;
@@ -290,7 +309,11 @@ impl SystemSettings {
     }
 
     fn can_edit(&self) -> bool {
-        !self.services.scoped() && !self.loading && !self.writing && self.page != Section::Hidden
+        self.state.can_write
+            && !self.services.scoped()
+            && !self.loading
+            && !self.writing
+            && self.page != Section::Hidden
     }
 
     fn run(&mut self, change: Option<Change>, cx: &mut Context<Self>) {
@@ -327,7 +350,9 @@ impl SystemSettings {
                     cx.notify();
                     return;
                 }
-                s.message = failure.unwrap_or_default();
+                s.message = failure
+                    .filter(|error| !state.issues.contains(error))
+                    .unwrap_or_default();
                 s.state = state;
                 cx.notify();
                 if s.page == Section::Desktop && s.state.busy() {
@@ -417,6 +442,9 @@ impl Setup {
             return self;
         }
         let snapshot = self.services.read(Section::Integration);
+        if !snapshot.can_write {
+            return self;
+        }
         self.desktop = snapshot.background["desktop"].as_bool();
         self.shell = snapshot.shell;
         self.path = setup_path(&self.shell);
@@ -451,6 +479,18 @@ mod tests {
     use super::{Change, Section, Services, same_install, shell_state, writable};
     use serde_json::json;
     use std::path::Path;
+
+    #[test]
+    fn only_verified_standard_access_allows_edits() {
+        use super::{ProcessElevation, Snapshot, system_access};
+        assert!(!Snapshot::default().can_write);
+        assert!(system_access(ProcessElevation::Standard).is_ok());
+        let admin = system_access(ProcessElevation::Elevated).unwrap_err();
+        let unknown = system_access(ProcessElevation::Unknown(12345)).unwrap_err();
+        assert!(!admin.is_empty());
+        assert_ne!(admin, unknown);
+        assert!(unknown.contains("12345"));
+    }
     #[test]
     fn welcome_never_reassigns_a_foreign_command() {
         let mut state = json!({"pathEntry":{"enabled":false,"conflict":false}});
