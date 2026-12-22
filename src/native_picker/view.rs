@@ -1198,6 +1198,7 @@ impl Render for Browser {
             .track_focus(&self.focus)
             .when(self.session.mode != Mode::Browse, |d| {
                 d.capture_key_down(cx.listener(Self::keyboard))
+                    .capture_any_mouse_down(cx.listener(Self::mouse_history))
                     .child(self.toolbar(p, w, cx))
                     .child(
                         div()

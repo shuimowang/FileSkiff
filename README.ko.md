@@ -2,7 +2,7 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[FileSkiff.exe 다운로드 · Windows x64 · 27.04 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.88/FileSkiff.exe) · [2.0.0-preview.88 릴리스 노트](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.88) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.88/SHA256SUMS.txt)
+[FileSkiff.exe 다운로드 · Windows x64 · 27.04 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.89/FileSkiff.exe) · [2.0.0-preview.89 릴리스 노트](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.89) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.89/SHA256SUMS.txt)
 
 FileSkiff는 Rust와 GPUI로 만든 Windows 파일 관리자입니다. **Ctrl+F**로 파일을 찾고 **스페이스바**로 내용을 확인하세요. 여러 폴더에 흩어진 파일은 **F3**으로 연 임시 목록에 모아 두었다가 대상 폴더를 정한 뒤 한꺼번에 복사할 수 있습니다.
 
@@ -14,11 +14,19 @@ FileSkiff는 Rust와 GPUI로 만든 Windows 파일 관리자입니다. **Ctrl+F*
 2. 이 미리 보기 버전은 **디지털 서명이 없습니다**. Windows에서 게시자를 알 수 없다는 메시지가 표시될 수 있습니다. PowerShell에서 `Get-FileHash .\FileSkiff.exe -Algorithm SHA256`을 실행하고 아래 해시와 비교하세요.
 3. 처음 시작할 때 FileSkiff 바탕 화면을 켜거나 사용자 PATH에 `fileskiff`를 추가할 수 있습니다. 두 설정 모두 나중에 사이드바 아래의 설정 또는 **F10**으로 변경할 수 있습니다. 표시 언어는 기본적으로 시스템을 따르며 한국어, 영어, 일본어, 중국어 간체와 번체를 지원합니다.
 
-**FileSkiff.exe 2.0.0-preview.88의 SHA-256**
+**FileSkiff.exe 2.0.0-preview.89의 SHA-256**
 
-`6BF82F83917A18D578AADFC9D64DCED16CA5DA9DDD86A2782B52ADE6B2AA7F99`
+`FA831F15B214B0DDD8E113343650D6848E1A79A6FDFB8000708F58B985FB19CB`
 
-## 이번 버전의 변경 사항 · 명령 하나에 여러 단축키 지정
+## 이번 버전의 변경 사항 · 마우스 측면 버튼으로 폴더 이동
+
+파일 목록에 포인터를 놓고 마우스의 **뒤로 가기(X1)** 버튼을 누르면 이전 위치로 돌아가며 당시의 선택 상태도 복원됩니다. **앞으로 가기(X2)** 버튼을 누르면 방금 나왔던 폴더로 다시 이동합니다.
+
+- 두 창 보기에서는 포인터가 있는 쪽의 폴더만 바뀝니다. 탭마다 탐색 기록이 따로 유지됩니다.
+- FileSkiff의 파일 열기, 다른 이름으로 저장, 폴더 선택 창에서도 측면 버튼을 사용할 수 있습니다. 파일을 드래그하는 동안이나 미리 보기 또는 덮어쓰기 확인 창이 열려 있을 때는 뒤쪽 폴더가 바뀌지 않습니다.
+- 키보드 단축키를 바꿔도 측면 버튼의 동작은 그대로 유지됩니다. 버튼이 작동하지 않으면 마우스 설정 프로그램에서 버튼 할당을 확인하세요.
+
+## 키보드 단축키 설정
 
 **F10**을 눌러 **설정 → 키보드 단축키**를 열고 **새 탭** 또는 `Ctrl+T`를 검색하세요. 행 오른쪽의 **＋** 버튼을 클릭하고 **F1**을 누르면 **Ctrl+T**와 **F1** 중 어느 키를 눌러도 새 탭이 열립니다. 입력한 키와 충돌 안내는 해당 행에 표시됩니다. **Esc**를 누르면 취소됩니다.
 
@@ -106,7 +114,7 @@ fileskiff --query active --json
 Windows x64에 [Rust stable MSVC](https://rustup.rs/), Visual Studio Build Tools의 **C++를 사용한 데스크톱 개발** 워크로드와 Windows SDK를 설치합니다. 개발자 PowerShell에서 다음 명령을 실행하세요.
 
 ```powershell
-git clone --branch v2.0.0-preview.88 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.89 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1

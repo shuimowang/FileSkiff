@@ -1395,6 +1395,26 @@ impl Browser {
         }
         self.reload(w, cx);
     }
+    // GPUI translates Windows XBUTTON1/2 into Navigate. Dispatch on press only,
+    // directly to the pane history, independent of keyboard remapping.
+    fn mouse_history(&mut self, e: &MouseDownEvent, w: &mut Window, cx: &mut Context<Self>) {
+        let MouseButton::Navigate(direction) = e.button else {
+            return;
+        };
+        w.prevent_default();
+        cx.stop_propagation();
+        if self.saving
+            || self.creating
+            || self.overwrite.is_some()
+            || self.is_shelf_panel()
+            || self.marquee.is_some()
+            || cx.has_active_drag()
+        {
+            return;
+        }
+        self.history(direction == NavigationDirection::Back, w, cx);
+    }
+
     fn history(&mut self, back: bool, w: &mut Window, cx: &mut Context<Self>) {
         if self.is_shelf_panel() {
             cx.emit(PaneEvent::Shelf);

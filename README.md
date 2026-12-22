@@ -2,7 +2,7 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[Download FileSkiff.exe · Windows x64 · 27.04 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.88/FileSkiff.exe) · [2.0.0-preview.88 release notes](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.88) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.88/SHA256SUMS.txt)
+[Download FileSkiff.exe · Windows x64 · 27.04 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.89/FileSkiff.exe) · [2.0.0-preview.89 release notes](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.89) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.89/SHA256SUMS.txt)
 
 FileSkiff is a Windows file manager built with Rust and GPUI. Find a file with **Ctrl+F**, press **Space** to check its contents, then drag it onto the **F3** shelf. Collect files from several folders before choosing where to copy them.
 
@@ -14,11 +14,19 @@ FileSkiff is a Windows file manager built with Rust and GPUI. Find a file with *
 2. This preview build is **unsigned**. Windows may identify the publisher as unknown. Run `Get-FileHash .\FileSkiff.exe -Algorithm SHA256` in PowerShell and compare the result with the checksum below.
 3. The first-run wizard offers FileSkiff Desktop and a `fileskiff` command on your user PATH. Both are optional. Open Settings at the bottom of the sidebar or press **F10** to revisit them. The interface follows Windows by default and supports English, Simplified Chinese, Traditional Chinese, Japanese and Korean.
 
-**SHA-256 for FileSkiff.exe · 2.0.0-preview.88**
+**SHA-256 for FileSkiff.exe · 2.0.0-preview.89**
 
-`6BF82F83917A18D578AADFC9D64DCED16CA5DA9DDD86A2782B52ADE6B2AA7F99`
+`FA831F15B214B0DDD8E113343650D6848E1A79A6FDFB8000708F58B985FB19CB`
 
-## New in this preview · Multiple shortcuts per command
+## New in this preview · Mouse navigation on Windows
+
+With the pointer over the file list, press the **Back** side button (X1) to return to the previous location and restore your selection. Press **Forward** (X2) to revisit the folder you just left.
+
+- In dual-pane view, move the pointer over either pane and press a side button. Only that pane navigates. Each tab keeps its own history.
+- The same buttons work in FileSkiff’s Open, Save As and Select Folder dialogs. They leave the folder in place during a drag, a Space preview or an overwrite prompt.
+- Changing keyboard shortcuts leaves the side buttons unchanged. If they don’t respond, check their assignments in your mouse software.
+
+## Customize keyboard shortcuts
 
 Press **F10**, open **Settings → Keyboard shortcuts**, and search for **New tab** or `Ctrl+T`. Click **＋** at the end of the row and press **F1**. Now both **Ctrl+T** and **F1** open a new tab. FileSkiff records the shortcut and shows any conflicts in that row. Press **Esc** to cancel.
 
@@ -106,7 +114,7 @@ Closing the last window leaves FileSkiff in the tray so monitoring can continue.
 On Windows x64, install [stable Rust with the MSVC toolchain](https://rustup.rs/), the Visual Studio Build Tools **Desktop development with C++** workload and the Windows SDK. Run these commands in Developer PowerShell.
 
 ```powershell
-git clone --branch v2.0.0-preview.88 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.89 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1

@@ -1704,6 +1704,29 @@ impl Render for Workspace {
             .text_size(px(13.))
             .bg(p.bg)
             .capture_key_down(cx.listener(Self::keyboard))
+            .capture_any_mouse_down(cx.listener(|s, e: &MouseDownEvent, w, cx| {
+                if matches!(e.button, MouseButton::Navigate(_)) {
+                    // Stop before a menu's outside-click handler can dismiss it.
+                    w.prevent_default();
+                    if s.settings.is_some()
+                        || s.services.is_some()
+                        || s.viewer.is_some()
+                        || s.task_panel
+                        || s.drawer
+                        || s.locked(cx)
+                        || s.current().read(cx).marquee.is_some()
+                        || cx.has_active_drag()
+                    {
+                        cx.stop_propagation();
+                    }
+                }
+            }))
+            .on_any_mouse_down(cx.listener(|s, e: &MouseDownEvent, w, cx| {
+                if matches!(e.button, MouseButton::Navigate(_)) {
+                    // Pane capture has now focused the side under the pointer.
+                    s.current().update(cx, |b, cx| b.mouse_history(e, w, cx));
+                }
+            }))
             .when(!w.is_fullscreen(), |d| d.child(self.caption(p, w, cx)))
             .child(root)
     }

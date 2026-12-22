@@ -2,7 +2,7 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[下载 FileSkiff.exe · Windows x64 · 27.04 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.88/FileSkiff.exe) · [2.0.0-preview.88 发布说明](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.88) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.88/SHA256SUMS.txt)
+[下载 FileSkiff.exe · Windows x64 · 27.04 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.89/FileSkiff.exe) · [2.0.0-preview.89 发布说明](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.89) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.89/SHA256SUMS.txt)
 
 青屿把文件搜索、预览和整理放在同一个 Windows 窗口里。按 **Ctrl+F** 找文件，按 **空格** 看内容，用 **F3** 把散落在不同目录的项目放到暂存栏，最后选好目标文件夹再一起复制。
 
@@ -14,11 +14,19 @@
 2. 此预览版未签名，Windows 可能提示「未知发布者」。可用 PowerShell 运行 `Get-FileHash .\FileSkiff.exe -Algorithm SHA256`，与下方校验值核对。
 3. 首次向导可选择启用青屿桌面、将 `fileskiff` 加入用户 PATH。也可以先跳过，之后点侧栏底部的「设置」或按 **F10**。语言默认跟随系统，支持简体中文、繁体中文、英语、日语和韩语。
 
-**2.0.0-preview.88 · SHA-256**
+**2.0.0-preview.89 · SHA-256**
 
-`6BF82F83917A18D578AADFC9D64DCED16CA5DA9DDD86A2782B52ADE6B2AA7F99`
+`FA831F15B214B0DDD8E113343650D6848E1A79A6FDFB8000708F58B985FB19CB`
 
-## 本次更新 · 一个命令可以绑定多个快捷键
+## 本次更新 · 用鼠标侧键前进和后退
+
+在文件列表里按鼠标的**后退键（X1）**，就能回到上一处并恢复之前的选区。按**前进键（X2）**可重新进入刚才的目录。
+
+- 双栏浏览时，把指针移到想操作的那一栏，直接按侧键即可。每个标签页都有独立的浏览历史。
+- 青屿的「打开文件」「另存为」和「选择文件夹」窗口也支持侧键。拖放文件、查看空格预览或确认覆盖时，侧键不会切换底层目录。
+- 改动键盘快捷键不影响侧键。如果侧键没有反应，请检查鼠标驱动是否把它们分配给了其他操作。
+
+## 自定义键盘快捷键
 
 按 **F10** 打开「设置 → 键盘快捷键」，搜索「新建标签页」或 `Ctrl+T`。点该行右侧的 **＋**，再按 **F1**，就能用 **Ctrl+T** 和 **F1** 两种方式新建标签页。录制和冲突提示都在当前行，按 **Esc** 可取消。
 
@@ -106,7 +114,7 @@ fileskiff --query active --json
 在 Windows x64 安装 [Rust stable MSVC](https://rustup.rs/)、Visual Studio Build Tools 的「使用 C++ 的桌面开发」工作负载及 Windows SDK，在开发者 PowerShell 中运行以下命令。
 
 ```powershell
-git clone --branch v2.0.0-preview.88 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.89 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1

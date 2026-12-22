@@ -2,7 +2,7 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[FileSkiff.exe をダウンロード · Windows x64 · 27.04 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.88/FileSkiff.exe) · [2.0.0-preview.88 リリースノート](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.88) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.88/SHA256SUMS.txt)
+[FileSkiff.exe をダウンロード · Windows x64 · 27.04 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.89/FileSkiff.exe) · [2.0.0-preview.89 リリースノート](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.89) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.89/SHA256SUMS.txt)
 
 FileSkiff は Rust と GPUI で開発した Windows 向けファイルマネージャーです。**Ctrl+F** でファイルを探し、**スペースキー** で中身を確認できます。別々のフォルダーからファイルを集めるときは、**F3** で開く一時リストにドラッグしておき、保存先を決めてからまとめてコピーできます。
 
@@ -14,11 +14,19 @@ FileSkiff は Rust と GPUI で開発した Windows 向けファイルマネー�
 2. このプレビュー版は**未署名**です。Windows で発行元が不明と表示されることがあります。PowerShell で `Get-FileHash .\FileSkiff.exe -Algorithm SHA256` を実行し、次のハッシュ値と照合できます。
 3. 初回起動時に FileSkiff デスクトップを有効にしたり、`fileskiff` をユーザーの PATH に追加したりできます。どちらも任意です。後からサイドバー下部の「設定」または **F10** で変更できます。表示言語は既定でシステムに従い、日本語、英語、簡体字中国語、繁体字中国語、韓国語に対応しています。
 
-**FileSkiff.exe 2.0.0-preview.88 の SHA-256**
+**FileSkiff.exe 2.0.0-preview.89 の SHA-256**
 
-`6BF82F83917A18D578AADFC9D64DCED16CA5DA9DDD86A2782B52ADE6B2AA7F99`
+`FA831F15B214B0DDD8E113343650D6848E1A79A6FDFB8000708F58B985FB19CB`
 
-## 今回の変更 · 1 つのコマンドに複数のショートカットを割り当てる
+## 今回の変更 · マウスのサイドボタンで移動
+
+ファイル一覧にポインターを置き、マウスの **「戻る」（X1）** を押すと、直前の場所に戻り、前回の選択状態が復元されます。**「進む」（X2）** を押すと、元のフォルダーに移動できます。
+
+- 2 ペイン表示では、ポインターを置いた側だけが移動します。閲覧履歴はタブごとに保持されます。
+- FileSkiff の「開く」「名前を付けて保存」「フォルダーの選択」でも使えます。ファイルをドラッグしている間や、プレビュー画面や上書きの確認画面が開いている間は、背後のフォルダーは切り替わりません。
+- キーボードショートカットを変更しても、サイドボタンの動作は変わりません。反応しない場合は、マウスの設定ソフトでボタンの割り当てを確認してください。
+
+## キーボードショートカットの変更
 
 **F10** を押して「設定 → キーボードショートカット」を開き、「新しいタブ」または `Ctrl+T` を検索します。行の右端にある **＋** をクリックして **F1** を押すと、**Ctrl+T** と **F1** のどちらでも新しいタブを開けます。入力中のキーや競合のメッセージはその行に表示されます。**Esc** でキャンセルできます。
 
@@ -106,7 +114,7 @@ fileskiff --query active --json
 Windows x64 に [Rust stable MSVC](https://rustup.rs/)、Visual Studio Build Tools の「C++ によるデスクトップ開発」ワークロードと Windows SDK をインストールし、開発者用 PowerShell で次のコマンドを実行してください。
 
 ```powershell
-git clone --branch v2.0.0-preview.88 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.89 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1
