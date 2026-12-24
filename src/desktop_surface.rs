@@ -35,7 +35,7 @@ enum Signal {
     Reload,
     Dirty,
     Drop(Value),
-    Drag(files::drag::Prepared),
+    Drag(u64, files::drag::Prepared),
 }
 fn invalid() -> String {
     t("请求格式无效。", "Invalid request.").into()
@@ -129,14 +129,12 @@ fn invoke(a: &Value, roots: &[String]) -> Result<Value> {
             }
             if path.is_dir() {
                 start_folder(data, false, roots)?;
-            } else if path
-                .extension()
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("lnk"))
+            } else if files::shortcut::is_link(path)
                 && let Some(folder) = previews::linked_directory(path)
             {
                 start_folder(&folder, false, roots)?;
-            } else {
-                files::open(data)?;
+            } else if files::shortcut::open(data, 0)? {
+                return Ok(json!({"shortcutRecycled":true}));
             }
         }
         "properties" => files::show_properties(data)?,
@@ -301,7 +299,7 @@ fn queue(root: PathBuf, roots: Vec<String>, proxy: Proxy) -> mpsc::SyncSender<Va
                                         .and_then(|paths| files::drag::desktop(&paths))
                                     {
                                         Ok(drag) => {
-                                            let _ = proxy.send_event(Signal::Drag(drag));
+                                            let _ = proxy.send_event(Signal::Drag(id, drag));
                                             Ok(Value::Null)
                                         }
                                         Err(e) => Err(e),

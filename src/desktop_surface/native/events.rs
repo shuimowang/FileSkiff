@@ -239,6 +239,7 @@ impl Scene {
     pub(super) fn clear_drag(&mut self) {
         self.finish_tabs(None);
         self.pressed = None;
+        self.native_drag = None;
         self.band = None;
         self.dragging = false;
         self.foreign = false;
@@ -303,18 +304,19 @@ impl Scene {
                 self.invalidate(&win);
             }
             Some(Hit::Item(..)) => {
-                if !self.scoped && self.outside() {
-                    let paths = self.list_paths();
-                    if !paths.is_empty() {
-                        self.clear_drag();
-                        unsafe {
-                            if GetCapture() == self.hwnd as HWND {
-                                ReleaseCapture();
-                            }
+                if !self.scoped
+                    && files::drag::held(self.hwnd)
+                    && files::drag::outside(self.hwnd, false)
+                {
+                    if self.native_drag.is_none() {
+                        let paths = self.list_paths();
+                        if !paths.is_empty()
+                            && self.send(json!({"op":"drag","paths":paths}), Reply::NativeDrag)
+                        {
+                            self.native_drag = Some(self.seq);
                         }
-                        self.send(json!({"op":"drag","paths":paths}), Reply::NativeDrag);
-                        return;
                     }
+                    return;
                 }
                 self.feedback(hit);
             }
@@ -343,14 +345,6 @@ impl Scene {
                 self.invalidate_all();
             }
             _ => {}
-        }
-    }
-    fn outside(&self) -> bool {
-        let mut pt = POINT::default();
-        unsafe {
-            GetCursorPos(&mut pt) != 0
-                && GetAncestor(WindowFromPoint(pt), GA_ROOT)
-                    != GetAncestor(self.hwnd as HWND, GA_ROOT)
         }
     }
     fn finish(&mut self, hit: Option<Hit>, flags: usize) {
@@ -578,6 +572,10 @@ impl Scene {
     fn key(&mut self, k: u16, flags: usize) {
         let ctrl = flags & CTRL != 0;
         let shift = flags & SHIFT != 0;
+        if k == VK_ESCAPE && (self.dragging || self.pressed.is_some()) {
+            self.cancel_gesture();
+            return;
+        }
         if flags & REPEAT != 0 && !matches!(k, VK_UP | VK_DOWN | VK_LEFT | VK_RIGHT | VK_BACK) {
             return;
         }
@@ -816,6 +814,7 @@ impl Scene {
                 }
             }
             WM_LBUTTONDOWN if !self.hidden() => {
+                self.native_drag = None;
                 let prior = self.selected.clone();
                 let mut collapse = false;
                 self.raise(&win);
@@ -853,7 +852,20 @@ impl Scene {
                     self.set_hover(hit)
                 }
             }
-            WM_LBUTTONUP if !self.hidden() => self.finish(hit, flags),
+            WM_LBUTTONUP if !self.hidden() => {
+                if !self.scoped
+                    && self.dragging
+                    && matches!(
+                        self.pressed.as_ref().and_then(|p| p.hit.as_ref()),
+                        Some(Hit::Item(..))
+                    )
+                    && !files::drag::drop_here(self.hwnd, x, y)
+                {
+                    self.cancel_gesture();
+                } else {
+                    self.finish(hit, flags)
+                }
+            }
             WM_RBUTTONUP => {
                 self.clear_drag();
                 if let Some(h) = &hit

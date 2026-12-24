@@ -1,13 +1,19 @@
 //! Drag payloads are assembled once, at drag start, not once per visible row.
+use super::drag_out::{Gesture, Source};
 use super::*;
-use std::cell::OnceCell;
+use std::{cell::OnceCell, rc::Rc};
+
+pub(super) struct Snapshot {
+    generation: u64,
+    items: Vec<(String, bool)>,
+}
 
 struct Files {
     source: WeakEntity<Browser>,
     generation: u64,
     at: usize,
     path: String,
-    snapshot: OnceCell<Vec<(String, bool)>>,
+    snapshot: OnceCell<Rc<Gesture<Browser>>>,
     hint: OnceCell<WeakEntity<DragLabel>>,
 }
 
@@ -49,19 +55,39 @@ fn same_parent(paths: &[(String, bool)], dest: &str) -> bool {
 }
 impl Files {
     fn unchanged(&self, src: &Browser) -> bool {
-        self.generation == src.generation
-            && !src.busy
-            && !src.ops.active()
-            && !src.ops.modal()
-            && self.snapshot.get().is_some_and(|items| {
-                !items.is_empty()
-                    && items.len() == src.selected.len()
-                    && items.iter().zip(&src.selected).all(|((path, dir), index)| {
-                        src.rows
-                            .get(*index)
-                            .is_some_and(|r| r.path == *path && r.dir == *dir)
-                    })
-            })
+        self.snapshot
+            .get()
+            .is_some_and(|gesture| src.valid(&gesture.data))
+    }
+}
+impl Source for Browser {
+    type Snapshot = Snapshot;
+    fn valid(&self, snap: &Snapshot) -> bool {
+        self.generation == snap.generation
+            && !self.busy
+            && !self.ops.active()
+            && !self.ops.modal()
+            && !self.creating
+            && !snap.items.is_empty()
+            && snap.items.len() == self.selected.len()
+            && snap
+                .items
+                .iter()
+                .zip(&self.selected)
+                .all(|((p, d), index)| {
+                    self.rows
+                        .get(*index)
+                        .is_some_and(|r| r.path == *p && r.dir == *d)
+                })
+    }
+    fn paths(&self, snap: &Snapshot) -> Vec<String> {
+        snap.items.iter().map(|(p, _)| p.clone()).collect()
+    }
+    fn ticket(&self) -> Option<Value> {
+        self.is_shelf_panel().then(|| self.shelf_request())
+    }
+    fn failed(&mut self, message: String, cx: &mut Context<Self>) {
+        self.notify_operation(message, true, cx)
     }
 }
 impl Browser {
@@ -108,13 +134,23 @@ impl Browser {
                             src.select(drag.at, false, false, window, cx);
                         }
                         let items = drag.snapshot.get_or_init(|| {
-                            src.selected
+                            let items = src
+                                .selected
                                 .iter()
                                 .map(|i| (src.rows[*i].path.clone(), src.rows[*i].dir))
-                                .collect()
+                                .collect();
+                            Gesture::new(
+                                Snapshot {
+                                    generation: drag.generation,
+                                    items,
+                                },
+                                drag.source.clone(),
+                                window,
+                                cx,
+                            )
                         });
-                        if items.len() > 1 {
-                            format!("{} {}", items.len(), t("项", "items"))
+                        if items.data.items.len() > 1 {
+                            format!("{} {}", items.data.items.len(), t("项", "items"))
                         } else {
                             src.rows[index].name.clone()
                         }
@@ -138,6 +174,8 @@ impl Browser {
                 let entries = drag
                     .snapshot
                     .get()?
+                    .data
+                    .items
                     .iter()
                     .map(|(path, dir)| (PathBuf::from(path), *dir));
                 Some(ExternalDragPayload::Files(FileDragPaths::new(entries)))
@@ -174,9 +212,9 @@ impl Browser {
             return element
                 .drag_over::<Files>(move |s, _, _, _| s.border_2().border_color(p.active))
                 .drag_over::<ExternalPaths>(move |s, _, _, _| s.border_2().border_color(p.active))
-                .on_drop(move |drag: &Files, _, cx| {
+                .on_drop(move |drag: &Files, w, cx| {
                     cx.stop_propagation();
-                    if drag.source == receiver {
+                    if drag.source == receiver || !drag_out::can_drop_here(w) {
                         return;
                     }
                     if let Ok(Some(paths)) = drag.source.read_with(cx, |src, _| {
@@ -185,9 +223,9 @@ impl Browser {
                         let _ = receiver.update(cx, |s, cx| s.add_to_shelf(paths, cx));
                     }
                 })
-                .on_drop(cx.listener(move |s, paths: &ExternalPaths, _, cx| {
+                .on_drop(cx.listener(move |s, paths: &ExternalPaths, w, cx| {
                     cx.stop_propagation();
-                    if files::drag::active() || EXPORTING.load(Ordering::Acquire) {
+                    if drag_out::self_drop(w) {
                         return;
                     }
                     if let Some(paths) = paths
@@ -238,9 +276,11 @@ impl Browser {
                     if !drag.unchanged(src) {
                         return;
                     }
-                    let Some(items) = drag.snapshot.get() else {
+                    let Some(gesture) = drag.snapshot.get().filter(|_| drag_out::can_drop_here(w))
+                    else {
                         return;
                     };
+                    let items = &gesture.data.items;
                     // A drag that ends back in this directory must not create duplicates.
                     if same_parent(items, &target) || items.iter().any(|(p, _)| p == &target) {
                         return;
@@ -250,11 +290,7 @@ impl Browser {
             })
             .on_drop(cx.listener(move |dst, paths: &ExternalPaths, w, cx| {
                 cx.stop_propagation();
-                if dst.generation != generation
-                    || dst.busy
-                    || files::drag::active()
-                    || EXPORTING.load(Ordering::Acquire)
-                {
+                if dst.generation != generation || dst.busy || drag_out::self_drop(w) {
                     return;
                 }
                 let Some(paths) = paths
@@ -270,42 +306,6 @@ impl Browser {
     }
 }
 
-// The Windows backend in GPUI 0.3 only accepts native drops. Once a
-// pointer actually leaves our client, transfer ownership to the Windows
-// shell on a dedicated STA. Never enter its nested loop inside GPUI's input
-// callback. Our shelf/desktop source offers CF_HDROP with COPY only.
-use std::sync::atomic::{AtomicBool, Ordering};
-static EXPORTING: AtomicBool = AtomicBool::new(false);
-struct Export;
-impl Drop for Export {
-    fn drop(&mut self) {
-        EXPORTING.store(false, Ordering::Release);
-    }
-}
-
-fn export_copy(
-    hwnd: isize,
-    paths: Vec<String>,
-    ticket: Option<Value>,
-    started: std::time::Instant,
-) -> Result<(), String> {
-    use windows::Win32::System::Ole::{OleInitialize, OleUninitialize};
-    let payload = if let Some(ticket) = ticket {
-        files::drag::prepare(&json!({"paths":paths,"shelf":ticket}))?
-    } else {
-        files::drag::desktop(&paths)?
-    };
-    // Don't begin a second, unrelated gesture if a source volume was slow.
-    if started.elapsed() > Duration::from_millis(650) {
-        return Ok(());
-    }
-    unsafe { OleInitialize(None) }.map_err(|e| e.to_string())?;
-    // Prepared::start rechecks the foreground HWND, physical mouse button and Escape.
-    let result = payload.start(hwnd as _).map(drop);
-    unsafe { OleUninitialize() };
-    result
-}
-
 impl Browser {
     fn start_export(
         &mut self,
@@ -313,10 +313,17 @@ impl Browser {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetCapture, ReleaseCapture};
-        if self.is_shelf_panel()
-            && let Some(drag) = event.dragged_item().downcast_ref::<Files>()
-            && drag.source != cx.weak_entity()
+        if event.event.pressed_button != Some(MouseButton::Left) {
+            return;
+        }
+        let Some(drag) = event.dragged_item().downcast_ref::<Files>() else {
+            return;
+        };
+        if drag.source == cx.weak_entity() {
+            if let Some(gesture) = drag.snapshot.get() {
+                gesture.check(self, event.event.position, w, cx);
+            }
+        } else if self.is_shelf_panel()
             && let Some(hint) = drag.hint.get()
         {
             let over = event.bounds.contains(&event.event.position);
@@ -327,60 +334,6 @@ impl Browser {
                 }
             });
         }
-        if event.event.pressed_button != Some(MouseButton::Left)
-            || Bounds::new(Point::default(), w.viewport_size()).contains(&event.event.position)
-        {
-            return;
-        }
-        let Some(drag) = event.dragged_item().downcast_ref::<Files>() else {
-            return;
-        };
-        let Some(hwnd) = placement::hwnd(w) else {
-            return;
-        };
-        if drag.source != cx.weak_entity()
-            || !drag.unchanged(self)
-            || unsafe { GetCapture() } != hwnd as _
-            || !cx.has_active_drag()
-            || EXPORTING.swap(true, Ordering::AcqRel)
-        {
-            return;
-        }
-        let guard = Export;
-        let paths = drag
-            .snapshot
-            .get()
-            .unwrap()
-            .iter()
-            .map(|(path, _)| path.clone())
-            .collect();
-        let shelf = (self.source == "shelf").then(|| self.shelf_request());
-        if !cx.stop_active_drag(w) {
-            return;
-        }
-        unsafe { ReleaseCapture() };
-        let started = std::time::Instant::now();
-        self.perform_job(
-            t("正在复制…", "Copying…"),
-            "",
-            false,
-            move || {
-                let _guard = guard;
-                std::thread::Builder::new()
-                    .name("native-file-drag".into())
-                    .spawn(move || export_copy(hwnd, paths, shelf, started))
-                    .map_err(|e| e.to_string())?
-                    .join()
-                    .map_err(|_| {
-                        t(
-                            "操作已取消或未全部完成。",
-                            "The operation was cancelled or only partially completed.",
-                        )
-                        .to_string()
-                    })?
-            },
-            cx,
-        );
     }
 }
 #[cfg(test)]

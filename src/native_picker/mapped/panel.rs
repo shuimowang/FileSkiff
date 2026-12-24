@@ -875,6 +875,7 @@ impl Render for Board {
             .relative()
             .overflow_hidden()
             .track_focus(&self.focus)
+            .capture_any_mouse_down(super::super::drag_out::reset_stale_press)
             .capture_key_down(cx.listener(Self::keyboard))
             .flex()
             .flex_col()

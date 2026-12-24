@@ -2,7 +2,7 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[FileSkiff.exe 다운로드 · Windows x64 · 27.14 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.90/FileSkiff.exe) · [2.0.0-preview.90 릴리스 노트](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.90) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.90/SHA256SUMS.txt)
+[FileSkiff.exe 다운로드 · Windows x64 · 27.19 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.92/FileSkiff.exe) · [2.0.0-preview.92 릴리스 노트](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.92) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.92/SHA256SUMS.txt)
 
 FileSkiff는 Rust와 GPUI로 만든 Windows 파일 관리자입니다. **Ctrl+F**로 파일을 찾고 **스페이스바**로 내용을 확인하세요. 여러 폴더에 흩어진 파일은 **F3**으로 연 임시 목록에 모아 두었다가 대상 폴더를 정한 뒤 한꺼번에 복사할 수 있습니다.
 
@@ -14,11 +14,19 @@ FileSkiff는 Rust와 GPUI로 만든 Windows 파일 관리자입니다. **Ctrl+F*
 2. 이 미리 보기 버전은 **디지털 서명이 없습니다**. Windows에서 게시자를 알 수 없다는 메시지가 표시될 수 있습니다. PowerShell에서 `Get-FileHash .\FileSkiff.exe -Algorithm SHA256`을 실행하고 아래 해시와 비교하세요.
 3. 처음 시작할 때 FileSkiff 바탕 화면을 켜거나 사용자 PATH에 `fileskiff`를 추가할 수 있습니다. 두 설정 모두 나중에 사이드바 아래의 설정 또는 **F10**으로 변경할 수 있습니다. 표시 언어는 기본적으로 시스템을 따르며 한국어, 영어, 일본어, 중국어 간체와 번체를 지원합니다.
 
-**FileSkiff.exe 2.0.0-preview.90의 SHA-256**
+**FileSkiff.exe 2.0.0-preview.92의 SHA-256**
 
-`CB76A48B186990132B8B336A7FF4E1E23578E15F0E8C396863410139896BA03D`
+`54670FF445DF87CC57DE36225F9E864B0453CD75D388F4372FDEB606286FC7B9`
 
-## 이번 버전의 변경 사항 · 파일 선택과 화면 배치
+## 이번 버전의 변경 사항 · 창 사이 끌어놓기와 바로 가기 확인
+
+**다른 앱으로 끌어놓기.** FileSkiff를 최대화한 상태에서도 파일과 폴더를 함께 선택해 그 위에 떠 있는 다른 앱의 창으로 끌어놓을 수 있습니다. 대상 앱에 놓을 수 있다는 표시가 나타나면 마우스 버튼을 놓으세요. **Esc**를 누르면 취소됩니다. 다른 앱에는 복사만 허용하며 원본과 클립보드 내용은 그대로 유지됩니다. 두 창 보기에서는 기존처럼 **Shift**를 누른 채 끌어 파일을 이동할 수 있습니다.
+
+**바로 가기 대상을 찾을 수 없을 때.** `.lnk` 파일을 열 때 원래 경로에 대상이 없고 Windows에서도 이동한 위치를 찾지 못하면 원래 경로가 표시됩니다. 기본 선택은 **유지**이며 창을 닫아도 바로 가기가 남습니다. **속성**에서 내용을 확인할 수 있습니다. **휴지통으로 이동**을 선택하면 해당 `.lnk` 파일만 처리합니다. 이동 직전에 다시 확인하여 대상이 복원되었거나 바로 가기가 변경되었다면 그대로 둡니다.
+
+바로 가기와 대상이 모두 로컬 고정 드라이브에 있고 대상이 없다고 확인된 경우에만 안내합니다. 미리 보기 중에는 안내가 표시되지 않습니다. 네트워크 위치, 이동식 드라이브, 특수 시스템 링크, 권한 오류는 정리 대상에서 제외됩니다.
+
+## 파일 선택과 화면 배치
 
 **이름 앞부분으로 이동하기.** 파일 목록을 클릭하고 `am`을 입력하면 다른 항목도 그대로 표시된 상태에서 `Amber`가 선택됩니다. `a`를 연달아 누르면 `Alpha`, `Amber`, `Atlas` 순으로 선택이 이동한 뒤 처음으로 돌아갑니다.
 
@@ -128,7 +136,7 @@ fileskiff --query active --json
 Windows x64에 [Rust stable MSVC](https://rustup.rs/), Visual Studio Build Tools의 **C++를 사용한 데스크톱 개발** 워크로드와 Windows SDK를 설치합니다. 개발자 PowerShell에서 다음 명령을 실행하세요.
 
 ```powershell
-git clone --branch v2.0.0-preview.90 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.92 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1

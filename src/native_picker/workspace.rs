@@ -975,6 +975,10 @@ impl Workspace {
         cx.notify();
     }
     fn keyboard(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
+        if e.keystroke.key == "escape" && cx.stop_active_drag(w) {
+            cx.stop_propagation();
+            return;
+        }
         if self.tab_menu.is_some() {
             self.menu_key(e, w, cx);
             return;
@@ -1762,6 +1766,7 @@ impl Render for Workspace {
             .bg(p.bg)
             .capture_key_down(cx.listener(Self::keyboard))
             .capture_any_mouse_down(cx.listener(|s, e: &MouseDownEvent, w, cx| {
+                drag_out::reset_stale_press(e, w, cx);
                 if matches!(e.button, MouseButton::Navigate(_)) {
                     // Stop before a menu's outside-click handler can dismiss it.
                     w.prevent_default();

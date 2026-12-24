@@ -2121,5 +2121,8 @@
   "This key is used for editing text. Try another.": "此按鍵用於編輯文字，請換一個。",
   "Use a Ctrl or Alt shortcut, or F1–F24.": "請用 Ctrl 或 Alt 組合鍵，或 F1 到 F24。",
   "This shortcut is already assigned to this command.": "這個命令已經有此快捷鍵。",
-  "Toggle focused item selection": "切換焦點項目的選取狀態"
+  "Toggle focused item selection": "切換焦點項目的選取狀態",
+  "The target of “{name}” was not found": "找不到「{name}」的目標",
+  "The original target path is missing:\n{target}\n\nMove this shortcut to the Recycle Bin? Only the shortcut will be removed. The target file or folder will be left alone.": "原目標路徑不存在：\n{target}\n\n要將此捷徑移到資源回收筒嗎？只會移除捷徑，不會刪除目標檔案或資料夾。",
+  "The shortcut or its target changed. The shortcut was kept.": "捷徑或目標已變更，已保留捷徑。"
 }

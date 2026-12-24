@@ -2,7 +2,7 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[Download FileSkiff.exe · Windows x64 · 27.14 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.90/FileSkiff.exe) · [2.0.0-preview.90 release notes](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.90) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.90/SHA256SUMS.txt)
+[Download FileSkiff.exe · Windows x64 · 27.19 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.92/FileSkiff.exe) · [2.0.0-preview.92 release notes](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.92) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.92/SHA256SUMS.txt)
 
 FileSkiff is a Windows file manager built with Rust and GPUI. Find a file with **Ctrl+F**, press **Space** to check its contents, then drag it onto the **F3** shelf. Collect files from several folders before choosing where to copy them.
 
@@ -14,11 +14,19 @@ FileSkiff is a Windows file manager built with Rust and GPUI. Find a file with *
 2. This preview build is **unsigned**. Windows may identify the publisher as unknown. Run `Get-FileHash .\FileSkiff.exe -Algorithm SHA256` in PowerShell and compare the result with the checksum below.
 3. The first-run wizard offers FileSkiff Desktop and a `fileskiff` command on your user PATH. Both are optional. Open Settings at the bottom of the sidebar or press **F10** to revisit them. The interface follows Windows by default and supports English, Simplified Chinese, Traditional Chinese, Japanese and Korean.
 
-**SHA-256 for FileSkiff.exe · 2.0.0-preview.90**
+**SHA-256 for FileSkiff.exe · 2.0.0-preview.92**
 
-`CB76A48B186990132B8B336A7FF4E1E23578E15F0E8C396863410139896BA03D`
+`54670FF445DF87CC57DE36225F9E864B0453CD75D388F4372FDEB606286FC7B9`
 
-## New in this preview · Navigate and arrange folders
+## New in this preview · Drag between windows and check broken shortcuts
+
+**Drag files to another app.** Even with FileSkiff maximized, you can drop files, folders or a mix of both onto a floating window above it. Wait for the receiving app to indicate it accepts the drop, then release the mouse. Press **Esc** to cancel. FileSkiff offers other apps a copy, keeps the originals in place and leaves the clipboard untouched. Between FileSkiff panes, hold **Shift** to move items as before.
+
+**Check a missing shortcut target.** When you open a `.lnk` file and Windows cannot locate the target at its original path or track it to a new location, FileSkiff shows the original path. **Keep** is the default. Closing the prompt also keeps the shortcut. Use **Properties** to inspect it. **Move to Recycle Bin** applies only to that `.lnk` file. FileSkiff checks again and keeps the shortcut if it has changed or the target has reappeared.
+
+This prompt requires both paths to be on fixed local drives and the target to be verifiably missing. Previewing a shortcut never triggers it. FileSkiff skips the cleanup suggestion for network locations, removable drives, special Windows links and access errors.
+
+## Navigate and arrange folders
 
 **Jump to a name.** Click the file list and type `am` to select `Amber` while keeping the full list visible. Press `a` repeatedly to cycle through `Alpha`, `Amber` and `Atlas`.
 
@@ -128,7 +136,7 @@ Closing the last window leaves FileSkiff in the tray so monitoring can continue.
 On Windows x64, install [stable Rust with the MSVC toolchain](https://rustup.rs/), the Visual Studio Build Tools **Desktop development with C++** workload and the Windows SDK. Run these commands in Developer PowerShell.
 
 ```powershell
-git clone --branch v2.0.0-preview.90 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.92 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1

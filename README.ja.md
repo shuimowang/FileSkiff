@@ -2,7 +2,7 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[FileSkiff.exe をダウンロード · Windows x64 · 27.14 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.90/FileSkiff.exe) · [2.0.0-preview.90 リリースノート](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.90) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.90/SHA256SUMS.txt)
+[FileSkiff.exe をダウンロード · Windows x64 · 27.19 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.92/FileSkiff.exe) · [2.0.0-preview.92 リリースノート](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.92) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.92/SHA256SUMS.txt)
 
 FileSkiff は Rust と GPUI で開発した Windows 向けファイルマネージャーです。**Ctrl+F** でファイルを探し、**スペースキー** で中身を確認できます。別々のフォルダーからファイルを集めるときは、**F3** で開く一時リストにドラッグしておき、保存先を決めてからまとめてコピーできます。
 
@@ -14,11 +14,19 @@ FileSkiff は Rust と GPUI で開発した Windows 向けファイルマネー�
 2. このプレビュー版は**未署名**です。Windows で発行元が不明と表示されることがあります。PowerShell で `Get-FileHash .\FileSkiff.exe -Algorithm SHA256` を実行し、次のハッシュ値と照合できます。
 3. 初回起動時に FileSkiff デスクトップを有効にしたり、`fileskiff` をユーザーの PATH に追加したりできます。どちらも任意です。後からサイドバー下部の「設定」または **F10** で変更できます。表示言語は既定でシステムに従い、日本語、英語、簡体字中国語、繁体字中国語、韓国語に対応しています。
 
-**FileSkiff.exe 2.0.0-preview.90 の SHA-256**
+**FileSkiff.exe 2.0.0-preview.92 の SHA-256**
 
-`CB76A48B186990132B8B336A7FF4E1E23578E15F0E8C396863410139896BA03D`
+`54670FF445DF87CC57DE36225F9E864B0453CD75D388F4372FDEB606286FC7B9`
 
-## 今回の変更 · ファイルの選択とレイアウトの調整
+## 今回の変更 · ウィンドウ間のドラッグとリンク切れの確認
+
+**別のアプリにドラッグする。** FileSkiff を最大化したままでも、その上に重なっているウィンドウにファイルとフォルダーをまとめてドラッグできます。相手のアプリでドロップできることを示すマークが出たら、マウスボタンを離してください。**Esc** でキャンセルできます。別のアプリへのドラッグはコピーのみで、元のファイルもクリップボードの内容もそのままです。左右のペイン間では、従来どおり **Shift** を押しながらドラッグすると移動できます。
+
+**ショートカットのリンク先が見つからない場合。** `.lnk` を開く際に、元のパスにリンク先がなく、Windows でも移動先を特定できないときは、元のパスが表示されます。既定の選択は「保持」です。ダイアログを閉じてもショートカットは残ります。「プロパティ」で内容を確認できます。「ごみ箱に移動」の対象はその `.lnk` だけです。移動直前に再確認し、リンク先が復元された場合やショートカットが変更された場合はそのまま残します。
+
+この確認は、ショートカットとリンク先がどちらもローカルの固定ドライブにあり、リンク先が存在しないと確認できた場合に限ります。プレビュー時には表示されません。ネットワーク上の場所、リムーバブルドライブ、特殊なシステムリンク、アクセス権限が不足している場合は対象外です。
+
+## ファイルの選択とレイアウトの調整
 
 **名前の先頭を入力して選択。** ファイル一覧をクリックして `am` と入力すると、一覧を表示したまま `Amber` を選択できます。`a` を続けて押すと、`Alpha`、`Amber`、`Atlas` の順に選択が移り、最初に戻ります。
 
@@ -128,7 +136,7 @@ fileskiff --query active --json
 Windows x64 に [Rust stable MSVC](https://rustup.rs/)、Visual Studio Build Tools の「C++ によるデスクトップ開発」ワークロードと Windows SDK をインストールし、開発者用 PowerShell で次のコマンドを実行してください。
 
 ```powershell
-git clone --branch v2.0.0-preview.90 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.92 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1

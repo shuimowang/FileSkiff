@@ -13,6 +13,7 @@ pub(crate) mod drag;
 mod history;
 pub(crate) mod identity;
 pub(crate) mod recycling;
+pub(crate) mod shortcut;
 pub use copying::{cancel_copies, copies_active, set_copy_storage};
 pub use dissolve::dissolve;
 #[cfg(test)]

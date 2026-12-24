@@ -2,7 +2,7 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[下載 FileSkiff.exe · Windows x64 · 27.14 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.90/FileSkiff.exe) · [2.0.0-preview.90 版本說明](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.90) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.90/SHA256SUMS.txt)
+[下載 FileSkiff.exe · Windows x64 · 27.19 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.92/FileSkiff.exe) · [2.0.0-preview.92 版本說明](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.92) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.92/SHA256SUMS.txt)
 
 青嶼是以 Rust 和 GPUI 開發的 Windows 檔案管理器。按 **Ctrl+F** 尋找檔案，按 **空白鍵** 確認內容，再用 **F3** 開啟暫存欄。先收集散落在各資料夾的檔案，選好目的地後再一起複製。
 
@@ -14,11 +14,19 @@
 2. 此預覽版**尚未簽署**，Windows 可能顯示「未知的發行者」。在 PowerShell 執行 `Get-FileHash .\FileSkiff.exe -Algorithm SHA256`，即可與下方的雜湊值比對。
 3. 初次啟動時，可選擇啟用青嶼桌面，或將 `fileskiff` 加入使用者 PATH。之後可按側邊欄底部的「設定」或按 **F10** 調整。語言預設跟隨系統，支援繁體中文、簡體中文、英文、日文和韓文。
 
-**FileSkiff.exe 2.0.0-preview.90 的 SHA-256**
+**FileSkiff.exe 2.0.0-preview.92 的 SHA-256**
 
-`CB76A48B186990132B8B336A7FF4E1E23578E15F0E8C396863410139896BA03D`
+`54670FF445DF87CC57DE36225F9E864B0453CD75D388F4372FDEB606286FC7B9`
 
-## 本次更新 · 快速選取檔案與調整版面
+## 本次更新 · 跨視窗拖放與失效的捷徑
+
+**拖放到其他應用程式。** 即使青嶼已最大化，也能將檔案和資料夾一起拖到覆蓋在上方的接收視窗，例如置頂的收藏面板。等對方顯示可放下的提示再放開滑鼠，按 **Esc** 即可取消。跨應用程式拖放只提供複製操作，原始檔案會保留，剪貼簿內容也不會改變。雙欄之間仍可按住 **Shift** 拖曳來移動檔案。
+
+**找不到捷徑的目標時。** 開啟 `.lnk` 時，如果原路徑已失效，Windows 也找不到移走的目標，青嶼會顯示原路徑。預設選取**保留**，直接關閉提示也會保留。可先點選**屬性**查看詳細資料，再決定是否**移到資源回收筒**。青嶼會再次檢查，僅處理這個 `.lnk`。如果目標已恢復或捷徑已變更，檔案就會保留。
+
+只有捷徑和目標都位於本機固定磁碟，且能確認目標不存在時才會提示。預覽不會觸發提示。網路位置、卸除式裝置、特殊系統連結或權限不足的情況均不會出現清理建議。
+
+## 快速選取檔案與調整版面
 
 **跳到指定項目。** 點一下檔案清單，直接輸入 `am` 就能選取 `Amber`，其他項目仍會顯示。連按 `a`，可在 `Alpha`、`Amber`、`Atlas` 之間循環切換。
 
@@ -128,7 +136,7 @@ fileskiff --query active --json
 請在 Windows x64 安裝 [Rust stable MSVC](https://rustup.rs/)、Visual Studio Build Tools 的「使用 C++ 的桌面開發」工作負載和 Windows SDK，然後在開發人員 PowerShell 執行以下命令。
 
 ```powershell
-git clone --branch v2.0.0-preview.90 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.92 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1

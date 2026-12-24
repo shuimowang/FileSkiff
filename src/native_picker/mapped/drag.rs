@@ -1,14 +1,16 @@
 //! Drag gestures are bound to paths and item versions, never to the current
 //! selection after a tab switch. The file-operation queue owns the actual I/O.
+use super::super::drag_out::{Gesture, Source};
 use super::{Board, Item};
 use crate::{files, i18n::t};
 use gpui::{prelude::*, *};
+use std::rc::Rc;
 use std::{
     cell::OnceCell,
     collections::{BTreeMap, HashSet},
     path::{Component, Path, PathBuf},
     sync::Arc,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 #[derive(Default)]
@@ -35,7 +37,7 @@ impl From<&Item> for Stamp {
     }
 }
 
-struct Selection {
+pub(super) struct Selection {
     group: String,
     items: BTreeMap<String, Stamp>,
 }
@@ -60,7 +62,7 @@ struct Payload {
     group: String,
     path: String,
     origin: WeakEntity<Board>,
-    snapshot: OnceCell<Arc<Selection>>,
+    snapshot: OnceCell<Rc<Gesture<Board>>>,
 }
 struct Label(String);
 impl Render for Label {
@@ -188,7 +190,7 @@ impl Board {
             snapshot: OnceCell::new(),
         };
         let d = d
-            .on_drag(payload, |drag, _, _, cx| {
+            .on_drag(payload, |drag, _, window, cx| {
                 let label = drag
                     .origin
                     .update(cx, |s, cx| {
@@ -227,10 +229,13 @@ impl Board {
                                 .title
                                 .clone()
                         };
-                        let _ = drag.snapshot.set(Arc::new(Selection {
+                        let snap = Arc::new(Selection {
                             group: drag.group.clone(),
                             items,
-                        }));
+                        });
+                        let _ =
+                            drag.snapshot
+                                .set(Gesture::new(snap, drag.origin.clone(), window, cx));
                         Some(label)
                     })
                     .ok()
@@ -239,7 +244,7 @@ impl Board {
                 cx.new(|_| Label(label))
             })
             .external_drag_payload(|drag: &Payload, _, cx| {
-                let snap = drag.snapshot.get()?;
+                let snap = &drag.snapshot.get()?.data;
                 if !drag
                     .origin
                     .read_with(cx, |s, _| snap.unchanged(s))
@@ -380,9 +385,14 @@ impl Board {
             .on_drop(cx.listener(move |s, payload: &Payload, w, cx| {
                 cx.stop_propagation();
                 s.drag.hover = None;
-                let Some(snap) = payload.snapshot.get() else {
+                let Some(gesture) = payload
+                    .snapshot
+                    .get()
+                    .filter(|_| super::super::drag_out::can_drop_here(w))
+                else {
                     return;
                 };
+                let snap = &gesture.data;
                 if payload.origin != cx.weak_entity() || !snap.unchanged(s) {
                     s.error = stale();
                     cx.notify();
@@ -421,8 +431,10 @@ impl Board {
                     return;
                 }
                 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_SHIFT};
-                let moving =
-                    w.modifiers().shift || unsafe { GetAsyncKeyState(VK_SHIFT as i32) < 0 };
+                // Once exported, our OLE data promises COPY only. Internal
+                // payloads above still honor Shift for a genuine move.
+                let moving = s.drag.outgoing.is_none()
+                    && (w.modifiers().shift || unsafe { GetAsyncKeyState(VK_SHIFT as i32) < 0 });
                 s.commit_drop(paths, &dest, moving, cx);
             }))
     }
@@ -451,71 +463,36 @@ impl Board {
         }
     }
     fn export(&mut self, event: &DragMoveEvent<Payload>, w: &mut Window, cx: &mut Context<Self>) {
-        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetCapture, ReleaseCapture};
-        if !self.accepts_drag()
-            || self.drag.outgoing.is_some()
-            || !cx.has_active_drag()
-            || event.event.pressed_button != Some(MouseButton::Left)
-            || Bounds::new(Point::default(), w.viewport_size()).contains(&event.event.position)
+        if event.event.pressed_button != Some(MouseButton::Left) || self.drag.outgoing.is_some() {
+            return;
+        }
+        if let Some(payload) = event.dragged_item().downcast_ref::<Payload>()
+            && payload.origin == cx.weak_entity()
+            && let Some(gesture) = payload.snapshot.get()
         {
-            return;
+            gesture.check(self, event.event.position, w, cx);
         }
-        let Some(hwnd) = super::super::placement::hwnd(w) else {
-            return;
-        };
-        if unsafe { GetCapture() } != hwnd as _ {
-            return;
-        }
-        let Some(payload) = event.dragged_item().downcast_ref::<Payload>() else {
-            return;
-        };
-        let Some(snap) = payload.snapshot.get() else {
-            return;
-        };
-        if payload.origin != cx.weak_entity() || !snap.unchanged(self) {
-            return;
-        }
-        if !cx.stop_active_drag(w) {
-            return;
-        }
-        self.drag.hover = None;
-        self.drag.outgoing = Some(snap.clone());
-        unsafe { ReleaseCapture() };
-        let paths = snap.items.keys().cloned().collect::<Vec<_>>();
-        let started = Instant::now();
-        let task = cx.background_spawn(async move {
-            std::thread::Builder::new()
-                .name("mapped-export".into())
-                .spawn(move || export_copy(hwnd, &paths, started))
-                .map_err(|e| e.to_string())?
-                .join()
-                .map_err(|_| stale())?
-        });
-        cx.spawn(async move |this, cx| {
-            let result = task.await;
-            let _ = this.update(cx, |s, cx| {
-                s.drag.outgoing = None;
-                if let Err(error) = result {
-                    s.error = error;
-                }
-                cx.notify();
-            });
-        })
-        .detach();
     }
 }
-
-fn export_copy(hwnd: isize, paths: &[String], started: Instant) -> Result<(), String> {
-    use windows::Win32::System::Ole::{OleInitialize, OleUninitialize};
-    let payload = files::drag::desktop(paths)?;
-    if started.elapsed() > Duration::from_millis(650) {
-        return Ok(());
+impl Source for Board {
+    type Snapshot = Arc<Selection>;
+    fn valid(&self, snap: &Self::Snapshot) -> bool {
+        self.accepts_drag() && self.drag.outgoing.is_none() && snap.unchanged(self)
     }
-    unsafe { OleInitialize(None) }.map_err(|e| e.to_string())?;
-    // Prepared::start verifies foreground ownership and primary mouse state.
-    let result = payload.start(hwnd as _).map(drop);
-    unsafe { OleUninitialize() };
-    result
+    fn paths(&self, snap: &Self::Snapshot) -> Vec<String> {
+        snap.items.keys().cloned().collect()
+    }
+    fn begin_ole(&mut self, snap: &Self::Snapshot) {
+        self.drag.hover = None;
+        self.drag.outgoing = Some(snap.clone());
+    }
+    fn end_ole(&mut self) {
+        self.drag.outgoing = None;
+    }
+    fn failed(&mut self, message: String, cx: &mut Context<Self>) {
+        self.error = message;
+        cx.notify();
+    }
 }
 
 #[cfg(test)]

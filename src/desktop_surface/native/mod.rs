@@ -165,6 +165,7 @@ struct Scene {
     band: Option<Rect>,
     mouse: (i32, i32),
     dragging: bool,
+    native_drag: Option<u64>,
     notice: Option<(String, Instant)>,
     redraw: bool,
     ready: bool,
@@ -217,6 +218,7 @@ impl Scene {
             band: None,
             mouse: (0, 0),
             dragging: false,
+            native_drag: None,
             moving: None,
             stop_requested: false,
             notice: None,
@@ -403,6 +405,9 @@ impl Scene {
         };
         let err = message["error"].as_str().map(str::to_owned);
         let mut data = message["data"].take();
+        if matches!(reply, Reply::NativeDrag) && self.native_drag == Some(id) {
+            self.native_drag = None;
+        }
         if let Reply::Icons(batch) = reply {
             self.icons_arrived(batch, data);
             return;
@@ -487,6 +492,10 @@ impl Scene {
                         "Some items could not be recycled.",
                     ));
                 }
+                self.load();
+            }
+            Reply::Action if data["shortcutRecycled"] == true => {
+                self.next_bin = Instant::now();
                 self.load();
             }
             Reply::PrepareBin => self.confirm_bin(data),
@@ -805,10 +814,16 @@ pub(super) fn run(
                             s.external(drop)
                         }
                     }
-                    Signal::Drag(drag) => {
-                        s.clear_drag();
-                        if let Err(e) = drag.start(canvas.hwnd() as _) {
-                            s.note(e)
+                    Signal::Drag(id, drag) => {
+                        if s.native_drag == Some(id)
+                            && s.dragging
+                            && files::drag::held(s.hwnd)
+                            && files::drag::outside(s.hwnd, false)
+                        {
+                            s.clear_drag();
+                            if let Err(e) = drag.start(s.hwnd) {
+                                s.note(e)
+                            }
                         }
                     }
                     Signal::BinProgress(progress) => {

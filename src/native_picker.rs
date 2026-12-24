@@ -6,6 +6,7 @@ mod bulk;
 mod data;
 pub(crate) mod desktop_peek;
 pub(crate) mod desktop_prompt;
+mod drag_out;
 mod favorites;
 mod filters;
 pub(crate) mod folder_sizes;
@@ -1321,7 +1322,26 @@ impl Browser {
                     self.browse_archive(w, cx);
                     return;
                 }
-                if let Err(e) = files::open(&path) {
+                if files::shortcut::is_link(Path::new(&path)) {
+                    let owner = placement::hwnd(w).unwrap_or(0);
+                    let generation = self.generation;
+                    let task =
+                        cx.background_spawn(async move { files::shortcut::open(&path, owner) });
+                    cx.spawn_in(w, async move |this, cx| {
+                        let result = task.await;
+                        let _ = this.update_in(cx, |s, w, cx| match result {
+                            Ok(true) => {
+                                if s.generation == generation {
+                                    s.refresh_preserving(w, cx);
+                                }
+                                cx.emit(PaneEvent::Refresh);
+                            }
+                            Err(error) => s.notify_operation(error, true, cx),
+                            Ok(false) => {}
+                        });
+                    })
+                    .detach();
+                } else if let Err(e) = files::open(&path) {
                     self.error = e;
                     cx.notify();
                 }

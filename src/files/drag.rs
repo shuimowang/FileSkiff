@@ -1,7 +1,7 @@
-//! Hand a shelf gesture off to Windows without touching the system clipboard.
+//! Hand a captured file gesture off to Windows without touching the clipboard.
 use super::{GlobalBlock, drop_files};
 use crate::{i18n::t, shelf};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{cell::Cell, path::Path};
 use windows::Win32::{
     Foundation::{HGLOBAL, HWND},
@@ -11,9 +11,19 @@ use windows::Win32::{
     },
     UI::Shell::{SHCreateDataObject, SHDoDragDrop},
 };
-use windows_sys::Win32::UI::{
-    Input::KeyboardAndMouse::{GetAsyncKeyState, VK_ESCAPE, VK_LBUTTON, VK_RBUTTON},
-    WindowsAndMessaging::{GetForegroundWindow, GetSystemMetrics, SM_SWAPBUTTON},
+use windows_sys::Win32::{
+    Foundation::{HWND as RawWindow, POINT},
+    Graphics::Gdi::ClientToScreen,
+    UI::{
+        Input::KeyboardAndMouse::{
+            GetAsyncKeyState, GetCapture, ReleaseCapture, VK_ESCAPE, VK_LBUTTON, VK_RBUTTON,
+        },
+        WindowsAndMessaging::{
+            GA_ROOT, GA_ROOTOWNER, GWL_EXSTYLE, GetAncestor, GetCursorPos, GetSystemMetrics,
+            GetWindowLongPtrW, GetWindowThreadProcessId, SM_SWAPBUTTON, WS_EX_LAYERED,
+            WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WindowFromPoint,
+        },
+    },
 };
 
 pub(crate) struct Prepared {
@@ -43,14 +53,121 @@ pub(crate) fn desktop(paths: &[String]) -> Result<Prepared, String> {
     })
 }
 
-// Wry can receive a drop back into this same window while SHDoDragDrop pumps
-// messages. Mark the source so a self-drop cannot enqueue the shelf again.
+// OLE runs on the owning window's STA and pumps messages. A drop on a
+// different FileSkiff window must still work, even on the same UI thread.
 thread_local! {
-    static ACTIVE: Cell<bool> = const { Cell::new(false) };
+    static SOURCE: Cell<isize> = const { Cell::new(0) };
 }
 
+struct SourceGuard;
+impl Drop for SourceGuard {
+    fn drop(&mut self) {
+        SOURCE.set(0);
+    }
+}
 pub(crate) fn active() -> bool {
-    ACTIVE.get()
+    SOURCE.get() != 0
+}
+pub(crate) fn is_source(hwnd: isize) -> bool {
+    hwnd != 0 && SOURCE.get() == hwnd
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Hit {
+    Inside,
+    Overlay,
+    OtherWindow,
+    External,
+    Unknown,
+}
+
+fn classify(own: bool, owned_popup: bool, style: u32) -> Hit {
+    // A layered window may be a perfectly valid receiver. Ignore only
+    // click-through layers and our own non-activating owned popups.
+    let pass_through = WS_EX_LAYERED | WS_EX_TRANSPARENT;
+    if style & pass_through == pass_through
+        || (own && owned_popup && style & (WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW) != 0)
+    {
+        Hit::Overlay
+    } else if own {
+        Hit::OtherWindow
+    } else {
+        Hit::External
+    }
+}
+
+// Resolve the visible top-level window, not the destination of captured
+// mouse messages. Desktop canvases may themselves be children of Explorer.
+fn window_hit(source: RawWindow, pt: POINT) -> Hit {
+    unsafe {
+        if source.is_null() {
+            return Hit::Unknown;
+        }
+        let under = WindowFromPoint(pt);
+        if under.is_null() {
+            return Hit::Unknown;
+        }
+        if under == source {
+            return Hit::Inside;
+        }
+        let target = GetAncestor(under, GA_ROOT);
+        let origin = GetAncestor(source, GA_ROOT);
+        if origin.is_null() || target.is_null() {
+            return Hit::Unknown;
+        }
+        if origin == target {
+            return Hit::Inside;
+        }
+        let mut pid = 0;
+        if GetWindowThreadProcessId(target, &mut pid) == 0 || pid == 0 {
+            return Hit::Unknown;
+        }
+        let own = pid == std::process::id();
+        classify(
+            own,
+            own && GetAncestor(target, GA_ROOTOWNER) == origin,
+            GetWindowLongPtrW(target, GWL_EXSTYLE) as u32,
+        )
+    }
+}
+
+pub(crate) fn outside(source: isize, outside_client: bool) -> bool {
+    // Keep both calls in the source thread's DPI context. Never interpret
+    // the captured WM_MOUSEMOVE's logical coordinates as screen pixels.
+    let mut pt = POINT::default();
+    if unsafe { GetCursorPos(&mut pt) } == 0 {
+        return outside_client;
+    }
+    match window_hit(source as _, pt) {
+        Hit::Inside | Hit::Overlay => false,
+        Hit::OtherWindow | Hit::External => true,
+        Hit::Unknown => outside_client,
+    }
+}
+
+// Check the queued release itself, even if no mouse move started validation.
+// A quick release over a covering window must never hit a folder behind it.
+pub(crate) fn drop_here(source: isize, x: i32, y: i32) -> bool {
+    let mut pt = POINT { x, y };
+    source != 0
+        && unsafe { ClientToScreen(source as _, &mut pt) } != 0
+        && window_hit(source as _, pt) == Hit::Inside
+}
+
+// Capture is thread-local. Check it on the owner thread before and after
+// asynchronous validation, never from a background worker.
+pub(crate) fn held(source: isize) -> bool {
+    unsafe { source != 0 && GetCapture() == source as RawWindow && pressed() }
+}
+fn pressed() -> bool {
+    unsafe {
+        let primary = if GetSystemMetrics(SM_SWAPBUTTON) == 0 {
+            VK_LBUTTON
+        } else {
+            VK_RBUTTON
+        };
+        GetAsyncKeyState(primary as i32) < 0 && GetAsyncKeyState(VK_ESCAPE as i32) >= 0
+    }
 }
 
 fn format() -> FORMATETC {
@@ -81,52 +198,60 @@ fn data_object(bytes: &[u8]) -> Result<IDataObject, String> {
 }
 
 impl Prepared {
-    pub(crate) fn start(self, hwnd: windows_sys::Win32::Foundation::HWND) -> Result<Value, String> {
-        // Validation runs asynchronously. Never start OLE after the gesture ends.
-        let primary = if unsafe { GetSystemMetrics(SM_SWAPBUTTON) } == 0 {
-            VK_LBUTTON
-        } else {
-            VK_RBUTTON
-        };
-        let owner = unsafe {
-            windows_sys::Win32::UI::WindowsAndMessaging::GetAncestor(
-                hwnd,
-                windows_sys::Win32::UI::WindowsAndMessaging::GA_ROOT,
-            )
-        };
-        if active()
-            || owner.is_null()
-            || unsafe { GetForegroundWindow() } != owner
-            || unsafe { GetAsyncKeyState(primary as i32) } >= 0
-            || unsafe { GetAsyncKeyState(VK_ESCAPE as i32) } < 0
-        {
-            return Ok(json!({"dropped":false}));
+    /// Call on the original OLE-initialized thread, outside any borrowed
+    /// GPUI window or entity. Never re-create a mouse press on late delivery.
+    pub(crate) fn start(self, hwnd: isize) -> Result<(), String> {
+        if active() || !held(hwnd) {
+            return Ok(());
         }
         let object = data_object(&self.bytes)?;
-        // Tao initialized OLE on this UI thread for the native drop target.
-        // Use Shell's default IDropSource for its Esc and button-release handling.
-        ACTIVE.set(true);
-        let result = unsafe {
+        if !held(hwnd) {
+            return Ok(());
+        }
+        SOURCE.set(hwnd);
+        let _guard = SourceGuard;
+        // Another application may have become foreground during the drag.
+        // Ownership of the captured gesture, not focus, authorizes handoff.
+        if unsafe { ReleaseCapture() } == 0 || !pressed() {
+            return Ok(());
+        }
+        unsafe {
             SHDoDragDrop(
-                Some(HWND(hwnd)),
+                Some(HWND(hwnd as _)),
                 &object,
                 None::<&IDropSource>,
                 DROPEFFECT_COPY,
             )
-        };
-        ACTIVE.set(false);
-        let effect = result.map_err(|e| e.to_string())?;
-        Ok(json!({"dropped":effect == DROPEFFECT_COPY}))
+        }
+        .map(drop)
+        .map_err(|e| e.to_string())
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
     use windows::Win32::{
         System::Ole::{OleInitialize, OleUninitialize, ReleaseStgMedium},
         UI::Shell::{DragQueryFileW, HDROP},
     };
+
+    #[test]
+    fn receivers_are_classified_by_window_not_just_process_or_bounds() {
+        assert_eq!(classify(true, false, 0), Hit::OtherWindow);
+        assert_eq!(classify(true, true, WS_EX_TOOLWINDOW), Hit::Overlay);
+        assert_eq!(
+            classify(false, false, WS_EX_LAYERED | WS_EX_NOACTIVATE),
+            Hit::External
+        );
+        assert_eq!(
+            classify(false, false, WS_EX_LAYERED | WS_EX_TRANSPARENT),
+            Hit::Overlay
+        );
+        assert_eq!(classify(false, false, 0), Hit::External);
+        assert!(!drop_here(0, -2400, 500));
+    }
 
     #[test]
     fn shell_receives_unicode_paths_across_directories_and_never_a_replacement() {

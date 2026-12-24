@@ -2,7 +2,7 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[下载 FileSkiff.exe · Windows x64 · 27.14 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.90/FileSkiff.exe) · [2.0.0-preview.90 发布说明](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.90) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.90/SHA256SUMS.txt)
+[下载 FileSkiff.exe · Windows x64 · 27.19 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.92/FileSkiff.exe) · [2.0.0-preview.92 发布说明](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.92) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.92/SHA256SUMS.txt)
 
 青屿把文件搜索、预览和整理放在同一个 Windows 窗口里。按 **Ctrl+F** 找文件，按 **空格** 看内容，用 **F3** 把散落在不同目录的项目放到暂存栏，最后选好目标文件夹再一起复制。
 
@@ -14,11 +14,19 @@
 2. 此预览版未签名，Windows 可能提示「未知发布者」。可用 PowerShell 运行 `Get-FileHash .\FileSkiff.exe -Algorithm SHA256`，与下方校验值核对。
 3. 首次向导可选择启用青屿桌面、将 `fileskiff` 加入用户 PATH。也可以先跳过，之后点侧栏底部的「设置」或按 **F10**。语言默认跟随系统，支持简体中文、繁体中文、英语、日语和韩语。
 
-**2.0.0-preview.90 · SHA-256**
+**2.0.0-preview.92 · SHA-256**
 
-`CB76A48B186990132B8B336A7FF4E1E23578E15F0E8C396863410139896BA03D`
+`54670FF445DF87CC57DE36225F9E864B0453CD75D388F4372FDEB606286FC7B9`
 
-## 本次更新 · 定位文件与调整布局
+## 本次更新 · 跨窗口拖放与失效快捷方式
+
+**拖到其他应用。** 即使青屿已最大化，也能把文件、文件夹或混合选区直接拖到覆盖在上方的接收窗口，例如置顶的收藏面板。等对方显示可放下的提示再松手，按 **Esc** 可取消。青屿向其他应用仅提供复制操作，保留源文件，不改动剪贴板。双栏内仍可按住 **Shift** 拖动来移动文件。
+
+**找不到快捷方式的目标时。** 打开 `.lnk` 时，如果原路径已失效，Windows 也找不到移走的目标，青屿会显示原路径。默认选中**保留**，直接关闭提示也会保留。可以先点**属性**核对，再决定是否**移入回收站**。回收前会再次检查，只处理这一个 `.lnk`。如果目标已恢复或快捷方式已变化，青屿会保留它。
+
+提示仅适用于快捷方式和目标都位于本地固定磁盘且能确认目标缺失的情况。预览不会触发提示。对于网络位置、可移动设备、特殊系统链接或权限不足的情况，青屿不会建议清理。
+
+## 定位文件与调整布局
 
 **跳到某个文件。** 点一下文件列表，直接输入 `am` 就能选中 `Amber`，其他项目仍然可见。连续按 `a`，可在 `Alpha`、`Amber`、`Atlas` 之间循环。
 
@@ -128,7 +136,7 @@ fileskiff --query active --json
 在 Windows x64 安装 [Rust stable MSVC](https://rustup.rs/)、Visual Studio Build Tools 的「使用 C++ 的桌面开发」工作负载及 Windows SDK，在开发者 PowerShell 中运行以下命令。
 
 ```powershell
-git clone --branch v2.0.0-preview.90 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.92 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1

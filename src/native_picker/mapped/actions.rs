@@ -422,19 +422,28 @@ impl Board {
         match command {
             Open if current.is_some_and(|i| i.dir) => self.navigate(path, w, cx),
             Open if !paths.is_empty() => {
-                self.background(
-                    move || {
-                        if path.to_ascii_lowercase().ends_with(".lnk")
-                            && let Some(dir) = crate::previews::linked_directory(Path::new(&path))
-                        {
-                            spawn_window(&dir, &roots, true)
-                        } else {
-                            files::open(&path)
+                let owner = super::super::placement::hwnd(w).unwrap_or(0);
+                let task = cx.background_spawn(async move {
+                    if files::shortcut::is_link(Path::new(&path))
+                        && let Some(dir) = crate::previews::linked_directory(Path::new(&path))
+                    {
+                        spawn_window(&dir, &roots, true).map(|_| false)
+                    } else {
+                        files::shortcut::open(&path, owner)
+                    }
+                });
+                cx.spawn_in(w, async move |this, cx| {
+                    let result = task.await;
+                    let _ = this.update_in(cx, |s, w, cx| {
+                        match result {
+                            Ok(true) => s.watch_refresh(w, cx),
+                            Err(e) => s.error = e,
+                            Ok(false) => {}
                         }
-                    },
-                    "",
-                    cx,
-                );
+                        cx.notify();
+                    });
+                })
+                .detach();
             }
             OpenInTab => self.add_path(path, w, cx),
             OpenHere => self.background(move || spawn_window(&dest, &roots, true), "", cx),

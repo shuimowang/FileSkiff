@@ -2121,5 +2121,8 @@
   "This key is used for editing text. Try another.": "テキスト編集用のキーです。他のキーを選んでください。",
   "Use a Ctrl or Alt shortcut, or F1–F24.": "Ctrl または Alt を含む組み合わせ、または F1～F24 を押してください。",
   "This shortcut is already assigned to this command.": "このコマンドにはすでに割り当てられています。",
-  "Toggle focused item selection": "フォーカスした項目の選択を切り替える"
+  "Toggle focused item selection": "フォーカスした項目の選択を切り替える",
+  "The target of “{name}” was not found": "「{name}」のリンク先が見つかりません",
+  "The original target path is missing:\n{target}\n\nMove this shortcut to the Recycle Bin? Only the shortcut will be removed. The target file or folder will be left alone.": "元のリンク先が見つかりません。\n{target}\n\nこのショートカットをごみ箱に移動しますか？リンク先のファイルやフォルダーは削除されません。",
+  "The shortcut or its target changed. The shortcut was kept.": "ショートカットまたはリンク先が変更されたため、ショートカットを残しました。"
 }
