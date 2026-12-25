@@ -149,7 +149,7 @@ impl Browser {
                         .child(
                             div()
                                 .truncate()
-                                .text_size(px(11.))
+                                .text_size(px(12.))
                                 .text_color(p.dim)
                                 .child(path.clone()),
                         ),
@@ -181,7 +181,7 @@ impl Browser {
             .max_w_full()
             .p_2()
             .rounded_lg()
-            .bg(p.panel)
+            .bg(p.group)
             .border_1()
             .border_color(p.edge)
             .shadow_lg()

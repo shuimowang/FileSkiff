@@ -142,7 +142,8 @@ impl Browser {
             .p_5()
             .gap_3()
             .text_color(p.ink)
-            .text_size(px(13.))
+            .text_size(px(appearance::BODY))
+            .line_height(px(appearance::LINE))
             .shadow_lg()
             .child(
                 div()
@@ -155,13 +156,19 @@ impl Browser {
                             .flex_1()
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_size(px(16.))
+                            .line_height(px(22.))
                             .child(t("未能移入回收站", "Could not recycle")),
                     )
-                    .child(format!("{} / {size}", n + 1)),
+                    .child(
+                        div()
+                            .text_size(px(appearance::META))
+                            .text_color(p.dim)
+                            .child(format!("{} / {size}", n + 1)),
+                    ),
             )
             .child(
                 div()
-                    .bg(p.panel)
+                    .bg(p.group)
                     .rounded_md()
                     .p_2()
                     .child(item["path"].as_str().unwrap_or_default().to_string()),
@@ -195,7 +202,11 @@ impl Browser {
                 row = row.child(
                     div()
                         .id(("request-close", i))
-                        .cursor_pointer()
+                        .role(Role::Button)
+                        .aria_label(label)
+                        .flex_none()
+                        .hover(move |el| el.bg(p.over))
+                        .when(armed, |el| el.font_weight(FontWeight::SEMIBOLD))
                         .text_color(if armed { p.danger } else { p.active })
                         .child(label)
                         .on_click(cx.listener(move |s, _, _, cx| {
@@ -241,6 +252,7 @@ impl Browser {
         }
         footer = footer.child(div().flex_1()).child(
             action("close-review", t("关闭", "Close"), p, false)
+                .when(busy, |el| el.opacity(0.45).cursor_default())
                 .tooltip(crate::native_picker::view::hint(t("关闭", "Close"), "Esc"))
                 .on_click(cx.listener(|s, _, _, cx| {
                     if !s.ops.active() {

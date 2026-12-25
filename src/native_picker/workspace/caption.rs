@@ -51,22 +51,6 @@ pub(super) fn drag() -> Div {
         .window_control_area(WindowControlArea::Drag)
 }
 
-pub(super) fn interface_font() -> Font {
-    static FONT: OnceLock<Font> = OnceLock::new();
-    FONT.get_or_init(|| {
-        let mut ui = font("Segoe UI");
-        ui.fallbacks = Some(FontFallbacks::from_fonts(vec![
-            "Microsoft YaHei UI".into(),
-            "Microsoft JhengHei UI".into(),
-            "Yu Gothic UI".into(),
-            "Malgun Gothic".into(),
-            "Segoe UI Emoji".into(),
-        ]));
-        ui
-    })
-    .clone()
-}
-
 impl Workspace {
     pub(super) fn caption(&self, p: Palette, w: &Window, cx: &mut Context<Self>) -> Div {
         let maximized = w.is_maximized();
@@ -115,9 +99,9 @@ impl Workspace {
             .items_center()
             .w_full()
             .h(px(HEIGHT))
-            .bg(p.panel)
+            .bg(p.titlebar)
             .border_b_1()
-            .border_color(p.edge)
+            .border_color(p.divider)
             .child(
                 div()
                     .relative()

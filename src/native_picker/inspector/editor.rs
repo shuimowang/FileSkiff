@@ -164,9 +164,9 @@ impl Inspector {
             .px_3()
             .py_2()
             .flex_none()
-            .bg(p.bg)
+            .bg(p.chrome)
             .border_b_1()
-            .border_color(p.edge)
+            .border_color(p.divider)
             .text_size(px(13.));
         if d.confirm {
             bar = bar

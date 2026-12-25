@@ -1,6 +1,7 @@
 //! The native Recycle Bin uses opaque, window-local deletion tickets. Original
 //! paths are for display and copy only. Scoped profiles never construct a Bin.
 use super::{
+    appearance::{BODY, LINE, META},
     view::{Palette, action, bytes, glyph, icon_button},
     *,
 };
@@ -442,8 +443,9 @@ impl Browser {
             .gap_1()
             .flex()
             .flex_none()
+            .bg(p.chrome)
             .border_b_1()
-            .border_color(p.edge);
+            .border_color(p.divider);
         for (id, kind, name) in [
             ("restore", Op::Restore, t("还原所选", "Restore selected")),
             ("delete", Op::Delete, t("永久删除", "Delete permanently")),
@@ -465,8 +467,11 @@ impl Browser {
                     })
                     .h(px(30.))
                     .px_2()
-                    .text_size(px(12.))
-                    .when(!enabled, |d| d.opacity(0.45))
+                    .text_size(px(META))
+                    .line_height(px(18.))
+                    .border_color(transparent_black())
+                    .bg(p.chrome)
+                    .when(!enabled, |d| d.opacity(0.45).cursor_default())
                     .when(enabled, |d| {
                         d.text_color(if kind == Op::Restore {
                             p.active
@@ -484,7 +489,7 @@ impl Browser {
                     t("复制原路径", "Copy original path"),
                     "Ctrl+C",
                 ))
-                .when(!selected, |d| d.opacity(0.45))
+                .when(!selected, |d| d.opacity(0.45).cursor_default())
                 .when(selected, |d| {
                     d.on_click(cx.listener(|s, _, _, cx| s.bin_copy(cx)))
                 }),
@@ -521,9 +526,11 @@ impl Browser {
                     .flex_none()
                     .h(px(36.))
                     .gap_2()
-                    .bg(p.soft)
-                    .child(glyph("\u{e74d}").text_color(p.active))
-                    .child(div().text_color(p.active).child(title))
+                    .bg(p.bg)
+                    .text_size(px(BODY))
+                    .line_height(px(LINE))
+                    .child(glyph("\u{e74d}").text_color(p.bin))
+                    .child(div().font_weight(FontWeight::MEDIUM).child(title))
                     .child(div().flex_1())
                     .child(
                         icon_button("bin-back", "\u{e711}", p)
@@ -546,7 +553,8 @@ impl Browser {
                 div()
                     .px_3()
                     .py_2()
-                    .text_size(px(12.))
+                    .text_size(px(META))
+                    .line_height(px(18.))
                     .text_color(if b.failed { p.danger } else { p.active })
                     .line_clamp(4)
                     .child(b.note.clone()),
@@ -572,7 +580,21 @@ impl Browser {
                         .items_center()
                         .justify_center()
                         .flex_1()
+                        .flex_col()
+                        .gap_3()
+                        .text_size(px(BODY))
+                        .line_height(px(LINE))
                         .text_color(p.dim)
+                        .when(b.task.is_none(), |d| {
+                            let icon = if b.failed || b.partial {
+                                "\u{e7ba}"
+                            } else if b.needle.is_empty() {
+                                "\u{e74d}"
+                            } else {
+                                "\u{e721}"
+                            };
+                            d.child(glyph(icon).text_size(px(28.)).text_color(p.subtle))
+                        })
                         .child(empty),
                 )
                 .into_any_element();
@@ -583,8 +605,12 @@ impl Browser {
             .flex_none()
             .flex()
             .items_center()
-            .text_size(px(12.))
+            .text_size(px(META))
+            .line_height(px(18.))
             .text_color(p.dim)
+            .bg(p.chrome)
+            .border_b_1()
+            .border_color(p.divider)
             .child(div().flex_1().child(format!(
                 "{}  ·  {}",
                 t("名称", "Name"),
@@ -614,8 +640,10 @@ impl Browser {
                                 .px_3()
                                 .h(px(51.))
                                 .gap_2()
-                                .when(chosen, |d| d.bg(p.soft))
-                                .hover(move |d| d.bg(if chosen { p.soft } else { p.over }))
+                                .text_size(px(BODY))
+                                .line_height(px(LINE))
+                                .when(chosen, |d| d.bg(p.selected))
+                                .hover(move |d| d.bg(if chosen { p.selected } else { p.over }))
                                 .child(
                                     glyph(if r.is_dir { "\u{e8b7}" } else { "\u{e7c3}" })
                                         .text_color(p.dim),
@@ -630,7 +658,8 @@ impl Browser {
                                         .child(
                                             div()
                                                 .truncate()
-                                                .text_size(px(11.))
+                                                .text_size(px(META))
+                                                .line_height(px(18.))
                                                 .text_color(p.dim)
                                                 .child(r.original.clone()),
                                         ),
@@ -674,10 +703,11 @@ impl Browser {
             .flex_none()
             .px_3()
             .py_2()
-            .text_size(px(12.))
+            .text_size(px(META))
+            .line_height(px(18.))
             .text_color(p.dim)
             .border_t_1()
-            .border_color(p.edge)
+            .border_color(p.divider)
             .child(format!(
                 "{} / {} {}",
                 b.selected.len(),
@@ -702,7 +732,8 @@ impl Browser {
             .rounded_lg()
             .bg(p.bg)
             .text_color(p.ink)
-            .text_size(px(14.))
+            .text_size(px(BODY))
+            .line_height(px(LINE))
             .p_5()
             .gap_4()
             .shadow_lg();
@@ -721,9 +752,14 @@ impl Browser {
             panel = panel
                 .child(
                     div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
                         .text_size(px(16.))
+                        .line_height(px(22.))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child(title),
+                        .child(glyph("\u{e7ba}").text_color(p.danger))
+                        .child(div().flex_1().min_w_0().child(title)),
                 )
                 .child(div().text_color(p.dim).child(explanation))
                 .child(
@@ -743,10 +779,15 @@ impl Browser {
                             action(
                                 "confirm-delete",
                                 t("永久删除", "Delete permanently"),
-                                p,
+                                // The common button also derives its hover and
+                                // border from active. Keep the danger role there.
+                                Palette {
+                                    active: p.danger,
+                                    on_active: p.bg,
+                                    ..p
+                                },
                                 true,
                             )
-                            .bg(p.danger)
                             .on_click(cx.listener(|s, _, w, cx| s.bin_confirm(w, cx))),
                         ),
                 );

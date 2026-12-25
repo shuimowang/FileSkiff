@@ -1,29 +1,12 @@
 use super::*;
 
-fn card(p: Palette) -> Div {
-    div()
-        .w_full()
-        .flex()
-        .flex_col()
-        .flex_shrink_0()
-        .rounded(px(10.))
-        .bg(p.panel)
-        .border_1()
-        .border_color(p.edge)
-        .px(px(15.))
-        .text_color(p.ink)
-}
+use super::super::settings::{card, note};
+
 fn separator(p: Palette) -> Div {
-    div().w_full().h(px(1.)).bg(p.edge)
+    div().w_full().flex_none().h(px(1.)).bg(p.divider)
 }
-fn note(text: impl Into<SharedString>, p: Palette) -> Div {
-    let text: SharedString = text.into();
-    div()
-        .text_size(px(12.5))
-        .line_height(px(18.))
-        .text_color(p.dim)
-        .child(text)
-}
+const ICON_SLOT: f32 = 16.;
+const ROW_GAP: f32 = 12.;
 fn row(
     title: &'static str,
     hint: &str,
@@ -36,19 +19,25 @@ fn row(
         .min_w_0()
         .flex()
         .flex_col()
-        .gap(px(3.))
-        .text_size(px(14.))
-        .child(div().font_weight(FontWeight::MEDIUM).child(title))
+        .gap(px(2.))
+        .text_size(px(13.))
+        .child(title)
         .when(!hint.is_empty(), |d| d.child(note(hint.to_owned(), p)));
     div()
         .flex()
         .items_center()
-        .gap(px(12.))
-        .py(px(13.))
+        .gap(px(ROW_GAP))
+        .min_h(px(54.))
+        .py(px(11.))
         .w_full()
         .flex_shrink_0()
         .when(!symbol.is_empty(), |d| {
-            d.child(glyph(symbol).text_color(p.dim).flex_shrink_0())
+            d.child(
+                glyph(symbol)
+                    .w(px(ICON_SLOT))
+                    .text_color(p.dim)
+                    .flex_shrink_0(),
+            )
         })
         .child(copy)
         .child(control)
@@ -143,14 +132,21 @@ impl SystemSettings {
             div()
                 .text_size(px(12.))
                 .text_color(p.active)
-                .when(bg["tray"] == true, |b| b.child(t("运行中", "Running")))
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .flex_none()
+                .when(bg["tray"] == true, |b| {
+                    b.child(div().size(px(6.)).rounded_full().bg(p.active))
+                        .child(t("运行中", "Running"))
+                })
                 .into_any_element()
         };
-        card(p).child(row(login,hint,"\u{e768}",self.standby_switch("startup",login,p,cx),p))
+        card(p).child(row(login,hint,"",self.standby_switch("startup",login,p,cx),p))
             .child(separator(p))
             .child(row(t("关闭所有窗口后仍在系统托盘运行","FileSkiff stays in the system tray when all windows close"),
                 t("单击托盘图标可重新打开。右键选择「退出青屿」可停止监控并完全退出。","Click the tray icon to reopen FileSkiff. Right-click it and choose Exit FileSkiff to stop monitoring and quit."),
-                "\u{e70e}",button,p))
+                "",button,p))
     }
     fn desktop(&self, p: Palette, cx: &mut Context<Self>) -> Div {
         let bg = &self.state.background;
@@ -211,7 +207,7 @@ impl SystemSettings {
                 .justify_center()
                 .px_3()
                 .py(px(6.))
-                .text_size(px(12.5))
+                .text_size(px(12.))
                 .rounded_md()
                 .when(current, |b| b.bg(p.soft).text_color(p.active))
                 .when(!can_edit, |b| b.opacity(0.6))
@@ -280,7 +276,7 @@ impl SystemSettings {
                     .py_1()
                     .child(
                         div()
-                            .text_size(px(14.))
+                            .text_size(px(13.))
                             .child(t("桌面图标大小", "Desktop icon size")),
                     )
                     .child(sizes),
@@ -291,7 +287,7 @@ impl SystemSettings {
         div()
             .flex()
             .flex_col()
-            .gap(px(12.))
+            .gap(px(16.))
             .child(main)
             .child(options)
             .child(card(p).child(row(t("原生映射窗口","Native folder board"),
@@ -425,6 +421,7 @@ impl SystemSettings {
             group = group.child(
                 note(info.to_owned(), p)
                     .pb_3()
+                    .pl(px(ICON_SLOT + ROW_GAP))
                     .when(conflict || failure.is_some(), |d| d.text_color(p.danger)),
             );
         }
@@ -482,29 +479,42 @@ impl SystemSettings {
         };
         group = group
             .child(separator(p))
-            .child(row(
-                auto,
-                &auto_hint,
-                "",
-                self.standby_switch("dialogAuto", auto, p, cx),
-                p,
-            ))
+            .child(
+                row(
+                    auto,
+                    &auto_hint,
+                    "",
+                    self.standby_switch("dialogAuto", auto, p, cx),
+                    p,
+                )
+                .pl(px(ICON_SLOT + ROW_GAP)),
+            )
             .child(separator(p))
-            .child(row(
-                keys,
-                &key_hint,
-                "",
-                self.standby_switch("dialogKeys", keys, p, cx),
-                p,
-            ));
+            .child(
+                row(
+                    keys,
+                    &key_hint,
+                    "",
+                    self.standby_switch("dialogKeys", keys, p, cx),
+                    p,
+                )
+                .pl(px(ICON_SLOT + ROW_GAP)),
+            );
         let names = state["dialogExcluded"]
             .as_array()
             .map_or(&[][..], |v| v.as_slice());
         let enabled = self.can_edit() && state["dialogs"] == true;
         let disclosure = div()
             .id("exclusions")
+            .role(Role::Button)
+            .aria_label(t("排除的应用", "Excluded apps"))
+            .aria_expanded(self.show_exclusions)
+            .tab_index(0)
+            .rounded_md()
+            .focus_visible(move |d| d.bg(p.soft))
+            .hover(move |d| d.bg(p.over))
             .flex()
-            .gap_2()
+            .gap(px(ROW_GAP))
             .items_center()
             .py_3()
             .text_size(px(13.))
@@ -516,6 +526,7 @@ impl SystemSettings {
                 } else {
                     "\u{e76c}"
                 })
+                .w(px(ICON_SLOT))
                 .text_size(px(11.)),
             )
             .child(t("排除的应用", "Excluded apps"))
@@ -532,6 +543,7 @@ impl SystemSettings {
                     d.on_click(cx.listener(|s, _, _, cx| s.add_exclusion(cx)))
                 });
             let mut sub = div()
+                .pl(px(ICON_SLOT + ROW_GAP))
                 .flex()
                 .flex_col()
                 .pb_3()
@@ -549,10 +561,10 @@ impl SystemSettings {
                         .gap_2()
                         .items_center()
                         .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .child(Input::new(&self.excluded).disabled(!enabled)),
+                            div().flex_1().min_w_0().child(
+                                super::super::view::field(Input::new(&self.excluded), p)
+                                    .disabled(!enabled),
+                            ),
                         )
                         .child(add),
                 );
@@ -572,7 +584,7 @@ impl SystemSettings {
                         .flex()
                         .items_center()
                         .rounded_md()
-                        .bg(p.bg)
+                        .bg(p.field)
                         .pl_2()
                         .child(div().flex_1().truncate().text_size(px(13.)).child(name))
                         .child(remove),
@@ -659,7 +671,7 @@ impl SystemSettings {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .text_size(px(12.5))
+                    .text_size(px(12.))
                     .child(div().w(px(113.)).text_color(p.dim).child(label))
                     .child(
                         div()
@@ -671,7 +683,7 @@ impl SystemSettings {
                             .rounded_md()
                             .px_2()
                             .py_1()
-                            .bg(p.bg)
+                            .bg(p.field)
                             .hover(move |d| d.bg(p.over))
                             .child(command.clone())
                             .on_click(cx.listener(move |_, _, _, cx| cx.emit(HelpTopic(key)))),
@@ -722,19 +734,18 @@ impl SystemSettings {
                 "Use Win+E to open FileSkiff or bring back your most recent window.",
             )
         };
-        let win = card(p).child(row(
+        let win = row(
             name,
             hint,
             "\u{e765}",
             self.standby_switch("winE", name, p, cx),
             p,
-        ));
+        );
         div()
             .flex()
             .flex_col()
             .gap(px(12.))
-            .child(self.shell_card(false, p, cx))
-            .child(win)
+            .child(self.shell_card(false, p, cx).child(separator(p)).child(win))
             .child(self.dialogs(p, cx))
             .child(self.shell_card(true, p, cx))
             .child(self.examples(p, cx))
@@ -774,7 +785,7 @@ impl Render for SystemSettings {
             panel = panel.child(note(protected(), p).text_color(p.dim));
         }
         let problem = !messages.is_empty();
-        if !normal || problem {
+        if problem || (!normal && (self.loading || self.writing || retry)) {
             let text = if problem {
                 messages.join("\n")
             } else if self.writing {
@@ -784,10 +795,6 @@ impl Render for SystemSettings {
             } else {
                 String::new()
             };
-            let update = action("system-refresh", t("刷新状态", "Refresh status"), p, false)
-                .when(!self.loading && !self.writing, |d| {
-                    d.on_click(cx.listener(|s, _, _, cx| s.run(None, cx)))
-                });
             panel = panel.child(
                 div()
                     .flex()
@@ -802,7 +809,15 @@ impl Render for SystemSettings {
                     .when(retry && !scoped, |d| {
                         d.child(self.retry("resume-services", t("重试", "Retry"), p, cx))
                     })
-                    .child(update),
+                    .when(normal, |d| {
+                        d.child(
+                            action("system-refresh", t("刷新状态", "Refresh status"), p, false)
+                                .when(self.can_refresh(), |d| {
+                                    d.on_click(cx.listener(|s, _, _, cx| s.refresh(cx)))
+                                })
+                                .when(!self.can_refresh(), |d| d.opacity(0.5).cursor_default()),
+                        )
+                    }),
             );
         }
         panel.child(controls)

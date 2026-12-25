@@ -4,7 +4,7 @@ mod results;
 
 use super::{
     Browser, Input, InputEvent, InputState,
-    view::{Palette, glyph, icon_button},
+    view::{Palette, field, glyph, icon_button},
 };
 use crate::i18n::t;
 use gpui::{prelude::*, *};
@@ -464,27 +464,49 @@ const TYPE_SYMBOLS: [(&str, u32, u32); 10] = [
     ("\u{e943}", 0x147566, 0x66ddc5),
 ];
 fn chip(id: usize, name: &'static str, selected: bool, p: Palette) -> Stateful<Div> {
+    let category = id / 32;
+    let option = id % 32;
     div()
         .id(("filter", id))
         .flex()
+        .flex_none()
         .items_center()
+        .gap_1p5()
         .px_2()
         .h(px(26.))
         .rounded_md()
-        .cursor_pointer()
         .text_size(px(12.))
+        .line_height(px(18.))
+        .text_color(if category == 8 { p.dim } else { p.ink })
         .when(selected, |d| {
             d.bg(p.soft)
                 .text_color(p.active)
-                .font_weight(FontWeight::SEMIBOLD)
+                .font_weight(FontWeight::MEDIUM)
         })
-        .hover(move |d| d.bg(if selected { p.soft } else { p.over }))
-        .when(id / 32 == 2, |d| {
-            let (icon, light, dark) = TYPE_SYMBOLS[id % 32];
-            d.gap_1().child(
-                glyph(icon)
+        .hover(move |d| {
+            d.bg(if selected { p.soft } else { p.over })
+                .text_color(p.active)
+        })
+        .when(category == 0 || category == 6, |d| {
+            let icon = match (category, option) {
+                (0, 0) => "\u{e721}",
+                (0, _) => "\u{e8b7}",
+                _ => "\u{e71c}",
+            };
+            d.child(glyph(icon).text_size(px(13.)))
+        })
+        .when(category == 2, |d| {
+            // Selected types keep the same icon lane, even when wrapping.
+            let (icon, light, dark) = TYPE_SYMBOLS[option];
+            d.child(
+                glyph(if selected { "\u{e73e}" } else { icon })
+                    .w(px(14.))
                     .text_size(px(13.))
-                    .text_color(rgb(if p.bg.l < 0.5 { dark } else { light })),
+                    .text_color(if selected {
+                        p.active
+                    } else {
+                        rgb(if p.bg.l < 0.5 { dark } else { light }).into()
+                    }),
             )
         })
         .child(name)
@@ -571,10 +593,12 @@ impl Browser {
             .flex_wrap()
             .items_center()
             .gap_1()
-            .px_2()
+            .px_3()
             .py_1()
-            .border_b_1()
-            .border_color(p.edge)
+            .bg(p.bg)
+            .when(self.search.expanded, |d| {
+                d.border_b_1().border_color(p.divider)
+            })
             .child(button(0, 0, t("全盘", "All drives"), !q.scope))
             .child(button(
                 0,
@@ -582,7 +606,7 @@ impl Browser {
                 t("当前目录及子目录", "Current folder and subfolders"),
                 q.scope,
             ))
-            .child(div().w(px(1.)).h(px(16.)).bg(p.edge))
+            .child(div().w(px(1.)).h(px(16.)).mx_1().bg(p.edge))
             .child(button(1, 0, t("全部", "All"), q.kind == 0))
             .child(button(1, 1, t("文件", "Files"), q.kind == 1))
             .child(button(1, 2, t("文件夹", "Folders"), q.kind == 2))
@@ -596,9 +620,16 @@ impl Browser {
                     self.search.expanded || q.count() > 0,
                 )
                 .when(q.count() > 0, |d| {
-                    d.gap_1()
-                        .child(div().text_size(px(11.)).child(q.count().to_string()))
-                }),
+                    d.child(div().text_size(px(11.)).child(q.count().to_string()))
+                })
+                .child(
+                    glyph(if self.search.expanded {
+                        "\u{e70e}"
+                    } else {
+                        "\u{e70d}"
+                    })
+                    .text_size(px(10.)),
+                ),
             )
             .child(button(8, 0, t("重置", "Reset"), false))
             .child(
@@ -616,21 +647,40 @@ impl Browser {
             .flex()
             .flex_col()
             .flex_shrink_0()
-            .bg(p.panel)
+            .bg(p.chrome)
             .border_b_1()
-            .border_color(p.edge)
+            .border_color(p.divider)
             .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
             .id("search-options")
             .on_click(|_, _, cx| cx.stop_propagation())
             .child(first);
         if self.search.expanded {
+            // Keep wrapped choices aligned with their first choice. Stack the
+            // label only when the pane cannot fit a separate label column.
+            let stacked = self.pane_width < 370.;
+            let label_width = 76.;
+            let stack_fields = self.pane_width < 450.;
+            let input_row = || {
+                div()
+                    .flex()
+                    .gap_2()
+                    .flex_none()
+                    .when(!stacked, |d| d.ml(px(label_width)))
+                    .when(stack_fields, |d| d.flex_col())
+            };
+            let input_slot = || {
+                div()
+                    .min_w_0()
+                    .when(stack_fields, |d| d.w_full().flex_none())
+                    .when(!stack_fields, |d| d.flex_1())
+            };
             let mut group = div()
                 .id("search-groups")
                 .flex()
                 .flex_col()
                 .px_3()
-                .py_1()
-                .gap_1()
+                .py_2()
+                .gap_1p5()
                 .max_h(px((f32::from(w.viewport_size().height)
                     - if self.pane_width < 510. { 412. } else { 354. })
                 .clamp(56., 212.)))
@@ -643,29 +693,23 @@ impl Browser {
                 if q.kind == 2 && category != 3 {
                     continue;
                 }
-                let mut line = div()
+                let mut choices_row = div()
                     .flex()
                     .flex_wrap()
                     .items_center()
                     .gap_1()
-                    .flex_shrink_0()
-                    .child(
-                        div()
-                            .text_size(px(12.))
-                            .text_color(p.dim)
-                            .min_w(px(65.))
-                            .child(title),
-                    );
+                    .min_w_0()
+                    .when(!stacked, |d| d.flex_1());
                 for (idx, name) in choices.into_iter().enumerate() {
                     let selected = match category {
                         2 => q.groups.contains(&idx),
                         3 => q.date == idx,
                         _ => q.size == idx,
                     };
-                    line = line.child(button(category, idx, name, selected));
+                    choices_row = choices_row.child(button(category, idx, name, selected));
                 }
                 if category == 3 || category == 4 {
-                    line = line.child(button(
+                    choices_row = choices_row.child(button(
                         category,
                         7,
                         t("自定义", "Custom"),
@@ -677,34 +721,44 @@ impl Browser {
                     ));
                 }
                 if category == 3 {
-                    line = line.child(button(
+                    choices_row = choices_row.child(button(
                         7,
                         0,
                         t("更多条件", "More filters"),
                         self.search.advanced,
                     ));
                 }
+                let line = div()
+                    .flex()
+                    .flex_none()
+                    .min_w_0()
+                    .when(stacked, |d| d.flex_col().gap_1())
+                    .child(
+                        div()
+                            .pl_1()
+                            .flex_none()
+                            .text_size(px(12.))
+                            .line_height(px(18.))
+                            .text_color(p.dim)
+                            .when(!stacked, |d| d.w(px(label_width)).pt_1())
+                            .child(title),
+                    )
+                    .child(choices_row);
                 group = group.child(line);
                 if let Some(fields) = &self.search.range
                     && ((category == 3 && q.date == 7) || (category == 4 && q.size == 7))
                 {
                     let start = if category == 3 { 0 } else { 2 };
                     group = group.child(
-                        div()
-                            .flex()
-                            .gap_2()
-                            .flex_shrink_0()
+                        input_row()
                             .items_center()
-                            .when(self.pane_width > 560., |d| d.ml(px(69.)).max_w(px(520.)))
-                            .child(div().min_w_0().flex_1().child(Input::new(&fields[start])))
-                            .child(div().text_color(p.dim).child("–"))
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .flex_1()
-                                    .child(Input::new(&fields[start + 1])),
-                            )
-                            .when(category == 4, |d| {
+                            .max_w(px(520.))
+                            .child(input_slot().child(field(Input::new(&fields[start]), p)))
+                            .when(!stack_fields, |d| {
+                                d.child(div().text_color(p.dim).child("–"))
+                            })
+                            .child(input_slot().child(field(Input::new(&fields[start + 1]), p)))
+                            .when(category == 4 && !stack_fields, |d| {
                                 d.child(div().text_size(px(12.)).text_color(p.dim).child("MB"))
                             }),
                     );
@@ -712,25 +766,12 @@ impl Browser {
             }
             if self.search.advanced {
                 group = group.child(
-                    div()
-                        .flex()
-                        .flex_shrink_0()
-                        .gap_2()
+                    input_row()
                         .py_1()
                         .when(q.kind != 2, |d| {
-                            d.child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .child(Input::new(&self.search.extra)),
-                            )
+                            d.child(input_slot().child(field(Input::new(&self.search.extra), p)))
                         })
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .child(Input::new(&self.search.exclude)),
-                        ),
+                        .child(input_slot().child(field(Input::new(&self.search.exclude), p))),
                 );
             }
             panel = panel.child(group);
@@ -757,12 +798,13 @@ impl Browser {
             .items_center()
             .gap_1()
             .flex_shrink_0()
-            .px_2()
-            .h(px(33.))
+            .px_3()
+            .h(px(32.))
             .text_size(px(12.))
+            .line_height(px(18.))
             .text_color(p.dim)
             .border_b_1()
-            .border_color(p.edge);
+            .border_color(p.divider);
         let live = page.active && !self.busy;
         if live && page.suggested {
             stats = stats.child(
@@ -791,7 +833,7 @@ impl Browser {
             } else {
                 format!("{count} {}", t("项", "items"))
             };
-            stats = stats.child(div().flex_none().child(label));
+            stats = stats.child(div().flex_none().text_color(p.ink).child(label));
             if !narrow {
                 stats = stats.child(
                     div()

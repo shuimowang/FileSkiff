@@ -78,7 +78,11 @@ impl Render for ModuleCard {
                     .flex_1()
                     .child(title(t("模块状态", "Module status"), p)),
             )
-            .child(t("私有工作集", "Private working set"));
+            .child(
+                div()
+                    .text_size(px(12.))
+                    .child(t("私有工作集", "Private working set")),
+            );
         let mut panel = card(p).gap_0().py_2().child(heading.h(px(32.)));
         let sample = match &self.sample {
             Some(Ok(snapshot)) => snapshot,
@@ -124,7 +128,7 @@ impl Render for ModuleCard {
                 .gap_2()
                 .rounded_md()
                 .hover(move |d| d.bg(p.over))
-                .child(glyph(icon).text_color(color))
+                .child(glyph(icon).text_color(p.subtle))
                 .child(
                     div()
                         .flex_1()
@@ -156,6 +160,7 @@ impl Render for ModuleCard {
                         .items_center()
                         .gap_2()
                         .child(div().size(px(6.)).rounded_full().bg(color))
+                        .text_size(px(12.))
                         .child(if running {
                             t("运行中", "Running")
                         } else if module.unverified {
@@ -193,7 +198,7 @@ impl Render for ModuleCard {
                 .mt_1()
                 .h(px(30.))
                 .border_t_1()
-                .border_color(p.edge)
+                .border_color(p.divider)
                 .flex()
                 .items_center()
                 .justify_between()

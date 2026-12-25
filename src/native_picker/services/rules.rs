@@ -169,13 +169,12 @@ impl Panel {
             }
             let mut row = line()
                 .py_2()
-                .border_b_1()
-                .border_color(p.edge)
+                .when(index > 0, |d| d.border_t_1().border_color(p.divider))
                 .child(
                     col()
                         .gap_1()
                         .w(px(143.))
-                        .child(caption(label).text_color(p.active))
+                        .child(caption(label).text_color(p.ink))
                         .child(note(time, p)),
                 )
                 .child(info);
@@ -226,13 +225,16 @@ impl Panel {
         if !problem.is_empty() {
             body = body.child(note(problem.to_owned(), p).text_color(p.danger))
         } else if paused {
-            body = body.child(note(
-                t(
-                    "监控服务未运行，已启用的规则已暂停。",
-                    "The monitoring service is offline. Enabled rules are paused.",
-                ),
-                p,
-            ))
+            body = body.child(
+                note(
+                    t(
+                        "监控服务未运行，已启用的规则已暂停。",
+                        "The monitoring service is offline. Enabled rules are paused.",
+                    ),
+                    p,
+                )
+                .text_color(p.warning),
+            )
         } else if self.rules["control"] == false {
             body = body.child(note(
                 t(
@@ -389,7 +391,11 @@ impl Panel {
                     .when(folder.eq_ignore_ascii_case(&self.folder), |c| {
                         c.border_color(p.active)
                     })
-                    .child(caption(folder.to_string()).truncate())
+                    .child(
+                        caption(folder.to_string())
+                            .truncate()
+                            .font_weight(FontWeight::SEMIBOLD),
+                    )
                     .child(note(detail(rule), p))
                     .child(actions),
             );

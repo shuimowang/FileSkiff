@@ -125,16 +125,17 @@ impl Browser {
             .items_center()
             .gap_2()
             .px_3()
-            .h(px(42.))
+            .h(px(30.))
             .flex_none()
-            .bg(p.panel)
+            .bg(p.chrome)
             .border_b_1()
-            .border_color(p.edge)
+            .border_color(p.divider)
             .child(glyph("\u{e7b8}").text_color(p.active))
             .child(
                 div()
-                    .text_size(px(14.))
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_size(px(13.))
+                    .line_height(px(19.))
+                    .font_weight(FontWeight::MEDIUM)
                     .child(t("暂存", "Shelf")),
             )
             .child(
@@ -144,7 +145,7 @@ impl Browser {
                     .truncate()
                     .text_size(px(12.))
                     .text_color(p.dim)
-                    .child(count.to_string()),
+                    .child(super::view::item_count(count)),
             );
         if !self.busy && !self.ops.active() {
             head = head.child(
@@ -188,22 +189,23 @@ impl Browser {
         );
         let mut section = div().flex().flex_col().flex_none().child(head);
         if opening {
-            section=section.child(div().flex().flex_col().flex_none().gap_2().bg(p.soft).p_3().text_size(px(13.))
+            section=section.child(div().flex().flex_col().flex_none().gap_2().bg(p.group).p_3().text_size(px(13.)).line_height(px(19.))
                 .child(crate::i18n::fmt!("清空全部 {count} 条引用？原文件会保留。","Clear all {count} references? Source files will be kept.";count))
-                .child(div().flex().justify_end().gap_2()
+                .child(div().flex().flex_wrap().justify_end().gap_2()
                     .child(action("abort",t("取消","Cancel"),p,false)
                         .on_click(cx.listener(|b,_,_,cx|{cx.stop_propagation();b.shelf_panel.confirm=false;cx.notify();})))
                     .child(action("clear",t("清空暂存","Clear shelf"),p,true)
                         .on_click(cx.listener(|b,_,_,cx|{cx.stop_propagation();b.forget_shelf_items(true,cx)})))));
         } else if issues != 0 {
-            section=section.child(div().flex().items_center().gap_2().bg(p.panel).px_3().py_2().text_size(px(12.)).text_color(p.danger)
-                .child(div().flex_1().child(crate::i18n::fmt!("{issues} 项已变化或不可用","{issues} changed or unavailable";issues)))
+            section=section.child(div().flex().flex_wrap().items_center().gap_2().bg(p.group).px_3().py_2().text_size(px(12.)).line_height(px(18.)).text_color(p.danger)
+                .child(div().flex_1().min_w(px(100.)).child(crate::i18n::fmt!("{issues} 项已变化或不可用","{issues} changed or unavailable";issues)))
                 .child(action("remove-stale",t("移除失效引用","Remove stale references"),p,false)
                     .on_click(cx.listener(|b,_,_,cx|{cx.stop_propagation();b.forget_shelf_items(false,cx)}))));
         } else if !self.rows.is_empty() {
             section = section.child(
                 div()
                     .text_size(px(12.))
+                    .line_height(px(18.))
                     .text_color(p.dim)
                     .px_3()
                     .py_2()
@@ -225,21 +227,24 @@ impl Browser {
             .child(
                 div()
                     .w_full()
+                    .max_w(px(340.))
                     .flex()
                     .flex_col()
                     .items_center()
                     .gap_2()
-                    .rounded_lg()
-                    .bg(p.panel)
-                    .border_1()
-                    .border_color(p.edge)
-                    .py_6()
+                    .text_size(px(13.))
+                    .line_height(px(19.))
                     .px_3()
-                    .child(glyph("\u{e7b8}").text_size(px(28.)).text_color(p.active))
+                    .child(
+                        glyph("\u{e7b8}")
+                            .text_size(px(28.))
+                            .text_color(p.subtle)
+                            .mb_1(),
+                    )
                     .child(
                         div()
                             .text_center()
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .font_weight(FontWeight::MEDIUM)
                             .child(t("拖动文件或文件夹到这里", "Drop files or folders here")),
                     )
                     .child(

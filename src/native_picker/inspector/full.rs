@@ -515,9 +515,9 @@ impl Inspector {
             .px_3()
             .flex_none()
             .h(px(40.))
-            .bg(p.bg)
+            .bg(p.chrome)
             .border_b_1()
-            .border_color(p.edge)
+            .border_color(p.divider)
             .text_color(p.dim)
             .text_size(px(12.))
             .child(self.page_buttons(p, cx).min_w_0().flex_1());
@@ -528,11 +528,18 @@ impl Inspector {
                     tool("zoom-out", "\u{e71f}", t("缩小", "Zoom out"), "−", p)
                         .on_click(cx.listener(|s, _, _, cx| s.zoom(0.8, cx))),
                 )
-                .child(div().w(px(48.)).text_center().child(format!("{zoom}%")))
+                .child(
+                    div()
+                        .w(px(48.))
+                        .text_center()
+                        .text_color(p.ink)
+                        .child(format!("{zoom}%")),
+                )
                 .child(
                     tool("zoom-in", "\u{e71e}", t("放大", "Zoom in"), "+", p)
                         .on_click(cx.listener(|s, _, _, cx| s.zoom(1.25, cx))),
                 )
+                .child(div().w(px(1.)).h(px(16.)).mx_1().bg(p.edge))
                 .child(
                     tool(
                         "rotate",
@@ -736,7 +743,7 @@ impl Inspector {
                                 div()
                                     .flex_none()
                                     .whitespace_nowrap()
-                                    .when(*heading, |d| d.font_weight(FontWeight::BOLD))
+                                    .when(*heading, |d| d.font_weight(FontWeight::SEMIBOLD))
                                     .child(text.replace(['\n', '\r'], " ").replace('\t', "    ")),
                             ),
                             Line::Entry(name, folder) => row
@@ -746,7 +753,7 @@ impl Inspector {
                                 )
                                 .child(div().flex_none().whitespace_nowrap().child(name.clone())),
                             Line::Cells(cells) => {
-                                let mut r = row.gap_0().border_b_1().border_color(p.edge);
+                                let mut r = row.gap_0().border_b_1().border_color(p.divider);
                                 for (j, field) in cells.iter().enumerate() {
                                     let value = field.clone();
                                     r = r.child(
@@ -755,7 +762,7 @@ impl Inspector {
                                             .flex_none()
                                             .w(px(146.))
                                             .border_r_1()
-                                            .border_color(p.edge)
+                                            .border_color(p.divider)
                                             .px_2()
                                             .truncate()
                                             .child(field.clone())
@@ -811,14 +818,14 @@ impl Inspector {
             .p_5()
             .bg(p.bg)
             .border_1()
-            .border_color(p.edge)
+            .border_color(p.divider)
             .child(
                 glyph(if row.dir { "\u{e8b7}" } else { "\u{e7c3}" })
                     .text_size(px(38.))
                     .text_color(p.active),
             )
             .child(detail(
-                t("类型", "Type"),
+                Fact::Type,
                 meta["typeName"]
                     .as_str()
                     .map(str::to_owned)
@@ -832,10 +839,10 @@ impl Inspector {
                 p,
             ));
         if !row.dir {
-            card = card.child(detail(t("大小", "Size"), bytes(row.bytes), p));
+            card = card.child(detail(Fact::Size, bytes(row.bytes), p));
         }
         if !row.modified.is_empty() {
-            card = card.child(detail(t("修改时间", "Modified"), row.modified.clone(), p));
+            card = card.child(detail(Fact::Modified, row.modified.clone(), p));
         }
         if let Some(err) = &self.error {
             card = card.child(
@@ -872,7 +879,8 @@ impl Inspector {
             .min_h_0()
             .bg(p.panel)
             .text_color(p.ink)
-            .text_size(px(14.));
+            .text_size(px(13.))
+            .line_height(px(19.));
         if self.loading {
             return panel
                 .items_center()
@@ -913,9 +921,16 @@ impl Inspector {
                     .px_3()
                     .gap_2()
                     .border_b_1()
-                    .border_color(p.edge)
+                    .border_color(p.divider)
+                    .bg(p.group)
+                    .text_color(p.dim)
                     .text_size(px(12.))
-                    .child(div().flex_1().min_w_0().child(Input::new(input)))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(crate::native_picker::view::field(Input::new(input), p)),
+                    )
                     .child(format!("{position} / {count}"))
                     .child(
                         tool(

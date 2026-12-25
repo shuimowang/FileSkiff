@@ -2,11 +2,11 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[下载 FileSkiff.exe · Windows x64 · 27.25 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.93/FileSkiff.exe) · [2.0.0-preview.93 发布说明](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.93) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.93/SHA256SUMS.txt)
+[下载 FileSkiff.exe · Windows x64 · 27.35 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.94/FileSkiff.exe) · [2.0.0-preview.94 发布说明](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.94) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.94/SHA256SUMS.txt)
 
 青屿把文件搜索、预览和整理放在同一个 Windows 窗口里。按 **Ctrl+F** 找文件，按 **空格** 看内容，用 **F3** 把散落在不同目录的项目放到暂存栏，最后选好目标文件夹再一起复制。
 
-![青屿原生主窗口，详细信息视图显示文件夹大小](docs/screenshots/zh-native-82.png)
+![青屿文件列表和右侧图片预览，文件夹大小与文件属性一目了然](docs/screenshots/zh-native-94.png)
 
 ## 首次使用
 
@@ -14,11 +14,21 @@
 2. 此预览版未签名，Windows 可能提示「未知发布者」。可用 PowerShell 运行 `Get-FileHash .\FileSkiff.exe -Algorithm SHA256`，与下方校验值核对。
 3. 首次向导可选择启用青屿桌面、将 `fileskiff` 加入用户 PATH。也可以先跳过，之后点侧栏底部的「设置」或按 **F10**。语言默认跟随系统，支持简体中文、繁体中文、英语、日语和韩语。
 
-**2.0.0-preview.93 · SHA-256**
+**2.0.0-preview.94 · SHA-256**
 
-`8595C3B9B301F1C252B2E31882BE0A6456E1B9FBAE1A4DFBE9DD3B2648CC8909`
+`3C59F10EA6EC3BD62D6ADF31DEC2AA353F8080B09F157164B7CDEB6C69C25A2E`
 
-## 本次更新 · 查看模块状态和内存占用
+## 本次更新 · 文件列表、预览和设置换新
+
+- **浏览目录。** 地址栏和筛选框的字号、高度和底色统一了。文件名、日期和大小分层显示，深浅主题都采用灰度抗锯齿，减少文字边缘的彩色杂边。
+- **查看图片。** 拖动右侧预览栏的分隔线，图片会随栏宽等比缩放。长路径保留开头和结尾，悬停可看完整内容。点预览栏右上角的「复制路径」即可复制所选文件的路径。
+- **调整设置。** 按 **F10**，在「常规」中预览主题、选择语言和启动状态。选项与说明分组显示，右侧的下拉框和开关逐行对齐。
+
+![青屿常规设置，可选择主题、语言与启动时的窗口状态](docs/screenshots/zh-settings-94.png)
+
+*截图使用演示目录。图中的只读提示仅适用于独立索引模式。*
+
+## 查看模块状态和内存占用
 
 按 **F10** 打开设置，进入「关于 → 模块状态」，即可查看**文件管理器、青屿桌面、后台服务**是否在运行。悬停在任一行可查看该模块的所有进程号（PID）。「私有工作集」表示各模块独占的物理内存。仅在此页打开时，数据每两秒刷新一次。
 
@@ -56,9 +66,9 @@
 
 ## 自定义键盘快捷键
 
-按 **F10** 打开「设置 → 键盘快捷键」，搜索「新建标签页」或 `Ctrl+T`。点该行右侧的 **＋**，再按 **F1**，就能用 **Ctrl+T** 和 **F1** 两种方式新建标签页。录制和冲突提示都在当前行，按 **Esc** 可取消。
+按 **F10**，进入「设置 → 键盘快捷键」，搜索「新建标签页」或 `Ctrl+T`。点该行右侧的 **＋**，按下另一组按键，就能保留原快捷键并添加新绑定。录制和冲突提示都在当前行，按 **Esc** 可取消。
 
-![青屿简体中文设置中，「新建标签页」同时绑定 Ctrl+T 和 F1。](docs/screenshots/zh-shortcuts-88.png)
+![在键盘快捷键设置中搜索命令、查看按键或添加快捷键](docs/screenshots/zh-shortcuts-94.png)
 
 - 点已有按键可重新录制，点旁边的 **×** 只移除这个按键。若组合键已被占用，青屿会指出对应命令，原有绑定保持不变。
 - 点命令旁的还原按钮可恢复这一行的默认按键，点「恢复全部默认」并确认可重置所有快捷键。
@@ -109,8 +119,6 @@
 
 在「设置 → 青屿桌面」启用后，右键桌面空白处选择「映射文件夹」。用 **＋** 添加标签，把文件拖到标签上并停留即可切换目标。桌面内跨目录拖放时，同卷默认移动，跨卷默认复制。可按 **Ctrl** 强制复制或 **Shift** 强制移动。
 
-![桌面组件使用三个标签整理文件夹，示例壁纸与图标](docs/screenshots/desktop-mappings.png)
-
 组件映射到实际文件夹，重命名和删除会作用于原文件。关闭标签只移除映射。双击空白处可隐藏或显示图标和组件。切换到「恢复 Windows 桌面」后，在桌面空白处或托盘图标上右键选择「恢复青屿桌面」即可返回。Windows 11 可能需先点「显示更多选项」。
 
 ## 与其他应用协作
@@ -142,7 +150,7 @@ fileskiff --query active --json
 在 Windows x64 安装 [Rust stable MSVC](https://rustup.rs/)、Visual Studio Build Tools 的「使用 C++ 的桌面开发」工作负载及 Windows SDK，在开发者 PowerShell 中运行以下命令。
 
 ```powershell
-git clone --branch v2.0.0-preview.93 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.94 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1

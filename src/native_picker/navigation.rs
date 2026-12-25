@@ -91,12 +91,12 @@ impl Browser {
         }
         let mut panel = div().flex().flex_col().gap_1().flex_none();
         let shortcuts = [
-            ("desktop", "\u{e7f4}", t("桌面", "Desktop"), 0x25a7ce),
-            ("downloads", "\u{e896}", t("下载", "Downloads"), 0x2da871),
-            ("documents", "\u{e8a5}", t("文档", "Documents"), 0x638fd9),
-            ("recent", "\u{e81c}", t("最近", "Recent"), 0xa38bdd),
-            ("shelf", "\u{e7b8}", t("暂存", "Shelf"), 0xd1a14b),
-            ("bin", "\u{e74d}", t("回收站", "Recycle Bin"), 0x899bad),
+            ("desktop", "\u{e7f4}", t("桌面", "Desktop"), p.desktop),
+            ("downloads", "\u{e896}", t("下载", "Downloads"), p.downloads),
+            ("documents", "\u{e8a5}", t("文档", "Documents"), p.documents),
+            ("recent", "\u{e81c}", t("最近", "Recent"), p.recent),
+            ("shelf", "\u{e7b8}", t("暂存", "Shelf"), p.warning),
+            ("bin", "\u{e74d}", t("回收站", "Recycle Bin"), p.bin),
         ];
         for row in shortcuts.chunks(3) {
             let mut strip = div().flex().gap_1().h(px(54.)).flex_none();
@@ -116,6 +116,8 @@ impl Browser {
                 strip = strip.child(
                     div()
                         .id(id)
+                        .role(Role::Button)
+                        .aria_label(label)
                         .when_some(target.clone(), |row, path| {
                             self.place_controls(row, path, cx)
                         })
@@ -131,10 +133,20 @@ impl Browser {
                         .when(active, |v| v.bg(p.soft))
                         .hover(move |d| d.bg(if active { p.soft } else { p.over }))
                         .tooltip(hint(title, if id == "shelf" { "F3" } else { "" }))
-                        .child(glyph(icon).text_color(rgb(color)).text_size(px(17.)))
+                        .child(
+                            glyph(icon)
+                                .text_color(color)
+                                .text_size(px(17.))
+                                .line_height(px(20.)),
+                        )
                         .child(
                             div()
-                                .text_size(px(11.))
+                                .text_size(px(if crate::i18n::tag().starts_with("zh") {
+                                    META
+                                } else {
+                                    11.
+                                }))
+                                .line_height(px(16.))
                                 .text_color(if active { p.active } else { p.ink })
                                 .truncate()
                                 .child(label),
@@ -166,9 +178,17 @@ impl Browser {
                 .justify_between()
                 .px_2()
                 .text_color(p.dim)
-                .text_size(px(11.))
+                .text_size(px(META))
+                .font_weight(FontWeight::MEDIUM)
+                .line_height(px(18.))
                 .child(t("驱动器", "Drives"))
-                .child(t("可用空间", "Free space")),
+                .child(
+                    div()
+                        .text_size(px(11.))
+                        .font_weight(FontWeight::NORMAL)
+                        .text_color(p.subtle)
+                        .child(t("可用空间", "Free space")),
+                ),
         );
         for (i, (label, path, usage)) in drives.into_iter().enumerate() {
             let selected = self.source.is_empty() && self.session.path.eq_ignore_ascii_case(&path);
@@ -199,7 +219,7 @@ impl Browser {
                 let tint = if fraction > 0.9 {
                     p.danger
                 } else if fraction > 0.8 {
-                    rgb(0xe4a24a).into()
+                    p.warning
                 } else {
                     p.active
                 };
@@ -218,11 +238,11 @@ impl Browser {
                 row =
                     row.tooltip(move |w, cx| Tooltip::new(hint.clone()).build(w, cx))
                         .child(line)
-                        .child(
+                        .child(div().pl(px(22.)).w_full().child(
                             div().h(px(2.)).rounded_full().w_full().bg(p.edge).child(
                                 div().h_full().rounded_full().w(relative(fraction)).bg(tint),
                             ),
-                        );
+                        ));
             } else {
                 row = row.child(line)
             }

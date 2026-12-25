@@ -140,7 +140,8 @@ impl Browser {
             .child(
                 div()
                     .flex_1()
-                    .text_size(px(17.))
+                    .text_size(px(18.))
+                    .line_height(px(26.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(title),
             )
@@ -161,91 +162,93 @@ impl Browser {
                     .tooltip(crate::native_picker::view::hint(t("关闭", "Close"), ""))
                     .on_click(cx.listener(|s, _, w, cx| s.close_journal(w, cx))),
             );
-        let list =
-            uniform_list(
-                "copy-failures",
-                n,
-                cx.processor(move |s, range: std::ops::Range<usize>, _, cx| {
-                    range
-                        .filter_map(|index| {
-                            let state = s.journal.review.as_ref()?;
-                            let row = state.data["items"].get(index)?;
-                            let key = row["id"].as_u64()?;
-                            let checked = state.checked.contains(&key);
-                            let selectable = row["retryable"] == true;
-                            let full = route(row, "path");
-                            let why = route(row, "reason");
-                            let detail = format!("{full}\n{why}");
-                            Some(
-                                div()
-                                    .id(("copy-row", index))
-                                    .flex()
-                                    .w_full()
-                                    .gap_2()
-                                    .items_center()
-                                    .px_3()
-                                    .h(px(56.))
-                                    .when(index > 0, |d| d.border_t_1().border_color(p.edge))
-                                    .child(
-                                        glyph(if checked {
-                                            "\u{e73a}"
-                                        } else if selectable {
-                                            "\u{e739}"
-                                        } else {
-                                            "\u{e7ba}"
-                                        })
-                                        .text_color(if checked { p.active } else { p.dim }),
-                                    )
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .flex()
-                                            .flex_col()
-                                            .min_w_0()
-                                            .gap_1()
-                                            .child(div().truncate().child(full))
-                                            .child(
-                                                div()
-                                                    .text_size(px(11.))
-                                                    .text_color(if selectable {
-                                                        p.dim
-                                                    } else {
-                                                        p.danger
-                                                    })
-                                                    .truncate()
-                                                    .child(why),
-                                            ),
-                                    )
-                                    .when(!selectable, |d| {
-                                        d.child(
-                                            div()
-                                                .text_size(px(12.))
-                                                .text_color(p.dim)
-                                                .child(t("需重新选择", "Reselect")),
-                                        )
+        let list = uniform_list(
+            "copy-failures",
+            n,
+            cx.processor(move |s, range: std::ops::Range<usize>, _, cx| {
+                range
+                    .filter_map(|index| {
+                        let state = s.journal.review.as_ref()?;
+                        let row = state.data["items"].get(index)?;
+                        let key = row["id"].as_u64()?;
+                        let checked = state.checked.contains(&key);
+                        let selectable = row["retryable"] == true;
+                        let full = route(row, "path");
+                        let why = route(row, "reason");
+                        let detail = format!("{full}\n{why}");
+                        Some(
+                            div()
+                                .id(("copy-row", index))
+                                .flex()
+                                .w_full()
+                                .gap_2()
+                                .items_center()
+                                .px_3()
+                                .h(px(56.))
+                                .when(index > 0, |d| d.border_t_1().border_color(p.divider))
+                                .when(checked, |d| d.bg(p.selected))
+                                .child(
+                                    glyph(if checked {
+                                        "\u{e73a}"
+                                    } else if selectable {
+                                        "\u{e739}"
+                                    } else {
+                                        "\u{e7ba}"
                                     })
-                                    .when(selectable, |d| {
-                                        d.cursor_pointer().hover(move |d| d.bg(p.over)).on_click(
-                                            cx.listener(move |s, _, _, cx| {
-                                                if let Some(r) = &mut s.journal.review {
-                                                    if !r.checked.remove(&key) {
-                                                        r.checked.insert(key);
-                                                    }
-                                                    cx.notify();
-                                                }
-                                            }),
-                                        )
-                                    })
-                                    .tooltip(move |w, cx| {
-                                        Tooltip::new(detail.clone()).build(w, cx)
+                                    .text_color(if checked {
+                                        p.active
+                                    } else {
+                                        p.dim
                                     }),
-                            )
-                        })
-                        .collect::<Vec<_>>()
-                }),
-            )
-            .track_scroll(&review.scroll)
-            .size_full();
+                                )
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .flex()
+                                        .flex_col()
+                                        .min_w_0()
+                                        .gap_1()
+                                        .child(div().truncate().child(full))
+                                        .child(
+                                            div()
+                                                .text_size(px(META))
+                                                .text_color(if selectable {
+                                                    p.dim
+                                                } else {
+                                                    p.danger
+                                                })
+                                                .truncate()
+                                                .child(why),
+                                        ),
+                                )
+                                .when(!selectable, |d| {
+                                    d.child(
+                                        div()
+                                            .text_size(px(12.))
+                                            .text_color(p.dim)
+                                            .child(t("需重新选择", "Reselect")),
+                                    )
+                                })
+                                .when(selectable, |d| {
+                                    d.cursor_pointer()
+                                        .hover(move |d| d.bg(if checked { p.soft } else { p.over }))
+                                        .on_click(cx.listener(move |s, _, _, cx| {
+                                            if let Some(r) = &mut s.journal.review {
+                                                if !r.checked.remove(&key) {
+                                                    r.checked.insert(key);
+                                                }
+                                                cx.notify();
+                                            }
+                                        }))
+                                })
+                                .tooltip(move |w, cx| Tooltip::new(detail.clone()).build(w, cx)),
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            }),
+        )
+        .track_scroll(&review.scroll)
+        .size_full();
         let omitted = data["omitted"].as_u64().unwrap_or_default();
         let hint = if journal.loading {
             t("正在读取…", "Loading…").to_string()
@@ -309,12 +312,15 @@ impl Browser {
             .gap_2()
             .w(px(628.))
             .h(px(378.))
+            .max_w(relative(0.97))
+            .max_h(relative(0.96))
             .p_4()
-            .rounded_lg()
+            .rounded_xl()
             .shadow_lg()
             .bg(p.bg)
             .text_color(p.ink)
-            .text_size(px(13.))
+            .text_size(px(BODY))
+            .line_height(px(LINE))
             .child(heading)
             .child(
                 div()
@@ -330,6 +336,7 @@ impl Browser {
                     .min_h_0()
                     .border_1()
                     .border_color(p.edge)
+                    .bg(p.group)
                     .rounded_md()
                     .overflow_hidden()
                     .child(list),
@@ -352,7 +359,7 @@ impl Browser {
             .absolute()
             .inset_0()
             .occlude()
-            .bg(rgba(0x00000065))
+            .bg(Palette::new(true).panel.opacity(0.56))
             .flex()
             .justify_center()
             .items_center()

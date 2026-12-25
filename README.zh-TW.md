@@ -2,11 +2,11 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[下載 FileSkiff.exe · Windows x64 · 27.25 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.93/FileSkiff.exe) · [2.0.0-preview.93 版本說明](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.93) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.93/SHA256SUMS.txt)
+[下載 FileSkiff.exe · Windows x64 · 27.35 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.94/FileSkiff.exe) · [2.0.0-preview.94 版本說明](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.94) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.94/SHA256SUMS.txt)
 
 青嶼是以 Rust 和 GPUI 開發的 Windows 檔案管理器。按 **Ctrl+F** 尋找檔案，按 **空白鍵** 確認內容，再用 **F3** 開啟暫存欄。先收集散落在各資料夾的檔案，選好目的地後再一起複製。
 
-![青嶼詳細資料檢視顯示資料夾大小](docs/screenshots/zh-native-82.png)
+![青嶼的檔案清單與右側圖片預覽，顯示資料夾大小和檔案內容](docs/screenshots/tw-native-94.png)
 
 ## 開始使用
 
@@ -14,11 +14,21 @@
 2. 此預覽版**尚未簽署**，Windows 可能顯示「未知的發行者」。在 PowerShell 執行 `Get-FileHash .\FileSkiff.exe -Algorithm SHA256`，即可與下方的雜湊值比對。
 3. 初次啟動時，可選擇啟用青嶼桌面，或將 `fileskiff` 加入使用者 PATH。之後可按側邊欄底部的「設定」或按 **F10** 調整。語言預設跟隨系統，支援繁體中文、簡體中文、英文、日文和韓文。
 
-**FileSkiff.exe 2.0.0-preview.93 的 SHA-256**
+**FileSkiff.exe 2.0.0-preview.94 的 SHA-256**
 
-`8595C3B9B301F1C252B2E31882BE0A6456E1B9FBAE1A4DFBE9DD3B2648CC8909`
+`3C59F10EA6EC3BD62D6ADF31DEC2AA353F8080B09F157164B7CDEB6C69C25A2E`
 
-## 本次更新 · 查看模組狀態與記憶體用量
+## 本次更新 · 重新設計檔案清單、預覽與設定
+
+- **瀏覽資料夾。** 位址列與篩選框採用相同的字級、高度和底色。檔名、日期和大小的層次更清楚，淺色與深色主題都採用灰階平滑處理，減少文字邊緣的雜色。
+- **檢視圖片。** 拖曳右側預覽窗格的分隔線，圖片會隨寬度等比例縮放。長路徑保留開頭和結尾，將滑鼠指標移到上方即可查看完整路徑。按一下右上角的「複製路徑」即可複製所選檔案的路徑。
+- **調整設定。** 按 **F10**，在「一般」中預覽主題，選擇語言和啟動時的視窗狀態。相關選項與說明放在一起，右側的下拉式選單與開關逐列對齊。
+
+![青嶼的一般設定，可選擇主題、語言與啟動時的視窗狀態](docs/screenshots/tw-settings-94.png)
+
+*截圖使用示範資料夾。圖中的唯讀提示僅適用於獨立索引模式。*
+
+## 查看模組狀態與記憶體用量
 
 按 **F10** 開啟設定，前往「關於 → 模組狀態」，即可查看**檔案管理員、青嶼桌面、背景服務**是否正在執行。將滑鼠移到任一列，就能查看該模組的所有處理程序識別碼（PID）。「私人工作集」顯示各模組獨佔的實體記憶體。只有在此頁開啟時，資料才會每兩秒更新一次。
 
@@ -56,9 +66,9 @@
 
 ## 自訂鍵盤快速鍵
 
-按 **F10** 開啟「設定 → 鍵盤快速鍵」，搜尋「新增分頁」或 `Ctrl+T`。點該列右側的 **＋**，再按 **F1**，之後按 **Ctrl+T** 或 **F1** 都能新增分頁。錄製與衝突提示都會顯示在原來的位置，按 **Esc** 可取消。
+按 **F10**，前往「設定 → 鍵盤快速鍵」，搜尋「新增分頁」或 `Ctrl+T`。按一下該列右側的 **＋**，再按下另一組按鍵，就能保留原有的快速鍵並新增一組。錄製與衝突提示都會顯示在同一列，按 **Esc** 可取消。
 
-![青嶼簡體中文設定畫面中，新增分頁同時設有 Ctrl+T 和 F1 兩組快速鍵。](docs/screenshots/zh-shortcuts-88.png)
+![在鍵盤快速鍵設定中搜尋命令、查看按鍵或新增快速鍵](docs/screenshots/tw-shortcuts-94.png)
 
 - 點現有按鍵可重新錄製，點旁邊的 **×** 只會移除該組快速鍵。若按鍵已被使用，青嶼會顯示使用它的命令，原有設定保持不變。
 - 點命令旁的還原按鈕可還原該列的預設值，點「全部重設」並確認可還原所有快速鍵。
@@ -109,8 +119,6 @@
 
 從「設定 → 青嶼桌面」啟用後，在桌面空白處按右鍵，選擇「對應資料夾」。按 **＋** 新增分頁，拖曳檔案時停留在分頁上即可切換。在青嶼桌面的資料夾間拖曳時，同一磁碟區預設移動，跨磁碟區預設複製。按住 **Ctrl** 複製或 **Shift** 移動。
 
-![三個資料夾分頁的桌面元件，使用範例桌布及圖示](docs/screenshots/desktop-mappings.png)
-
 元件會直接顯示實際檔案。關閉分頁只會移除對應，重新命名和刪除則會改動原始檔案。按兩下空白處可隱藏或顯示圖示和元件。選取「恢復 Windows 桌面」後，在桌面空白處或通知區域圖示上按右鍵並選取「恢復青嶼桌面」即可返回。Windows 11 可能需要先選取「顯示其他選項」。
 
 ## 與其他應用程式整合
@@ -142,7 +150,7 @@ fileskiff --query active --json
 請在 Windows x64 安裝 [Rust stable MSVC](https://rustup.rs/)、Visual Studio Build Tools 的「使用 C++ 的桌面開發」工作負載和 Windows SDK，然後在開發人員 PowerShell 執行以下命令。
 
 ```powershell
-git clone --branch v2.0.0-preview.93 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.94 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1

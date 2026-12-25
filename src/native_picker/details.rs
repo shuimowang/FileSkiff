@@ -62,7 +62,7 @@ fn suffix(row: &Row) -> &str {
 
 // No shell lookups on the render path, including unmounted search results.
 // Showing a type must still work when the extension is hidden in the name.
-fn type_name(row: &Row) -> String {
+pub(super) fn type_name(row: &Row) -> String {
     if row.dir {
         return t("文件夹", "Folder").into();
     }

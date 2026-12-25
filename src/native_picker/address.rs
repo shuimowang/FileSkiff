@@ -101,7 +101,7 @@ fn arrange(parts: &[Part<'_>], room: f32) -> Vec<Slot> {
 impl Browser {
     pub(super) fn breadcrumbs(&self, p: Palette, w: &Window, cx: &mut Context<Self>) -> AnyElement {
         if self.location.read(cx).focus_handle(cx).is_focused(w) {
-            return Input::new(&self.location).into_any_element();
+            return super::view::field(Input::new(&self.location), p).into_any_element();
         }
         let width = self.address_width.max(0.);
         let folder = width >= 125.;
@@ -154,7 +154,8 @@ impl Browser {
                     .px(px(4.))
                     .cursor_pointer()
                     .hover(move |d| d.bg(p.soft).text_color(p.active))
-                    .when(last, |d| d.font_weight(FontWeight::SEMIBOLD))
+                    .text_color(if last { p.ink } else { p.dim })
+                    .when(last, |d| d.font_weight(FontWeight::MEDIUM))
                     .tooltip(super::view::hint(title, if last { "Ctrl+L" } else { "" }))
                     .child(div().min_w_0().truncate().child(label))
                     .on_click(cx.listener(move |s, _, w, cx| {
@@ -173,9 +174,10 @@ impl Browser {
             .items_center()
             .min_w_0()
             .w_full()
-            .h(px(32.))
+            .h(px(super::appearance::CONTROL))
+            .line_height(px(20.))
             .px(px(4.))
-            .bg(p.bg)
+            .bg(p.field)
             .text_color(p.ink)
             .text_size(px(13.))
             .border_1()

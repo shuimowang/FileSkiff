@@ -1,6 +1,7 @@
 //! This window's journal is owned by files::operations. Never infer whether a
 //! command can be replayed from its filename or from the operation type.
 use super::{
+    appearance::{BODY, LINE, META},
     view::{Palette, glyph, icon_button},
     *,
 };
@@ -303,7 +304,8 @@ impl Browser {
             .child(
                 div()
                     .flex_1()
-                    .text_size(px(17.))
+                    .text_size(px(18.))
+                    .line_height(px(26.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(t("操作记录", "File history")),
             )
@@ -348,11 +350,19 @@ impl Browser {
                     .px_3()
                     .h(px(39.))
                     .rounded_md()
-                    .bg(if enabled { p.soft } else { p.panel })
-                    .text_color(if enabled { p.active } else { p.dim })
+                    .bg(if enabled { p.soft } else { p.group })
+                    .text_color(if enabled { p.active } else { p.subtle })
                     .child(glyph(icon))
                     .child(title)
-                    .child(div().flex_1().truncate().child(name))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(META))
+                            .text_color(if enabled { p.ink } else { p.dim })
+                            .child(name),
+                    )
                     .when(enabled, |d| {
                         d.cursor_pointer()
                             .hover(move |d| d.bg(p.over))
@@ -368,6 +378,7 @@ impl Browser {
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
+            .bg(p.group)
             .border_1()
             .border_color(p.edge)
             .rounded_md();
@@ -379,6 +390,16 @@ impl Browser {
                     .items_center()
                     .justify_center()
                     .text_color(p.dim)
+                    .flex_col()
+                    .gap_2()
+                    .when(!locked, |d| {
+                        d.child(
+                            glyph("\u{e81c}")
+                                .text_color(p.subtle)
+                                .text_size(px(28.))
+                                .line_height(px(34.)),
+                        )
+                    })
                     .child(if locked {
                         t("正在读取…", "Loading…")
                     } else {
@@ -408,7 +429,7 @@ impl Browser {
             } else {
                 match row["state"].as_str() {
                     Some("done") => (t("完成", "Done"), p.active),
-                    Some("partial") => (t("部分完成", "Partial"), p.danger),
+                    Some("partial") => (t("部分完成", "Partial"), p.warning),
                     Some("cancelled") => (t("已取消", "Cancelled"), p.dim),
                     _ => (t("失败", "Failed"), p.danger),
                 }
@@ -427,9 +448,9 @@ impl Browser {
                     .px_3()
                     .h(px(54.))
                     .items_center()
-                    .when(n > 0, |d| d.border_t_1().border_color(p.edge))
+                    .when(n > 0, |d| d.border_t_1().border_color(p.divider))
                     .hover(move |d| d.bg(p.over))
-                    .child(glyph(icon).text_color(p.dim))
+                    .child(glyph(icon).w(px(16.)).flex_none().text_color(p.subtle))
                     .child(
                         div()
                             .flex()
@@ -440,8 +461,8 @@ impl Browser {
                             .child(div().truncate().child(format!("{kind}  ·  {}", leaf(&src))))
                             .child(
                                 div()
-                                    .text_size(px(11.))
-                                    .text_color(p.dim)
+                                    .text_size(px(META))
+                                    .text_color(if failure.is_some() { p.danger } else { p.dim })
                                     .truncate()
                                     .child(failure.map(String::from).unwrap_or(route)),
                             ),
@@ -452,7 +473,7 @@ impl Browser {
                             .flex_col()
                             .gap_1()
                             .items_end()
-                            .text_size(px(11.))
+                            .text_size(px(META))
                             .child(div().text_color(color).child(result))
                             .child(
                                 div()
@@ -510,12 +531,15 @@ impl Browser {
             .gap_3()
             .w(px(628.))
             .h(px(394.))
+            .max_w(relative(0.97))
+            .max_h(relative(0.96))
             .p_4()
-            .rounded_lg()
+            .rounded_xl()
             .shadow_lg()
             .bg(p.bg)
             .text_color(p.ink)
-            .text_size(px(13.))
+            .text_size(px(BODY))
+            .line_height(px(LINE))
             .child(head)
             .child(actions)
             .child(list)
@@ -533,7 +557,7 @@ impl Browser {
                 .absolute()
                 .inset_0()
                 .occlude()
-                .bg(rgba(0x00000065))
+                .bg(Palette::new(true).panel.opacity(0.56))
                 .flex()
                 .justify_center()
                 .items_center()

@@ -143,7 +143,7 @@ fn meta(item: &Value, p: Palette) -> Div {
     } else {
         bytes(num(item, "size"))
     };
-    line.child(size)
+    line.child(div().text_color(p.ink).child(size))
         .child(note(data::modified(item["modified"].as_i64()), p).text_size(px(12.)))
 }
 fn checked_roots(roots: &[String], args: &Value) -> Result<(), String> {
@@ -412,7 +412,12 @@ impl Panel {
             cx,
         );
         let query = line()
-            .child(div().flex_1().child(Input::new(&c.query)))
+            .child(
+                div()
+                    .min_w_0()
+                    .flex_1()
+                    .child(input_field(Input::new(&c.query), p)),
+            )
             .child(
                 button("compare-filter", t("筛选", "Filter"), p, false).on_click(cx.listener(
                     |s, _, w, cx| {
@@ -469,20 +474,24 @@ impl Panel {
             .gap_1()
             .p_3()
             .child(
-                line().child(note(t("来源", "Source"), p)).child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(string(&c.snapshot, a).to_owned()),
-                ),
+                line()
+                    .child(note(t("来源", "Source"), p).w(px(72.)).flex_none())
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(string(&c.snapshot, a).to_owned()),
+                    ),
             )
             .child(
-                line().child(note(t("目标", "Destination"), p)).child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(string(&c.snapshot, b).to_owned()),
-                ),
+                line()
+                    .child(note(t("目标", "Destination"), p).w(px(72.)).flex_none())
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(string(&c.snapshot, b).to_owned()),
+                    ),
             )
     }
     fn review_card(&self, p: Palette) -> Div {
@@ -545,10 +554,15 @@ impl Panel {
                 line()
                     .px_2()
                     .py_1()
-                    .child(note(t("名称和位置", "Name and location"), p).flex_1())
-                    .child(note(t("左侧", "Left"), p).w(px(137.)))
-                    .child(note(t("状态", "Status"), p).w(px(106.)))
-                    .child(note(t("右侧", "Right"), p).w(px(137.))),
+                    .when(pick, |d| d.child(div().w(px(20.)).flex_none()))
+                    .child(
+                        note(t("名称和位置", "Name and location"), p)
+                            .min_w_0()
+                            .flex_1(),
+                    )
+                    .child(note(t("左侧", "Left"), p).w(px(137.)).flex_none())
+                    .child(note(t("状态", "Status"), p).w(px(106.)).flex_none())
+                    .child(note(t("右侧", "Right"), p).w(px(137.)).flex_none()),
             )
         }
         for (index, row) in entries.iter().enumerate() {
@@ -577,9 +591,9 @@ impl Panel {
                 .id(("sync-row", index))
                 .p_2()
                 .border_t_1()
-                .border_color(p.edge);
+                .border_color(p.divider);
             if eligible {
-                r=r.cursor_pointer().bg(if selected{p.soft}else{p.panel}).hover(move|h|h.bg(p.over))
+                r=r.cursor_pointer().bg(if selected{p.selected}else{p.group}).hover(move|h|h.bg(if selected{p.soft}else{p.over}))
             .on_click(cx.listener(move|s,_,_,cx|{
                if s.pending{return;}
                let m=&mut s.comparison;
@@ -591,11 +605,13 @@ impl Panel {
             }));
             }
             if pick {
-                r = r.child(div().w(px(20.)).child(if eligible {
-                    glyph(if selected { "\u{e73d}" } else { "\u{e739}" }).text_color(p.active)
-                } else {
-                    div()
-                }));
+                r =
+                    r.child(div().w(px(20.)).flex_none().child(if eligible {
+                        glyph(if selected { "\u{e73d}" } else { "\u{e739}" })
+                            .text_color(if selected { p.active } else { p.subtle })
+                    } else {
+                        div()
+                    }));
             }
             r = r.child(detail);
             if !done {

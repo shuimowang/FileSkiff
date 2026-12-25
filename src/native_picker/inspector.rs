@@ -634,7 +634,23 @@ impl Inspector {
     }
 }
 
-fn detail(title: &'static str, text: String, p: Palette) -> Div {
+#[derive(Clone, Copy)]
+enum Fact {
+    Type,
+    Size,
+    Created,
+    Modified,
+    Location,
+}
+
+fn detail(fact: Fact, text: String, p: Palette) -> Div {
+    let (icon, title) = match fact {
+        Fact::Type => ("\u{e8a5}", t("类型", "Type")),
+        Fact::Size => ("\u{e9d9}", t("大小", "Size")),
+        Fact::Created => ("\u{e787}", t("创建时间", "Created")),
+        Fact::Modified => ("\u{e823}", t("修改时间", "Modified")),
+        Fact::Location => ("\u{e8b7}", t("所在位置", "Location")),
+    };
     div()
         .flex()
         .gap_2()
@@ -642,8 +658,29 @@ fn detail(title: &'static str, text: String, p: Palette) -> Div {
         .min_w_0()
         .text_size(px(12.))
         .line_height(px(18.))
-        .child(div().w(px(71.)).flex_none().text_color(p.dim).child(title))
-        .child(div().flex_1().min_w_0().overflow_hidden().child(text))
+        .child(
+            div()
+                .w(px(82.))
+                .flex_none()
+                .flex()
+                .gap_1p5()
+                .items_center()
+                .text_color(p.dim)
+                .child(glyph(icon).text_size(px(12.)).text_color(p.subtle))
+                .child(title),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .when(matches!(fact, Fact::Location), |v| v.text_ellipsis_middle())
+                .child(text.clone())
+                .id(("preview-detail", fact as usize))
+                .tooltip(move |w, cx| {
+                    gpui_component::tooltip::Tooltip::new(text.clone()).build(w, cx)
+                }),
+        )
 }
 
 fn entry(name: &str, folder: bool, p: Palette) -> Div {
@@ -666,6 +703,8 @@ fn entry(name: &str, folder: bool, p: Palette) -> Div {
 impl Inspector {
     fn card(&self, p: Palette) -> Div {
         let page = &self.page;
+        // A photo already has a visual boundary. Keep the full width for
+        // pixels and reserve the inset surface for text and folder contents.
         let mut card = div()
             .flex()
             .flex_col()
@@ -674,11 +713,9 @@ impl Inspector {
             .w_full()
             .overflow_hidden()
             .rounded_lg()
-            .border_1()
-            .border_color(p.edge)
-            .p_3()
             .text_size(px(13.))
-            .bg(p.bg);
+            .line_height(px(19.))
+            .when(page.image.is_none(), |d| d.p_3().bg(p.group));
         if self.loading {
             return card
                 .py_6()
@@ -688,8 +725,23 @@ impl Inspector {
         }
         if let Some(img_data) = &page.image {
             let size = img_data.size(0);
-            let h = (260. * size.height.0 as f32 / (size.width.0.max(1) as f32)).clamp(86., 330.);
-            card = card.child(img(img_data.clone()).w_full().h(px(h)).flex_none());
+            let ratio = size.width.0.max(1) as f32 / size.height.0.max(1) as f32;
+            card = card.child(
+                div()
+                    .w_full()
+                    .min_h(px(86.))
+                    .max_h(px(330.))
+                    .aspect_ratio(ratio)
+                    .relative()
+                    .flex_none()
+                    .child(
+                        img(img_data.clone())
+                            .absolute()
+                            .inset_0()
+                            .size_full()
+                            .object_fit(ObjectFit::Contain),
+                    ),
+            );
         }
         for line in &page.lines {
             card = match line {
@@ -713,7 +765,7 @@ impl Inspector {
                         .h(px(24.))
                         .text_size(px(12.))
                         .border_b_1()
-                        .border_color(p.edge);
+                        .border_color(p.divider);
                     for cell in cells.iter().take(4) {
                         row = row.child(
                             div()
@@ -738,8 +790,8 @@ impl Inspector {
                 .text_color(p.dim)
                 .child(
                     glyph(if folder { "\u{e8b7}" } else { "\u{e7c3}" })
-                        .text_size(px(36.))
-                        .text_color(p.active),
+                        .text_size(px(32.))
+                        .text_color(p.subtle),
                 )
                 .child(if empty {
                     t("空文件夹", "Empty folder")
@@ -751,7 +803,7 @@ impl Inspector {
             card = card.child(
                 div()
                     .mt_1()
-                    .text_size(px(11.))
+                    .text_size(px(12.))
                     .text_color(p.dim)
                     .child(t("部分预览", "Partial preview")),
             );
@@ -821,28 +873,70 @@ impl Render for Inspector {
         let p = Palette::new(self.dark);
         let header = div()
             .flex()
-            .h(px(44.))
+            .h(px(30.))
             .flex_none()
             .items_center()
-            .px_4()
+            .pl_4()
+            .pr_2()
+            .bg(p.chrome)
             .border_b_1()
-            .border_color(p.edge)
+            .border_color(p.divider)
+            .text_size(px(12.))
+            .text_color(p.dim)
             .child(
                 div()
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
                     .child(t("文件预览", "File preview")),
-            );
+            )
+            .when(self.row.is_some(), |d| {
+                let caption = if self.copied {
+                    t("已复制", "Copied")
+                } else {
+                    t("复制路径", "Copy path")
+                };
+                d.child(
+                    div()
+                        .id("copy-selected-path")
+                        .h(px(26.))
+                        .flex_none()
+                        .flex()
+                        .gap_1p5()
+                        .px_2()
+                        .rounded_md()
+                        .items_center()
+                        .cursor_pointer()
+                        .when(self.copied, |d| d.text_color(p.active))
+                        .hover(move |d| d.bg(p.over).text_color(p.active))
+                        .child(
+                            glyph(if self.copied { "\u{e73e}" } else { "\u{e8c8}" })
+                                .text_size(px(13.)),
+                        )
+                        .child(caption)
+                        .tooltip(crate::native_picker::view::hint(
+                            t("复制路径", "Copy path"),
+                            "Ctrl+Shift+C",
+                        ))
+                        .on_click(cx.listener(|s, _, _, cx| {
+                            if let Some(row) = &s.row {
+                                cx.write_to_clipboard(ClipboardItem::new_string(row.path.clone()));
+                                s.copied = true;
+                                cx.notify();
+                            }
+                        })),
+                )
+            });
         let pane = div()
             .size_full()
             .min_h_0()
             .min_w_0()
-            .bg(p.panel)
+            .bg(p.bg)
             .text_color(p.ink)
             .text_size(px(13.))
+            .line_height(px(19.))
             .flex()
             .flex_col()
-            .border_l_1()
-            .border_color(p.edge)
             .child(header);
         let Some(row) = &self.row else {
             let n = self.count;
@@ -861,10 +955,32 @@ impl Render for Inspector {
                     .items_center()
                     .gap_3()
                     .text_color(p.dim)
-                    .child(glyph("\u{e8a5}").text_size(px(30.)))
+                    .text_center()
+                    .child(glyph("\u{e8a5}").text_size(px(28.)).text_color(p.subtle))
                     .child(hint),
             );
         };
+        let identity = div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .gap_1()
+            .child(
+                div()
+                    .id("preview-filename")
+                    .w_full()
+                    .flex_none()
+                    .overflow_hidden()
+                    .line_clamp(3)
+                    .text_size(px(15.))
+                    .line_height(px(21.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(row.name.clone())
+                    .tooltip(crate::native_picker::view::hint(row.name.clone(), "")),
+            )
+            .when(self.page.total > 1 || !self.page.badge.is_empty(), |d| {
+                d.child(self.page_buttons(p, cx))
+            });
         let mut content = div()
             .id("inspector-content")
             .flex()
@@ -875,20 +991,7 @@ impl Render for Inspector {
             .p_4()
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
-            .child(
-                div()
-                    .w_full()
-                    .flex_none()
-                    .overflow_hidden()
-                    .line_clamp(3)
-                    .text_size(px(16.))
-                    .line_height(px(22.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(row.name.clone()),
-            );
-        if self.page.total > 1 || !self.page.badge.is_empty() {
-            content = content.child(self.page_buttons(p, cx));
-        }
+            .child(identity);
         content = if let Some(player) = &self.player {
             content.child(div().h(px(207.)).w_full().flex_none().child(player.clone()))
         } else if !row.dir
@@ -940,33 +1043,40 @@ impl Render for Inspector {
                 suffix.to_uppercase()
             }
         };
-        let kind = meta["typeName"]
-            .as_str()
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned)
-            .unwrap_or(fallback);
+        // Shell metadata follows Windows, even when FileSkiff uses a
+        // different language. Prefer the localized row type in that case.
+        let kind = if crate::i18n::matches_windows() {
+            meta["typeName"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .unwrap_or(fallback)
+        } else {
+            super::view::type_name(row)
+        };
         let mut facts = div()
             .flex()
             .flex_col()
             .gap_2()
             .flex_none()
             .w_full()
-            .child(detail(t("类型", "Type"), kind, p));
+            .pt_3()
+            .border_t_1()
+            .border_color(p.divider)
+            .child(detail(Fact::Type, kind, p));
         if !row.dir {
             facts = facts.child(detail(
-                t("大小", "Size"),
+                Fact::Size,
                 bytes(meta["size"].as_u64().unwrap_or(row.bytes)),
                 p,
             ));
         } else if let Some(size) = self.folder_size {
-            facts = facts
-                .child(detail(t("大小", "Size"), size.label(), p))
-                .child(
-                    div()
-                        .text_size(px(11.))
-                        .text_color(p.dim)
-                        .child(size.note(cx)),
-                );
+            facts = facts.child(detail(Fact::Size, size.label(), p)).child(
+                div()
+                    .text_size(px(12.))
+                    .text_color(p.dim)
+                    .child(size.note(cx)),
+            );
         }
         let created = data::modified(meta["created"].as_i64());
         let modified = if meta["modified"].is_i64() {
@@ -975,56 +1085,56 @@ impl Render for Inspector {
             row.modified.clone()
         };
         if !created.is_empty() {
-            facts = facts.child(detail(t("创建时间", "Created"), created, p));
+            facts = facts.child(detail(Fact::Created, created, p));
         }
         if !modified.is_empty() {
-            facts = facts.child(detail(t("修改时间", "Modified"), modified, p));
+            facts = facts.child(detail(Fact::Modified, modified, p));
         }
         if let Some(dir) = Path::new(&row.path).parent() {
             facts = facts.child(detail(
-                t("所在位置", "Location"),
+                Fact::Location,
                 dir.to_string_lossy().into_owned(),
                 p,
             ));
         }
-        let caption = if self.copied {
-            t("已复制", "Copied")
-        } else {
-            t("复制路径", "Copy path")
-        };
-        let bar = div()
-            .flex()
-            .flex_none()
-            .flex_wrap()
-            .gap_2()
-            .px_3()
-            .py_3()
-            .items_center()
-            .justify_end()
-            .border_t_1()
-            .border_color(p.edge)
-            .child(
-                action("copy-selected-path", caption, p, false)
-                    .tooltip(crate::native_picker::view::hint(
-                        t("复制路径", "Copy path"),
-                        "Ctrl+Shift+C",
-                    ))
-                    .on_click(cx.listener(|s, _, _, cx| {
-                        if let Some(row) = &s.row {
-                            cx.write_to_clipboard(ClipboardItem::new_string(row.path.clone()));
-                            s.copied = true;
-                            cx.notify();
-                        }
-                    })),
-            )
-            .child(
-                action("quick-look", t("完整预览", "Quick Look"), p, true)
-                    .tooltip(crate::native_picker::view::hint(
-                        t("完整预览", "Quick Look"),
-                        t("空格", "Space"),
-                    ))
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(OpenFull))),
-            );
+        let key = crate::native_picker::keys::caption(
+            cx,
+            crate::native_picker::keys::Scope::Main,
+            t("空格", "Space"),
+        );
+        let bar = div().flex().flex_none().px_4().py_3().child(
+            div()
+                .id("quick-look")
+                .flex()
+                .w_full()
+                .items_center()
+                .justify_center()
+                .gap_2()
+                .h(px(32.))
+                .rounded_md()
+                .bg(p.soft)
+                .text_color(p.active)
+                .cursor_pointer()
+                .hover(move |d| d.bg(p.over).text_color(p.ink))
+                .child(glyph("\u{e740}").text_size(px(13.)))
+                .child(t("完整预览", "Quick Look"))
+                .when(!key.is_empty() && key.chars().count() <= 12, |d| {
+                    d.child(
+                        div()
+                            .text_size(px(11.))
+                            .px_1p5()
+                            .rounded_sm()
+                            .bg(p.bg)
+                            .text_color(p.dim)
+                            .child(key),
+                    )
+                })
+                .tooltip(crate::native_picker::view::hint(
+                    t("完整预览", "Quick Look"),
+                    t("空格", "Space"),
+                ))
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(OpenFull))),
+        );
         pane.child(content.child(facts)).child(bar)
     }
 }

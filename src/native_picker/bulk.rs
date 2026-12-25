@@ -1,6 +1,7 @@
 //! Immutable review sheets. A stale response cannot enable the Apply button.
 use super::{
-    view::{Palette, action, glyph},
+    appearance::{BODY, LINE, META},
+    view::{Palette, action, field as input_field, glyph},
     *,
 };
 use gpui_component::tooltip::Tooltip;
@@ -493,7 +494,10 @@ impl Browser {
                     .flex_1()
                     .text_color(p.dim)
                     .child(label)
-                    .child(Input::new(&self.bulk.fields[i]).disabled(self.bulk.running)),
+                    .child(input_field(
+                        Input::new(&self.bulk.fields[i]).disabled(self.bulk.running),
+                        p,
+                    )),
             );
         }
         form = form.child(inputs);
@@ -520,11 +524,13 @@ impl Browser {
                     .px_2()
                     .h(px(28.))
                     .rounded_md()
-                    .cursor_pointer()
+                    .when(self.bulk.running, |d| d.opacity(0.5))
                     .when(i == self.bulk.numbering, |d| {
                         d.bg(p.soft).text_color(p.active)
                     })
-                    .when(i != self.bulk.numbering, |d| d.hover(move |d| d.bg(p.over)))
+                    .when(i != self.bulk.numbering && !self.bulk.running, |d| {
+                        d.hover(move |d| d.bg(p.over))
+                    })
                     .child(label)
                     .on_click(cx.listener(move |b, _, _, cx| {
                         if !b.bulk.running {
@@ -538,10 +544,13 @@ impl Browser {
             sequence = sequence
                 .child(div().ml_2().text_color(p.dim).child(label))
                 .child(
-                    div().w(px(if i == 4 { 78. } else { 48. })).child(
-                        Input::new(&self.bulk.fields[i])
-                            .disabled(self.bulk.running || self.bulk.numbering == 0),
-                    ),
+                    div()
+                        .w(px(if i == 4 { 78. } else { 48. }))
+                        .child(input_field(
+                            Input::new(&self.bulk.fields[i])
+                                .disabled(self.bulk.running || self.bulk.numbering == 0),
+                            p,
+                        )),
                 );
         }
         form = form.child(sequence);
@@ -560,7 +569,10 @@ impl Browser {
                     .flex()
                     .gap_1()
                     .items_center()
-                    .cursor_pointer()
+                    .when(self.bulk.running, |d| d.opacity(0.5))
+                    .when(!self.bulk.running, |d| {
+                        d.hover(move |d| d.text_color(p.active))
+                    })
                     .child(
                         glyph(if on { "\u{e73a}" } else { "\u{e739}" }).text_color(if on {
                             p.active
@@ -646,14 +658,15 @@ impl Browser {
             .gap_3()
             .bg(p.bg)
             .text_color(p.ink)
-            .text_size(px(13.))
+            .text_size(px(BODY))
+            .line_height(px(LINE))
             .child(
                 div()
                     .font_weight(FontWeight::SEMIBOLD)
                     .truncate()
                     .child(line.old.clone()),
             )
-            .child(Input::new(field))
+            .child(input_field(Input::new(field), p))
             .child(
                 div()
                     .flex()
@@ -712,7 +725,8 @@ impl Browser {
             .flex_col()
             .bg(p.bg)
             .text_color(p.ink)
-            .text_size(px(12.))
+            .text_size(px(META))
+            .line_height(px(18.))
             .rounded_lg()
             .shadow_lg()
             .child(
@@ -722,7 +736,8 @@ impl Browser {
                     .justify_between()
                     .child(
                         div()
-                            .text_size(px(17.))
+                            .text_size(px(16.))
+                            .line_height(px(22.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(if dissolve {
                                 t("解散文件夹", "Dissolve folder")
@@ -747,7 +762,7 @@ impl Browser {
                 .map(|p| p.display().to_string())
                 .unwrap_or_default();
             panel=panel.child(div().text_color(p.dim).truncate().child(path))
-                .child(div().rounded_md().bg(p.panel).p_2().flex().flex_col().gap_1()
+                .child(div().rounded_md().bg(p.group).p_2().flex().flex_col().gap_1()
                     .child(t("全部内容将移到上一级，包括隐藏项目。重名时自动编号，清空后移除原文件夹。","Move all contents, including hidden items, up one level. Duplicates are numbered. The empty folder is then removed."))
                     .child(div().text_color(p.active).truncate().child(format!("→ {parent}"))));
         } else {
@@ -759,7 +774,7 @@ impl Browser {
             .h(px(23.))
             .items_center()
             .text_color(p.dim)
-            .bg(p.panel)
+            .bg(p.chrome)
             .child(div().flex_1().child(if dissolve {
                 t("内容", "Contents")
             } else {
@@ -774,7 +789,7 @@ impl Browser {
             .flex_1()
             .min_h_0()
             .border_1()
-            .border_color(p.edge)
+            .border_color(p.divider)
             .rounded_md()
             .overflow_hidden()
             .flex()
@@ -810,7 +825,7 @@ impl Browser {
                             let color = if line.issue && !dissolve {
                                 p.danger
                             } else if line.issue {
-                                p.active
+                                p.warning
                             } else if line.old == line.new {
                                 p.dim
                             } else {
@@ -823,8 +838,10 @@ impl Browser {
                                     .items_center()
                                     .px_2()
                                     .h(px(24.))
+                                    .text_size(px(BODY))
+                                    .line_height(px(LINE))
                                     .w_full()
-                                    .hover(move |d| d.bg(p.over))
+                                    .when(!dissolve && !active, |d| d.hover(move |d| d.bg(p.over)))
                                     .child(
                                         div()
                                             .flex_1()
@@ -898,14 +915,18 @@ impl Browser {
                         .tooltip(move |w, cx| Tooltip::new(details.clone()).build(w, cx)),
                 )
                 .child(
-                    action("bulk-review", t("重新检查", "Recheck"), p, false).when(!active, |d| {
-                        d.on_click(cx.listener(|s, _, _, cx| s.inspect_bulk(cx)))
-                    }),
+                    action("bulk-review", t("重新检查", "Recheck"), p, false)
+                        .when(active, |d| d.opacity(0.45).cursor_default())
+                        .when(!active, |d| {
+                            d.on_click(cx.listener(|s, _, _, cx| s.inspect_bulk(cx)))
+                        }),
                 )
                 .child(
-                    action("bulk-cancel", t("取消", "Cancel"), p, false).when(!active, |d| {
-                        d.on_click(cx.listener(|s, _, w, cx| s.close_bulk(w, cx)))
-                    }),
+                    action("bulk-cancel", t("取消", "Cancel"), p, false)
+                        .when(active, |d| d.opacity(0.45).cursor_default())
+                        .when(!active, |d| {
+                            d.on_click(cx.listener(|s, _, w, cx| s.close_bulk(w, cx)))
+                        }),
                 )
                 .child(
                     action(

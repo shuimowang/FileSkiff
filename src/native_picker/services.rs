@@ -5,7 +5,8 @@ mod phone;
 mod rules;
 mod transfer;
 use super::{
-    view::{Palette, action, bytes, glyph, icon_button},
+    appearance::{BODY, LINE, META},
+    view::{Palette, action, bytes, field as input_field, glyph, icon_button},
     *,
 };
 use gpui_component::{Disableable, scroll::Scrollbar};
@@ -112,16 +113,20 @@ fn line() -> Div {
     div().flex().items_center().gap_2().min_w_0()
 }
 fn note(s: impl Into<SharedString>, p: Palette) -> Div {
-    div().text_size(px(13.)).text_color(p.dim).child(s.into())
+    div()
+        .text_size(px(META))
+        .line_height(px(18.))
+        .text_color(p.dim)
+        .child(s.into())
 }
 fn caption(s: impl Into<SharedString>) -> Div {
-    div().font_weight(FontWeight::SEMIBOLD).child(s.into())
+    div().font_weight(FontWeight::MEDIUM).child(s.into())
 }
 fn card(p: Palette) -> Div {
     col()
         .p_4()
-        .rounded_lg()
-        .bg(p.panel)
+        .rounded(px(9.))
+        .bg(p.group)
         .border_1()
         .border_color(p.edge)
 }
@@ -131,8 +136,11 @@ fn button(
     p: Palette,
     on: bool,
 ) -> Stateful<Div> {
+    let label: SharedString = label.into();
     div()
         .id(id)
+        .role(Role::Button)
+        .aria_label(label.clone())
         .flex()
         .items_center()
         .justify_center()
@@ -140,20 +148,21 @@ fn button(
         .px_3()
         .rounded_md()
         .cursor_pointer()
-        .text_size(px(13.))
-        .font_weight(FontWeight::MEDIUM)
+        .text_size(px(BODY))
+        .when(on, |d| d.font_weight(FontWeight::MEDIUM))
         .flex_shrink_0()
-        .bg(if on { p.soft } else { p.bg })
+        .bg(if on { p.soft } else { p.field })
         .text_color(if on { p.active } else { p.ink })
-        .hover(move |d| d.bg(if on { p.soft.opacity(0.8) } else { p.over }))
-        .child(label.into())
+        .hover(move |d| d.bg(if on { p.selected } else { p.over }))
+        .focus_visible(move |d| d.bg(p.selected).text_color(p.active))
+        .child(label)
 }
 fn input(field: &Entity<InputState>, name: &'static str, p: Palette) -> Div {
     col()
         .gap_1()
         .flex_1()
         .child(note(name, p))
-        .child(Input::new(field))
+        .child(input_field(Input::new(field), p))
 }
 fn pick_folder(storage: &Session, hint: &str) -> Result<Value, String> {
     let mut cmd = Command::new(std::env::current_exe().map_err(|e| e.to_string())?);
@@ -496,11 +505,29 @@ impl Render for Panel {
             .px_5()
             .h(px(57.))
             .flex_shrink_0()
-            .child(glyph(if monitor { "\u{e9d9}" } else { "\u{e968}" }).text_color(p.active))
-            .child(caption(title).text_size(px(18.)))
+            .child(
+                glyph(if monitor {
+                    "\u{e9d9}"
+                } else if comparing {
+                    "\u{e8ab}"
+                } else {
+                    "\u{e968}"
+                })
+                .text_color(p.subtle),
+            )
+            .child(
+                caption(title)
+                    .text_size(px(18.))
+                    .line_height(px(26.))
+                    .font_weight(FontWeight::SEMIBOLD),
+            )
             .child(div().flex_1())
             .when(!monitor, |d| {
-                d.child(note(string(&self.status, "name").to_owned(), p))
+                d.child(
+                    note(string(&self.status, "name").to_owned(), p)
+                        .min_w_0()
+                        .truncate(),
+                )
             })
             .child(
                 icon_button("close-service", "\u{e711}", p)
@@ -531,7 +558,8 @@ impl Render for Panel {
             .rounded_xl()
             .shadow_lg()
             .overflow_hidden()
-            .text_size(px(14.))
+            .text_size(px(BODY))
+            .line_height(px(LINE))
             .text_color(p.ink)
             .child(header);
         if !live && !matches!(self.page, Page::Edit | Page::Setup) {
@@ -544,12 +572,14 @@ impl Render for Panel {
                 .px_5()
                 .pb_3()
                 .border_b_1()
-                .border_color(p.edge)
+                .border_color(p.divider)
                 .flex_shrink_0();
             for (index, &page) in pages.iter().enumerate() {
                 tabs = tabs.child(
-                    button(("service", index), page.label(), p, page == self.page).on_click(
-                        cx.listener(move |s, _, w, cx| {
+                    button(("service", index), page.label(), p, page == self.page)
+                        .aria_selected(page == self.page)
+                        .when(page != self.page, |b| b.bg(p.bg).text_color(p.dim))
+                        .on_click(cx.listener(move |s, _, w, cx| {
                             if s.pending {
                                 return;
                             }
@@ -558,8 +588,7 @@ impl Render for Panel {
                             if page == Page::Phone {
                                 s.submit(Op::Load, Value::Null, false, w, cx)
                             }
-                        }),
-                    ),
+                        })),
                 );
             }
             shell = shell.child(tabs);
@@ -586,7 +615,9 @@ impl Render for Panel {
             .px_5()
             .py_3()
             .border_t_1()
-            .border_color(p.edge)
+            .border_color(p.divider)
+            .bg(p.chrome)
+            .rounded_b_xl()
             .flex_shrink_0()
             .child(
                 note(status, p)
@@ -625,7 +656,7 @@ impl Render for Panel {
             .flex()
             .items_center()
             .justify_center()
-            .bg(rgba(0x040b167d))
+            .bg(Palette::new(true).panel.opacity(0.56))
             .child(shell)
     }
 }

@@ -2,7 +2,8 @@
 //! selection, binds extraction to the listed archive stamp and never replaces
 //! an existing file. Only the engine reads or writes archives and passwords.
 use super::{
-    view::{Palette, action, bytes, glyph, icon_button},
+    appearance::{BODY, LINE, META},
+    view::{Palette, action, bytes, field, glyph, icon_button},
     *,
 };
 use crate::archive::{self, Format};
@@ -536,7 +537,11 @@ impl Browser {
 }
 
 fn label(text: &'static str, p: Palette) -> Div {
-    div().text_color(p.dim).text_size(px(12.)).child(text)
+    div()
+        .text_color(p.dim)
+        .text_size(px(META))
+        .line_height(px(18.))
+        .child(text)
 }
 fn check(active: bool, p: Palette) -> Div {
     glyph(if active { "\u{e73a}" } else { "\u{e739}" }).text_color(if active {
@@ -554,8 +559,11 @@ impl Browser {
             .child(label(t("压缩格式", "Archive format"), p));
         for (seven, text) in [(false, "ZIP"), (true, "7z")] {
             formats = formats.child(
-                action(text, text, p, seven == d.seven).on_click(cx.listener(
-                    move |s, _, w, cx| {
+                action(text, text, p, false)
+                    .when(seven == d.seven, |d| {
+                        d.bg(p.soft).border_color(p.active).text_color(p.active)
+                    })
+                    .on_click(cx.listener(move |s, _, w, cx| {
                         if let Some(d) = s.archives.draft.as_mut() {
                             let name = formatted(&s.archives.name.read(cx).value(), seven);
                             s.archives.name.update(cx, |i, cx| i.set_value(name, w, cx));
@@ -563,8 +571,7 @@ impl Browser {
                             d.message.clear();
                             cx.notify();
                         }
-                    },
-                )),
+                    })),
             );
         }
         if d.paths.len() > 1 {
@@ -600,7 +607,7 @@ impl Browser {
         } else {
             form = form
                 .child(label(t("压缩包文件名", "Archive file name"), p))
-                .child(Input::new(&self.archives.name));
+                .child(field(Input::new(&self.archives.name), p));
         }
         form
     }
@@ -612,7 +619,7 @@ impl Browser {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .child(Input::new(&self.archives.secret)),
+                    .child(field(Input::new(&self.archives.secret), p)),
             );
             if d.saved {
                 options = options
@@ -676,6 +683,7 @@ impl Browser {
             .child(
                 div()
                     .text_size(px(16.))
+                    .line_height(px(22.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(title),
             )
@@ -706,7 +714,8 @@ impl Browser {
             .rounded_lg()
             .bg(p.bg)
             .text_color(p.ink)
-            .text_size(px(13.))
+            .text_size(px(BODY))
+            .line_height(px(LINE))
             .p_4()
             .gap_3()
             .shadow_lg()
@@ -739,13 +748,14 @@ impl Browser {
             content = content.child(self.archive_form(d, p, cx));
             content = content
                 .child(label(t("保存目录", "Save to"), p))
-                .child(Input::new(&self.archives.folder));
+                .child(field(Input::new(&self.archives.folder), p));
             panel = panel.child(content);
         }
         if !d.message.is_empty() {
             panel = panel.child(
                 div()
-                    .text_size(px(12.))
+                    .text_size(px(META))
+                    .line_height(px(18.))
                     .line_clamp(3)
                     .text_color(p.danger)
                     .child(d.message.clone()),

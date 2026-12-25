@@ -239,25 +239,13 @@ impl About {
     }
 }
 fn card(p: Palette) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .flex_none()
-        .min_w_0()
-        .w_full()
-        .px_4()
-        .py_3()
-        .gap_2()
-        .rounded(px(10.))
-        .bg(p.panel)
-        .border_1()
-        .border_color(p.edge)
+    super::card(p).py_3().gap_2()
 }
 fn title(text: &'static str, p: Palette) -> Div {
     div()
         .text_color(p.ink)
         .font_weight(FontWeight::SEMIBOLD)
-        .text_size(px(14.))
+        .text_size(px(13.))
         .child(text)
 }
 impl Render for About {
@@ -283,7 +271,9 @@ impl Render for About {
                                 .items_center()
                                 .gap_2()
                                 .flex_wrap()
-                                .child(title(t("青屿 · FileSkiff", "FileSkiff"), p))
+                                .child(
+                                    title(t("青屿 · FileSkiff", "FileSkiff"), p).text_size(px(15.)),
+                                )
                                 .child(
                                     div()
                                         .text_size(px(11.))
@@ -455,7 +445,7 @@ impl Render for About {
             .py_2()
             .gap_1()
             .child(project)
-            .child(div().h(px(1.)).bg(p.edge))
+            .child(div().h(px(1.)).bg(p.divider))
             .child(path);
         div()
             .flex()
@@ -465,7 +455,7 @@ impl Render for About {
             .w_full()
             .gap_3()
             .text_color(p.dim)
-            .text_size(px(12.5))
+            .text_size(px(13.))
             .line_height(px(19.))
             .child(identity)
             .children(self.modules.clone())

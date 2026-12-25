@@ -2,11 +2,11 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[FileSkiff.exe 다운로드 · Windows x64 · 27.25 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.93/FileSkiff.exe) · [2.0.0-preview.93 릴리스 노트](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.93) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.93/SHA256SUMS.txt)
+[FileSkiff.exe 다운로드 · Windows x64 · 27.35 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.94/FileSkiff.exe) · [2.0.0-preview.94 릴리스 노트](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.94) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.94/SHA256SUMS.txt)
 
 FileSkiff는 Rust와 GPUI로 만든 Windows 파일 관리자입니다. **Ctrl+F**로 파일을 찾고 **스페이스바**로 내용을 확인하세요. 여러 폴더에 흩어진 파일은 **F3**으로 연 임시 목록에 모아 두었다가 대상 폴더를 정한 뒤 한꺼번에 복사할 수 있습니다.
 
-![폴더 크기와 이미지 미리 보기가 표시된 FileSkiff 기본 창](docs/screenshots/en-native-82.png)
+![폴더 크기와 선택한 이미지의 미리 보기 및 속성이 표시된 FileSkiff 기본 창](docs/screenshots/ko-native-94.png)
 
 ## 시작하기
 
@@ -14,11 +14,21 @@ FileSkiff는 Rust와 GPUI로 만든 Windows 파일 관리자입니다. **Ctrl+F*
 2. 이 미리 보기 버전은 **디지털 서명이 없습니다**. Windows에서 게시자를 알 수 없다는 메시지가 표시될 수 있습니다. PowerShell에서 `Get-FileHash .\FileSkiff.exe -Algorithm SHA256`을 실행하고 아래 해시와 비교하세요.
 3. 처음 시작할 때 FileSkiff 바탕 화면을 켜거나 사용자 PATH에 `fileskiff`를 추가할 수 있습니다. 두 설정 모두 나중에 사이드바 아래의 설정 또는 **F10**으로 변경할 수 있습니다. 표시 언어는 기본적으로 시스템을 따르며 한국어, 영어, 일본어, 중국어 간체와 번체를 지원합니다.
 
-**FileSkiff.exe 2.0.0-preview.93의 SHA-256**
+**FileSkiff.exe 2.0.0-preview.94의 SHA-256**
 
-`8595C3B9B301F1C252B2E31882BE0A6456E1B9FBAE1A4DFBE9DD3B2648CC8909`
+`3C59F10EA6EC3BD62D6ADF31DEC2AA353F8080B09F157164B7CDEB6C69C25A2E`
 
-## 이번 버전의 변경 사항 · 모듈 상태와 메모리 사용량 확인
+## 이번 버전의 변경 사항 · 파일 목록, 미리 보기, 설정 화면 개편
+
+- **폴더 탐색.** 주소 표시줄과 필터 입력란의 글자 크기, 높이, 배경색을 통일했습니다. 날짜와 크기보다 파일 이름이 먼저 눈에 들어오도록 색을 조정했습니다. 밝은 테마와 어두운 테마 모두 회색조 안티앨리어싱을 적용해 글자 가장자리의 색 번짐을 줄였습니다.
+- **이미지 미리 보기.** 오른쪽 미리 보기 창의 구분선을 끌면 원래 비율을 유지한 채 이미지 크기가 바뀝니다. 긴 경로는 처음과 끝을 표시합니다. 마우스 포인터를 올리면 전체 경로를 볼 수 있고 오른쪽 위 **경로 복사**를 누르면 선택한 파일의 경로가 복사됩니다.
+- **화면 설정.** F10을 누르고 **일반**에서 테마를 미리 보고 언어와 시작할 때 창 상태를 선택하세요. 관련 항목을 한데 모으고 각 설정 바로 아래에 설명을 배치했습니다.
+
+![일반 설정의 테마 미리 보기, 언어 및 시작할 때 창 상태](docs/screenshots/ko-settings-94.png)
+
+*스크린샷에는 예제 폴더를 사용했습니다. 읽기 전용 안내는 별도의 색인을 사용할 때만 표시됩니다.*
+
+## 모듈 상태와 메모리 사용량 확인
 
 **F10**으로 설정을 열고 **정보 → 모듈 상태**에서 **파일 관리자**, **FileSkiff 바탕 화면**, **백그라운드 서비스**가 실행 중인지 확인하세요. 각 행에 마우스 포인터를 올리면 해당 모듈의 모든 프로세스 ID(PID)가 표시됩니다. **개인 작업 집합**은 각 모듈이 단독으로 사용하는 물리 메모리의 양입니다. 이 페이지가 열려 있는 동안에만 2초마다 갱신됩니다.
 
@@ -56,9 +66,9 @@ FileSkiff는 Rust와 GPUI로 만든 Windows 파일 관리자입니다. **Ctrl+F*
 
 ## 키보드 단축키 설정
 
-**F10**을 눌러 **설정 → 키보드 단축키**를 열고 **새 탭** 또는 `Ctrl+T`를 검색하세요. 행 오른쪽의 **＋** 버튼을 클릭하고 **F1**을 누르면 **Ctrl+T**와 **F1** 중 어느 키를 눌러도 새 탭이 열립니다. 입력한 키와 충돌 안내는 해당 행에 표시됩니다. **Esc**를 누르면 취소됩니다.
+**F10**을 눌러 **설정 → 키보드 단축키**를 열고 **새 탭** 또는 `Ctrl+T`를 검색하세요. 행 오른쪽의 **＋**를 클릭한 다음 다른 키 조합을 누르면 기존 단축키를 유지하면서 새 단축키를 추가할 수 있습니다. 입력한 키와 충돌 안내는 같은 행에 표시됩니다. **Esc**를 누르면 취소됩니다.
 
-![FileSkiff 중국어 간체 설정 화면에서 새 탭 명령에 Ctrl+T와 F1을 함께 지정한 모습.](docs/screenshots/zh-shortcuts-88.png)
+![키보드 단축키 설정의 검색란, 현재 단축키와 추가 버튼](docs/screenshots/ko-shortcuts-94.png)
 
 - 기존 단축키를 클릭해 다른 키로 바꾸거나 옆의 **×** 버튼을 클릭해 해당 단축키만 삭제할 수 있습니다. 이미 사용 중인 키를 입력하면 해당 명령 이름이 표시되고 기존 설정은 유지됩니다.
 - 명령 옆의 초기화 버튼으로 해당 행만 기본값으로 되돌릴 수 있습니다. 모든 단축키를 복원하려면 **모두 초기화**를 선택하고 확인하세요.
@@ -109,8 +119,6 @@ FileSkiff는 Rust와 GPUI로 만든 Windows 파일 관리자입니다. **Ctrl+F*
 
 **설정 → FileSkiff 바탕 화면**에서 기능을 켜고 바탕 화면의 빈 공간을 마우스 오른쪽 단추로 클릭해 **폴더 연결**을 선택하세요. **＋**로 탭을 추가하고 파일을 드래그할 때 탭 위에 잠시 머무르면 해당 폴더로 전환됩니다. 바탕 화면의 폴더 사이에서 드래그하면 같은 볼륨에서는 이동하고 다른 볼륨에서는 복사합니다. **Ctrl**로 복사, **Shift**로 이동을 지정할 수 있습니다.
 
-![예시 배경 화면과 세 개의 폴더 탭이 있는 바탕 화면 위젯](docs/screenshots/desktop-mappings.png)
-
 탭을 닫으면 연결만 해제됩니다. 이름 변경과 삭제는 실제 파일에 적용됩니다. 빈 공간을 두 번 클릭하면 아이콘과 위젯을 숨기거나 다시 표시할 수 있습니다. **Windows 바탕 화면 복원**을 선택했다면 바탕 화면이나 트레이 아이콘의 오른쪽 클릭 메뉴에서 **FileSkiff 바탕 화면 복원**을 선택하세요. Windows 11에서는 먼저 **추가 옵션 표시**를 선택해야 할 수 있습니다.
 
 ## 다른 프로그램과 연동
@@ -142,7 +150,7 @@ fileskiff --query active --json
 Windows x64에 [Rust stable MSVC](https://rustup.rs/), Visual Studio Build Tools의 **C++를 사용한 데스크톱 개발** 워크로드와 Windows SDK를 설치합니다. 개발자 PowerShell에서 다음 명령을 실행하세요.
 
 ```powershell
-git clone --branch v2.0.0-preview.93 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.94 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1

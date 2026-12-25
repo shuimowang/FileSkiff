@@ -196,7 +196,7 @@ pub(super) fn launch(args: Vec<String>, selected: Option<String>) -> Result<(), 
         gpui_component::init(cx);
         keys::install(options.shortcuts.clone(), cx);
         let dark = options.dark(cx);
-        Theme::change(
+        crate::native_picker::appearance::change(
             if dark {
                 ThemeMode::Dark
             } else {
@@ -236,7 +236,7 @@ pub(super) fn launch(args: Vec<String>, selected: Option<String>) -> Result<(), 
                             return;
                         }
                         b.dark = dark;
-                        Theme::change(
+                        crate::native_picker::appearance::change(
                             if dark {
                                 ThemeMode::Dark
                             } else {

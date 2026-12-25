@@ -82,41 +82,19 @@ fn display_name(row: &Row, extensions: bool) -> String {
 }
 use gpui_component::{scroll::Scrollbar, tooltip::Tooltip};
 
-#[derive(Copy, Clone)]
-pub(super) struct Palette {
-    pub(super) bg: Hsla,
-    pub(super) panel: Hsla,
-    pub(super) edge: Hsla,
-    pub(super) ink: Hsla,
-    pub(super) dim: Hsla,
-    pub(super) active: Hsla,
-    pub(super) on_active: Hsla,
-    pub(super) soft: Hsla,
-    pub(super) over: Hsla,
-    pub(super) danger: Hsla,
-}
-impl Palette {
-    pub(super) fn new(dark: bool) -> Self {
-        let c = |light, dark_color| rgb(if dark { dark_color } else { light }).into();
-        Self {
-            bg: c(0xffffff, 0x191f26),
-            panel: c(0xf4f7f8, 0x151a20),
-            edge: c(0xdce4e5, 0x303b46),
-            ink: c(0x172d38, 0xe9f0f6),
-            dim: c(0x576d7c, 0xa7b7c7),
-            active: c(0x006f65, 0x6edbcc),
-            on_active: c(0xffffff, 0x112925),
-            soft: c(0xd7eeea, 0x20443f),
-            over: c(0xeff5f4, 0x26313b),
-            danger: c(0xb83d33, 0xff9c90),
-        }
-    }
-}
+use super::appearance::{BODY, CONTROL, LINE, META};
+pub(super) use super::appearance::{Palette, field};
 pub(super) fn glyph(text: &'static str) -> Div {
     div()
         .font_family("Segoe Fluent Icons")
         .text_size(px(15.))
         .child(text)
+}
+pub(super) fn item_count(n: usize) -> String {
+    if n == 1 && crate::i18n::tag() == "en" {
+        return crate::i18n::fmt!("{n} 项","{n} item";n);
+    }
+    crate::i18n::fmt!("{n} 项","{n} items";n)
 }
 pub(super) fn bytes(n: u64) -> String {
     if n < 1024 {
@@ -143,15 +121,17 @@ pub(super) fn action(
         .items_center()
         .justify_center()
         .flex_shrink_0()
-        .h(px(34.))
-        .px_4()
+        .role(Role::Button)
+        .aria_label(label)
+        .h(px(CONTROL))
+        .px_3()
         .rounded_md()
-        .cursor_pointer()
         .border_1()
-        .text_size(px(13.))
-        .font_weight(FontWeight::MEDIUM)
+        .text_size(px(BODY))
+        .line_height(px(LINE))
+        .when(primary, |b| b.font_weight(FontWeight::MEDIUM))
         .border_color(if primary { p.active } else { p.edge })
-        .bg(if primary { p.active } else { p.bg })
+        .bg(if primary { p.active } else { p.field })
         .text_color(if primary { p.on_active } else { p.ink })
         .hover(move |b| {
             b.bg(if primary {
@@ -221,6 +201,18 @@ pub(super) fn fixed_hint(
 }
 
 pub(super) fn icon_button(id: &'static str, sym: &'static str, p: Palette) -> Stateful<Div> {
+    command_icon(id, sym, p, true, false)
+}
+
+/// GPUI accepts one hover and one pressed style per element. Resolve
+/// destructive/disabled states here instead of stacking hover handlers.
+pub(super) fn command_icon(
+    id: &'static str,
+    sym: &'static str,
+    p: Palette,
+    enabled: bool,
+    danger: bool,
+) -> Stateful<Div> {
     div()
         .id(id)
         .tooltip_show_delay(Duration::from_millis(350))
@@ -228,11 +220,21 @@ pub(super) fn icon_button(id: &'static str, sym: &'static str, p: Palette) -> St
         .items_center()
         .justify_center()
         .w(px(30.))
-        .h(px(32.))
+        .h(px(CONTROL))
         .flex_shrink_0()
         .rounded_md()
-        .cursor_pointer()
-        .hover(move |b| b.bg(p.over).text_color(p.active))
+        .text_color(p.dim)
+        .when(!enabled, |b| b.opacity(0.44).cursor_default())
+        .when(enabled, |b| {
+            b.hover(move |b| {
+                b.bg(p.over)
+                    .text_color(if danger { p.danger } else { p.ink })
+            })
+            .active(move |b| {
+                b.bg(p.soft)
+                    .text_color(if danger { p.danger } else { p.active })
+            })
+        })
         .child(glyph(sym))
 }
 
@@ -247,11 +249,10 @@ impl Browser {
     pub(super) fn toolbar(&mut self, p: Palette, w: &Window, cx: &mut Context<Self>) -> Div {
         let mode = self.session.mode;
         let nav = |id, icon, label: &'static str, keys: &'static str, enabled: bool| {
-            icon_button(id, icon, p)
+            command_icon(id, icon, p, enabled, false)
                 .role(Role::Button)
                 .aria_label(label)
                 .tooltip(hint(label, keys))
-                .when(!enabled, |d| d.opacity(0.35).cursor_default())
         };
         div()
             .flex()
@@ -259,9 +260,11 @@ impl Browser {
             .items_center()
             .gap_1()
             .px_3()
-            .h(px(if mode == Mode::Browse { 40. } else { 58. }))
-            .border_b_1()
-            .border_color(p.edge)
+            .h(px(if mode == Mode::Browse { 40. } else { 48. }))
+            .bg(p.chrome)
+            .when(mode != Mode::Browse, |d| {
+                d.border_b_1().border_color(p.divider)
+            })
             .child(
                 nav(
                     "back",
@@ -386,7 +389,7 @@ impl Browser {
                         }
                     })
                     .when(mode != Mode::Browse, |d| {
-                        d.child(Input::new(&self.location))
+                        d.child(field(Input::new(&self.location), p))
                     }),
             )
             .when(mode == Mode::Browse, |d| {
@@ -397,7 +400,18 @@ impl Browser {
                     .w(px(self.filter_width()))
                     .id("folder-filter")
                     .tooltip(hint(t("筛选当前目录", "Filter this folder"), "Ctrl+K"))
-                    .child(Input::new(&self.filter).cleanable(true)),
+                    .child(field(
+                        Input::new(&self.filter).cleanable(true).prefix(
+                            glyph(if self.source == "search" {
+                                "\u{e721}"
+                            } else {
+                                "\u{e71c}"
+                            })
+                            .text_color(p.subtle)
+                            .text_size(px(13.)),
+                        ),
+                        p,
+                    )),
             )
             .when(self.session.recipient.is_some(), |d| {
                 d.child(
@@ -451,7 +465,8 @@ impl Browser {
             .flex_col()
             .gap_1()
             .px_2()
-            .py_3()
+            .pt_1()
+            .pb_3()
             .bg(p.panel)
             .overflow_y_scroll();
         let sources = [
@@ -472,11 +487,25 @@ impl Browser {
                 continue;
             }
             let active = self.source == id || (shelf_open && id == "shelf");
+            let search = id == "search";
+            let key = if search && self.session.mode == Mode::Browse {
+                keys::label(cx, keys::Scope::Main, "Ctrl+F")
+            } else {
+                String::new()
+            };
             side = side.child(
                 div()
                     .id(id)
+                    .role(Role::Button)
+                    .aria_label(title)
                     .rounded_md()
-                    .h(px(34.))
+                    .h(px(32.))
+                    .when(search, |v| {
+                        v.bg(p.field)
+                            .border_1()
+                            .border_color(if active { p.active } else { p.edge })
+                            .mb_1()
+                    })
                     .flex()
                     .items_center()
                     .gap_3()
@@ -490,7 +519,16 @@ impl Browser {
                     } else {
                         p.dim
                     }))
-                    .child(div().truncate().child(title))
+                    .child(div().flex_1().min_w_0().truncate().child(title))
+                    .when(!key.is_empty() && key.chars().count() <= 7, |v| {
+                        v.child(
+                            div()
+                                .flex_none()
+                                .text_size(px(11.))
+                                .text_color(p.dim)
+                                .child(key),
+                        )
+                    })
                     .tooltip(match id {
                         "search" => hint(t("全盘搜索", "Search all drives"), "Ctrl+F"),
                         "shelf" if self.session.mode == Mode::Browse => {
@@ -503,10 +541,12 @@ impl Browser {
         }
         side = side.child(
             div()
-                .mt_3()
-                .px_3()
+                .mt_2()
+                .px_2()
                 .mb_1()
-                .text_size(px(12.))
+                .text_size(px(META))
+                .line_height(px(18.))
+                .font_weight(FontWeight::MEDIUM)
                 .text_color(p.dim)
                 .child(t("常用位置", "Favorites")),
         );
@@ -520,6 +560,8 @@ impl Browser {
             side = side.child(
                 div()
                     .id(("place", i))
+                    .role(Role::Button)
+                    .aria_label(title.clone())
                     .map(|row| self.pin_drag(row, path.clone(), title.clone(), p, cx))
                     .map(|row| self.place_controls(row, path.clone(), cx))
                     .flex()
@@ -528,9 +570,12 @@ impl Browser {
                     .flex_shrink_0()
                     .rounded_md()
                     .px_3()
-                    .h(px(34.))
-                    .cursor_pointer()
-                    .when(active, |d| d.bg(p.soft).text_color(p.active))
+                    .h(px(32.))
+                    .when(active, |d| {
+                        d.bg(p.soft)
+                            .text_color(p.active)
+                            .font_weight(FontWeight::MEDIUM)
+                    })
                     .hover(move |d| d.bg(if active { p.soft } else { p.over }))
                     .child(icon)
                     .tooltip(hint(path.clone(), ""))
@@ -553,9 +598,11 @@ impl Browser {
             .flex_shrink_0()
             .px_2()
             .when(browse, |d| d.pl(px(10.)))
+            .bg(p.chrome)
             .border_b_1()
-            .border_color(p.edge)
-            .text_size(px(12.))
+            .border_color(p.divider)
+            .text_size(px(META))
+            .line_height(px(18.))
             .text_color(p.dim);
         for (idx, (sort, title, width)) in [
             (Sort::Name, t("名称", "Name"), 0.),
@@ -597,7 +644,17 @@ impl Browser {
                     .when(width == 0., |d| d.flex_1().min_w_0())
                     .when(width != 0., |d| d.w(px(width)).flex_shrink_0())
                     .when(browse && width != 0., |d| {
-                        d.border_l_1().border_color(p.edge)
+                        // Inset rules don't consume column width. Keep the label
+                        // and its data on exactly the same left edge.
+                        d.relative().child(
+                            div()
+                                .absolute()
+                                .left_0()
+                                .top_2()
+                                .bottom_2()
+                                .w(px(1.))
+                                .bg(p.edge),
+                        )
                     })
                     .when(sort == Sort::Size, |d| d.justify_end())
                     .cursor_pointer()
@@ -773,6 +830,7 @@ impl Browser {
                                 d.child(
                                     div()
                                         .truncate()
+                                        .text_ellipsis_middle()
                                         .text_size(px(11.))
                                         .text_color(p.dim)
                                         .child(place),
@@ -802,17 +860,17 @@ impl Browser {
                             .flex()
                             .items_center()
                             .h(px(height))
-                            .when(browse, |d| d.text_size(px(13.)).line_height(px(18.)))
+                            .text_size(px(BODY))
+                            .line_height(px(18.))
                             .px_2()
-                            .border_l_2()
-                            .when(s.focus_only == Some(i), |d| d.border_1().border_l_2())
-                            .border_color(if selected || s.focus_only == Some(i) {
-                                p.active
-                            } else {
-                                gpui::transparent_black()
+                            .when(browse, |d| d.pl(px(10.)))
+                            .when(s.focus_only == Some(i), |d| {
+                                d.relative().child(
+                                    div().absolute().inset_0().border_1().border_color(p.active),
+                                )
                             })
-                            .when(selected, |d| d.bg(p.soft))
-                            .hover(move |d| d.bg(if selected { p.soft } else { p.over }))
+                            .when(selected, |d| d.bg(p.selected))
+                            .hover(move |d| d.bg(if selected { p.selected } else { p.over }))
                             .child(
                                 div()
                                     .flex()
@@ -993,8 +1051,8 @@ impl Browser {
                                 } else {
                                     transparent_black()
                                 })
-                                .when(selected, |d| d.bg(p.soft))
-                                .hover(move |d| d.bg(if selected { p.soft } else { p.over }))
+                                .when(selected, |d| d.bg(p.selected))
+                                .hover(move |d| d.bg(if selected { p.selected } else { p.over }))
                                 .when(s.session.options.tips, |d| {
                                     d.tooltip(HoverCard::builder(
                                         row,
@@ -1054,6 +1112,8 @@ impl Browser {
             let active = self.tile_edge == edge;
             strip = strip.child(
                 icon_button(id, symbol, p)
+                    .role(Role::Button)
+                    .aria_label(title)
                     .size(px(24.))
                     .when(active, |d| d.text_color(p.active).bg(p.soft))
                     .tooltip(hint(
@@ -1079,9 +1139,9 @@ impl Browser {
             .px_4()
             .py_3()
             .flex_shrink_0()
-            .bg(p.panel)
+            .bg(p.chrome)
             .border_t_1()
-            .border_color(p.edge);
+            .border_color(p.divider);
         if !self.error.is_empty() {
             bottom = bottom.child(
                 div()
@@ -1113,11 +1173,18 @@ impl Browser {
                     .text_color(p.dim)
                     .text_size(px(12.))
                     .child(if self.selected.is_empty() {
-                        format!("{} {}", self.shown.len(), t("项", "items"))
+                        item_count(self.shown.len())
                     } else {
                         format!("{}  /  {}", self.selected.len(), self.shown.len())
                     })
-                    .child(div().flex_1().truncate().child(detail))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_ellipsis_middle()
+                            .child(detail),
+                    )
                     .when(self.pane_width > 550., |d| d.child(keys::preview_label(cx)))
                     .child(self.layouts(p, cx)),
             );
@@ -1152,7 +1219,12 @@ impl Browser {
             } else {
                 t("文件名", "File name")
             })
-            .child(div().flex_1().min_w_0().child(Input::new(&self.name)))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(field(Input::new(&self.name), p)),
+            )
             .when(!folder, |d| {
                 d.child(
                     div()
@@ -1251,7 +1323,9 @@ impl Render for Browser {
             .flex_col()
             .bg(p.bg)
             .text_color(p.ink)
-            .text_size(px(14.))
+            .font(appearance::interface_font())
+            .text_size(px(BODY))
+            .line_height(px(LINE))
             .track_focus(&self.focus)
             .when(self.session.mode != Mode::Browse, |d| {
                 d.capture_key_down(cx.listener(Self::keyboard))
@@ -1337,7 +1411,7 @@ impl Browser {
                             .rounded_lg()
                             .bg(p.bg)
                             .child(t("新建文件夹", "New folder"))
-                            .child(Input::new(&self.folder_input))
+                            .child(field(Input::new(&self.folder_input), p))
                             .when(!self.error.is_empty(), |d| {
                                 d.child(div().text_color(p.danger).child(self.error.clone()))
                             })

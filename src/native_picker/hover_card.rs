@@ -92,7 +92,7 @@ impl Render for HoverCard {
             .shadow_lg()
             .border_1()
             .border_color(p.edge)
-            .bg(p.panel)
+            .bg(p.group)
             .text_color(p.ink)
             .p_3()
             .flex()

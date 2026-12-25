@@ -7,7 +7,10 @@ fn tool(
     key: &'static str,
     p: Palette,
 ) -> Stateful<Div> {
-    icon_button(id, symbol, p).tooltip(crate::native_picker::view::hint(label, key))
+    icon_button(id, symbol, p)
+        .role(Role::Button)
+        .aria_label(label)
+        .tooltip(crate::native_picker::view::hint(label, key))
 }
 fn theme_line(p: Palette) -> Div {
     div().w(px(1.)).h(px(21.)).mx_1().flex_none().bg(p.edge)
@@ -51,7 +54,7 @@ impl Board {
             });
         let (caption, attention) = self.tasks.read(cx).badge();
         let busy = self.tasks.read(cx).busy();
-        let search = Input::new(&self.query)
+        let search = view::field(Input::new(&self.query), p)
             .prefix(glyph("\u{e721}").text_color(p.dim))
             .cleanable(true);
         div()
@@ -160,8 +163,8 @@ impl Board {
                 .child(
                     div()
                         .truncate()
-                        .text_size(px(14.))
-                        .when(active, |d| d.font_weight(FontWeight::SEMIBOLD))
+                        .text_size(px(appearance::BODY))
+                        .when(active, |d| d.font_weight(FontWeight::MEDIUM))
                         .child(title),
                 )
                 .child(
@@ -295,7 +298,10 @@ impl Board {
             .flex_none()
             .text_color(p.dim)
             .child(if self.editing {
-                div().flex_1().min_w_0().child(Input::new(&self.address))
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(view::field(Input::new(&self.address), p))
             } else {
                 trail
             })
@@ -415,7 +421,11 @@ impl Board {
                     .overflow_hidden()
                     .line_clamp(2)
                     .text_center()
-                    .text_size(px(if self.mode == 1 { 12. } else { 13.5 }))
+                    .text_size(px(if self.mode == 1 {
+                        appearance::META
+                    } else {
+                        appearance::BODY
+                    }))
                     .child(item.title.clone()),
             )
         }
@@ -881,7 +891,9 @@ impl Render for Board {
             .flex_col()
             .bg(p.bg)
             .text_color(p.ink)
-            .text_size(px(14.))
+            .font(appearance::interface_font())
+            .text_size(px(appearance::BODY))
+            .line_height(px(appearance::LINE))
             .child(self.title_bar(p, cx));
         if self.groups.is_empty() {
             let empty = div()

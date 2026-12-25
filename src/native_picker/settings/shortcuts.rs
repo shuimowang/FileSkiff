@@ -879,9 +879,7 @@ impl Shortcuts {
             .overflow_hidden()
             .h(px(27.))
             .rounded_md()
-            .border_1()
-            .border_color(p.edge)
-            .bg(if custom { p.soft } else { p.bg })
+            .bg(if custom { p.soft } else { p.field })
             .child(trigger)
             .when(editable, |d| {
                 let title = t("移除快捷键", "Remove shortcut");
@@ -892,11 +890,11 @@ impl Shortcuts {
                         .aria_label(format!("{title}  {caption}"))
                         .tooltip(hint(format!("{title}  {text}"), ""))
                         .h_full()
-                        .w(px(22.))
+                        .w(px(24.))
                         .flex()
                         .items_center()
                         .justify_center()
-                        .text_color(p.dim)
+                        .text_color(p.subtle)
                         .child(glyph("\u{e711}").text_size(px(9.)))
                         .when(!self.pending, |d| {
                             d.tab_index(0)
@@ -1007,6 +1005,7 @@ impl Shortcuts {
             .w_full()
             .py_2()
             .min_h(px(42.))
+            .when(active.is_some(), |d| d.text_color(p.active))
             .when(self.pending, |d| d.opacity(0.7))
             .child(
                 div()
@@ -1067,7 +1066,7 @@ impl Shortcuts {
             .flex_none()
             .px_3()
             .py_2()
-            .bg(p.panel)
+            .bg(p.group)
             .rounded_lg()
             .border_1()
             .border_color(p.active);
@@ -1107,12 +1106,15 @@ impl Shortcuts {
             .items_center()
             .gap_2()
             .flex_none()
-            .child(glyph("\u{e721}").text_color(p.dim))
             .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(Input::new(&self.input).cleanable(true)),
+                div().flex_1().min_w_0().child(
+                    super::super::view::field(
+                        Input::new(&self.input)
+                            .prefix(glyph("\u{e721}").text_size(px(13.)).text_color(p.subtle)),
+                        p,
+                    )
+                    .cleanable(true),
+                ),
             )
             .child(
                 div()
@@ -1180,27 +1182,10 @@ impl Render for Shortcuts {
                     list = list.child(rendered);
                 }
                 group = binding.group;
-                list = list.child(
-                    div()
-                        .text_size(px(12.5))
-                        .text_color(p.dim)
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(group),
-                );
-                card = Some(
-                    div()
-                        .w_full()
-                        .flex_none()
-                        .flex()
-                        .flex_col()
-                        .rounded(px(10.))
-                        .bg(p.panel)
-                        .border_1()
-                        .border_color(p.edge)
-                        .px_3(),
-                );
+                list = list.child(super::section_title(group, p));
+                card = Some(super::card(p));
             } else {
-                entry = entry.border_t_1().border_color(p.edge);
+                entry = entry.border_t_1().border_color(p.divider);
             }
             card = card.map(|c| c.child(entry));
             count += 1;

@@ -1,3 +1,4 @@
+use super::super::appearance::{BODY, LINE, META};
 use super::*;
 
 fn caption(r: &Running) -> &'static str {
@@ -46,21 +47,25 @@ fn title(info: &Info, tag: &'static str, color: Hsla, p: Palette) -> Div {
         .gap_2()
         .h(px(24.))
         .flex_none()
-        .child(glyph(info.kind.icon()).text_color(p.active))
+        .child(glyph(info.kind.icon()).text_color(p.subtle))
         .child(
             div()
                 .min_w_0()
                 .flex_1()
                 .truncate()
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_size(px(14.))
+                .font_weight(FontWeight::MEDIUM)
+                .text_size(px(BODY))
                 .child(label),
         )
         .child(
             div()
                 .flex_none()
-                .text_size(px(12.))
+                .text_size(px(META))
                 .text_color(color)
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .child(div().size(px(6.)).rounded_full().bg(color))
                 .child(tag),
         )
 }
@@ -69,7 +74,7 @@ fn paths(info: &Info, p: Palette) -> Div {
         .flex()
         .flex_col()
         .gap_1()
-        .text_size(px(12.))
+        .text_size(px(META))
         .text_color(p.dim);
     for (label, dir) in [
         (t("来源", "From"), &info.source),
@@ -82,7 +87,13 @@ fn paths(info: &Info, p: Palette) -> Div {
                 .flex()
                 .items_center()
                 .gap_2()
-                .child(div().w(px(48.)).flex_none().child(label))
+                .child(
+                    div()
+                        .w(px(62.))
+                        .flex_none()
+                        .text_color(p.subtle)
+                        .child(label),
+                )
                 .child(div().truncate().min_w_0().flex_1().child(dir.clone()))
                 .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx)),
         );
@@ -99,8 +110,8 @@ fn card(id: usize, p: Palette) -> Stateful<Div> {
         .p_4()
         .border_1()
         .border_color(p.edge)
-        .bg(p.bg)
-        .rounded_lg()
+        .bg(p.group)
+        .rounded(px(9.))
 }
 
 fn metrics(r: &Running) -> String {
@@ -168,10 +179,8 @@ impl Center {
         let v = &r.snapshot;
         let paused = v["paused"] == true;
         let conflict = &v["conflict"];
-        let tone = if conflict.is_object() {
-            p.danger
-        } else if paused {
-            p.dim
+        let tone = if conflict.is_object() || paused {
+            p.warning
         } else {
             p.active
         };
@@ -184,7 +193,7 @@ impl Center {
                     .h(px(5.))
                     .rounded_full()
                     .my_1()
-                    .bg(p.edge)
+                    .bg(p.divider)
                     .child(div().h_full().w(relative(f)).rounded_full().bg(tone)),
             );
         }
@@ -194,7 +203,7 @@ impl Center {
                 .flex_1()
                 .truncate()
                 .text_color(p.dim)
-                .text_size(px(12.))
+                .text_size(px(META))
                 .child(metrics(r)),
         );
         if !r.stopped && v["canPause"] == true {
@@ -219,7 +228,7 @@ impl Center {
             );
         }
         if v["shell"] == true {
-            active = active.child(div().text_size(px(12.)).text_color(p.dim).child(t(
+            active = active.child(div().text_size(px(META)).text_color(p.dim).child(t(
                 "如需中止，请使用 Windows 文件操作窗口。",
                 "To stop this operation, use the Windows file dialog.",
             )));
@@ -227,7 +236,7 @@ impl Center {
             .as_str()
             .filter(|s| !s.is_empty() && (r.job.info.count != 1 || number(v, "count") > 1))
         {
-            active = active.child(div().truncate().text_size(px(12.)).child(name.to_owned()));
+            active = active.child(div().truncate().text_size(px(META)).child(name.to_owned()));
         }
         active = active.child(controls);
         if let Some(target) = conflict["target"].as_str() {
@@ -285,16 +294,17 @@ impl Center {
                     .flex_col()
                     .gap_2()
                     .p_3()
-                    .bg(p.soft)
-                    .rounded_md()
+                    .border_t_1()
+                    .border_color(p.divider)
                     .child(
                         div()
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(p.ink)
                             .truncate()
                             .child(question),
                     )
-                    .child(div().text_size(px(12.)).line_clamp(2).child(info))
-                    .child(div().text_size(px(12.)).text_color(p.dim).child(t(
+                    .child(div().text_size(px(META)).line_clamp(2).child(info))
+                    .child(div().text_size(px(META)).text_color(p.dim).child(t(
                         "保留两者会给新项目自动编号。已有内容不会被覆盖。",
                         "Keep both adds a number to the new item. Existing items stay intact.",
                     )))
@@ -306,7 +316,7 @@ impl Center {
     fn history_card(&self, receipt: &Receipt, p: Palette, cx: &Context<Self>) -> Stateful<Div> {
         let (name, tone) = match receipt.outcome {
             ResultKind::Complete => (t("已完成", "Completed"), p.active),
-            ResultKind::Partial => (t("部分完成或跳过", "Partial or skipped"), p.dim),
+            ResultKind::Partial => (t("部分完成或跳过", "Partial or skipped"), p.warning),
             ResultKind::Cancelled => (t("已取消", "Cancelled"), p.dim),
             ResultKind::Failed => (t("失败", "Failed"), p.danger),
         };
@@ -316,7 +326,7 @@ impl Center {
         if receipt.outcome != ResultKind::Complete {
             result = result.child(
                 div()
-                    .text_size(px(12.))
+                    .text_size(px(META))
                     .text_color(tone)
                     .child(receipt.detail.clone()),
             );
@@ -331,7 +341,7 @@ impl Center {
             div()
                 .flex_1()
                 .text_color(p.dim)
-                .text_size(px(12.))
+                .text_size(px(META))
                 .child(if secs == 0. {
                     String::new()
                 } else {
@@ -372,6 +382,9 @@ impl Center {
         let selected = done == self.finished;
         div()
             .id(("task-filter", done as usize))
+            .role(Role::Button)
+            .aria_label(title)
+            .aria_selected(selected)
             .h(px(31.))
             .px_3()
             .flex()
@@ -379,7 +392,7 @@ impl Center {
             .rounded_md()
             .cursor_pointer()
             .text_color(if selected { p.active } else { p.dim })
-            .when(selected, |d| d.bg(p.soft).font_weight(FontWeight::SEMIBOLD))
+            .when(selected, |d| d.bg(p.soft).font_weight(FontWeight::MEDIUM))
             .hover(move |d| d.bg(if selected { p.soft } else { p.over }))
             .child(format!("{title}  {n}"))
             .on_click(cx.listener(move |s, _, _, cx| {
@@ -400,10 +413,11 @@ impl Render for Center {
             .flex()
             .items_center()
             .gap_2()
-            .child(glyph("\u{e896}").text_color(p.active))
+            .child(glyph("\u{e896}").text_color(p.subtle))
             .child(
                 div()
                     .text_size(px(18.))
+                    .line_height(px(26.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(t("文件操作中心", "File operations")),
             )
@@ -486,13 +500,23 @@ impl Render for Center {
                     .justify_center()
                     .gap_3()
                     .text_color(p.dim)
-                    .child(glyph("\u{e8fd}").text_size(px(32.)).text_color(p.active))
-                    .child(if self.finished {
-                        t("本次还没有完成的任务", "No tasks finished this session")
-                    } else {
-                        t("当前没有文件任务", "No active tasks")
-                    })
-                    .child(div().text_size(px(12.)).child(t(
+                    .child(
+                        glyph("\u{e8fd}")
+                            .text_size(px(32.))
+                            .line_height(px(38.))
+                            .text_color(p.subtle),
+                    )
+                    .child(
+                        div()
+                            .text_color(p.ink)
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(if self.finished {
+                                t("本次还没有完成的任务", "No tasks finished this session")
+                            } else {
+                                t("当前没有文件任务", "No active tasks")
+                            }),
+                    )
+                    .child(div().text_size(px(META)).child(t(
                         "复制、移动、压缩和解压任务会显示在这里。",
                         "Copy, move, archive and extract tasks appear here.",
                     ))),
@@ -523,8 +547,9 @@ impl Render for Center {
             .flex()
             .items_center()
             .justify_center()
-            .bg(rgba(0x040b1688))
-            .text_size(px(13.))
+            .bg(Palette::new(true).panel.opacity(0.56))
+            .text_size(px(BODY))
+            .line_height(px(LINE))
             .text_color(p.ink)
             .child(
                 div()
@@ -533,7 +558,7 @@ impl Render for Center {
                     .overflow_hidden()
                     .rounded_xl()
                     .shadow_lg()
-                    .bg(p.panel)
+                    .bg(p.bg)
                     .border_1()
                     .border_color(p.edge)
                     .w(px(732.))
@@ -566,13 +591,15 @@ impl Render for Center {
                             .gap_3()
                             .px_5()
                             .border_t_1()
-                            .border_color(p.edge)
+                            .border_color(p.divider)
+                            .bg(p.chrome)
+                            .rounded_b_xl()
                             .child(
                                 div()
                                     .min_w_0()
                                     .flex_1()
                                     .truncate()
-                                    .text_size(px(12.))
+                                    .text_size(px(META))
                                     .text_color(if self.closing { p.danger } else { p.dim })
                                     .child(note),
                             )

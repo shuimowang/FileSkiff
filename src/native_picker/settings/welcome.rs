@@ -114,13 +114,7 @@ impl Settings {
                 }
             };
             rows = rows.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .p_3()
-                    .border_b_1()
-                    .border_color(p.edge)
+                preference_row(p, key == "welcome-path")
                     .child(
                         glyph(if key == "welcome-desktop" {
                             "\u{e7f4}"
@@ -135,9 +129,9 @@ impl Settings {
                             .min_w_0()
                             .flex()
                             .flex_col()
-                            .gap_1()
-                            .child(div().font_weight(FontWeight::MEDIUM).child(title))
-                            .child(div().text_color(p.dim).text_size(px(12.)).child(text)),
+                            .gap(px(2.))
+                            .child(title)
+                            .child(note(text, p)),
                     )
                     .child(
                         Switch::new(key)
@@ -181,7 +175,7 @@ impl Settings {
                     .gap_1()
                     .child(
                         div()
-                            .bg(p.panel)
+                            .bg(p.group)
                             .rounded_md()
                             .px_2()
                             .py_1()

@@ -123,7 +123,7 @@ impl Panel {
                 line()
                     .child(glyph(if file.dir { "\u{e8b7}" } else { "\u{e7c3}" }).text_color(p.dim))
                     .child(div().flex_1().min_w_0().truncate().child(name))
-                    .child(note(bytes(file.bytes), p))
+                    .child(note(bytes(file.bytes), p).flex_none().text_right())
                     .when(!problem.is_empty(), |d| {
                         d.child(note(problem, p).text_color(p.danger))
                     })
@@ -261,8 +261,9 @@ impl Panel {
         let mut header = line()
             .child(
                 caption(title)
-                    .text_size(px(18.))
-                    .text_color(if phase == "error" { p.danger } else { p.active }),
+                    .text_size(px(16.))
+                    .line_height(px(23.))
+                    .text_color(if phase == "error" { p.danger } else { p.ink }),
             )
             .child(
                 note(string(snap, "peer").to_string(), p)
@@ -284,6 +285,8 @@ impl Panel {
                     .child(
                         caption(code.clone())
                             .text_size(px(29.))
+                            .line_height(px(35.))
+                            .font_weight(FontWeight::SEMIBOLD)
                             .text_color(p.active),
                     )
                     .child(
@@ -333,11 +336,11 @@ impl Panel {
                     bytes(total)
                 )))
                 .child(
-                    div().w_full().h(px(5.)).rounded_md().bg(p.edge).child(
+                    div().w_full().h(px(5.)).rounded_full().bg(p.divider).child(
                         div()
                             .w(relative(fraction))
                             .h_full()
-                            .rounded_md()
+                            .rounded_full()
                             .bg(p.active),
                     ),
                 );
@@ -358,8 +361,19 @@ impl Panel {
                 list = list.child(
                     line()
                         .child(div().min_w_0().flex_1().truncate().child(name.to_string()))
-                        .child(note(bytes(item["size"].as_u64().unwrap_or_default()), p))
-                        .child(note(state, p).text_color(p.active)),
+                        .child(
+                            note(bytes(item["size"].as_u64().unwrap_or_default()), p)
+                                .text_right()
+                                .w(px(92.))
+                                .flex_none(),
+                        )
+                        .child(
+                            note(state, p)
+                                .text_color(p.active)
+                                .w(px(92.))
+                                .text_right()
+                                .flex_none(),
+                        ),
                 );
             }
             body = body.child(list)

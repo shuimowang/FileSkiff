@@ -981,14 +981,14 @@ impl Browser {
             if op == Cut || op == Terminal {
                 tools = tools.child(div().bg(p.edge).h(px(17.)).w(px(1.)));
             }
-            let button = icon_button(id, icon, p)
-                .w(px(27.))
+            let button = super::view::command_icon(id, icon, p, enabled, op == Recycle)
+                .role(Role::Button)
+                .aria_label(title)
+                .w(px(28.))
                 .h(px(28.))
                 .tooltip(super::view::hint_in(op.scope(), title, key))
-                .when(!enabled, |d| d.opacity(0.32).cursor_default())
                 .when(enabled, |d| {
-                    d.when(op == Recycle, |d| d.hover(move |d| d.text_color(p.danger)))
-                        .on_click(cx.listener(move |s, _, w, cx| s.dispatch_op(op, w, cx)))
+                    d.on_click(cx.listener(move |s, _, w, cx| s.dispatch_op(op, w, cx)))
                 });
             tools = tools.child(button);
         }
@@ -1015,7 +1015,7 @@ impl Browser {
                 .flex_col()
                 .w(px(260.))
                 .p_1()
-                .bg(p.bg)
+                .bg(p.group)
                 .text_color(p.ink)
                 .text_size(px(13.))
                 .border_1()
@@ -1037,7 +1037,7 @@ impl Browser {
                     title
                 };
                 if i > 0 && matches!(op, Cut | Rename | Terminal) {
-                    panel = panel.child(div().mx_2().my_1().h(px(1.)).bg(p.edge));
+                    panel = panel.child(div().mx_2().my_1().h(px(1.)).bg(p.divider));
                 }
                 let row = div()
                     .id(("ops-row", i))
@@ -1077,7 +1077,7 @@ impl Browser {
             return Some(deferred(menu).with_priority(3).into_any_element());
         }
         if let Some(draft) = &self.ops.rename {
-            let field = Input::new(&self.ops.input);
+            let field = super::view::field(Input::new(&self.ops.input), p);
             let panel = div()
                 .flex()
                 .flex_col()

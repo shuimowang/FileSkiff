@@ -103,7 +103,7 @@ impl Commands {
             .flex()
             .gap_2()
             .p_2()
-            .bg(p.bg)
+            .bg(p.field)
             .items_center()
             .rounded_md()
             .flex_none()
@@ -112,7 +112,7 @@ impl Commands {
                     .flex_1()
                     .min_w_0()
                     .font_family("Consolas")
-                    .text_size(px(12.5))
+                    .text_size(px(12.))
                     .when(command.starts_with("fileskiff "), |d| {
                         d.flex()
                             .flex_wrap()
@@ -200,7 +200,7 @@ impl Commands {
                                 div()
                                     .flex_none()
                                     .rounded_md()
-                                    .bg(p.bg)
+                                    .bg(p.field)
                                     .px_2()
                                     .py(px(2.))
                                     .font_family("Consolas")
@@ -321,7 +321,8 @@ impl Render for Commands {
                 .child(
                     div()
                         .relative()
-                        .w(px(188.))
+                        .w(px(169.))
+                        .max_w(relative(0.36))
                         .flex_shrink_0()
                         .child(list)
                         .child(Scrollbar::vertical(&self.list).viewport_from_layout()),
@@ -331,7 +332,7 @@ impl Render for Commands {
                         .relative()
                         .flex_1()
                         .min_w_0()
-                        .bg(p.panel)
+                        .bg(p.group)
                         .border_1()
                         .border_color(p.edge)
                         .rounded_lg()
@@ -361,12 +362,9 @@ impl Render for Commands {
                 div()
                     .flex()
                     .gap_2()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(Input::new(&self.query).cleanable(true)),
-                    )
+                    .child(div().flex_1().min_w_0().child(
+                        super::super::view::field(Input::new(&self.query), p).cleanable(true),
+                    ))
                     .child(action("help-alias", "fileskiff --help", p, false).on_click(
                         cx.listener(|_, _, _, cx| {
                             cx.write_to_clipboard(ClipboardItem::new_string(

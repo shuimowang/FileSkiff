@@ -31,18 +31,18 @@ fn heading(label: &'static str, icon: &'static str, p: Palette) -> Div {
         .items_center()
         .gap_2()
         .font_weight(FontWeight::SEMIBOLD)
-        .text_size(px(14.))
+        .text_size(px(13.))
         .text_color(p.ink)
         .child(glyph(icon).text_color(p.dim))
         .child(label)
 }
 fn box_view(p: Palette) -> Div {
     card(p)
-        .p_4()
+        .py_3()
         .gap_2()
-        .text_size(px(12.5))
+        .text_size(px(12.))
+        .line_height(px(18.))
         .text_color(p.dim)
-        .border_b_1()
 }
 
 impl Settings {

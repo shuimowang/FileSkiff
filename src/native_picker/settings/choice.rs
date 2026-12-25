@@ -2,7 +2,15 @@
 use super::*;
 use gpui_component::ElementExt;
 
-const WIDTH: f32 = 236.;
+// Keep the English label readable at the same type size as the other
+// fields. Popup placement uses the measured trigger, including DPI rounding.
+fn field_width() -> f32 {
+    if crate::i18n::tag() == "en" {
+        226.
+    } else {
+        204.
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Field {
@@ -174,8 +182,9 @@ impl Settings {
             .aria_value(label)
             .aria_expanded(active)
             .flex_none()
-            .w(px(WIDTH))
-            .h(px(33.))
+            .w(px(field_width()))
+            .max_w(relative(0.62))
+            .h(px(CONTROL))
             .px_3()
             .flex()
             .items_center()
@@ -183,9 +192,9 @@ impl Settings {
             .rounded_md()
             .border_1()
             .border_color(if active { p.active } else { p.edge })
-            .bg(p.bg)
+            .bg(p.field)
             .text_color(p.ink)
-            .text_size(px(13.))
+            .text_size(px(BODY))
             .focus_visible(move |d| d.border_color(p.active))
             .on_prepaint(move |bounds, _, cx| {
                 owner.update(cx, |s, _| s.choices.bounds[index] = bounds);
@@ -206,21 +215,8 @@ impl Settings {
                     .text_size(px(11.))
                     .text_color(if active { p.active } else { p.dim }),
             );
-        div()
-            .flex()
-            .items_center()
-            .gap_3()
-            .px_4()
-            .py_3()
-            .border_b_1()
-            .border_color(p.edge)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .font_weight(FontWeight::MEDIUM)
-                    .child(field.title()),
-            )
+        preference_row(p, field == Field::Startup)
+            .child(div().flex_1().min_w_0().child(field.title()))
             .child(trigger)
     }
 
@@ -234,13 +230,13 @@ impl Settings {
             .occlude()
             .flex()
             .flex_col()
-            .w(px(WIDTH))
+            .w(bounds.size.width.max(px(field_width())))
             .p_1()
             .border_1()
             .border_color(p.edge)
             .rounded_lg()
             .shadow_lg()
-            .text_size(px(13.))
+            .text_size(px(BODY))
             .text_color(p.ink)
             .bg(p.bg)
             .on_scroll(|_, _, cx| cx.stop_propagation())
@@ -259,7 +255,7 @@ impl Settings {
                 .cursor_pointer()
                 .flex()
                 .items_center()
-                .h(px(32.))
+                .h(px(CONTROL))
                 .px_2()
                 .gap_2()
                 .rounded_md()
@@ -267,7 +263,7 @@ impl Settings {
                 .when(i == cursor, |d| d.bg(p.soft))
                 .hover(move |d| d.bg(if checked { p.soft } else { p.over }))
                 .child(div().flex_1().min_w_0().truncate().child(label))
-                .when(checked, |d| d.child(glyph("\u{e73e}").text_size(px(13.))))
+                .when(checked, |d| d.child(glyph("\u{e73e}").text_size(px(BODY))))
                 .on_click(cx.listener(move |s, _, w, cx| {
                     cx.stop_propagation();
                     s.pick(field, value, w, cx);
@@ -277,7 +273,7 @@ impl Settings {
         let menu = anchored()
             .anchor(Anchor::TopRight)
             .attach(bounds, Anchor::BottomRight)
-            .offset(point(px(1.), px(5.)))
+            .offset(point(px(0.), px(4.)))
             .snap_to_window_with_margin(px(6.))
             .child(panel);
         Some(deferred(menu).with_priority(4).into_any_element())

@@ -282,6 +282,14 @@ impl SystemSettings {
         self.writing
     }
 
+    pub(super) fn can_refresh(&self) -> bool {
+        !self.loading && !self.writing && self.page != Section::Hidden
+    }
+
+    pub(super) fn refresh(&mut self, cx: &mut Context<Self>) {
+        self.run(None, cx);
+    }
+
     pub(super) fn select(&mut self, section: &str, dark: bool, cx: &mut Context<Self>) {
         let page = Section::from_name(section);
         if self.page == page {

@@ -16,7 +16,11 @@ fn tool(
     icon_button(id, sym, p).tooltip(crate::native_picker::view::hint_in(scope, tip, key))
 }
 fn dim(s: impl Into<SharedString>, p: Palette) -> Div {
-    div().text_size(px(12.)).text_color(p.dim).child(s.into())
+    div()
+        .text_size(px(META))
+        .line_height(px(18.))
+        .text_color(p.dim)
+        .child(s.into())
 }
 
 // Only request known, file-independent Shell associations. An archive
@@ -148,8 +152,8 @@ impl Browser {
             .px_3()
             .py_2()
             .border_b_1()
-            .border_color(p.edge)
-            .bg(p.panel)
+            .border_color(p.divider)
+            .bg(p.bg)
             .flex_none()
             .child(
                 tool("member-up", "\u{e74a}", t("上一级", "Up"), "Alt+↑", p)
@@ -212,7 +216,7 @@ impl Browser {
             div()
                 .w(relative(0.34))
                 .min_w(px(122.))
-                .child(Input::new(&self.archives.filter)),
+                .child(field(Input::new(&self.archives.filter), p)),
         )
     }
     fn member_list(&self, d: &Draft, p: Palette, cx: &Context<Self>) -> Div {
@@ -226,8 +230,11 @@ impl Browser {
             .gap_3()
             .px_4()
             .h(px(36.))
+            .bg(p.chrome)
+            .text_size(px(META))
+            .line_height(px(18.))
             .border_b_1()
-            .border_color(p.edge)
+            .border_color(p.divider)
             .child(
                 div()
                     .id("all-members")
@@ -332,15 +339,15 @@ impl Browser {
                                 .pr_4()
                                 .gap_2()
                                 .cursor_pointer()
-                                .border_l_2()
+                                .border_1()
                                 .border_color(if current {
                                     p.active
                                 } else {
                                     transparent_black()
                                 })
-                                .when(picked, |d| d.bg(p.soft))
+                                .when(picked, |d| d.bg(p.selected))
                                 .when(current && !picked, |d| d.bg(p.over))
-                                .hover(move |d| d.bg(if picked { p.soft } else { p.over }))
+                                .hover(move |d| d.bg(if picked { p.selected } else { p.over }))
                                 .child(checkbox)
                                 .child(icon)
                                 .child(
@@ -426,7 +433,8 @@ impl Browser {
             .gap_2()
             .px_4()
             .border_b_1()
-            .border_color(p.edge)
+            .border_color(p.divider)
+            .bg(p.chrome)
             .flex_none()
             .child(glyph("\u{e7b8}").text_color(p.active));
         if inner {
@@ -437,6 +445,8 @@ impl Browser {
                         .flex_1()
                         .truncate()
                         .font_weight(FontWeight::SEMIBOLD)
+                        .text_size(px(14.))
+                        .line_height(px(20.))
                         .child(current.map_or(file, |e| e.path.clone())),
                 )
                 .child(
@@ -470,6 +480,7 @@ impl Browser {
                         .truncate()
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_size(px(16.))
+                        .line_height(px(22.))
                         .child(file),
                 )
                 .when(enabled, |d| {
@@ -516,7 +527,8 @@ impl Browser {
             .shadow_lg()
             .occlude()
             .text_color(p.ink)
-            .text_size(px(14.))
+            .text_size(px(BODY))
+            .line_height(px(LINE))
             .bg(p.bg)
             .child(header);
         if let Some(preview) = &list.preview {
@@ -568,13 +580,15 @@ impl Browser {
                 .flex()
                 .flex_col()
                 .gap_2()
-                .bg(p.panel)
+                .bg(p.chrome)
                 .border_t_1()
-                .border_color(p.edge);
+                .border_color(p.divider);
             if !d.message.is_empty() {
                 bottom = bottom.child(
                     div()
                         .text_color(p.danger)
+                        .text_size(px(META))
+                        .line_height(px(18.))
                         .line_clamp(2)
                         .child(d.message.clone()),
                 );
@@ -593,7 +607,7 @@ impl Browser {
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                .child(Input::new(&self.archives.folder)),
+                                .child(field(Input::new(&self.archives.folder), p)),
                         ),
                 );
             }

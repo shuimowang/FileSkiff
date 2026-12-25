@@ -19,6 +19,7 @@ mod keys;
 mod mapped;
 mod marquee;
 pub(crate) use mapped::trial as mapping_trial;
+mod appearance;
 pub(crate) mod media;
 mod ops;
 mod placement;
@@ -296,7 +297,7 @@ fn run_window(
                     cx.window_appearance(),
                     WindowAppearance::Dark | WindowAppearance::VibrantDark
                 ));
-        Theme::change(
+        crate::native_picker::appearance::change(
             if dark {
                 ThemeMode::Dark
             } else {

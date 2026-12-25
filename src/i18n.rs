@@ -102,6 +102,11 @@ pub(crate) fn select(value: &str) -> bool {
     true
 }
 
+pub(crate) fn matches_windows() -> bool {
+    static SYSTEM: OnceLock<&'static str> = OnceLock::new();
+    tag() == *SYSTEM.get_or_init(|| system_language(unsafe { GetUserDefaultUILanguage() }))
+}
+
 fn system_language(id: u16) -> &'static str {
     // The primary language ID occupies the low ten bits of a Windows LANGID.
     match id & 0x03ff {

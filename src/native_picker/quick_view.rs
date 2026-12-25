@@ -216,34 +216,41 @@ impl Render for Viewer {
             .flex()
             .items_center()
             .gap_1()
-            .h(px(50.))
+            .h(px(44.))
             .px_3()
             .flex_none()
+            .bg(p.chrome)
             .border_b_1()
-            .border_color(p.edge)
+            .border_color(p.divider)
             .child(
                 tool("prev", "\u{e76b}", t("上一项", "Previous item"), "← / ↑", p)
                     .when(self.pos == 0, |d| d.opacity(0.35))
                     .on_click(cx.listener(|s, _, w, cx| s.jump(s.pos.saturating_sub(1), w, cx))),
             )
-            .child(div().text_size(px(13.)).text_color(p.dim).child(format!(
-                "{} / {}",
-                self.pos + 1,
-                self.len
-            )))
+            .child(
+                div()
+                    .text_size(px(12.))
+                    .flex_none()
+                    .text_color(p.dim)
+                    .child(format!("{} / {}", self.pos + 1, self.len)),
+            )
             .child(
                 tool("next", "\u{e76c}", t("下一项", "Next item"), "→ / ↓", p)
                     .when(self.pos + 1 == self.len, |d| d.opacity(0.35))
                     .on_click(cx.listener(|s, _, w, cx| s.jump(s.pos + 1, w, cx))),
             )
+            .child(div().w(px(1.)).h(px(16.)).bg(p.edge).ml_1())
             .child(
                 div()
+                    .id("preview-title")
                     .flex_1()
                     .min_w_0()
                     .truncate()
                     .px_2()
+                    .text_size(px(14.))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(self.row.name.clone()),
+                    .child(self.row.name.clone())
+                    .tooltip(view::hint(self.row.name.clone(), "")),
             )
             .child(
                 tool("path", "\u{e8c8}", t("复制路径", "Copy path"), "", p)
@@ -276,17 +283,20 @@ impl Render for Viewer {
             .flex()
             .items_center()
             .gap_3()
-            .h(px(49.))
+            .h(px(44.))
             .px_4()
             .flex_none()
+            .bg(p.chrome)
             .border_t_1()
-            .border_color(p.edge)
+            .border_color(p.divider)
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
                     .truncate()
+                    .id("preview-path")
                     .text_size(px(12.))
+                    .tooltip(view::hint(self.row.path.clone(), ""))
                     .text_color(if self.status.is_empty() {
                         p.dim
                     } else {
@@ -300,6 +310,12 @@ impl Render for Viewer {
             )
             .child(
                 action("advanced", t("高级预览", "Advanced preview"), p, false)
+                    .border_0()
+                    .bg(p.chrome)
+                    .text_color(p.active)
+                    .px_2()
+                    .gap_2()
+                    .child(view::glyph("\u{e8a7}").text_size(px(12.)))
                     .tooltip(|w, cx| {
                         Tooltip::new(t(
                             "在独立窗口打开高级预览",
@@ -324,6 +340,8 @@ impl Render for Viewer {
                     .flex()
                     .flex_col()
                     .text_color(p.ink)
+                    .text_size(px(13.))
+                    .line_height(px(19.))
                     .bg(p.bg)
                     .overflow_hidden()
                     .when(self.large, |d| d.size_full())

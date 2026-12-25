@@ -83,7 +83,7 @@ pub(crate) fn run(args: Vec<String>) -> Result<(), String> {
         gpui_component::init(cx);
         keys::install(shortcuts, cx);
         let dark = options.dark(cx);
-        Theme::change(
+        crate::native_picker::appearance::change(
             if dark {
                 ThemeMode::Dark
             } else {
@@ -125,7 +125,7 @@ pub(crate) fn run(args: Vec<String>) -> Result<(), String> {
                         let dark = options.dark(cx);
                         if dark != s.dark {
                             s.dark = dark;
-                            Theme::change(
+                            crate::native_picker::appearance::change(
                                 if dark {
                                     ThemeMode::Dark
                                 } else {

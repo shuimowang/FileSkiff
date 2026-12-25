@@ -101,7 +101,9 @@ impl Render for Prompt {
             .flex_col()
             .bg(p.bg)
             .text_color(p.ink)
-            .text_size(px(14.))
+            .font(appearance::interface_font())
+            .text_size(px(appearance::BODY))
+            .line_height(px(appearance::LINE))
             .capture_key_down(cx.listener(|s, e: &KeyDownEvent, _, cx| {
                 if e.keystroke.key == "escape" && !s.input.read(cx).is_composing() {
                     reply(None)
@@ -131,7 +133,7 @@ impl Render for Prompt {
                                     .child(self.label.clone()),
                             ),
                     )
-                    .child(Input::new(&self.input)),
+                    .child(view::field(Input::new(&self.input), p)),
             )
             .child(
                 div()
@@ -175,7 +177,7 @@ pub(crate) fn run() -> Result<(), String> {
                 WindowAppearance::Dark | WindowAppearance::VibrantDark
             )
         });
-        Theme::change(
+        crate::native_picker::appearance::change(
             if dark {
                 ThemeMode::Dark
             } else {

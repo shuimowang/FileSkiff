@@ -223,7 +223,7 @@ impl Panel {
         }
         body = body.child(
             line()
-                .child(caption(t("手机互传", "Phone transfers")))
+                .child(caption(t("手机互传", "Phone transfers")).font_weight(FontWeight::SEMIBOLD))
                 .child(div().flex_1())
                 .child(
                     button("phone-config", t("设置", "Settings"), p, false)

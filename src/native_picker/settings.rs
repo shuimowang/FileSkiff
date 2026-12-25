@@ -2,6 +2,7 @@
 //! entry and apply only committed changes, including edits made by another
 //! window. Never replace its saved tabs or background registrations.
 use super::{
+    appearance::{BODY, CONTROL, LINE, META},
     system_settings::SystemSettings,
     view::{Palette, glyph, icon_button},
     *,
@@ -144,6 +145,8 @@ impl Settings {
         cx.observe(&system, |s, _, cx| {
             if s.close_pending && !s.busy(cx) {
                 s.close(cx)
+            } else if matches!(s.page, "desktop" | "integration") {
+                cx.notify();
             }
         })
         .detach();
@@ -371,24 +374,17 @@ impl Settings {
                 }
             },
         );
-        div()
-            .flex()
-            .items_center()
-            .gap_3()
-            .p_4()
-            .border_b_1()
-            .border_color(p.edge)
+        preference_row(p, !matches!(key, "showHidden" | "preview"))
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
                     .flex()
                     .flex_col()
-                    .gap_1()
-                    .child(div().font_weight(FontWeight::MEDIUM).child(title))
-                    .when(!detail.is_empty(), |d| {
-                        d.child(div().text_size(px(12.5)).text_color(p.dim).child(detail))
-                    }),
+                    .gap(px(2.))
+                    .when(!enabled, |d| d.text_color(p.dim))
+                    .child(title)
+                    .when(!detail.is_empty(), |d| d.child(note(detail, p))),
             )
             .child(
                 Switch::new(key)
@@ -408,7 +404,8 @@ impl Settings {
         div()
             .flex()
             .flex_col()
-            .gap_3()
+            .gap(px(10.))
+            .child(section_title(t("文件", "Files"), p))
             .child(
                 card(p)
                     .child(self.switch(
@@ -456,6 +453,7 @@ impl Settings {
                         cx,
                     )),
             )
+            .child(section_title(t("预览", "Preview"), p).mt(px(8.)))
             .child(
                 card(p)
                     .child(self.switch(
@@ -494,16 +492,24 @@ impl Settings {
             choices = choices.child(
                 div()
                     .id(key)
+                    .role(Role::Button)
+                    .aria_label(title)
+                    .aria_selected(active)
+                    .tab_index(0)
                     .flex_1()
                     .min_w_0()
                     .flex()
                     .flex_col()
                     .items_center()
-                    .gap_2()
+                    .gap(px(7.))
+                    .rounded_lg()
+                    .pb(px(4.))
                     .cursor_pointer()
+                    .hover(move |d| d.bg(p.over))
+                    .focus_visible(move |d| d.bg(p.soft))
                     .child(
                         div()
-                            .h(px(83.))
+                            .h(px(92.))
                             .w_full()
                             .flex()
                             .justify_center()
@@ -511,18 +517,15 @@ impl Settings {
                             .overflow_hidden()
                             .rounded_lg()
                             .border_2()
-                            .border_color(if active { p.active } else { p.edge })
-                            .bg(if key == "light" {
-                                rgb(0xe4eeee)
-                            } else {
-                                rgb(0x32414e)
-                            })
+                            .border_color(if active { p.active } else { p.divider })
+                            .bg(Palette::new(key != "light").edge)
                             .child(
                                 div()
                                     .flex()
                                     .w(relative(0.82))
-                                    .h(relative(0.82))
+                                    .h(relative(0.85))
                                     .rounded_t_md()
+                                    .shadow_md()
                                     .overflow_hidden()
                                     .child(sample(key == "dark", true))
                                     .child(sample(key != "light", false)),
@@ -532,10 +535,18 @@ impl Settings {
                         div()
                             .flex()
                             .items_center()
-                            .gap_1()
-                            .text_size(px(13.))
+                            .gap(px(6.))
+                            .text_size(px(BODY))
                             .text_color(if active { p.active } else { p.dim })
-                            .when(active, |d| d.child(glyph("\u{e73e}")))
+                            .child(
+                                div()
+                                    .size(px(12.))
+                                    .flex_none()
+                                    .rounded_full()
+                                    .border_1()
+                                    .border_color(if active { p.active } else { p.subtle })
+                                    .when(active, |d| d.border_4()),
+                            )
                             .child(title),
                     )
                     .on_click(cx.listener(move |s, _, w, cx| {
@@ -548,12 +559,8 @@ impl Settings {
         div()
             .flex()
             .flex_col()
-            .gap_3()
-            .child(
-                div()
-                    .font_weight(FontWeight::MEDIUM)
-                    .child(t("外观", "Appearance")),
-            )
+            .gap(px(12.))
+            .child(section_title(t("外观", "Appearance"), p))
             .child(choices)
             .child(card(p).child(self.choice_row(Field::Language, p, cx)).when(
                 self.page != "welcome",
@@ -575,76 +582,163 @@ impl Settings {
             .when(self.page != "welcome", |d| d.child(self.system.clone()))
     }
 }
-fn card(p: Palette) -> Div {
+// A group sits one step above the page. Separators run only between
+// the content edges, leaving the outside corners entirely to the group.
+pub(super) fn card(p: Palette) -> Div {
     div()
         .flex()
         .flex_col()
         .flex_none()
-        .bg(p.panel)
+        .w_full()
+        .min_w_0()
+        .bg(p.group)
         .border_1()
-        .border_b_0()
         .border_color(p.edge)
-        .rounded_lg()
-        .overflow_hidden()
+        .rounded(px(9.))
+        .px(px(16.))
 }
-fn sample(dark: bool, rail: bool) -> Div {
+pub(super) fn note(text: impl Into<SharedString>, p: Palette) -> Div {
+    let text: SharedString = text.into();
+    div()
+        .text_size(px(META))
+        .line_height(px(18.))
+        .text_color(p.dim)
+        .child(text)
+}
+fn preference_row(p: Palette, divider: bool) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .w_full()
+        .flex_none()
+        .gap(px(12.))
+        .min_h(px(54.))
+        .py(px(11.))
+        .when(divider, |d| d.border_t_1().border_color(p.divider))
+}
+fn section_title(label: &'static str, p: Palette) -> Div {
+    div()
+        .text_size(px(META))
+        .line_height(px(18.))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(p.dim)
+        .child(label)
+}
+fn heading_action(id: &'static str, title: &'static str, p: Palette) -> Stateful<Div> {
+    div()
+        .id(id)
+        .tab_index(0)
+        .role(Role::Button)
+        .aria_label(title)
+        .cursor_pointer()
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .h(px(CONTROL))
+        .px(px(9.))
+        .rounded_md()
+        .text_size(px(BODY))
+        .text_color(p.active)
+        .hover(move |d| d.bg(p.over))
+        .focus_visible(move |d| d.bg(p.soft))
+        .child(title)
+}
+// Each half is painted with the same layout. In system mode the palette
+// changes at the midpoint, but the lines and the selection stay continuous.
+fn sample(dark: bool, left: bool) -> Div {
     let p = Palette::new(dark);
-    let mut side = div()
-        .h_full()
-        .flex_1()
-        .pt_2()
+    let mut title = div()
+        .h(px(14.))
+        .flex()
+        .items_center()
+        .gap(px(3.))
+        .pl(px(6.))
+        .bg(p.chrome);
+    if left {
+        for color in [p.active, p.subtle, p.divider] {
+            title = title.child(div().size(px(3.)).rounded_full().bg(color));
+        }
+    }
+    let mut rows = div()
         .flex()
         .flex_col()
-        .bg(p.bg)
-        .child(
-            div()
-                .h(px(3.))
-                .mb_2()
-                .when(rail, |d| d.ml_2().w(px(14.)).rounded_sm().bg(p.dim)),
-        );
+        .flex_1()
+        .min_w_0()
+        .pt(px(6.))
+        .gap(px(3.))
+        .when(left, |d| d.pl(px(4.)))
+        .when(!left, |d| d.pr(px(5.)));
     for i in 0..3 {
-        side = side.child(
+        rows = rows.child(
             div()
-                .h(px(14.))
                 .flex()
                 .items_center()
-                .gap_1()
+                .h(px(13.))
+                .gap(px(4.))
                 .when(i == 0, |d| d.bg(p.soft))
-                .when(rail, |d| {
-                    d.child(div().w(px(18.)).h_full().bg(p.panel))
-                        .child(div().size(px(5.)).bg(p.active))
+                .when(left, |d| {
+                    d.rounded_l_sm()
+                        .pl(px(4.))
+                        .child(div().size(px(5.)).flex_none().bg(p.active))
                 })
+                .when(!left, |d| d.rounded_r_sm())
                 .child(
                     div()
-                        .w(relative(if rail { 0.5 } else { 0.3 }))
                         .h(px(3.))
+                        .w(relative(if left { 1. } else { [0.52, 0.24, 0.38][i] }))
                         .bg(p.dim)
-                        .opacity(0.55),
+                        .opacity(0.60),
                 ),
         );
     }
-    side
+    div()
+        .flex()
+        .flex_col()
+        .h_full()
+        .flex_1()
+        .min_w_0()
+        .bg(p.bg)
+        .child(title)
+        .child(
+            div()
+                .flex()
+                .flex_1()
+                .when(left, |d| d.child(div().w(relative(0.46)).bg(p.panel)))
+                .child(rows),
+        )
 }
 
 impl Render for Settings {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::new(self.dark);
+        let system_page = matches!(self.page, "desktop" | "integration");
+        let compact = w.viewport_size().width < px(684.);
         let mut nav = div()
-            .w(px(180.))
+            .id("settings-rail")
+            .rounded_l_xl()
+            .overflow_y_scroll()
+            .w(px(if crate::i18n::tag() == "ja" {
+                218.
+            } else {
+                186.
+            }))
             .flex_none()
             .flex()
             .flex_col()
             .bg(p.panel)
             .border_r_1()
             .border_color(p.edge)
-            .px_2()
+            .px(px(9.))
             .child(
                 div()
+                    .flex_none()
                     .h(px(64.))
-                    .pl_3()
+                    .pl(px(13.))
                     .flex()
                     .items_center()
-                    .text_size(px(19.))
+                    .text_size(px(18.))
+                    .line_height(px(26.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(t("设置", "Settings")),
             );
@@ -661,28 +755,58 @@ impl Render for Settings {
             nav = nav.child(
                 div()
                     .id(key)
-                    .h(px(41.))
-                    .mb(px(if about { 12. } else { 2. }))
+                    .role(Role::Button)
+                    .aria_label(name)
+                    .aria_selected(active)
+                    .tab_index(0)
+                    .relative()
+                    .h(px(38.))
+                    .mb(px(if about { 12. } else { 4. }))
                     .flex_none()
                     .flex()
                     .items_center()
-                    .gap_2()
-                    .pl_2()
+                    .gap(px(if about { 7. } else { 10. }))
+                    .pl(px(13.))
                     .rounded_md()
-                    .text_size(px(13.))
+                    .border_1()
+                    .border_color(gpui::transparent_black())
+                    .focus_visible(move |d| d.border_color(p.active))
+                    .text_size(px(BODY))
                     .cursor_pointer()
                     .when(active, |d| {
                         d.bg(p.soft)
                             .text_color(p.active)
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(
+                                div()
+                                    .absolute()
+                                    .left(px(2.))
+                                    .top(px(9.))
+                                    .w(px(3.))
+                                    .h(px(18.))
+                                    .rounded_full()
+                                    .bg(p.active),
+                            )
                     })
                     .hover(move |d| d.bg(if active { p.soft } else { p.over }))
-                    .child(glyph(icon))
-                    .child(name)
+                    .child(glyph(icon).w(px(16.)).flex_none().text_color(if active {
+                        p.active
+                    } else {
+                        p.subtle
+                    }))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .text_size(px(BODY))
+                            .line_height(px(17.))
+                            .child(name),
+                    )
                     .when(about, |d| {
                         d.child(
                             div()
                                 .text_size(px(10.))
+                                .font_weight(FontWeight::NORMAL)
+                                .flex_none()
                                 .text_color(p.dim)
                                 .child(env!("CARGO_PKG_VERSION")),
                         )
@@ -703,31 +827,58 @@ impl Render for Settings {
             .flex()
             .items_center()
             .gap_2()
-            .pl(px(22.))
+            .pl(px(24.))
             .pr_4()
             .child(
                 div()
                     .flex_1()
+                    .min_w_0()
                     .text_size(px(18.))
+                    .line_height(px(26.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(title),
             )
             .when(self.page == "general", |d| {
                 d.child(
-                    super::view::action("replay-setup", t("新手向导", "Setup guide"), p, false)
+                    heading_action("replay-setup", t("新手向导", "Setup guide"), p)
                         .on_click(cx.listener(|s, _, w, cx| s.show_welcome(w, cx))),
                 )
             })
             .when(self.page == "integration", |d| {
+                let label = t("命令帮助", "Command help");
+                let help = if compact {
+                    icon_button("show-commands", "\u{e897}", p)
+                        .role(Role::Button)
+                        .aria_label(label)
+                        .tab_index(0)
+                        .focus_visible(move |d| d.bg(p.soft).text_color(p.active))
+                        .tooltip(super::view::hint(label, ""))
+                } else {
+                    heading_action("show-commands", label, p)
+                };
+                d.child(help.on_click(cx.listener(|s, _, w, cx| s.change_page("commands", w, cx))))
+            })
+            .when(system_page, |d| {
+                let label = t("刷新状态", "Refresh status");
+                let enabled = self.system.read(cx).can_refresh();
                 d.child(
-                    super::view::action("show-commands", t("命令帮助", "Command help"), p, false)
-                        .on_click(cx.listener(|s, _, w, cx| s.change_page("commands", w, cx))),
+                    super::view::command_icon("system-refresh", "\u{e72c}", p, enabled, false)
+                        .role(Role::Button)
+                        .aria_label(label)
+                        .tooltip(super::view::hint(label, ""))
+                        .when(enabled, |d| {
+                            d.tab_index(0)
+                                .focus_visible(move |d| d.bg(p.soft).text_color(p.active))
+                                .on_click(cx.listener(|s, _, _, cx| {
+                                    s.system.update(cx, |v, cx| v.refresh(cx))
+                                }))
+                        }),
                 )
             })
-            .when(self.busy(cx), |d| {
+            .when(self.busy(cx) && !system_page, |d| {
                 d.child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(px(META))
                         .text_color(p.active)
                         .child(t("正在更新…", "Updating…")),
                 )
@@ -747,9 +898,9 @@ impl Render for Settings {
         if !self.error.is_empty() {
             page = page.child(
                 div()
-                    .mx_5()
+                    .mx(px(24.))
                     .mb_2()
-                    .text_size(px(13.))
+                    .text_size(px(BODY))
                     .text_color(p.danger)
                     .child(self.error.clone()),
             );
@@ -761,7 +912,7 @@ impl Render for Settings {
                     .flex_col()
                     .flex_1()
                     .min_h_0()
-                    .px_5()
+                    .px(px(24.))
                     .pb_4()
                     .child(if self.page == "commands" {
                         self.commands.clone().into_any_element()
@@ -794,7 +945,7 @@ impl Render for Settings {
                                     cx.notify();
                                 }
                             }))
-                            .child(div().px(px(22.)).pb_5().child(body)),
+                            .child(div().px(px(24.)).pb_5().child(body)),
                     )
                     .child(
                         gpui_component::scroll::Scrollbar::vertical(&self.scroll)
@@ -812,21 +963,22 @@ impl Render for Settings {
             .flex()
             .items_center()
             .justify_center()
-            .bg(rgba(0x040b167d))
+            .bg(Palette::new(true).panel.opacity(0.56))
             .child(
                 div()
                     .flex()
                     .overflow_hidden()
-                    .w(px(if welcome { 700. } else { 896. }))
+                    .w(px(if welcome { 700. } else { 850. }))
                     .max_w(relative(0.97))
-                    .h(px(596.))
+                    .h(px(620.))
                     .max_h(relative(0.96))
                     .rounded_xl()
                     .border_1()
                     .border_color(p.edge)
                     .bg(p.bg)
                     .shadow_lg()
-                    .text_size(px(14.))
+                    .text_size(px(BODY))
+                    .line_height(px(LINE))
                     .text_color(p.ink)
                     .when(!welcome, |d| d.child(nav))
                     .child(page.when(welcome, |d| d.child(self.welcome_buttons(p, cx)))),

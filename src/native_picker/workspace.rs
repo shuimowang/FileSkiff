@@ -10,7 +10,7 @@ use inspector::Inspector;
 include!("automation_bridge.rs");
 include!("resume.rs");
 
-const RAIL_WIDTH: f32 = 172.;
+const RAIL_WIDTH: f32 = 184.;
 
 struct Pane {
     view: Entity<Browser>,
@@ -930,7 +930,7 @@ impl Workspace {
                 .detach();
         }
         if dark != pane.session.dark {
-            Theme::change(
+            crate::native_picker::appearance::change(
                 if dark {
                     ThemeMode::Dark
                 } else {
@@ -1147,6 +1147,8 @@ fn toggle(
 ) -> Stateful<Div> {
     div()
         .id(id)
+        .role(Role::Button)
+        .aria_label(title)
         .flex()
         .items_center()
         .justify_center()
@@ -1156,9 +1158,12 @@ fn toggle(
         .h(px(30.))
         .cursor_pointer()
         .text_size(px(13.))
-        .text_color(if on { p.active } else { p.ink })
+        .text_color(if on { p.active } else { p.dim })
         .when(on, |d| d.bg(p.soft))
-        .hover(move |d| d.bg(if on { p.soft } else { p.over }))
+        .hover(move |d| {
+            d.bg(if on { p.soft } else { p.over })
+                .text_color(if on { p.active } else { p.ink })
+        })
         .tooltip(view::hint(title, hotkey))
         .child(glyph(icon))
         .child(title)
@@ -1172,13 +1177,14 @@ impl Workspace {
             .update(cx, |b, cx| b.sidebar_view(p, self.shelf.is_some(), cx));
         let settings = div()
             .id("workspace-settings")
+            .role(Role::Button)
+            .aria_label(t("设置", "Settings"))
             .flex()
             .items_center()
             .gap_3()
             .px_3()
             .h(px(24.))
             .rounded_md()
-            .cursor_pointer()
             .hover(move |d| d.bg(p.over))
             .child(glyph("\u{e713}").text_color(p.dim))
             .child(
@@ -1225,6 +1231,9 @@ impl Workspace {
         let busy = self.center.read(cx).busy();
         let tasks = div()
             .id("task-center")
+            .role(Role::Button)
+            .aria_label(t("文件操作中心", "File operations"))
+            .text_color(p.dim)
             .flex()
             .flex_none()
             .items_center()
@@ -1278,22 +1287,16 @@ impl Workspace {
                     .flex()
                     .flex_shrink_0()
                     .items_center()
-                    .h(px(29.))
+                    .h(px(28.))
                     .px_2()
                     .gap_2()
                     .max_w(px(192.))
                     .min_w(px(88.))
                     .rounded_md()
-                    .border_1()
-                    .border_color(if selected {
-                        p.edge
-                    } else {
-                        gpui::transparent_black()
-                    })
                     .text_color(if selected { p.ink } else { p.dim })
                     .cursor_pointer()
-                    .when(selected, |d| d.bg(p.bg).font_weight(FontWeight::SEMIBOLD))
-                    .hover(move |d| d.bg(if selected { p.bg } else { p.over }))
+                    .when(selected, |d| d.bg(p.tab).font_weight(FontWeight::MEDIUM))
+                    .hover(move |d| d.bg(if selected { p.tab } else { p.over }))
                     .tooltip(view::hint(
                         if part.source.is_empty() {
                             path.clone()
@@ -1322,6 +1325,9 @@ impl Workspace {
                     .child(
                         div()
                             .id(("close-tab", tab.id))
+                            .role(Role::Button)
+                            .aria_label(t("关闭标签页", "Close tab"))
+                            .text_color(p.subtle)
                             .tooltip(view::hint(
                                 t("关闭标签页", "Close tab"),
                                 if selected { "Ctrl+W · Ctrl+F4" } else { "" },
@@ -1353,6 +1359,8 @@ impl Workspace {
             );
         }
         let new = icon_button("plus", "\u{e710}", p)
+            .role(Role::Button)
+            .aria_label(t("新建标签页", "New tab"))
             .tooltip(view::hint(t("新建标签页", "New tab"), "Ctrl+T"))
             .on_click(cx.listener(|s, _, w, cx| {
                 let path = s.current().read(cx).session.path.clone();
@@ -1374,6 +1382,8 @@ impl Workspace {
             .text_size(px(13.))
             .child(
                 icon_button("sidebar-switch", "\u{e700}", p)
+                    .role(Role::Button)
+                    .aria_label(t("显示或隐藏侧栏", "Toggle sidebar"))
                     .tooltip(view::hint(t("显示或隐藏侧栏", "Toggle sidebar"), "Ctrl+B"))
                     .on_click(cx.listener(|s, _, w, cx| s.toggle_rail(w, cx))),
             )
@@ -1403,11 +1413,15 @@ impl Workspace {
             )
             .child(
                 icon_button("monitor", "\u{e9d9}", p)
+                    .role(Role::Button)
+                    .aria_label(t("文件夹监控", "Folder monitoring"))
                     .tooltip(view::hint(t("文件夹监控", "Folder monitoring"), ""))
                     .on_click(cx.listener(|s, _, w, cx| s.open_services(true, w, cx))),
             )
             .child(
                 icon_button("transfer", "\u{e968}", p)
+                    .role(Role::Button)
+                    .aria_label(t("局域网互传", "LAN transfer"))
                     .tooltip(view::hint(t("局域网互传", "LAN transfer"), ""))
                     .on_click(cx.listener(|s, _, w, cx| s.open_services(false, w, cx))),
             )
@@ -1429,8 +1443,9 @@ impl Workspace {
             .flex_shrink_0()
             .h(px(36.))
             .items_center()
+            .bg(p.chrome)
             .border_b_1()
-            .border_color(p.edge)
+            .border_color(p.divider)
             .gap_2()
             .px_3()
             .child(tools);
@@ -1453,7 +1468,11 @@ impl Workspace {
                         .w_auto()
                         .px_2()
                         .gap_1()
-                        .when(!compact, |d| d.child(name))
+                        .when(!compact && crate::i18n::tag().starts_with("zh"), |d| {
+                            d.child(name)
+                        })
+                        .role(Role::Button)
+                        .aria_label(name)
                         .tooltip(view::hint(name, ""))
                         .when(!ready, |d| d.opacity(0.35).cursor_default())
                         .when(ready, |d| {
@@ -1487,10 +1506,11 @@ impl Workspace {
             ),
         ] {
             bar = bar.child(
-                icon_button(id, icon, p)
+                view::command_icon(id, icon, p, enabled, false)
+                    .role(Role::Button)
+                    .aria_label(name)
                     .when(action_labels, |d| d.w_auto().px_2().gap_1().child(name))
                     .tooltip(view::hint(name, shortcut))
-                    .when(!enabled, |d| d.opacity(0.36).cursor_default())
                     .when(enabled, |d| {
                         d.on_click(cx.listener(move |s, _, w, cx| {
                             s.current()
@@ -1589,7 +1609,7 @@ impl Workspace {
                 d.child(
                     div()
                         .flex()
-                        .h(px(32.))
+                        .h(px(30.))
                         .px_3()
                         .items_center()
                         .gap_2()
@@ -1768,9 +1788,10 @@ impl Render for Workspace {
             .size_full()
             .flex()
             .flex_col()
-            .font(caption::interface_font())
+            .font(appearance::interface_font())
             .text_color(p.ink)
-            .text_size(px(13.))
+            .text_size(px(appearance::BODY))
+            .line_height(px(appearance::LINE))
             .bg(p.bg)
             .capture_key_down(cx.listener(Self::keyboard))
             .capture_any_mouse_down(cx.listener(|s, e: &MouseDownEvent, w, cx| {
