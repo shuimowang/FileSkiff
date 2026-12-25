@@ -343,7 +343,7 @@ fn pinyin_plan(
     let mut terms = terms.clone();
     terms.words.clear();
     let mut plan = SearchPlan::new(terms, request, scope.clone());
-    plan.table = if plan.table.contains("JOIN dirs s") {
+    plan.table = if SearchPlan::uses_root(request, scope.as_ref()) {
         "phonetics CROSS JOIN items i ON i.id=phonetics.rowid CROSS JOIN dirs s ON s.id=i.dir"
     } else {
         "phonetics CROSS JOIN items i ON i.id=phonetics.rowid"

@@ -1,6 +1,8 @@
 //! Search conditions belong to one pane and travel with its navigation history.
 //! Push restrictions into the index, before counting and pagination.
+mod location;
 mod results;
+use location::Scope;
 
 use super::{
     Browser, Input, InputEvent, InputState,
@@ -182,7 +184,7 @@ fn megabytes(text: &str, lower: bool) -> Result<Option<u64>, String> {
 #[derive(Clone, Default, PartialEq)]
 pub(super) struct Query {
     pub(super) order: Option<(super::Sort, bool)>,
-    scope: bool,
+    scope: Scope,
     kind: usize,
     groups: BTreeSet<usize>,
     date: usize,
@@ -195,6 +197,9 @@ pub(super) struct Query {
 }
 impl Query {
     fn count(&self) -> usize {
+        self.condition_count() + usize::from(matches!(self.scope, Scope::Drives(_)))
+    }
+    fn condition_count(&self) -> usize {
         self.groups.len()
             + usize::from(self.kind != 0)
             + usize::from(self.date != 0)
@@ -203,7 +208,8 @@ impl Query {
             + usize::from(!self.exclude.trim().is_empty())
     }
     fn request(&self, term: &str, path: &str, hidden: bool) -> Result<Option<Value>, String> {
-        if term.trim().is_empty() && self.count() == 0 {
+        // Choosing a location by itself must not enumerate or count an entire drive.
+        if term.trim().is_empty() && self.condition_count() == 0 {
             return Ok(None);
         }
         let mut ext = BTreeSet::new();
@@ -298,9 +304,7 @@ impl Query {
             });
             q["descending"] = json!(descending);
         }
-        if self.scope {
-            q["scope"] = json!(path);
-        }
+        self.scope.apply(&mut q, path);
         Ok(Some(q))
     }
 }
@@ -515,7 +519,11 @@ impl Browser {
     fn filter_click(&mut self, row: usize, col: usize, w: &mut Window, cx: &mut Context<Self>) {
         let q = &mut self.search.query;
         match row {
-            0 => q.scope = col != 0,
+            0 => {
+                let next = if col == 0 { Scope::All } else { Scope::Folder };
+                self.choose_scope(next, w, cx);
+                return;
+            }
             1 => {
                 q.kind = col;
                 if col == 2 {
@@ -579,7 +587,14 @@ impl Browser {
         }
         self.reload(w, cx);
     }
-    pub(super) fn search_controls(&self, p: Palette, w: &Window, cx: &mut Context<Self>) -> Div {
+    pub(super) fn search_controls(
+        &self,
+        roots: &[String],
+        location_warning: Option<&'static str>,
+        p: Palette,
+        w: &Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let q = self.search.snapshot(cx);
         let page = &self.search.page;
         let button = |row: usize, col: usize, text: &'static str, active: bool| {
@@ -599,13 +614,23 @@ impl Browser {
             .when(self.search.expanded, |d| {
                 d.border_b_1().border_color(p.divider)
             })
-            .child(button(0, 0, t("全盘", "All drives"), !q.scope))
-            .child(button(
-                0,
-                1,
-                t("当前目录及子目录", "Current folder and subfolders"),
-                q.scope,
-            ))
+            .child(
+                button(0, 0, t("全盘", "All drives"), q.scope == Scope::All).tooltip(
+                    super::view::hint(
+                        t("搜索所有已索引的位置", "Search all indexed locations"),
+                        "",
+                    ),
+                ),
+            )
+            .child(
+                button(
+                    0,
+                    1,
+                    t("当前目录及子目录", "Current folder and subfolders"),
+                    q.scope == Scope::Folder,
+                )
+                .tooltip(super::view::hint(self.session.path.clone(), "")),
+            )
             .child(div().w(px(1.)).h(px(16.)).mx_1().bg(p.edge))
             .child(button(1, 0, t("全部", "All"), q.kind == 0))
             .child(button(1, 1, t("文件", "Files"), q.kind == 1))
@@ -683,8 +708,11 @@ impl Browser {
                 .gap_1p5()
                 .max_h(px((f32::from(w.viewport_size().height)
                     - if self.pane_width < 510. { 412. } else { 354. })
-                .clamp(56., 212.)))
+                .clamp(64., 224.)))
                 .overflow_y_scroll();
+            if let Some(row) = self.drive_strip(roots, p, stacked, label_width, cx) {
+                group = group.child(row);
+            }
             for (category, title, choices) in [
                 (2, t("文件类型", "File type"), types().to_vec()),
                 (3, t("修改时间", "Modified"), dates().to_vec()),
@@ -806,6 +834,11 @@ impl Browser {
             .border_b_1()
             .border_color(p.divider);
         let live = page.active && !self.busy;
+        if !self.search.expanded
+            && let Some(scope) = self.drive_summary(p, cx)
+        {
+            stats = stats.child(scope);
+        }
         if live && page.suggested {
             stats = stats.child(
                 div()
@@ -831,7 +864,7 @@ impl Browser {
                     count
                 )
             } else {
-                format!("{count} {}", t("项", "items"))
+                super::view::item_count(self.rows.len())
             };
             stats = stats.child(div().flex_none().text_color(p.ink).child(label));
             if !narrow {
@@ -843,7 +876,9 @@ impl Browser {
                 );
             }
         }
-        let note = if self.busy && page.active {
+        let note = if let Some(message) = location_warning {
+            message.to_owned()
+        } else if self.busy && page.active {
             t("搜索中…", "Searching…").to_string()
         } else if page.preparing {
             t("正在准备拼音索引", "Preparing the pinyin index").to_string()
@@ -864,6 +899,7 @@ impl Browser {
                 .px_1()
                 .truncate()
                 .when(page.building, |d| d.text_color(p.active))
+                .when(location_warning.is_some(), |d| d.text_color(p.warning))
                 .child(note)
                 .tooltip(move |w, cx| Tooltip::new(info.clone()).build(w, cx)),
         );
@@ -984,7 +1020,7 @@ mod tests {
     fn filters_are_sent_together_before_paging() {
         let mut q = Query {
             size: 3,
-            scope: true,
+            scope: super::Scope::Folder,
             exclude: "draft,tmp".into(),
             extra: "*.log; PDF".into(),
             offset: 500,

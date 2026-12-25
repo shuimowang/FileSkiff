@@ -2130,5 +2130,15 @@
   "Background service": "背景服務",
   "Not running": "未執行",
   "Private working set": "私人工作集",
-  "Total": "合計"
+  "Total": "合計",
+  "Clear drive filter": "清除磁碟篩選",
+  "Multi-select": "可複選",
+  "Non-system drives": "非系統磁碟",
+  "Remove from search": "從搜尋範圍移除",
+  "Search here": "在此搜尋",
+  "Search this drive. Select multiple drives to combine them.": "加入搜尋範圍，可選取多個磁碟機",
+  "Unavailable. Click to remove.": "目前無法使用，按一下即可移除。",
+  "Search all indexed locations": "搜尋所有已建立索引的位置",
+  "Drives selected. Enter a file name or add another filter.": "已選取磁碟機，輸入檔名或再選一個條件",
+  "One or more selected drives are outside the index.": "部分所選磁碟機不在索引範圍內。"
 }

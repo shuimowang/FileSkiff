@@ -2,11 +2,11 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[FileSkiff.exe 다운로드 · Windows x64 · 27.35 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.94/FileSkiff.exe) · [2.0.0-preview.94 릴리스 노트](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.94) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.94/SHA256SUMS.txt)
+[FileSkiff.exe 다운로드 · Windows x64 · 27.42 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.95/FileSkiff.exe) · [2.0.0-preview.95 릴리스 노트](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.95) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.95/SHA256SUMS.txt)
 
 FileSkiff는 Rust와 GPUI로 만든 Windows 파일 관리자입니다. **Ctrl+F**로 파일을 찾고 **스페이스바**로 내용을 확인하세요. 여러 폴더에 흩어진 파일은 **F3**으로 연 임시 목록에 모아 두었다가 대상 폴더를 정한 뒤 한꺼번에 복사할 수 있습니다.
 
-![폴더 크기와 선택한 이미지의 미리 보기 및 속성이 표시된 FileSkiff 기본 창](docs/screenshots/ko-native-94.png)
+![폴더 크기와 선택한 이미지의 미리 보기 및 속성이 표시된 FileSkiff 기본 창](docs/screenshots/ko-native-95.png)
 
 ## 시작하기
 
@@ -14,17 +14,29 @@ FileSkiff는 Rust와 GPUI로 만든 Windows 파일 관리자입니다. **Ctrl+F*
 2. 이 미리 보기 버전은 **디지털 서명이 없습니다**. Windows에서 게시자를 알 수 없다는 메시지가 표시될 수 있습니다. PowerShell에서 `Get-FileHash .\FileSkiff.exe -Algorithm SHA256`을 실행하고 아래 해시와 비교하세요.
 3. 처음 시작할 때 FileSkiff 바탕 화면을 켜거나 사용자 PATH에 `fileskiff`를 추가할 수 있습니다. 두 설정 모두 나중에 사이드바 아래의 설정 또는 **F10**으로 변경할 수 있습니다. 표시 언어는 기본적으로 시스템을 따르며 한국어, 영어, 일본어, 중국어 간체와 번체를 지원합니다.
 
-**FileSkiff.exe 2.0.0-preview.94의 SHA-256**
+**FileSkiff.exe 2.0.0-preview.95의 SHA-256**
 
-`3C59F10EA6EC3BD62D6ADF31DEC2AA353F8080B09F157164B7CDEB6C69C25A2E`
+`51AB9BFE5D1DE3D337F99B2B16F22451DB7DD135F610A83CB6BDD45993ED722B`
 
-## 이번 버전의 변경 사항 · 파일 목록, 미리 보기, 설정 화면 개편
+## 이번 버전의 변경 사항 · 검색할 드라이브 선택
+
+‘푸른 항구’ 프로젝트의 문서를 D 드라이브와 E 드라이브 중 어디에 저장했는지 기억나지 않나요? **Ctrl+F**를 누르고 **필터**를 펼친 다음 **드라이브**에서 D와 E를 모두 선택하세요. **문서**를 선택하고 ‘푸른 항구’를 입력하면 아래 예시처럼 두 드라이브에서 문서 6개를 찾을 수 있습니다. 수정 날짜, 크기, 제외할 단어로 범위를 더 좁힐 수 있습니다.
+
+![D 드라이브와 E 드라이브를 함께 검색한 결과에 표시된 파일 이름과 폴더 경로](docs/screenshots/ko-drives-95.png)
+
+- **드라이브 선택.** 드라이브를 다시 클릭하면 선택이 해제됩니다. **시스템 드라이브 제외**를 누르면 목록에서 Windows가 설치된 드라이브를 제외한 나머지가 모두 선택됩니다. 검색 탭에는 검색 범위와 검색어가 표시됩니다.
+- **위치 제한만 해제.** **전체 드라이브**를 선택하거나 **필터**를 접고 선택한 드라이브 옆의 **×**를 누르면 다른 조건은 그대로 유지됩니다. **초기화**를 누르면 검색어만 남고 필터와 정렬이 초기화됩니다.
+- **폴더에서 검색.** 폴더, 파일 목록의 빈 곳 또는 사이드바의 즐겨찾기를 마우스 오른쪽 버튼으로 클릭하고 **여기서 검색**을 선택하면 해당 폴더와 하위 폴더를 검색합니다. FileSkiff의 파일 선택 창에서도 검색할 드라이브를 고를 수 있습니다.
+
+기존 로컬 색인을 그대로 사용합니다. 드라이브만 선택하면 결과가 표시되지 않으므로 검색어를 입력하거나 조건을 하나 더 선택하세요. 기본 색인 대상은 로컬 고정 드라이브입니다. 색인에 포함되지 않은 이동식 드라이브나 네트워크 위치는 자동으로 검색하지 않습니다.
+
+## 파일 목록, 이미지 미리 보기 및 화면 설정
 
 - **폴더 탐색.** 주소 표시줄과 필터 입력란의 글자 크기, 높이, 배경색을 통일했습니다. 날짜와 크기보다 파일 이름이 먼저 눈에 들어오도록 색을 조정했습니다. 밝은 테마와 어두운 테마 모두 회색조 안티앨리어싱을 적용해 글자 가장자리의 색 번짐을 줄였습니다.
 - **이미지 미리 보기.** 오른쪽 미리 보기 창의 구분선을 끌면 원래 비율을 유지한 채 이미지 크기가 바뀝니다. 긴 경로는 처음과 끝을 표시합니다. 마우스 포인터를 올리면 전체 경로를 볼 수 있고 오른쪽 위 **경로 복사**를 누르면 선택한 파일의 경로가 복사됩니다.
 - **화면 설정.** F10을 누르고 **일반**에서 테마를 미리 보고 언어와 시작할 때 창 상태를 선택하세요. 관련 항목을 한데 모으고 각 설정 바로 아래에 설명을 배치했습니다.
 
-![일반 설정의 테마 미리 보기, 언어 및 시작할 때 창 상태](docs/screenshots/ko-settings-94.png)
+![일반 설정의 테마 미리 보기, 언어 및 시작할 때 창 상태](docs/screenshots/ko-settings-95.png)
 
 *스크린샷에는 예제 폴더를 사용했습니다. 읽기 전용 안내는 별도의 색인을 사용할 때만 표시됩니다.*
 
@@ -46,7 +58,7 @@ FileSkiff는 Rust와 GPUI로 만든 Windows 파일 관리자입니다. **Ctrl+F*
 
 **이름 앞부분으로 이동하기.** 파일 목록을 클릭하고 `am`을 입력하면 다른 항목도 그대로 표시된 상태에서 `Amber`가 선택됩니다. `a`를 연달아 누르면 `Alpha`, `Amber`, `Atlas` 순으로 선택이 이동한 뒤 처음으로 돌아갑니다.
 
-**일치하는 항목만 보기.** **Ctrl+K**로 현재 폴더의 목록을 필터링하세요. **Esc**를 누르면 필터가 해제되고 목록으로 돌아갑니다. 컴퓨터 전체를 검색하려면 **Ctrl+F**를 누르세요.
+**일치하는 항목만 보기.** **Ctrl+K**로 현재 폴더의 목록을 필터링하세요. **Esc**를 누르면 필터가 해제되고 목록으로 돌아갑니다. 로컬 색인을 검색하려면 **Ctrl+F**를 누르세요.
 
 | 작업 | 사용 방법 |
 | --- | --- |
@@ -68,7 +80,7 @@ FileSkiff는 Rust와 GPUI로 만든 Windows 파일 관리자입니다. **Ctrl+F*
 
 **F10**을 눌러 **설정 → 키보드 단축키**를 열고 **새 탭** 또는 `Ctrl+T`를 검색하세요. 행 오른쪽의 **＋**를 클릭한 다음 다른 키 조합을 누르면 기존 단축키를 유지하면서 새 단축키를 추가할 수 있습니다. 입력한 키와 충돌 안내는 같은 행에 표시됩니다. **Esc**를 누르면 취소됩니다.
 
-![키보드 단축키 설정의 검색란, 현재 단축키와 추가 버튼](docs/screenshots/ko-shortcuts-94.png)
+![키보드 단축키 설정의 검색란, 현재 단축키와 추가 버튼](docs/screenshots/ko-shortcuts-95.png)
 
 - 기존 단축키를 클릭해 다른 키로 바꾸거나 옆의 **×** 버튼을 클릭해 해당 단축키만 삭제할 수 있습니다. 이미 사용 중인 키를 입력하면 해당 명령 이름이 표시되고 기존 설정은 유지됩니다.
 - 명령 옆의 초기화 버튼으로 해당 행만 기본값으로 되돌릴 수 있습니다. 모든 단축키를 복원하려면 **모두 초기화**를 선택하고 확인하세요.
@@ -101,7 +113,7 @@ FileSkiff는 Rust와 GPUI로 만든 Windows 파일 관리자입니다. **Ctrl+F*
 
 | 작업 | 사용 방법 |
 | --- | --- |
-| 파일 찾기 | **Ctrl+F**로 로컬 색인을 검색하세요. 범위, 유형, 날짜, 크기, 제외어를 조합할 수 있습니다. **Ctrl+Enter**로 파일 위치를 찾고 **Alt+←**로 검색 결과에 돌아갑니다. 첫 색인 생성에는 시간이 걸립니다. 지원되는 NTFS 볼륨에서는 파일 시스템 메타데이터와 USN 저널을 활용합니다. |
+| 파일 찾기 | **Ctrl+F**로 로컬 색인을 검색하세요. **Ctrl+Enter**로 파일 위치를 찾고 **Alt+←**로 검색 결과에 돌아갑니다. 첫 색인 생성에는 시간이 걸립니다. 지원되는 NTFS 볼륨에서는 파일 시스템 메타데이터와 USN 저널을 활용합니다. |
 | 미리 보기 | **F8**로 오른쪽 미리 보기를 켜거나 끕니다. **스페이스바**로 크게 열고 **← / →**로 이동합니다. **Esc**로 목록으로 돌아갑니다. 여러 파일을 선택하면 선택한 항목만 탐색합니다. |
 | 파일 정리 | **F9**로 두 창 보기를 켜고 **F6**으로 활성 창을 바꿉니다. **F3**으로 여는 임시 목록에는 파일 참조만 추가됩니다. 창 사이로 드래그하면 복사하고, **Shift**를 누른 채 드래그하면 이동합니다. |
 | 보기와 정렬 | **F7**로 다섯 가지 보기 방식을 전환합니다. **유형**을 클릭하면 확장자별로 정렬하고 다시 클릭하면 순서가 반대로 바뀝니다. |
@@ -150,7 +162,7 @@ fileskiff --query active --json
 Windows x64에 [Rust stable MSVC](https://rustup.rs/), Visual Studio Build Tools의 **C++를 사용한 데스크톱 개발** 워크로드와 Windows SDK를 설치합니다. 개발자 PowerShell에서 다음 명령을 실행하세요.
 
 ```powershell
-git clone --branch v2.0.0-preview.94 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.95 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1

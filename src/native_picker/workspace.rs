@@ -1266,7 +1266,7 @@ impl Workspace {
             let part = tab.current().view.read(cx);
             let path = part.session.path.clone();
             let title = match part.source.as_str() {
-                "search" => t("全盘搜索", "Search all drives").to_string(),
+                "search" => part.search_tab_title(cx),
                 "shelf" => t("暂存", "Shelf").into(),
                 "recent" => t("最近", "Recent").into(),
                 "bin" => t("回收站", "Recycle Bin").into(),

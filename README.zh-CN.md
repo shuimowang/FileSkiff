@@ -2,11 +2,11 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[下载 FileSkiff.exe · Windows x64 · 27.35 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.94/FileSkiff.exe) · [2.0.0-preview.94 发布说明](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.94) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.94/SHA256SUMS.txt)
+[下载 FileSkiff.exe · Windows x64 · 27.42 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.95/FileSkiff.exe) · [2.0.0-preview.95 发布说明](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.95) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.95/SHA256SUMS.txt)
 
 青屿把文件搜索、预览和整理放在同一个 Windows 窗口里。按 **Ctrl+F** 找文件，按 **空格** 看内容，用 **F3** 把散落在不同目录的项目放到暂存栏，最后选好目标文件夹再一起复制。
 
-![青屿文件列表和右侧图片预览，文件夹大小与文件属性一目了然](docs/screenshots/zh-native-94.png)
+![青屿文件列表和右侧图片预览，文件夹大小与文件属性一目了然](docs/screenshots/zh-native-95.png)
 
 ## 首次使用
 
@@ -14,17 +14,29 @@
 2. 此预览版未签名，Windows 可能提示「未知发布者」。可用 PowerShell 运行 `Get-FileHash .\FileSkiff.exe -Algorithm SHA256`，与下方校验值核对。
 3. 首次向导可选择启用青屿桌面、将 `fileskiff` 加入用户 PATH。也可以先跳过，之后点侧栏底部的「设置」或按 **F10**。语言默认跟随系统，支持简体中文、繁体中文、英语、日语和韩语。
 
-**2.0.0-preview.94 · SHA-256**
+**2.0.0-preview.95 · SHA-256**
 
-`3C59F10EA6EC3BD62D6ADF31DEC2AA353F8080B09F157164B7CDEB6C69C25A2E`
+`51AB9BFE5D1DE3D337F99B2B16F22451DB7DD135F610A83CB6BDD45993ED722B`
 
-## 本次更新 · 文件列表、预览和设置换新
+## 本次更新 · 按盘符搜索
+
+要找「蔚蓝港湾」的项目文档，又记不清存在 D 盘还是 E 盘？按 **Ctrl+F**，展开「筛选」，在「磁盘」一行点选 D 和 E，再选「文档」，输入「蔚蓝港湾」。图中的 6 份文档来自两个盘，还可以按修改时间、大小和排除词继续缩小范围。
+
+![同时选中 D 盘和 E 盘，搜索结果显示文件名和所在目录](docs/screenshots/zh-drives-95.png)
+
+- **选盘。** 再点一次盘符即可取消选择。点「非系统盘」可一次选中列出的所有非系统盘。搜索标签页会显示范围和关键词。
+- **只解除位置限制。** 点「全盘」或收起筛选后点盘符摘要上的 **×**，其他条件不变。点「重置」会清除筛选和排序，保留关键词。
+- **从目录开始。** 右键点击文件夹、目录空白处或侧栏中的常用位置，选择「在此处搜索」，即可在该目录及其子目录里查找。青屿的文件选择窗口也支持按盘符搜索。
+
+搜索沿用本机索引。仅选盘时不会列出整盘内容，需输入关键词或再选一个筛选条件。默认只索引本地固定磁盘，不会自动扫描未纳入索引的移动盘或网络位置。
+
+## 文件列表、图片预览与外观
 
 - **浏览目录。** 地址栏和筛选框的字号、高度和底色统一了。文件名、日期和大小分层显示，深浅主题都采用灰度抗锯齿，减少文字边缘的彩色杂边。
 - **查看图片。** 拖动右侧预览栏的分隔线，图片会随栏宽等比缩放。长路径保留开头和结尾，悬停可看完整内容。点预览栏右上角的「复制路径」即可复制所选文件的路径。
 - **调整设置。** 按 **F10**，在「常规」中预览主题、选择语言和启动状态。选项与说明分组显示，右侧的下拉框和开关逐行对齐。
 
-![青屿常规设置，可选择主题、语言与启动时的窗口状态](docs/screenshots/zh-settings-94.png)
+![青屿常规设置，可选择主题、语言与启动时的窗口状态](docs/screenshots/zh-settings-95.png)
 
 *截图使用演示目录。图中的只读提示仅适用于独立索引模式。*
 
@@ -46,7 +58,7 @@
 
 **跳到某个文件。** 点一下文件列表，直接输入 `am` 就能选中 `Amber`，其他项目仍然可见。连续按 `a`，可在 `Alpha`、`Amber`、`Atlas` 之间循环。
 
-**只看匹配项。** 按 **Ctrl+K** 筛选当前目录，按 **Esc** 清空筛选并回到列表。**Ctrl+F** 仍是全盘搜索。
+**只看匹配项。** 按 **Ctrl+K** 筛选当前目录，按 **Esc** 清空筛选并回到列表。按 **Ctrl+F** 搜索本机索引。
 
 | 操作 | 用法 |
 | --- | --- |
@@ -68,7 +80,7 @@
 
 按 **F10**，进入「设置 → 键盘快捷键」，搜索「新建标签页」或 `Ctrl+T`。点该行右侧的 **＋**，按下另一组按键，就能保留原快捷键并添加新绑定。录制和冲突提示都在当前行，按 **Esc** 可取消。
 
-![在键盘快捷键设置中搜索命令、查看按键或添加快捷键](docs/screenshots/zh-shortcuts-94.png)
+![在键盘快捷键设置中搜索命令、查看按键或添加快捷键](docs/screenshots/zh-shortcuts-95.png)
 
 - 点已有按键可重新录制，点旁边的 **×** 只移除这个按键。若组合键已被占用，青屿会指出对应命令，原有绑定保持不变。
 - 点命令旁的还原按钮可恢复这一行的默认按键，点「恢复全部默认」并确认可重置所有快捷键。
@@ -101,7 +113,7 @@
 
 | 操作 | 用法 |
 | --- | --- |
-| 搜索 | **Ctrl+F** 打开本机索引。可叠加范围、类型、时间、大小和排除词。**Ctrl+Enter** 定位结果，**Alt+←** 返回。首次建库需要时间，支持的 NTFS 卷会利用文件系统元数据和 USN 日志。 |
+| 搜索 | **Ctrl+F** 打开本机索引。**Ctrl+Enter** 定位结果，**Alt+←** 返回。首次建库需要时间，支持的 NTFS 卷会利用文件系统元数据和 USN 日志。 |
 | 预览 | **F8** 切换右侧预览。选中文件按 **空格**，用 **← / →** 切换，按 **Esc** 返回。预览多选时只在选区内切换。 |
 | 双栏与暂存 | **F9** 打开双栏，**F6** 切换焦点。**F3** 切换暂存栏。拖入暂存只添加引用。跨栏拖放默认复制，按住 **Shift** 移动。 |
 | 视图与排序 | **F7** 切换五种视图。点「类型」按扩展名排序，再点一次反向排列。 |
@@ -150,7 +162,7 @@ fileskiff --query active --json
 在 Windows x64 安装 [Rust stable MSVC](https://rustup.rs/)、Visual Studio Build Tools 的「使用 C++ 的桌面开发」工作负载及 Windows SDK，在开发者 PowerShell 中运行以下命令。
 
 ```powershell
-git clone --branch v2.0.0-preview.94 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.95 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1

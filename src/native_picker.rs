@@ -779,6 +779,7 @@ impl Browser {
         );
         let protected = self.session.options.protected && hidden;
         let term = self.filter.read(cx).value().trim().to_owned();
+        let location = self.search.query.search_scope();
         let index = self.index.clone();
         let reveal = self.session.reveal.clone();
         cx.notify();
@@ -835,6 +836,7 @@ impl Browser {
                             .collect();
                         query["filters"] = json!({"kind":"file","extensions":extensions});
                     }
+                    location.apply(&mut query, &path);
                     query["showProtected"] = json!(protected);
                     let results = index.request(&query)?;
                     let _ = info.set(filters::Page::read(&results));

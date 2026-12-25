@@ -716,8 +716,19 @@ impl Browser {
             .h_full()
             .flex()
             .flex_col();
-        if self.source == "search" && self.session.mode == Mode::Browse {
-            body = body.child(self.search_controls(p, w, cx));
+        let mut location_warning = None;
+        if self.source == "search" {
+            let roots = self.search_roots(cx);
+            location_warning = self.search.query.location_warning(
+                &roots,
+                &self.session.path,
+                !self.session.roots.is_empty(),
+            );
+            body = if self.session.mode == Mode::Browse {
+                body.child(self.search_controls(&roots, location_warning, p, w, cx))
+            } else {
+                body.child(self.picker_search_controls(&roots, p, cx))
+            };
         } else if self.is_shelf_panel() {
             body = body.child(self.shelf_header(p, cx));
             if self.rows.is_empty() && !self.busy && self.error.is_empty() {
@@ -726,7 +737,6 @@ impl Browser {
         } else if !self.source.is_empty() {
             let title = match self.source.as_str() {
                 "tabs" => t("标签页", "Folder tabs"),
-                "search" => t("全盘搜索", "Search all drives"),
                 "recent" => t("最近", "Recent"),
                 "shelf" => t("暂存", "Shelf"),
                 "downloads" => t("下载", "Downloads"),
@@ -757,6 +767,8 @@ impl Browser {
                 t("加载中…", "Loading…")
             } else if !self.error.is_empty() {
                 ""
+            } else if let Some(message) = location_warning {
+                message
             } else if self.source == "search" && self.session.mode == Mode::Browse {
                 self.search_empty_label()
             } else if self.source == "search" && self.filter.read(cx).value().is_empty() {
@@ -770,6 +782,8 @@ impl Browser {
                     .flex_1()
                     .items_center()
                     .justify_center()
+                    .px_3()
+                    .text_center()
                     .text_color(p.dim)
                     .child(text),
             );

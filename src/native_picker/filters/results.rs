@@ -396,7 +396,12 @@ impl Browser {
         true
     }
     pub(in super::super) fn search_empty_label(&self) -> &'static str {
-        if !self.search.page.active {
+        if !self.search.page.active && matches!(self.search.query.scope, super::Scope::Drives(_)) {
+            t(
+                "已限定磁盘，输入文件名或再选一个条件",
+                "Drives selected. Enter a file name or add another filter.",
+            )
+        } else if !self.search.page.active {
             t(
                 "输入文件名，或选择筛选条件",
                 "Enter a file name or choose a filter",

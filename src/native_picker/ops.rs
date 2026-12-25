@@ -9,6 +9,7 @@ use super::{
 enum Op {
     Open,
     NewTab,
+    SearchHere,
     Locate,
     Preview,
     NewFolder,
@@ -45,6 +46,7 @@ impl Op {
         match self {
             Open => (t("打开", "Open"), "\u{e8e5}", "Enter"),
             NewTab => (t("在新标签页中打开", "Open in new tab"), "\u{e8a7}", ""),
+            SearchHere => (t("在此处搜索", "Search here"), "\u{e721}", ""),
             Locate => (
                 t("打开所在位置", "Open file location"),
                 "\u{e8da}",
@@ -290,6 +292,9 @@ impl Browser {
             }
             Pack => n > 0,
             Extract => n > 0 && self.can_extract(),
+            SearchHere => {
+                !shelf && ((n == 0 && folder) || (single && self.at().is_some_and(|r| r.dir)))
+            }
             NewTab => {
                 if single {
                     self.at().is_some_and(|r| r.dir)
@@ -558,6 +563,7 @@ impl Browser {
             Open => self.accept(w, cx),
             Preview => self.preview(cx),
             NewTab => cx.emit(PaneEvent::OpenTab(path)),
+            SearchHere => self.search_in(path, w, cx),
             Locate if self.is_shelf_panel() => {
                 if let Some(folder) = Path::new(&path).parent() {
                     cx.emit(PaneEvent::ShelfFolder(
@@ -913,14 +919,14 @@ impl Browser {
         }
         let choices: &[Op] = if row.is_none() {
             &[
-                NewFolder, Paste, Reload, NewTab, CopyPath, Favorite, Unfavorite, Monitor,
-                Terminal, Properties,
+                NewFolder, Paste, Reload, NewTab, SearchHere, CopyPath, Favorite, Unfavorite,
+                Monitor, Terminal, Properties,
             ]
         } else {
             &[
-                Open, NewTab, Locate, Preview, Favorite, Unfavorite, Monitor, Cut, Copy, CopyPath,
-                Shelf, SendFiles, Rename, Dissolve, Pack, Extract, Recycle, Unshelve, Terminal,
-                Properties,
+                Open, NewTab, SearchHere, Locate, Preview, Favorite, Unfavorite, Monitor, Cut,
+                Copy, CopyPath, Shelf, SendFiles, Rename, Dissolve, Pack, Extract, Recycle,
+                Unshelve, Terminal, Properties,
             ]
         };
         let pinned = if self.can_perform(Favorite) {

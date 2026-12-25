@@ -552,6 +552,19 @@ impl Store {
             let Some(bounds) = SearchScope::lookup(&transaction, folder)? else {
                 return Ok(empty(false));
             };
+            // An explicit directory is already on a single drive. Intersect
+            // here so the subtree query can retain its narrower index plan.
+            let drives = &request.filters.drives;
+            if !drives.is_empty()
+                && !drives.iter().any(|drive| {
+                    bounds
+                        .root
+                        .strip_prefix(drive.as_str())
+                        .is_some_and(|s| s.starts_with('\\'))
+                })
+            {
+                return Ok(empty(true));
+            }
             Some(bounds)
         } else {
             None
@@ -1346,9 +1359,17 @@ struct SearchPlan {
 }
 
 impl SearchPlan {
+    // Both the ordinary and phonetic posting paths must supply the directory
+    // alias when a root predicate is present. Subtrees use a narrower plan.
+    fn uses_root(request: &Request, scope: Option<&SearchScope>) -> bool {
+        scope.map_or(!request.filters.drives.is_empty(), |s| s.root == s.folder)
+    }
+
     fn new(terms: SearchTerms, request: &Request, scope: Option<SearchScope>) -> Self {
         let options = &request.filters;
         let has_words = !terms.words.is_empty();
+        let by_root = Self::uses_root(request, scope.as_ref());
+        let by_drive = by_root && scope.is_none();
         let metadata_filter = !request.show_hidden
             || !request.show_protected
             || terms.folder.is_some()
@@ -1363,11 +1384,12 @@ impl SearchPlan {
         // that tree. Without statistics SQLite otherwise prefers scanning the
         // global kind or extension index. Unary + disqualifies only those two
         // predicates from index selection; both compare like-typed values.
-        let prefix = if !has_words && scope.as_ref().is_some_and(|s| s.root != s.folder) {
-            "+"
-        } else {
-            ""
-        };
+        let prefix =
+            if !has_words && (by_drive || scope.as_ref().is_some_and(|s| s.root != s.folder)) {
+                "+"
+            } else {
+                ""
+            };
         // Quote each literal inside a bound FTS expression. The posted tokens
         // contain the filename only, with the same ordinal folding as search.
         let phrase = |word: &String| format!("\"{}\"", pack_tokens(word).replace('"', "\"\""));
@@ -1439,22 +1461,39 @@ impl SearchPlan {
             let both = HIDDEN | SYSTEM;
             filters.push(format!("(i.attributes & {both})<>{both}"));
         }
-        let mut table = if has_words && metadata_filter {
+        let table = if has_words && by_root {
+            "postings CROSS JOIN items i ON i.id=postings.rowid CROSS JOIN dirs s ON s.id=i.dir"
+        } else if has_words && metadata_filter {
             "postings CROSS JOIN items i ON i.id=postings.rowid"
         } else if has_words {
             "postings"
+        } else if by_drive {
+            "dirs s CROSS JOIN items i ON i.dir=s.id"
+        } else if by_root {
+            "items i CROSS JOIN dirs s ON s.id=i.dir"
         } else {
             "items i"
         };
-        if let Some(SearchScope { root, folder }) = scope {
+        if by_drive {
+            // Test drive prefixes only in the tiny roots table, never on
+            // individual paths. This covers multiple roots on one volume
+            // without confusing UNC shares with drive letters. Name searches
+            // start at FTS hits; metadata-only queries start at selected
+            // roots and use dirs(root, ...) and items(dir, ...) indexes.
+            filters.push(format!(
+                "s.root IN (SELECT key FROM roots WHERE substr(key,1,3) IN ({}))",
+                vec!["?"; options.drives.len()].join(",")
+            ));
+            arguments.extend(
+                options
+                    .drives
+                    .iter()
+                    .map(|d| rusqlite::types::Value::Text(format!(r"{d}\"))),
+            );
+        } else if let Some(SearchScope { root, folder }) = scope {
             if root == folder {
                 // Drive roots can contain millions of items. Test the owning
                 // directory per hit, without materializing the entire drive.
-                table = if has_words {
-                    "postings CROSS JOIN items i ON i.id=postings.rowid CROSS JOIN dirs s ON s.id=i.dir"
-                } else {
-                    "items i CROSS JOIN dirs s ON s.id=i.dir"
-                };
                 filters.push("s.root=?".into());
                 arguments.push(root.into());
             } else {
@@ -1509,6 +1548,161 @@ mod tests {
         DirSnapshot {
             dir: PathBuf::from(dir),
             entries,
+        }
+    }
+
+    fn add_volume(db: &mut Store, root: &str, rows: Vec<Entry>) {
+        let path = Path::new(root);
+        let generation = db.begin_scan(path).unwrap();
+        db.apply_snapshots(path, generation, &[snapshot(root, rows)])
+            .unwrap();
+        db.finish_scan(path, generation).unwrap();
+    }
+
+    #[test]
+    fn drive_filter_intersects_criteria_before_sorting_counting_and_paging() {
+        let mut db = catalog();
+        for (base, file) in [
+            (r"C:\", "report-00.pdf"),
+            (r"\\server\d$\share", "report-01.pdf"),
+            (r"D:\one", "report-05.pdf"),
+            (r"d:\two\root", "report-04.pdf"),
+            (r"E:\", "report-03.pdf"),
+        ] {
+            add_volume(
+                &mut db,
+                base,
+                vec![
+                    entry(base, file, 0),
+                    entry(base, "report-06.pdf", HIDDEN),
+                    entry(base, "report-draft.pdf", 0),
+                    entry(base, "report-10.txt", 0),
+                    entry(base, "report-dir", 16),
+                ],
+            );
+        }
+        let mut req: Request = serde_json::from_value(json!({
+            "query":"report","includeCount":true,"order":"name",
+            "filters":{"drives":["E:", "d:", "D:"], "extensions":["PDF"],"excludeWords":["draft"],
+                       "minBytes":14,"maxBytes":14,"modifiedFrom":2,"modifiedBefore":3}
+        }))
+        .unwrap();
+        assert_eq!(req.filters.drives, ["D:", "E:"]);
+        let first = db.search_request(&req, 2).unwrap();
+        assert_eq!(first.count, Some(3));
+        assert!(first.has_more);
+        assert_eq!(first.items[0].name, "report-03.pdf");
+        assert_eq!(first.items[1].name, "report-04.pdf");
+        req.offset = 2;
+        let second = db.search_request(&req, 2).unwrap();
+        assert_eq!(second.count, Some(3));
+        assert!(!second.has_more);
+        assert_eq!(second.items.len(), 1);
+        assert_eq!(second.items[0].name, "report-05.pdf");
+
+        req.offset = 0;
+        req.query.clear();
+        assert_eq!(db.search_request(&req, 2).unwrap().count, Some(3));
+        req.filters = Filters {
+            drives: vec!["D:".into()],
+            ..Default::default()
+        };
+        assert_eq!(db.search_request(&req, 2).unwrap().count, Some(8));
+        req.scope = Some(r"d:\ONE".into());
+        assert_eq!(db.search_request(&req, 2).unwrap().count, Some(4));
+        req.scope = Some(r"C:\".into());
+        assert_eq!(db.search_request(&req, 2).unwrap().count, Some(0));
+        req.scope = None;
+        req.query = "report".into();
+        req.show_hidden = true;
+        req.show_protected = true;
+        assert_eq!(db.search_request(&req, 2).unwrap().count, Some(10));
+        req.filters.drives = vec!["Z:".into()];
+        assert_eq!(db.search_request(&req, 2).unwrap().count, Some(0));
+        req.filters.drives.clear();
+        assert_eq!(db.search_request(&req, 2).unwrap().count, Some(25));
+    }
+
+    #[test]
+    fn drive_filter_limits_phonetics_and_fuzzy_candidates() {
+        let mut db = catalog();
+        add_volume(
+            &mut db,
+            r"C:\",
+            vec![
+                entry(r"C:\", "合同.pdf", 0),
+                entry(r"C:\", "bandzip.exe", 0),
+                entry(r"C:\", "bandizip.exe", 0),
+            ],
+        );
+        add_volume(
+            &mut db,
+            r"D:\project",
+            vec![
+                entry(r"D:\project", "合同.pdf", 0),
+                entry(r"D:\project", "Bandizip.exe", 0),
+            ],
+        );
+        let mut req: Request = serde_json::from_value(json!({
+            "query":"hetong","includeCount":true,"matchMode":"pinyin","filters":{"drives":["d:"]}
+        }))
+        .unwrap();
+        let page = db.search_request(&req, 1).unwrap();
+        assert_eq!(page.count, Some(1));
+        assert!(!page.has_more);
+        assert_eq!(page.items[0].path, r"D:\project\合同.pdf");
+        req.query = "bandzip".to_owned();
+        req.match_mode = super::super::MatchMode::Literal;
+        assert!(db.search_request(&req, 10).unwrap().can_suggest);
+        req.fuzzy_fallback = true;
+        let page = db.search_request(&req, 10).unwrap();
+        assert_eq!(page.count, Some(1));
+        assert_eq!(page.items[0].path, r"D:\project\Bandizip.exe");
+    }
+
+    #[test]
+    #[ignore = "manual timing using a temporary, in-memory index"]
+    fn drive_filter_benchmark() {
+        let mut db = catalog();
+        for drive in ["C:", "D:", "E:", "F:"] {
+            let root = format!(r"{drive}\data");
+            let rows = (0..25_000)
+                .map(|n| entry(&root, &format!("report-{n:05}.pdf"), 0))
+                .collect();
+            add_volume(&mut db, &root, rows);
+        }
+        for query in ["report-002", "report-", ""] {
+            for drives in [vec![], vec!["D:"], vec!["D:", "F:"]] {
+                let req: Request =
+                    serde_json::from_value(json!({"query":query,"includeCount":true,
+                    "filters":{"drives":drives,"kind":"file"}}))
+                    .unwrap();
+                let mut elapsed = Vec::new();
+                let mut front = Vec::new();
+                let expected = if query == "report-002" { 100 } else { 25_000 }
+                    * if drives.is_empty() { 4 } else { drives.len() };
+                let mut req = req;
+                for _ in 0..11 {
+                    req.include_count = false;
+                    let start = std::time::Instant::now();
+                    let initial = db.search_request(&req, 500).unwrap();
+                    front.push(start.elapsed());
+                    assert_eq!(initial.items.len(), expected.min(500));
+                    assert_eq!(initial.has_more, expected > 500);
+                    req.include_count = true;
+                    let start = std::time::Instant::now();
+                    let page = db.search_request(&req, 500).unwrap();
+                    elapsed.push(start.elapsed());
+                    assert_eq!(page.count, Some(expected as u64));
+                    assert_eq!(page.items.len(), expected.min(500));
+                }
+                front.sort_unstable();
+                elapsed.sort_unstable();
+                eprintln!(
+                    "query={query:?} drives={drives:?} n={expected} first_page={:?} page_with_count={:?}",
+                    front[5], elapsed[5]
+                );
+            }
         }
     }
 
@@ -1763,6 +1957,14 @@ mod tests {
             Value::Null,
             json!("file"),
             json!({"kind":"all"}),
+            json!({"drives":"C:"}),
+            json!({"drives":null}),
+            json!({"drives":["C:", "D"]}),
+            json!({"drives":[""]}),
+            json!({"drives":[r"C:\"]}),
+            json!({"drives":["*:"]}),
+            json!({"drives":["Ｃ:"]}),
+            json!({"drives":vec!["D:";27]}),
             json!({"ext":"txt"}),
             json!({"extensions":"jpg"}),
             json!({"extensions":[".jpg"]}),

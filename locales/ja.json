@@ -2130,5 +2130,15 @@
   "Background service": "バックグラウンドサービス",
   "Not running": "停止中",
   "Private working set": "プライベート ワーキング セット",
-  "Total": "合計"
+  "Total": "合計",
+  "Clear drive filter": "ドライブの絞り込みを解除",
+  "Multi-select": "複数選択可",
+  "Non-system drives": "システム以外",
+  "Remove from search": "検索範囲から外す",
+  "Search here": "ここを検索",
+  "Search this drive. Select multiple drives to combine them.": "このドライブを検索対象に追加します。複数選択できます。",
+  "Unavailable. Click to remove.": "現在使用できません。クリックして外します。",
+  "Search all indexed locations": "インデックスに登録されたすべての場所を検索",
+  "Drives selected. Enter a file name or add another filter.": "ドライブを選択しました。ファイル名を入力するか、条件を追加してください。",
+  "One or more selected drives are outside the index.": "選択したドライブの一部はインデックスの対象外です。"
 }

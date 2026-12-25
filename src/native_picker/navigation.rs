@@ -2,6 +2,7 @@
 // drives or network shares just to render a capacity bar.
 #[derive(Default, Clone)]
 struct Places {
+    fixed: Vec<String>,
     quick: Vec<(String, String)>,
     drives: Vec<(String, String, Option<(u64, u64)>)>,
 }
@@ -24,6 +25,9 @@ fn known_locations(cx: &mut App) -> Entity<Places> {
                         if matches!(entry.kind, "desktop" | "documents" | "downloads") {
                             view.quick.push((entry.kind.into(), entry.path));
                         } else if matches!(entry.kind, "drive" | "systemDrive") {
+                            if entry.fixed {
+                                view.fixed.push(entry.path.clone());
+                            }
                             let info = entry
                                 .fixed
                                 .then(|| files::drive_space(&entry.path).ok())
@@ -84,11 +88,25 @@ impl Browser {
         )
     }
 
-    fn quick_folders(&mut self, p: Palette, shelf_open: bool, cx: &mut Context<Self>) -> Div {
+    fn observe_places(&mut self, cx: &mut Context<Self>) -> Entity<Places> {
         let places = known_locations(cx);
         if self.places_watch.is_none() {
             self.places_watch = Some(cx.observe(&places, |_, _, cx| cx.notify()));
         }
+        places
+    }
+
+    // Match the indexer's fixed-drive policy. Keep isolated index roots
+    // isolated even when another pane has already warmed the sidebar cache.
+    pub(super) fn search_roots(&mut self, cx: &mut Context<Self>) -> Vec<String> {
+        if !self.session.roots.is_empty() {
+            return self.session.roots.clone();
+        }
+        self.observe_places(cx).read(cx).fixed.clone()
+    }
+
+    fn quick_folders(&mut self, p: Palette, shelf_open: bool, cx: &mut Context<Self>) -> Div {
+        let places = self.observe_places(cx);
         let mut panel = div().flex().flex_col().gap_1().flex_none();
         let shortcuts = [
             ("desktop", "\u{e7f4}", t("桌面", "Desktop"), p.desktop),

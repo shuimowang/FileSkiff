@@ -2,11 +2,11 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[Download FileSkiff.exe · Windows x64 · 27.35 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.94/FileSkiff.exe) · [2.0.0-preview.94 release notes](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.94) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.94/SHA256SUMS.txt)
+[Download FileSkiff.exe · Windows x64 · 27.42 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.95/FileSkiff.exe) · [2.0.0-preview.95 release notes](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.95) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.95/SHA256SUMS.txt)
 
 FileSkiff is a Windows file manager built with Rust and GPUI. Find a file with **Ctrl+F**, press **Space** to check its contents, then drag it onto the **F3** shelf. Collect files from several folders before choosing where to copy them.
 
-![FileSkiff showing folder sizes in Details view and an image with its properties in the preview pane](docs/screenshots/en-native-94.png)
+![FileSkiff showing folder sizes in Details view and an image with its properties in the preview pane](docs/screenshots/en-native-95.png)
 
 ## Get started
 
@@ -14,17 +14,29 @@ FileSkiff is a Windows file manager built with Rust and GPUI. Find a file with *
 2. This preview build is **unsigned**. Windows may identify the publisher as unknown. Run `Get-FileHash .\FileSkiff.exe -Algorithm SHA256` in PowerShell and compare the result with the checksum below.
 3. The first-run wizard offers FileSkiff Desktop and a `fileskiff` command on your user PATH. Both are optional. Open Settings at the bottom of the sidebar or press **F10** to revisit them. The interface follows Windows by default and supports English, Simplified Chinese, Traditional Chinese, Japanese and Korean.
 
-**SHA-256 for FileSkiff.exe · 2.0.0-preview.94**
+**SHA-256 for FileSkiff.exe · 2.0.0-preview.95**
 
-`3C59F10EA6EC3BD62D6ADF31DEC2AA353F8080B09F157164B7CDEB6C69C25A2E`
+`51AB9BFE5D1DE3D337F99B2B16F22451DB7DD135F610A83CB6BDD45993ED722B`
 
-## New in this preview · A clearer file list, preview pane and settings
+## New in this preview · Search selected drives
 
-- **Browse folders.** The address bar and filter field now share the same text size, height and background. Dates and sizes are quieter so file names stand out. Both themes use grayscale antialiasing to reduce colored fringes around text.
+Unsure whether your project notes are on D: or E:? Press **Ctrl+F**, expand **Filters**, select both **D:** and **E:** under **Drives**, then choose **Documents** and type “Harbor”. The example below shows six documents across the two drives. Narrow the results further by date, size or words to exclude.
+
+![Search results from drives D and E showing each file name and its folder](docs/screenshots/en-drives-95.png)
+
+- **Choose drives.** Click a drive again to deselect it. **Non-system drives** selects every listed drive except the Windows drive. Each search tab shows its scope and search term.
+- **Keep your other filters.** Choose **All drives** or collapse **Filters** and click the **×** next to the selected drives. **Reset** clears all filters and sorting but keeps your search text.
+- **Start in a folder.** Right-click a folder, a blank area in the file list or a favorite in the sidebar and choose **Search here** to search that folder and its subfolders. You can also choose drives when searching in FileSkiff’s file picker.
+
+FileSkiff reuses your local index. Selecting a drive alone leaves the list empty until you enter a search term or choose another filter. By default, FileSkiff indexes local fixed drives. It won’t automatically scan removable drives or network locations outside the index.
+
+## File list, image previews and appearance
+
+- **Browse folders.** The address bar and filter field share the same text size, height and background. Dates and sizes are quieter so file names stand out. Both themes use grayscale antialiasing to reduce colored fringes around text.
 - **Inspect an image.** Drag the divider to resize the preview. The image scales to fit without changing its proportions. Long paths show both ends. Hover to read the full path, or choose **Copy path** at the top right to copy the selected file’s path.
 - **Adjust your workspace.** Press **F10** and open **General** to preview themes, choose a language and set how the window opens. Related settings are grouped together, with descriptions next to the controls they explain.
 
-![General settings with theme previews, language and startup window options](docs/screenshots/en-settings-94.png)
+![General settings with theme previews, language and startup window options](docs/screenshots/en-settings-95.png)
 
 *The screenshots use sample folders. The read-only notice applies only when running with a separate index.*
 
@@ -68,7 +80,7 @@ With the pointer over the file list, press the **Back** side button (X1) to retu
 
 Press **F10**, open **Settings → Keyboard shortcuts**, and search for **New tab** or `Ctrl+T`. Click **＋** at the end of the row and press another key combination to add it alongside the existing shortcut. Recording and conflict messages appear in the same row. Press **Esc** to cancel.
 
-![Keyboard shortcuts with a search field, current bindings and a button to add another shortcut for each editable command](docs/screenshots/en-shortcuts-94.png)
+![Keyboard shortcuts with a search field, current bindings and a button to add another shortcut for each editable command](docs/screenshots/en-shortcuts-95.png)
 
 - Click an existing shortcut to replace it. Click its **×** to remove just that shortcut. If another command already uses the key, FileSkiff names the command and leaves both bindings unchanged.
 - Use the reset icon beside a command to restore its defaults, or choose **Reset all** and confirm to restore every shortcut.
@@ -101,7 +113,7 @@ Totals use logical file lengths, including hidden files. Disk space actually use
 
 | Task | How |
 | --- | --- |
-| Find files | **Ctrl+F** searches the local index. Combine scope, type, date, size and exclusions. **Ctrl+Enter** reveals a result and **Alt+Left** returns to the search. The first index takes time to build. On supported NTFS volumes, FileSkiff can use filesystem metadata and the USN journal. |
+| Find files | **Ctrl+F** searches the local index. **Ctrl+Enter** reveals a result and **Alt+Left** returns to the search. The first index takes time to build. On supported NTFS volumes, FileSkiff can use filesystem metadata and the USN journal. |
 | Preview | **F8** toggles the preview pane. Press **Space** for a larger view, **Left / Right** to browse and **Esc** to return. Select multiple files to limit browsing to the selection. |
 | Organize | **F9** toggles dual panes. **F6** switches sides. **F3** opens the shelf, which holds references to files. Dragging between panes copies by default. Hold **Shift** to move. |
 | Change views | **F7** cycles through five layouts. Click **Type** to sort by extension and click again to reverse the order. |
@@ -150,7 +162,7 @@ Closing the last window leaves FileSkiff in the tray so monitoring can continue.
 On Windows x64, install [stable Rust with the MSVC toolchain](https://rustup.rs/), the Visual Studio Build Tools **Desktop development with C++** workload and the Windows SDK. Run these commands in Developer PowerShell.
 
 ```powershell
-git clone --branch v2.0.0-preview.94 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.95 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1

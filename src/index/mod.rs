@@ -81,6 +81,9 @@ enum Kind {
 #[serde(rename_all = "camelCase", default, deny_unknown_fields)]
 struct Filters {
     kind: Option<Kind>,
+    // A query-time union of Windows drive letters, independent of the
+    // persisted index roots (which may be subdirectories or UNC paths).
+    drives: Vec<String>,
     extensions: Vec<String>,
     min_bytes: Option<u64>,
     max_bytes: Option<u64>,
@@ -103,7 +106,11 @@ impl Filters {
             remaining -= n;
             true
         };
-        if filters.extensions.len() > 256
+        if filters.drives.len() > 26
+            || filters.drives.iter().any(
+                |drive| !matches!(drive.as_bytes(), [letter, b':'] if letter.is_ascii_alphabetic()),
+            )
+            || filters.extensions.len() > 256
             || filters.exclude_words.len() > 32
             || filters.extensions.iter().any(|ext| {
                 !valid(ext)
@@ -117,6 +124,11 @@ impl Filters {
         {
             return Err(serde::de::Error::custom("invalid filters"));
         }
+        for drive in &mut filters.drives {
+            drive.make_ascii_uppercase();
+        }
+        filters.drives.sort_unstable();
+        filters.drives.dedup();
         for ext in &mut filters.extensions {
             *ext = ordinal_upper(ext);
         }

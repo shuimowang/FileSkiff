@@ -40,6 +40,7 @@ pub(super) struct Menu {
 enum NavAction {
     Open,
     NewTab,
+    SearchHere,
     Pin,
     Unpin,
     Duplicate,
@@ -56,6 +57,7 @@ impl NavAction {
             Self::Pin => (t("添加到常用位置", "Add to favorites"), "\u{e734}"),
             Self::Unpin => (t("从常用位置移除", "Remove from favorites"), "\u{e735}"),
             Self::Open => (t("打开", "Open"), "\u{e8e5}"),
+            Self::SearchHere => (t("在此处搜索", "Search here"), "\u{e721}"),
             Self::NewTab => (t("在新标签页中打开", "Open in new tab"), "\u{e710}"),
             Self::Duplicate => (t("复制标签页", "Duplicate tab"), "\u{e8c8}"),
             Self::Window => (t("新建窗口", "New window"), "\u{e78b}"),
@@ -152,7 +154,13 @@ impl Workspace {
         use self::NavAction::*;
         let space = self.tabs.len() < 24;
         let Target::Tab(id) = menu.target else {
-            let mut rows = vec![(Open, true), (NewTab, space), (Window, true), (Copy, true)];
+            let mut rows = vec![
+                (Open, true),
+                (NewTab, space),
+                (Window, true),
+                (SearchHere, true),
+                (Copy, true),
+            ];
             let browser = self.current();
             let pane = browser.read(cx);
             if let Target::Place(ref path) = menu.target
@@ -204,6 +212,10 @@ impl Workspace {
             NavAction::Open => {
                 self.focus_folder(w, cx);
                 self.current().update(cx, |b, cx| b.go(path, w, cx));
+            }
+            NavAction::SearchHere => {
+                self.focus_folder(w, cx);
+                self.current().update(cx, |b, cx| b.search_in(path, w, cx));
             }
             NavAction::NewTab | NavAction::Duplicate => self.new_tab(path, w, cx),
             NavAction::Window => {

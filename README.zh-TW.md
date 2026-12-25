@@ -2,11 +2,11 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[下載 FileSkiff.exe · Windows x64 · 27.35 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.94/FileSkiff.exe) · [2.0.0-preview.94 版本說明](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.94) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.94/SHA256SUMS.txt)
+[下載 FileSkiff.exe · Windows x64 · 27.42 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.95/FileSkiff.exe) · [2.0.0-preview.95 版本說明](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.95) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.95/SHA256SUMS.txt)
 
 青嶼是以 Rust 和 GPUI 開發的 Windows 檔案管理器。按 **Ctrl+F** 尋找檔案，按 **空白鍵** 確認內容，再用 **F3** 開啟暫存欄。先收集散落在各資料夾的檔案，選好目的地後再一起複製。
 
-![青嶼的檔案清單與右側圖片預覽，顯示資料夾大小和檔案內容](docs/screenshots/tw-native-94.png)
+![青嶼的檔案清單與右側圖片預覽，顯示資料夾大小和檔案內容](docs/screenshots/tw-native-95.png)
 
 ## 開始使用
 
@@ -14,17 +14,29 @@
 2. 此預覽版**尚未簽署**，Windows 可能顯示「未知的發行者」。在 PowerShell 執行 `Get-FileHash .\FileSkiff.exe -Algorithm SHA256`，即可與下方的雜湊值比對。
 3. 初次啟動時，可選擇啟用青嶼桌面，或將 `fileskiff` 加入使用者 PATH。之後可按側邊欄底部的「設定」或按 **F10** 調整。語言預設跟隨系統，支援繁體中文、簡體中文、英文、日文和韓文。
 
-**FileSkiff.exe 2.0.0-preview.94 的 SHA-256**
+**FileSkiff.exe 2.0.0-preview.95 的 SHA-256**
 
-`3C59F10EA6EC3BD62D6ADF31DEC2AA353F8080B09F157164B7CDEB6C69C25A2E`
+`51AB9BFE5D1DE3D337F99B2B16F22451DB7DD135F610A83CB6BDD45993ED722B`
 
-## 本次更新 · 重新設計檔案清單、預覽與設定
+## 本次更新 · 依磁碟機搜尋
+
+忘了「蔚藍港灣」的文件放在 D 槽還是 E 槽？按 **Ctrl+F**，展開「篩選」，在「磁碟機」這一列選取 D 和 E，再選「文件」並輸入「蔚藍港灣」。下圖列出兩個磁碟機上的 6 份文件，還能搭配修改日期、大小和排除字詞縮小範圍。
+
+![同時搜尋 D 槽與 E 槽，結果顯示檔名和所在資料夾](docs/screenshots/tw-drives-95.png)
+
+- **選擇磁碟機。** 再按一下磁碟機代號即可取消選取。按「非系統磁碟」可一次選取清單中所有的非系統磁碟。搜尋分頁會顯示範圍和關鍵字。
+- **只解除位置限制。** 按「全磁碟」，或收合篩選面板後按磁碟機代號旁的 **×**，其他條件會保留。按「還原」會清除篩選和排序，保留關鍵字。
+- **從資料夾開始。** 在資料夾、清單空白處或側邊欄的常用位置按右鍵，選「在此搜尋」，即可搜尋該資料夾與子資料夾。青嶼的檔案選擇視窗也能依磁碟機搜尋。
+
+搜尋會沿用本機索引。只選擇磁碟機時不會列出所有內容，請輸入關鍵字或再選一個條件。預設只為本機固定磁碟建立索引，未納入索引的卸除式磁碟或網路位置不會自動掃描。
+
+## 檔案清單、圖片預覽與外觀
 
 - **瀏覽資料夾。** 位址列與篩選框採用相同的字級、高度和底色。檔名、日期和大小的層次更清楚，淺色與深色主題都採用灰階平滑處理，減少文字邊緣的雜色。
 - **檢視圖片。** 拖曳右側預覽窗格的分隔線，圖片會隨寬度等比例縮放。長路徑保留開頭和結尾，將滑鼠指標移到上方即可查看完整路徑。按一下右上角的「複製路徑」即可複製所選檔案的路徑。
 - **調整設定。** 按 **F10**，在「一般」中預覽主題，選擇語言和啟動時的視窗狀態。相關選項與說明放在一起，右側的下拉式選單與開關逐列對齊。
 
-![青嶼的一般設定，可選擇主題、語言與啟動時的視窗狀態](docs/screenshots/tw-settings-94.png)
+![青嶼的一般設定，可選擇主題、語言與啟動時的視窗狀態](docs/screenshots/tw-settings-95.png)
 
 *截圖使用示範資料夾。圖中的唯讀提示僅適用於獨立索引模式。*
 
@@ -46,7 +58,7 @@
 
 **跳到指定項目。** 點一下檔案清單，直接輸入 `am` 就能選取 `Amber`，其他項目仍會顯示。連按 `a`，可在 `Alpha`、`Amber`、`Atlas` 之間循環切換。
 
-**只顯示符合條件的項目。** 按 **Ctrl+K** 篩選目前的資料夾，按 **Esc** 清除篩選並回到清單。**Ctrl+F** 仍可搜尋整台電腦。
+**只顯示符合條件的項目。** 按 **Ctrl+K** 篩選目前的資料夾，按 **Esc** 清除篩選並回到清單。按 **Ctrl+F** 搜尋本機索引。
 
 | 操作 | 用法 |
 | --- | --- |
@@ -68,7 +80,7 @@
 
 按 **F10**，前往「設定 → 鍵盤快速鍵」，搜尋「新增分頁」或 `Ctrl+T`。按一下該列右側的 **＋**，再按下另一組按鍵，就能保留原有的快速鍵並新增一組。錄製與衝突提示都會顯示在同一列，按 **Esc** 可取消。
 
-![在鍵盤快速鍵設定中搜尋命令、查看按鍵或新增快速鍵](docs/screenshots/tw-shortcuts-94.png)
+![在鍵盤快速鍵設定中搜尋命令、查看按鍵或新增快速鍵](docs/screenshots/tw-shortcuts-95.png)
 
 - 點現有按鍵可重新錄製，點旁邊的 **×** 只會移除該組快速鍵。若按鍵已被使用，青嶼會顯示使用它的命令，原有設定保持不變。
 - 點命令旁的還原按鈕可還原該列的預設值，點「全部重設」並確認可還原所有快速鍵。
@@ -101,7 +113,7 @@
 
 | 操作 | 使用方式 |
 | --- | --- |
-| 搜尋 | **Ctrl+F** 搜尋本機索引，搭配範圍、類型、日期、大小和排除字詞。**Ctrl+Enter** 開啟所在位置，**Alt+←** 返回搜尋。首次建立索引需要時間。支援的 NTFS 磁碟區可利用檔案系統中繼資料與 USN 日誌。 |
+| 搜尋 | **Ctrl+F** 搜尋本機索引。**Ctrl+Enter** 開啟所在位置，**Alt+←** 返回搜尋。首次建立索引需要時間。支援的 NTFS 磁碟區可利用檔案系統中繼資料與 USN 日誌。 |
 | 預覽 | **F8** 切換右側預覽。按 **空白鍵** 放大預覽，**← / →** 切換檔案，**Esc** 返回。多選時只瀏覽選取的項目。 |
 | 雙欄與暫存 | **F9** 切換雙欄，**F6** 切換焦點。**F3** 開啟暫存欄，拖入只會加入參照。跨欄拖曳預設複製，按住 **Shift** 移動。 |
 | 檢視與排序 | **F7** 切換五種檢視。按「類型」依副檔名排序，再按一次可反向排列。 |
@@ -150,7 +162,7 @@ fileskiff --query active --json
 請在 Windows x64 安裝 [Rust stable MSVC](https://rustup.rs/)、Visual Studio Build Tools 的「使用 C++ 的桌面開發」工作負載和 Windows SDK，然後在開發人員 PowerShell 執行以下命令。
 
 ```powershell
-git clone --branch v2.0.0-preview.94 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.95 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1
