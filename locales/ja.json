@@ -2124,5 +2124,11 @@
   "Toggle focused item selection": "フォーカスした項目の選択を切り替える",
   "The target of “{name}” was not found": "「{name}」のリンク先が見つかりません",
   "The original target path is missing:\n{target}\n\nMove this shortcut to the Recycle Bin? Only the shortcut will be removed. The target file or folder will be left alone.": "元のリンク先が見つかりません。\n{target}\n\nこのショートカットをごみ箱に移動しますか？リンク先のファイルやフォルダーは削除されません。",
-  "The shortcut or its target changed. The shortcut was kept.": "ショートカットまたはリンク先が変更されたため、ショートカットを残しました。"
+  "The shortcut or its target changed. The shortcut was kept.": "ショートカットまたはリンク先が変更されたため、ショートカットを残しました。",
+  "Module status": "モジュールの状態",
+  "File manager": "ファイルマネージャー",
+  "Background service": "バックグラウンドサービス",
+  "Not running": "停止中",
+  "Private working set": "プライベート ワーキング セット",
+  "Total": "合計"
 }

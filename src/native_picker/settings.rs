@@ -256,6 +256,9 @@ impl Settings {
             return;
         }
         self.choices.dismiss();
+        if self.page == "about" {
+            self.about.update(cx, |s, _| s.leave());
+        }
         self.page = page;
         self.maintenance.confirm = false;
         self.error.clear();

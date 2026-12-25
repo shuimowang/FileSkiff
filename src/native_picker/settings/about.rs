@@ -1,9 +1,11 @@
-//! Display immutable build information on entry. Network requests and
+//! Display build information and local status on entry. Network requests and
 //! external navigation require separate, explicit clicks from the user.
+mod modules;
 use super::super::view::{Palette, action, glyph, icon_button};
 use crate::{i18n::t, update};
 use gpui::{prelude::*, *};
 use gpui_component::tooltip::Tooltip;
+use modules::ModuleCard;
 use std::{sync::Arc, time::Duration};
 
 const CURRENT: &str = env!("CARGO_PKG_VERSION");
@@ -20,6 +22,7 @@ enum Check {
 pub(super) struct About {
     dark: bool,
     logo: Arc<Image>,
+    modules: Option<Entity<ModuleCard>>,
     path: Option<String>,
     state: Check,
     updater: Option<Arc<update::Updater>>,
@@ -34,6 +37,7 @@ impl About {
     pub(super) fn new(dark: bool, read_only: bool, _: &mut Context<Self>) -> Self {
         Self {
             dark,
+            modules: None,
             logo: Arc::new(Image::from_bytes(
                 ImageFormat::Ico,
                 include_bytes!("../../../assets/FileSkiff.ico").to_vec(),
@@ -50,7 +54,11 @@ impl About {
             link_error: None,
         }
     }
+    pub(super) fn leave(&mut self) {
+        self.modules = None;
+    }
     pub(super) fn select(&mut self, dark: bool, cx: &mut Context<Self>) {
+        self.modules = Some(cx.new(|cx| ModuleCard::new(dark, cx)));
         self.dark = dark;
         self.confirm = false;
         self.copied = None;
@@ -237,7 +245,8 @@ fn card(p: Palette) -> Div {
         .flex_none()
         .min_w_0()
         .w_full()
-        .p_4()
+        .px_4()
+        .py_3()
         .gap_2()
         .rounded(px(10.))
         .bg(p.panel)
@@ -268,7 +277,23 @@ impl Render for About {
                         .flex()
                         .flex_col()
                         .gap_1()
-                        .child(title(t("青屿 · FileSkiff", "FileSkiff"), p))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .flex_wrap()
+                                .child(title(t("青屿 · FileSkiff", "FileSkiff"), p))
+                                .child(
+                                    div()
+                                        .text_size(px(11.))
+                                        .px_2()
+                                        .rounded_md()
+                                        .bg(p.soft)
+                                        .text_color(p.active)
+                                        .child(env!("CARGO_PKG_LICENSE")),
+                                ),
+                        )
                         .child(version),
                 )
                 .child(self.copy(
@@ -371,82 +396,67 @@ impl Render for About {
                             .on_click(cx.listener(|s, _, _, cx| s.open("releases", cx))),
                     ),
             );
-        let project = card(p)
+        let info_row = |label: &'static str| {
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .min_w_0()
+                .child(div().w(px(140.)).flex_none().text_color(p.ink).child(label))
+        };
+        let project = info_row(t("GitHub 开源地址", "GitHub repository"))
             .child(
                 div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .flex_wrap()
-                    .child(title(t("GitHub 开源地址", "GitHub repository"), p))
-                    .child(
-                        div()
-                            .text_size(px(11.))
-                            .px_2()
-                            .py_1()
-                            .rounded_md()
-                            .bg(p.soft)
-                            .text_color(p.active)
-                            .child(env!("CARGO_PKG_LICENSE")),
-                    ),
+                    .id("about-repository")
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .cursor_pointer()
+                    .text_color(p.active)
+                    .child(REPOSITORY)
+                    .tooltip(|w, cx| Tooltip::new(REPOSITORY).build(w, cx))
+                    .on_click(cx.listener(|s, _, _, cx| s.open("repository", cx))),
             )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .id("about-repository")
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .cursor_pointer()
-                            .text_color(p.active)
-                            .child(REPOSITORY)
-                            .tooltip(|w, cx| Tooltip::new(REPOSITORY).build(w, cx))
-                            .on_click(cx.listener(|s, _, _, cx| s.open("repository", cx))),
-                    )
-                    .child(self.copy(
-                        "copy-repo",
-                        t("复制地址", "Copy address"),
-                        REPOSITORY,
-                        p,
-                        cx,
-                    )),
-            );
-        let mut path = card(p).child(title(t("程序路径", "Executable path"), p));
+            .child(self.copy(
+                "copy-repo",
+                t("复制地址", "Copy address"),
+                REPOSITORY,
+                p,
+                cx,
+            ));
+        let mut path = info_row(t("程序路径", "Executable path"));
         if let Some(exe) = &self.path {
             let hint = exe.clone();
-            path = path.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .id("about-exe")
-                            .flex_1()
-                            .min_w_0()
-                            .line_clamp(3)
-                            .overflow_hidden()
-                            .tooltip(move |w, cx| Tooltip::new(hint.clone()).build(w, cx))
-                            .child(exe.clone()),
-                    )
-                    .child(self.copy(
-                        "copy-exe",
-                        t("复制程序路径", "Copy program path"),
-                        exe,
-                        p,
-                        cx,
-                    )),
-            );
+            path = path
+                .child(
+                    div()
+                        .id("about-exe")
+                        .flex_1()
+                        .min_w_0()
+                        .line_clamp(3)
+                        .overflow_hidden()
+                        .tooltip(move |w, cx| Tooltip::new(hint.clone()).build(w, cx))
+                        .child(exe.clone()),
+                )
+                .child(self.copy(
+                    "copy-exe",
+                    t("复制程序路径", "Copy program path"),
+                    exe,
+                    p,
+                    cx,
+                ));
         } else {
-            path = path.child(t(
+            path = path.child(div().flex_1().min_w_0().child(t(
                 "无法获取程序路径。",
                 "The executable path is unavailable.",
-            ));
+            )));
         }
+        let details = card(p)
+            .py_2()
+            .gap_1()
+            .child(project)
+            .child(div().h(px(1.)).bg(p.edge))
+            .child(path);
         div()
             .flex()
             .flex_col()
@@ -458,9 +468,9 @@ impl Render for About {
             .text_size(px(12.5))
             .line_height(px(19.))
             .child(identity)
+            .children(self.modules.clone())
             .child(update)
-            .child(project)
-            .child(path)
+            .child(details)
             .when_some(self.link_error.clone(), |d, error| {
                 d.child(div().text_color(p.danger).child(error))
             })

@@ -2,7 +2,7 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[下載 FileSkiff.exe · Windows x64 · 27.19 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.92/FileSkiff.exe) · [2.0.0-preview.92 版本說明](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.92) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.92/SHA256SUMS.txt)
+[下載 FileSkiff.exe · Windows x64 · 27.25 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.93/FileSkiff.exe) · [2.0.0-preview.93 版本說明](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.93) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.93/SHA256SUMS.txt)
 
 青嶼是以 Rust 和 GPUI 開發的 Windows 檔案管理器。按 **Ctrl+F** 尋找檔案，按 **空白鍵** 確認內容，再用 **F3** 開啟暫存欄。先收集散落在各資料夾的檔案，選好目的地後再一起複製。
 
@@ -14,11 +14,17 @@
 2. 此預覽版**尚未簽署**，Windows 可能顯示「未知的發行者」。在 PowerShell 執行 `Get-FileHash .\FileSkiff.exe -Algorithm SHA256`，即可與下方的雜湊值比對。
 3. 初次啟動時，可選擇啟用青嶼桌面，或將 `fileskiff` 加入使用者 PATH。之後可按側邊欄底部的「設定」或按 **F10** 調整。語言預設跟隨系統，支援繁體中文、簡體中文、英文、日文和韓文。
 
-**FileSkiff.exe 2.0.0-preview.92 的 SHA-256**
+**FileSkiff.exe 2.0.0-preview.93 的 SHA-256**
 
-`54670FF445DF87CC57DE36225F9E864B0453CD75D388F4372FDEB606286FC7B9`
+`8595C3B9B301F1C252B2E31882BE0A6456E1B9FBAE1A4DFBE9DD3B2648CC8909`
 
-## 本次更新 · 跨視窗拖放與失效的捷徑
+## 本次更新 · 查看模組狀態與記憶體用量
+
+按 **F10** 開啟設定，前往「關於 → 模組狀態」，即可查看**檔案管理員、青嶼桌面、背景服務**是否正在執行。將滑鼠移到任一列，就能查看該模組的所有處理程序識別碼（PID）。「私人工作集」顯示各模組獨佔的實體記憶體。只有在此頁開啟時，資料才會每兩秒更新一次。
+
+每個處理程序只計算一次，從青嶼啟動的遊戲、編輯器等其他應用程式不計入總額。三個模組各自獨立執行。正常啟動且三者都在執行時，Windows 工作管理員可將它們歸在 **FileSkiff (3)** 同一群組。關閉最後一個檔案管理視窗後，通知區域的服務以及已啟用的桌面和資料夾監控仍會繼續運作。
+
+## 跨視窗拖放與失效的捷徑
 
 **拖放到其他應用程式。** 即使青嶼已最大化，也能將檔案和資料夾一起拖到覆蓋在上方的接收視窗，例如置頂的收藏面板。等對方顯示可放下的提示再放開滑鼠，按 **Esc** 即可取消。跨應用程式拖放只提供複製操作，原始檔案會保留，剪貼簿內容也不會改變。雙欄之間仍可按住 **Shift** 拖曳來移動檔案。
 
@@ -136,7 +142,7 @@ fileskiff --query active --json
 請在 Windows x64 安裝 [Rust stable MSVC](https://rustup.rs/)、Visual Studio Build Tools 的「使用 C++ 的桌面開發」工作負載和 Windows SDK，然後在開發人員 PowerShell 執行以下命令。
 
 ```powershell
-git clone --branch v2.0.0-preview.92 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.93 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1

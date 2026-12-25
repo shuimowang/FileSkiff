@@ -162,6 +162,7 @@ impl Surface {
             return false;
         }
         self.window = h;
+        crate::module_status::surface(self.owner, Some(h));
         true
     }
     pub fn notify(&self, message: u32) {
@@ -289,6 +290,7 @@ impl Surface {
                 self.last_recovery = Some(Instant::now());
             }
             self.window = null_mut();
+            crate::module_status::surface(self.owner, None);
             // Keep the old process handle until all matching marks are
             // cleared, including on abnormal exit before the ready handshake.
             // A replacement must not inherit an already hidden Windows view.

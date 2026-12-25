@@ -2,6 +2,8 @@
 //! configured folder monitors without keeping a browser or disk index open.
 mod dialogs;
 pub(crate) use dialogs::can_present_picker;
+mod launch;
+pub(crate) use launch::try_open_grouped;
 pub(crate) mod login;
 mod monitor_pipe;
 mod resident;
@@ -314,7 +316,7 @@ impl Profile {
     fn class(&self) -> String {
         format!("FileSkiff.Standby.1.{}", &self.id[..32])
     }
-    fn window(&self) -> HWND {
+    pub(crate) fn window(&self) -> HWND {
         unsafe { FindWindowW(wide(&self.class()).as_ptr(), std::ptr::null()) }
     }
     fn lock(&self) -> Result<Lock> {
@@ -596,6 +598,10 @@ fn start(standby: bool, roots: &[String], folder: Option<&Path>, monitor: bool) 
         cmd.arg("--standby");
     } else if monitor {
         cmd.arg("--monitor-panel");
+    } else if folder.is_none() && roots.is_empty() {
+        // The tray is already the launching process. Avoid sending this
+        // empty launch back to it. No paths follow the option terminator.
+        cmd.arg("--");
     }
     if let Some(folder) = folder {
         cmd.arg("--open").arg(folder);

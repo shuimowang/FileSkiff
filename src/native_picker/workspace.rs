@@ -54,6 +54,7 @@ struct Reopen {
 }
 
 pub(super) struct Workspace {
+    pub(super) module: crate::module_status::Registration,
     bridge: Option<Bridge>,
     services: Option<Entity<services::Panel>>,
     persistence: Option<SessionWriter>,
@@ -129,6 +130,11 @@ impl Workspace {
         })
         .detach();
         let mut s = Self {
+            module: crate::module_status::register(
+                placement::hwnd(w).unwrap_or(0),
+                &session.storage,
+                crate::module_status::Role::Manager,
+            ),
             bridge: None,
             services: None,
             persistence: None,
@@ -616,7 +622,7 @@ impl Workspace {
             return;
         }
         self.title_path = path.to_owned();
-        let title = format!("{}  ·  {}", path, Mode::Browse.title());
+        let title = crate::module_status::browser_title(path);
         w.set_window_title(&title);
     }
     fn activate(&mut self, index: usize, right: bool, w: &mut Window, cx: &mut Context<Self>) {
@@ -867,6 +873,7 @@ impl Workspace {
         }
         self.drawer = false;
         let session = self.current().read(cx).session.clone();
+        self.module.refresh();
         let settings = cx.new(|cx| settings::Settings::new(&session, w, cx));
         cx.subscribe_in(
             &settings,
@@ -970,6 +977,7 @@ impl Workspace {
         if preview_changed && self.preview_open != options.preview {
             self.toggle_preview(cx);
         }
+        self.module.refresh();
         self.title_path.clear();
         self.sync_title(w, cx);
         cx.notify();

@@ -179,11 +179,8 @@ fn run_window(
     let explicit = !args.tabs.is_empty() || incoming.is_some() || bin || monitor || split;
     let launcher = if interactive {
         crate::path_entry::follow_quicker_update();
-        let entry = crate::packages::desktop::launcher(managed_hash.as_deref());
-        if entry.is_some() {
-            let _ = crate::taskbar_shell::set_process_id();
-        }
-        entry
+        let _ = crate::taskbar_shell::set_process_id();
+        crate::packages::desktop::launcher(managed_hash.as_deref())
     } else {
         None
     };
@@ -286,7 +283,7 @@ fn run_window(
     let title = if let Some(app) = session.recipient.as_ref() {
         format!("{}  ·  {}  ·  FileSkiff", mode.title(), app)
     } else if mode == Mode::Browse {
-        format!("{}  ·  {}", session.path, mode.title())
+        crate::module_status::browser_title(&session.path)
     } else {
         format!("{}  ·  FileSkiff", mode.title())
     };
@@ -374,6 +371,7 @@ fn run_window(
             }
         })
         .detach();
+        let (resumed, ready) = async_channel::bounded::<()>(1);
         let open = cx.open_window(options, move |window, cx| {
             if mode == Mode::Browse {
                 if let Some(path) = launcher.as_deref()
@@ -389,6 +387,15 @@ fn run_window(
                 let view = cx.new(|cx| {
                     workspace::Workspace::new(session, extra, split, incoming, restored, window, cx)
                 });
+                if interactive {
+                    let workspace = view.downgrade();
+                    cx.spawn(async move |cx| {
+                        if ready.recv().await.is_ok() {
+                            let _ = workspace.update(cx, |s, _| s.module.refresh());
+                        }
+                    })
+                    .detach();
+                }
                 let guard = view.downgrade();
                 window.on_window_should_close(cx, move |w, cx| {
                     let ok = guard
@@ -433,6 +440,7 @@ fn run_window(
                         .spawn(move || {
                             let sweep = crate::packages::desktop::maintenance(hash, launcher);
                             standby.resume();
+                            let _ = resumed.try_send(());
                             if let Some(check) = sweep {
                                 check();
                             }

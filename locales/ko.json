@@ -2124,5 +2124,11 @@
   "Toggle focused item selection": "포커스된 항목 선택 전환",
   "The target of “{name}” was not found": "‘{name}’의 대상을 찾을 수 없습니다",
   "The original target path is missing:\n{target}\n\nMove this shortcut to the Recycle Bin? Only the shortcut will be removed. The target file or folder will be left alone.": "원래 대상 경로가 없습니다.\n{target}\n\n이 바로 가기를 휴지통으로 이동할까요? 바로 가기만 제거되며 대상 파일이나 폴더는 삭제되지 않습니다.",
-  "The shortcut or its target changed. The shortcut was kept.": "바로 가기 또는 대상이 변경되어 바로 가기를 유지했습니다."
+  "The shortcut or its target changed. The shortcut was kept.": "바로 가기 또는 대상이 변경되어 바로 가기를 유지했습니다.",
+  "Module status": "모듈 상태",
+  "File manager": "파일 관리자",
+  "Background service": "백그라운드 서비스",
+  "Not running": "실행 중 아님",
+  "Private working set": "개인 작업 집합",
+  "Total": "합계"
 }

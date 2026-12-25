@@ -19,6 +19,7 @@ mod integration_cleanup;
 mod lan;
 mod launch;
 mod lock_info;
+mod module_status;
 mod monitor;
 mod native_picker;
 mod packages;
@@ -170,6 +171,12 @@ fn main() {
     i18n::select(i18n::FOLLOW_SYSTEM);
     let mut arguments = std::env::args().skip(1);
     let command = arguments.next();
+    if background::try_open_grouped() {
+        return;
+    }
+    if matches!(command.as_deref(), Some("--standby" | "--desktop-surface")) {
+        let _ = taskbar_shell::set_process_id();
+    }
     let verb = command.as_deref() == Some("--restore-desktop");
     let from_cli = command.as_deref() == Some("--cli")
         && std::env::args().nth(2).as_deref() == Some("--restore-desktop");

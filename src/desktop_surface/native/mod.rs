@@ -718,6 +718,11 @@ pub(super) fn run(
         .with_parent_window(parent)
         .build(&event_loop)
         .map_err(|e| e.to_string())?;
+    let registration = crate::module_status::register(
+        window.hwnd() as isize,
+        &storage,
+        crate::module_status::Role::Desktop,
+    );
     let shell = if scoped {
         None
     } else {
@@ -737,6 +742,7 @@ pub(super) fn run(
     let mut idle_deadline = None;
     event_loop.run(move |event, _, flow| {
         let shutdown = || {
+            let _ = &registration;
             canvas.hide();
             if let Some(shell) = &shell {
                 shell.restore();
@@ -801,6 +807,7 @@ pub(super) fn run(
                             crate::preferences::saved_language(&storage)
                                 .unwrap_or(i18n::FOLLOW_SYSTEM),
                         );
+                        registration.refresh();
                         s.bin["title"] = t("回收站", "Recycle Bin").into();
                         s.load();
                         s.invalidate_all();

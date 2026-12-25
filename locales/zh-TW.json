@@ -2124,5 +2124,11 @@
   "Toggle focused item selection": "切換焦點項目的選取狀態",
   "The target of “{name}” was not found": "找不到「{name}」的目標",
   "The original target path is missing:\n{target}\n\nMove this shortcut to the Recycle Bin? Only the shortcut will be removed. The target file or folder will be left alone.": "原目標路徑不存在：\n{target}\n\n要將此捷徑移到資源回收筒嗎？只會移除捷徑，不會刪除目標檔案或資料夾。",
-  "The shortcut or its target changed. The shortcut was kept.": "捷徑或目標已變更，已保留捷徑。"
+  "The shortcut or its target changed. The shortcut was kept.": "捷徑或目標已變更，已保留捷徑。",
+  "Module status": "模組狀態",
+  "File manager": "檔案管理員",
+  "Background service": "背景服務",
+  "Not running": "未執行",
+  "Private working set": "私人工作集",
+  "Total": "合計"
 }

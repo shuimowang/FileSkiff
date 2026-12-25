@@ -2,7 +2,7 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[FileSkiff.exe 다운로드 · Windows x64 · 27.19 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.92/FileSkiff.exe) · [2.0.0-preview.92 릴리스 노트](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.92) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.92/SHA256SUMS.txt)
+[FileSkiff.exe 다운로드 · Windows x64 · 27.25 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.93/FileSkiff.exe) · [2.0.0-preview.93 릴리스 노트](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.93) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.93/SHA256SUMS.txt)
 
 FileSkiff는 Rust와 GPUI로 만든 Windows 파일 관리자입니다. **Ctrl+F**로 파일을 찾고 **스페이스바**로 내용을 확인하세요. 여러 폴더에 흩어진 파일은 **F3**으로 연 임시 목록에 모아 두었다가 대상 폴더를 정한 뒤 한꺼번에 복사할 수 있습니다.
 
@@ -14,11 +14,17 @@ FileSkiff는 Rust와 GPUI로 만든 Windows 파일 관리자입니다. **Ctrl+F*
 2. 이 미리 보기 버전은 **디지털 서명이 없습니다**. Windows에서 게시자를 알 수 없다는 메시지가 표시될 수 있습니다. PowerShell에서 `Get-FileHash .\FileSkiff.exe -Algorithm SHA256`을 실행하고 아래 해시와 비교하세요.
 3. 처음 시작할 때 FileSkiff 바탕 화면을 켜거나 사용자 PATH에 `fileskiff`를 추가할 수 있습니다. 두 설정 모두 나중에 사이드바 아래의 설정 또는 **F10**으로 변경할 수 있습니다. 표시 언어는 기본적으로 시스템을 따르며 한국어, 영어, 일본어, 중국어 간체와 번체를 지원합니다.
 
-**FileSkiff.exe 2.0.0-preview.92의 SHA-256**
+**FileSkiff.exe 2.0.0-preview.93의 SHA-256**
 
-`54670FF445DF87CC57DE36225F9E864B0453CD75D388F4372FDEB606286FC7B9`
+`8595C3B9B301F1C252B2E31882BE0A6456E1B9FBAE1A4DFBE9DD3B2648CC8909`
 
-## 이번 버전의 변경 사항 · 창 사이 끌어놓기와 바로 가기 확인
+## 이번 버전의 변경 사항 · 모듈 상태와 메모리 사용량 확인
+
+**F10**으로 설정을 열고 **정보 → 모듈 상태**에서 **파일 관리자**, **FileSkiff 바탕 화면**, **백그라운드 서비스**가 실행 중인지 확인하세요. 각 행에 마우스 포인터를 올리면 해당 모듈의 모든 프로세스 ID(PID)가 표시됩니다. **개인 작업 집합**은 각 모듈이 단독으로 사용하는 물리 메모리의 양입니다. 이 페이지가 열려 있는 동안에만 2초마다 갱신됩니다.
+
+같은 프로세스는 한 번만 집계하며 FileSkiff에서 실행한 게임이나 편집기 등 다른 앱은 합계에서 제외합니다. 세 모듈은 각각 별도의 프로세스로 실행됩니다. 일반적인 방법으로 시작해 세 모듈이 모두 실행 중이면 Windows 작업 관리자에서 **FileSkiff (3)** 그룹으로 표시될 수 있습니다. 마지막 창을 닫아도 트레이 서비스와 사용자가 켜 둔 바탕 화면 및 폴더 모니터링 기능은 계속 작동합니다.
+
+## 창 사이 끌어놓기와 바로 가기 확인
 
 **다른 앱으로 끌어놓기.** FileSkiff를 최대화한 상태에서도 파일과 폴더를 함께 선택해 그 위에 떠 있는 다른 앱의 창으로 끌어놓을 수 있습니다. 대상 앱에 놓을 수 있다는 표시가 나타나면 마우스 버튼을 놓으세요. **Esc**를 누르면 취소됩니다. 다른 앱에는 복사만 허용하며 원본과 클립보드 내용은 그대로 유지됩니다. 두 창 보기에서는 기존처럼 **Shift**를 누른 채 끌어 파일을 이동할 수 있습니다.
 
@@ -136,7 +142,7 @@ fileskiff --query active --json
 Windows x64에 [Rust stable MSVC](https://rustup.rs/), Visual Studio Build Tools의 **C++를 사용한 데스크톱 개발** 워크로드와 Windows SDK를 설치합니다. 개발자 PowerShell에서 다음 명령을 실행하세요.
 
 ```powershell
-git clone --branch v2.0.0-preview.92 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.93 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1

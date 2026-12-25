@@ -25,6 +25,7 @@ static RESTART: OnceLock<u32> = OnceLock::new();
 thread_local! { static HOST:RefCell<Option<Host>>=const{RefCell::new(None)}; }
 
 struct Host {
+    module: crate::module_status::Registration,
     window: HWND,
     profile: Profile,
     tray: bool,
@@ -166,8 +167,23 @@ impl Host {
     }
     fn handle(&mut self, message: u32, key: WPARAM, detail: LPARAM) -> LRESULT {
         match message {
+            launch::OPEN => {
+                if !self.profile.roots.is_empty()
+                    || self.quitting.is_some()
+                    || self.state == STOPPED
+                {
+                    return 0;
+                }
+                if let Some(child) = launch::accept(key, detail) {
+                    unsafe { AllowSetForegroundWindow(child.id()) };
+                    self.pending = Some((Instant::now(), child));
+                    return 1;
+                }
+                return 0;
+            }
             APPLY => {
                 set_language(key);
+                self.module.refresh();
                 self.state = self.reload();
                 if self.state == STOPPED {
                     self.stop();
@@ -235,6 +251,13 @@ impl Host {
             }
             LANGUAGE => {
                 set_language(key);
+                self.module.refresh();
+                unsafe {
+                    SetWindowTextW(
+                        self.window,
+                        wide(t("后台服务", "Background service")).as_ptr(),
+                    );
+                }
                 self.desktop.notify(surface::RELOAD);
                 if self.tray {
                     self.icon(NIM_MODIFY);
@@ -413,6 +436,7 @@ unsafe extern "system" fn procedure(window: HWND, msg: u32, w: WPARAM, l: LPARAM
     if matches!(
         msg,
         APPLY
+            | launch::OPEN
             | STATUS
             | MONITOR_READY
             | TRAY_ACTIVE
@@ -465,7 +489,7 @@ pub(super) fn run(profile: Profile) -> Result<()> {
         let window = CreateWindowExW(
             0,
             class.as_ptr(),
-            w!("FileSkiff"),
+            wide(t("后台服务", "Background service")).as_ptr(),
             WS_POPUP,
             0,
             0,
@@ -479,7 +503,13 @@ pub(super) fn run(profile: Profile) -> Result<()> {
         if window.is_null() {
             return Err(unavailable());
         }
+        let module = crate::module_status::register(
+            window as isize,
+            &profile.storage,
+            crate::module_status::Role::Service,
+        );
         let mut host = Host {
+            module,
             window,
             profile,
             win_e: None,
