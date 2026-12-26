@@ -16,6 +16,7 @@ struct Pins {
 struct Shared {
     current: Option<Pins>,
     writing: bool,
+    generation: u64,
     error: Option<String>,
 }
 #[derive(Default)]
@@ -185,13 +186,17 @@ fn refresh(
     request: Option<Edit>,
     cx: &mut App,
 ) {
-    if request.is_some() {
-        shared.update(cx, |state, cx| {
+    // A shell request can arrive before the cold-start snapshot finishes.
+    // A late initial read must not replace a just-published pin.
+    let generation = shared.update(cx, |state, cx| {
+        state.generation = state.generation.wrapping_add(1);
+        if request.is_some() {
             state.writing = true;
             state.error = None;
             cx.notify();
-        });
-    }
+        }
+        state.generation
+    });
     let target = shared.downgrade();
     let task = cx.background_executor().spawn(async move {
         let err = request.and_then(|edit| {
@@ -206,6 +211,9 @@ fn refresh(
     cx.spawn(async move |cx| {
         let (result, err) = task.await;
         let _ = target.update(cx, |state, cx| {
+            if state.generation != generation {
+                return;
+            }
             state.writing = false;
             match result {
                 Ok(data) => {
@@ -278,6 +286,24 @@ impl State {
 }
 
 impl Browser {
+    pub(super) fn pin_current_folder(&self, cx: &mut Context<Self>) -> bool {
+        let Some(shared) = &self.favorites.0 else {
+            return false;
+        };
+        if self.favorites.saving(cx) {
+            return false;
+        }
+        // change() deduplicates against the current persisted list.
+        refresh(
+            shared,
+            self.session.storage.clone(),
+            self.session.roots.clone(),
+            Some(Edit::Pin(self.session.path.clone(), true)),
+            cx,
+        );
+        true
+    }
+
     fn favorite_state(&self, cx: &App) -> Option<bool> {
         self.is_favorite_path(&self.session.path, cx)
     }

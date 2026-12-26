@@ -493,6 +493,9 @@ impl References {
     }
 
     fn integration(&mut self) -> io::Result<()> {
+        for (key, name) in shell_menu::references() {
+            self.paths.push(query_string(&key, name)?.to_lowercase());
+        }
         for class in [r"Directory\Background", "Directory", "Drive"] {
             let key = format!(r"Software\Classes\{class}\shell\FileSkiff.OpenHere");
             self.paths.push(query_string(&key, "Icon")?.to_lowercase());

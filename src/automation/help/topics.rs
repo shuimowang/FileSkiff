@@ -37,6 +37,26 @@ pub(super) fn groups() -> Vec<Group> {
                     ),
                 },
                 Topic {
+                    name: "archive",
+                    args: t("<压缩包>", "<archive>"),
+                    summary: t("直接浏览压缩包", "Browse an archive"),
+                    aliases: &[],
+                    pairs: &[
+                        "--reuse",
+                        "--new-tab",
+                        "--new-window",
+                        "--wait-ready",
+                        "--json",
+                        "--no-dialog",
+                    ],
+                    conflicts: &["--background", "--split", "--skip-missing"],
+                    examples: &["fileskiff --archive \"D:\\Downloads\\sample.zip\" --reuse"],
+                    result: t(
+                        "在青屿中打开压缩包浏览面板。回执确认面板已接收请求，列出内容或输入密码可能还需要时间。",
+                        "Open the archive browser. A receipt confirms the panel accepted the request. Listing entries or entering a password may take longer.",
+                    ),
+                },
+                Topic {
                     name: "select",
                     args: t("<路径>...", "<path>..."),
                     summary: t(

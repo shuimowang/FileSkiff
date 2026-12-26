@@ -282,6 +282,33 @@ pub(crate) fn ordinary_client() -> bool {
     client_elevation() == ProcessElevation::Standard
 }
 
+// A folder window may be hosted by a separate copy of Windows Explorer.
+// Match the full image of the current desktop shell, never a basename alone.
+pub(crate) fn same_shell_image(pid: u32, shell_pid: u32) -> bool {
+    fn check(pid: u32, shell_pid: u32) -> Result<bool> {
+        let open = |id| own(unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, id) });
+        let host = open(pid)?;
+        let desktop = open(shell_pid)?;
+        let h = host.as_raw_handle();
+        let d = desktop.as_raw_handle();
+        let this = unsafe { GetCurrentProcess() };
+        let sid = user(this)?;
+        let session_id = session(std::process::id())?;
+        Ok(session_id != 0
+            && session(pid)? == session_id
+            && session(shell_pid)? == session_id
+            && ordinary(h)
+            && ordinary(d)
+            && user(h)? == sid
+            && user(d)? == sid
+            && String::from_utf16(&image(h)?)
+                .ok()
+                .zip(String::from_utf16(&image(d)?).ok())
+                .is_some_and(|(target, shell)| target.eq_ignore_ascii_case(&shell)))
+    }
+    check(pid, shell_pid).unwrap_or(false)
+}
+
 // Restart Manager uses the process creation time as well as the PID.
 pub(crate) fn same_user_desktop_process(
     pid: u32,

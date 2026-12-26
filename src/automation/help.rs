@@ -73,6 +73,7 @@ impl Topic {
             "pick-folder" => r#"{"ok":true,"cancelled":false,"paths":["C:\\Windows"]}"#,
             "save-file" => r#"{"ok":true,"cancelled":false,"paths":["D:\\Report.pdf"]}"#,
             "select" => r#"{"ok":true,"status":"ready","selection":["C:\\Windows\\notepad.exe"]}"#,
+            "archive" => r#"{"ok":true,"status":"ready","shellAction":"browse"}"#,
             "query" => r#"{"ok":true,"hwnd":"123456","path":"C:\\Windows","selection":[]}"#,
             "active-window" => r#"{"ok":false,"error":"window_not_found","safeToRetry":true}"#,
             "reuse" => r#"{"ok":true,"reused":true,"tabId":"tab2","createdTabs":[]}"#,
@@ -633,7 +634,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(names.len(), 44);
+        assert_eq!(names.len(), 45);
         assert!(names.contains("errors"));
     }
 

@@ -31,6 +31,7 @@ struct Host {
     tray: bool,
     quitting: Option<Instant>,
     win_e: Option<win_e::Binding>,
+    browse: Option<browse::Binding>,
     dialogs: Option<dialogs::Binding>,
     desktop: surface::Surface,
     monitor: Option<std::sync::Arc<crate::monitor::Monitor>>,
@@ -110,6 +111,9 @@ impl Host {
                 Err(code) => result = code,
             }
         }
+        if !browse::Binding::apply(&mut self.browse, &options, &self.profile) && result == READY {
+            result = BROWSE_UNAVAILABLE;
+        }
         self.desktop.apply(self.window, &self.profile, &options);
         result
     }
@@ -135,6 +139,7 @@ impl Host {
         }
     }
     fn stop(&mut self) {
+        self.browse.take();
         self.win_e.take();
         self.dialogs.take();
         self.desktop.close();
@@ -239,6 +244,13 @@ impl Host {
             DIALOG_ACTIVE => {
                 return self.dialogs.as_ref().is_some_and(dialogs::Binding::active) as LRESULT;
             }
+            FOLDER_ACTIVE | LAUNCH_ACTIVE => {
+                return self
+                    .browse
+                    .as_ref()
+                    .is_some_and(|b| b.active(message == LAUNCH_ACTIVE))
+                    as LRESULT;
+            }
             WIN_E_ACTIVE => {
                 return self.win_e.as_ref().is_some_and(win_e::Binding::active) as LRESULT;
             }
@@ -285,6 +297,7 @@ impl Host {
 }
 impl Drop for Host {
     fn drop(&mut self) {
+        self.browse.take();
         self.desktop.close();
         self.win_e.take();
         self.dialogs.take();
@@ -446,6 +459,8 @@ unsafe extern "system" fn procedure(window: HWND, msg: u32, w: WPARAM, l: LPARAM
             | SHOW_MONITOR
             | WIN_E_ACTIVE
             | DIALOG_ACTIVE
+            | FOLDER_ACTIVE
+            | LAUNCH_ACTIVE
             | surface::STATE
             | surface::CONNECT
             | surface::ATTACHED
@@ -472,6 +487,9 @@ pub(super) fn run(profile: Profile) -> Result<()> {
     ))?;
     if profile.roots.is_empty() {
         crate::desktop_host::recover_abandoned();
+        let _ = std::thread::Builder::new()
+            .name("fileskiff-menu-upgrade".into())
+            .spawn(crate::shell_menu::migrate_legacy);
     }
     let class = wide(&profile.class());
     unsafe {
@@ -513,6 +531,7 @@ pub(super) fn run(profile: Profile) -> Result<()> {
             window,
             profile,
             win_e: None,
+            browse: None,
             dialogs: None,
             desktop: surface::Surface::default(),
             monitor: None,

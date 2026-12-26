@@ -542,6 +542,40 @@ impl Browser {
         self.select(pos, false, false, w, cx);
         self.dispatch_op(Properties, w, cx);
     }
+    pub(super) fn can_send_selection(&self) -> bool {
+        self.can_perform(SendFiles)
+    }
+
+    // External menu verbs are an allowlist. In particular, never turn a
+    // failed archive request into Open, or a duplicate pin into Unfavorite.
+    pub(super) fn shell_operation(
+        &mut self,
+        action: &str,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let op = match action {
+            "search" if self.selected.is_empty() => SearchHere,
+            "favorite" if self.selected.is_empty() => Favorite,
+            "shelf" => Shelf,
+            "rename" => Rename,
+            "zip" | "7z" => Pack,
+            "browse" | "extract-here" | "extract-to" | "smart-extract" => Extract,
+            _ => return false,
+        };
+        if !self.can_perform(op) || !self.source.is_empty() || self.busy || self.ops.modal() {
+            return false;
+        }
+        match op {
+            Pack | Extract => self.shell_archive(action, w, cx),
+            Favorite => self.pin_current_folder(cx),
+            _ => {
+                self.dispatch_op(op, w, cx);
+                true
+            }
+        }
+    }
+
     fn dispatch_op(&mut self, op: Op, w: &mut Window, cx: &mut Context<Self>) {
         if let Some(m) = self.ops.menu.take() {
             cx.notify();

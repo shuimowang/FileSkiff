@@ -121,6 +121,7 @@ enum Mode {
 }
 #[derive(Debug, Default)]
 struct Options {
+    shell_action: Option<String>,
     mode: Mode,
     // Set only by our desktop, never by the CLI parser.
     from_desktop: bool,
@@ -199,6 +200,21 @@ fn parse_options(input: &[String]) -> Result<Options> {
                 .ok_or_else(|| Failure::invalid(format!("Missing value for {name}")))
         };
         match name {
+            "--archive" if inline.is_none() => {
+                once(&mut out.shell_action, "browse".into())?;
+                out.launch.push("--select".into());
+            }
+            "--shell-action" => {
+                let op = arg()?;
+                let target = match op {
+                    "search" | "favorite" | "monitor" => "--open",
+                    "browse" | "zip" | "7z" | "extract-here" | "extract-to" | "smart-extract"
+                    | "shelf" | "transfer" | "rename" => "--select",
+                    _ => return Err(Failure::invalid("Unknown Explorer action.")),
+                };
+                once(&mut out.shell_action, op.into())?;
+                out.launch.push(target.into());
+            }
             "--window" => once(&mut out.window, hwnd(arg()?)?)?,
             "--tab" => once(&mut out.tab, arg()?.into())?,
             "--pane" => once(&mut out.pane, arg()?.into())?,
@@ -276,6 +292,31 @@ fn parse_options(input: &[String]) -> Result<Options> {
             .is_some_and(|s| !matches!(s, "left" | "right"))
     {
         return Err(Failure::invalid("Invalid tab or pane."));
+    }
+    if out.shell_action.is_some() {
+        if out.activate
+            || out.split
+            || out.background
+            || out.missing != Missing::Fail
+            || out.mode_query.is_some()
+            || out
+                .launch
+                .iter()
+                .filter(|s| {
+                    matches!(
+                        s.split('=').next().unwrap(),
+                        "--open" | "--select" | "--preview" | "--locate"
+                    )
+                })
+                .count()
+                != 1
+        {
+            return Err(Failure::invalid("Use a single foreground Explorer action."));
+        }
+        if out.mode == Mode::Default {
+            out.mode = Mode::Reuse;
+        }
+        out.wait = true;
     }
     if out.mode_query.is_some() {
         if (query_active && out.window.is_some())
@@ -379,6 +420,8 @@ fn expand_batch(opts: &mut Options) -> Result<()> {
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct Incoming {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shell_action: Option<String>,
     pub token: String,
     pub request_id: String,
     pub targets: Vec<Target>,
@@ -400,6 +443,36 @@ pub(crate) fn unique() -> String {
         let mut bytes = [0u8; 16];
         getrandom::fill(&mut bytes).expect("Windows random source");
         format!("{:032x}", u128::from_ne_bytes(bytes))
+    }
+}
+
+impl Incoming {
+    pub(super) fn valid_shell_action(&self) -> bool {
+        let Some(op) = self.shell_action.as_deref() else {
+            return true;
+        };
+        let [target] = self.targets.as_slice() else {
+            return false;
+        };
+        if self.background
+            || self.recycle_bin
+            || self.from_desktop
+            || self.split
+            || target.preview
+            || !self.wait
+        {
+            return false;
+        }
+        let selected = &target.selection;
+        match op {
+            "search" | "favorite" | "monitor" => selected.is_empty(),
+            "browse" | "extract-here" | "extract-to" | "smart-extract" => {
+                selected.len() == 1 && crate::archive::Format::of(Path::new(&selected[0])).is_some()
+            }
+            "shelf" | "zip" | "7z" | "rename" => !selected.is_empty(),
+            "transfer" => (1..=128).contains(&selected.len()),
+            _ => false,
+        }
     }
 }
 
@@ -440,7 +513,7 @@ fn perform(mut opt: Options, id: String, budget: &Budget) -> Result<Value> {
             "--version" | "--capabilities" => Ok(json!({
                 "ok":true,"version":VERSION,"apiVersion":1,
                 "executable":std::env::current_exe().map_err(Failure::failed)?,
-                "commands":["open","select","preview","query","list-windows","active-window",
+                "commands":["open","select","preview","archive","query","list-windows","active-window",
                     "current-dir","selection","activate","capabilities","help","version",
                     "pick-file","pick-folder","save-file","gpui"],
                 "nativeWindow":{"trial":false,"default":true,"firstArgument":"--gpui","maxTargets":24,
@@ -515,6 +588,7 @@ fn perform(mut opt: Options, id: String, budget: &Budget) -> Result<Value> {
         std::fs::read_dir(dir).map_err(|e| Failure::io(e, dir))?;
     }
     let msg = Incoming {
+        shell_action: opt.shell_action,
         token: unique(),
         request_id: id,
         targets: std::mem::take(&mut launch.tabs),
@@ -529,6 +603,11 @@ fn perform(mut opt: Options, id: String, budget: &Budget) -> Result<Value> {
         from_desktop: opt.from_desktop,
         recycle_bin: opt.recycle_bin,
     };
+    if !msg.valid_shell_action() {
+        return Err(Failure::invalid(
+            "This action requires a supported selection in one folder.",
+        ));
+    }
     if serde_json::to_vec(&msg).map_err(Failure::failed)?.len() > LIMIT {
         return Err(Failure::new("too_large", "Resolved request exceeds 8 MiB."));
     }
@@ -601,6 +680,8 @@ pub(crate) fn handles(args: &[String]) -> bool {
         matches!(
             s.split('=').next().unwrap(),
             "--cli"
+                | "--archive"
+                | "--shell-action"
                 | "--help"
                 | "-h"
                 | "/?"
@@ -639,7 +720,10 @@ pub(crate) fn run(mut args: Vec<String>) -> i32 {
         .take_while(|a| a.as_str() != "--")
         .any(|s| s == "--json");
     let wants_help = help_index(&args).is_some();
-    if wants_help {
+    let shell = args
+        .iter()
+        .any(|s| matches!(s.as_str(), "--archive" | "--shell-action"));
+    if wants_help || shell {
         select_help_language(&[]);
     }
     let read = !wants_help
@@ -713,6 +797,8 @@ pub(crate) fn run(mut args: Vec<String>) -> i32 {
         launch::print_message(message, !quiet);
     } else if code == 0 && body.get("version").is_some() {
         println!("FileSkiff {VERSION}");
+    } else if code != 0 && shell && !quiet && !args.iter().any(|s| s == "--no-dialog") {
+        launch::print_message(body["message"].as_str().unwrap_or("FileSkiff"), true);
     } else if code != 0 {
         eprintln!(
             "FileSkiff: {}",
@@ -729,6 +815,21 @@ pub(crate) fn run(mut args: Vec<String>) -> i32 {
 mod tests {
     use super::*;
 
+    #[test]
+    fn archive_request_routes_to_one_foreground_panel() {
+        let o = parse("--archive a.zip --json").unwrap();
+        assert_eq!(o.launch, ["--select", "a.zip"]);
+        assert_eq!(o.shell_action.as_deref(), Some("browse"));
+        assert!(o.wait && o.mode == Mode::Reuse);
+        for cmd in [
+            "--archive a.zip --background",
+            "--archive a.zip --open B",
+            "--shell-action unknown x",
+            "--archive a.zip --archive b.zip",
+        ] {
+            assert!(parse(cmd).is_err(), "{cmd}");
+        }
+    }
     fn parse(argv: &str) -> Result<Options> {
         options(
             &argv

@@ -92,7 +92,8 @@ fn valid(req: &Incoming) -> bool {
     {
         return false;
     }
-    id_valid(&req.request_id)
+    req.valid_shell_action()
+        && id_valid(&req.request_id)
         && req.token.len() == 32
         && req.token.bytes().all(|b| b.is_ascii_hexdigit())
         && req.targets.len() <= 24

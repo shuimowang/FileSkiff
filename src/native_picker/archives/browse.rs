@@ -2,6 +2,27 @@
 //! stable ids, even for implicit directories. Sorting never changes those ids.
 use super::super::inspector::Inspector;
 use super::*;
+
+// A generic Shell "open" would route back into this archive when FileSkiff
+// is the user's default. Keep application choice in Windows.
+fn choose_archive_app(path: &str, owner: isize) -> Result<(), String> {
+    use windows_sys::Win32::UI::Shell::{OAIF_EXEC, OPENASINFO, SHOpenWithDialog};
+    let _apartment = crate::thumbnails::Apartment::new().map_err(|e| e.to_string())?;
+    let value = path.encode_utf16().chain([0]).collect::<Vec<_>>();
+    let info = OPENASINFO {
+        pcszFile: value.as_ptr(),
+        pcszClass: std::ptr::null(),
+        oaifInFlags: OAIF_EXEC,
+    };
+    // SAFETY: The buffer remains valid for the duration of the modal dialog.
+    let status = unsafe { SHOpenWithDialog(owner as _, &info) };
+    if status >= 0 || status as u32 == 0x800704c7 {
+        // user cancelled
+        Ok(())
+    } else {
+        Err(windows::core::Error::from_hresult(windows::core::HRESULT(status)).to_string())
+    }
+}
 #[derive(Default)]
 pub(super) struct Listing {
     pub(super) path: String,
@@ -270,6 +291,8 @@ impl Browser {
         };
         let path = d.paths[0].clone();
         let shelf = d.shelf.clone();
+        let choose_app = d.choose_app;
+        let owner = placement::hwnd(w).unwrap_or_default();
         self.archive_close(w, cx);
         self.perform_job(
             t("打开", "Open"),
@@ -284,7 +307,13 @@ impl Browser {
                 } else {
                     None
                 };
-                files::open(&path)
+                // Re-check in the worker in case the default changed while
+                // the archive stayed open.
+                if choose_app || crate::shell_menu::association::is_default(Path::new(&path)) {
+                    choose_archive_app(&path, owner)
+                } else {
+                    files::open(&path)
+                }
             },
             cx,
         );

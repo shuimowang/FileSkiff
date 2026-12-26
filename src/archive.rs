@@ -48,6 +48,26 @@ pub enum Compression {
     Zstd,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum Extraction {
+    Default,
+    ExtractHere,
+    ExtractTo,
+    SmartExtract,
+}
+impl Extraction {
+    pub(crate) fn parse(value: &str) -> Option<Self> {
+        match value {
+            "default" => Some(Self::Default),
+            "extract-here" => Some(Self::ExtractHere),
+            "extract-to" => Some(Self::ExtractTo),
+            "smart-extract" => Some(Self::SmartExtract),
+            _ => None,
+        }
+    }
+}
+
 impl Format {
     pub fn of(path: &Path) -> Option<Self> {
         use Compression::*;
@@ -527,11 +547,20 @@ pub(crate) fn monitored(
                 })?;
             let parent = existing_dir(parent)?;
             let chosen = index.select(args.get("ids").filter(|v| !v.is_null()))?;
-            let target = extract(&path, &parent, &chosen, &mut source, &job)?;
+            let layout = match args.get("layout") {
+                None => Extraction::Default,
+                Some(v) => v.as_str().and_then(Extraction::parse).ok_or_else(|| {
+                    t("不支持此压缩包操作。", "Unsupported archive operation.").to_owned()
+                })?,
+            };
+            let (paths, partial) = extract(&path, &parent, &chosen, &mut source, &job, layout)?;
+            if partial.is_some() {
+                warning = partial;
+            }
             verified |= chosen
                 .iter()
                 .any(|member| member.encrypted && !member.is_dir);
-            json!({"path":target})
+            json!({"path":paths.first(),"paths":paths})
         }
         _ => return Err(t("不支持此压缩包操作。", "Unsupported archive operation.").into()),
     };
@@ -615,7 +644,8 @@ fn extract(
     chosen: &[&Entry],
     source: &mut codecs::Reader,
     job: &job::Job,
-) -> Result<PathBuf> {
+    layout: Extraction,
+) -> Result<(Vec<PathBuf>, Option<String>)> {
     let bytes = chosen.iter().map(|entry| entry.size).sum();
     check_free_space(parent, bytes)?;
     if let Some(a) = &job.activity {
@@ -661,26 +691,87 @@ fn extract(
     })?;
     job.check()?;
     verify_dirs(parent)?;
-    // A plain compressed stream contains one file. Publish it directly next
-    // to the archive, with the same staging and no-overwrite rules as folders.
-    if matches!(Format::of(path), Some(Format::Stream(_))) {
-        let name = &chosen
-            .first()
-            .ok_or_else(|| t("没有可解压的文件。", "No file to extract.").to_string())?
-            .name;
-        let stem = Path::new(name)
-            .file_stem()
-            .and_then(OsStr::to_str)
-            .unwrap_or(name);
-        let source = stage.path().join(name);
-        return commit_numbered(parent, stem, &name[stem.len()..], |target| {
-            password::move_file(&source, target, false)
-        });
+    // Determine roots from the validated selection, including implicit parent
+    // folders. Never scan the destination for files to move into the result.
+    let mut roots = std::collections::BTreeMap::new();
+    for entry in chosen {
+        let root = entry.path.split('/').next().unwrap_or_default();
+        roots.insert(root, entry.is_dir || !entry.parent_path.is_empty());
+    }
+    let direct = match layout {
+        Extraction::Default => matches!(Format::of(path), Some(Format::Stream(_))),
+        Extraction::ExtractHere => true,
+        Extraction::ExtractTo => false,
+        Extraction::SmartExtract => roots.len() == 1,
+    };
+    if direct {
+        return publish_roots(parent, stage.path(), roots, job);
     }
     let label = archive_stem(path);
-    commit_numbered(parent, &label, "", |target| {
+    let target = commit_numbered(parent, &label, "", |target| {
         password::move_file(stage.path(), target, false)
-    })
+    })?;
+    Ok((vec![target], None))
+}
+
+fn publish_roots(
+    parent: &Path,
+    stage: &Path,
+    roots: std::collections::BTreeMap<&str, bool>,
+    job: &job::Job,
+) -> Result<(Vec<PathBuf>, Option<String>)> {
+    if roots.is_empty() {
+        return Err(t("没有可解压的文件。", "No file to extract.").into());
+    }
+    let reserved: HashSet<_> = roots.keys().map(|s| s.to_uppercase()).collect();
+    let mut published = Vec::with_capacity(roots.len());
+    for (name, dir) in roots {
+        let publish = || {
+            job.check()?;
+            validate_name(name)?;
+            verify_dirs(stage)?;
+            let source = stage.join(name);
+            let info = fs::symlink_metadata(&source).map_err(display)?;
+            if info.is_dir() != dir || info.file_attributes() & REPARSE_POINT != 0 {
+                return Err(t(
+                    "压缩包已有变化，请重新打开。",
+                    "The archive has changed. Reopen it.",
+                )
+                .to_owned());
+            }
+            // Keep dotted folder names intact. A sibling already named
+            // "A (2).txt" has priority over the generated alias for "A.txt".
+            let stem = if dir {
+                name
+            } else {
+                Path::new(name)
+                    .file_stem()
+                    .and_then(OsStr::to_str)
+                    .unwrap_or(name)
+            };
+            commit_numbered(parent, stem, &name[stem.len()..], |target| {
+                let leaf = basename(target);
+                if leaf != name && reserved.contains(&leaf.to_uppercase()) {
+                    return Err(io::Error::from_raw_os_error(183));
+                }
+                password::move_file(&source, target, false)
+            })
+        };
+        match publish() {
+            Ok(path) => published.push(path),
+            Err(e) if published.is_empty() => return Err(e),
+            Err(mut e) => {
+                // No multi-file atomic rename exists. Never roll back by
+                // deleting paths now visible and editable by other programs.
+                let n = published.len();
+                e.push_str(
+                    &crate::i18n::fmt!(" · 已保留 {n} 个完成项"," · Kept {n} completed items";n),
+                );
+                return Ok((published, Some(e)));
+            }
+        }
+    }
+    Ok((published, None))
 }
 
 fn create_relative_dirs(stage: &Path, path: &str) -> Result<PathBuf> {

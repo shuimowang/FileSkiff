@@ -1,8 +1,12 @@
-//! Opt-in, per-user Explorer verbs. Never change the default verb or any
-//! association. Register the three locations together in a single transaction.
+//! Opt-in Explorer verbs and archive support. Never set a Windows default.
+//! Keep the old three locations readable for safe migration and uninstall.
+pub(crate) mod association;
+mod cascade;
 pub(crate) mod restore;
+pub(crate) mod selection;
 use crate::i18n::t;
 use crate::user_registry::{Key, Transaction, check, failure, wide};
+pub(crate) use cascade::{choices, references};
 use serde_json::{Value, json};
 use std::ptr::{null, null_mut};
 use windows_sys::Win32::{
@@ -203,6 +207,7 @@ impl Menu<'_> {
         }))
     }
 
+    #[cfg(test)]
     fn update(&self, enable: bool) -> Result<bool> {
         let tx = Transaction::begin()?;
         let mut changed = false;
@@ -226,6 +231,8 @@ impl Menu<'_> {
 pub(crate) struct Upgrade {
     previous: String,
     labels: [Option<&'static str>; TARGETS.len()],
+    menu: Option<cascade::Plan>,
+    association: Option<association::Upgrade>,
 }
 
 impl Menu<'_> {
@@ -275,6 +282,8 @@ impl Menu<'_> {
         Ok(labels.iter().any(Option::is_some).then(|| Upgrade {
             previous: self.exe.to_owned(),
             labels,
+            menu: None,
+            association: None,
         }))
     }
 
@@ -301,11 +310,28 @@ impl Menu<'_> {
 impl Upgrade {
     pub(crate) fn for_package(path: &std::path::Path) -> Result<Option<Self>> {
         let exe = path.to_str().ok_or_else(conflict)?;
-        Menu { root: CLASSES, exe }.upgrade_plan(None)
+        let legacy = Menu { root: CLASSES, exe }.upgrade_plan(None)?;
+        let menu = cascade::owned(CLASSES, exe).ok().flatten();
+        let association = association::Upgrade::for_package(path)?;
+        if legacy.is_none() && menu.is_none() && association.is_none() {
+            return Ok(None);
+        }
+        Ok(Some(Self {
+            previous: exe.to_owned(),
+            labels: legacy.map(|p| p.labels).unwrap_or_default(),
+            menu,
+            association,
+        }))
     }
 
     pub(crate) fn stage(&self, next: &std::path::Path, tx: &Transaction) -> Result<()> {
         let exe = next.to_str().ok_or_else(conflict)?;
+        if let Some(menu) = &self.menu {
+            menu.stage(CLASSES, Some(next), tx)?;
+        }
+        if let Some(assoc) = &self.association {
+            assoc.stage(next, tx)?;
+        }
         Menu { root: CLASSES, exe }.stage_upgrade(self, tx)
     }
 }
@@ -318,6 +344,8 @@ pub(crate) struct Cleanup {
     exe: String,
     mask: u8,
     restore: Option<String>,
+    menu: Option<cascade::Plan>,
+    association: Option<association::Cleanup>,
 }
 
 impl Menu<'_> {
@@ -403,6 +431,7 @@ impl Menu<'_> {
 }
 
 pub(crate) fn cleanup(exe: &std::path::Path) -> Result<(Option<Cleanup>, bool)> {
+    let (association, assoc_skipped) = association::cleanup(exe).unwrap_or((None, true));
     let restore = restore::cleanup_target(exe);
     let restore_skipped = restore.is_err();
     let restore = restore.unwrap_or_default();
@@ -410,18 +439,31 @@ pub(crate) fn cleanup(exe: &std::path::Path) -> Result<(Option<Cleanup>, bool)> 
         .to_str()
         .ok_or_else(crate::integration_cleanup::changed)?;
     let (mask, skipped) = Menu { root: CLASSES, exe }.cleanup_mask(None)?;
+    let menu = cascade::owned(CLASSES, exe);
+    let menu_skipped = menu.is_err();
+    let menu = menu.unwrap_or_default();
     Ok((
-        (mask != 0 || restore.is_some()).then(|| Cleanup {
-            exe: exe.to_string(),
-            mask,
-            restore,
+        (mask != 0 || restore.is_some() || menu.is_some() || association.is_some()).then(|| {
+            Cleanup {
+                exe: exe.to_string(),
+                mask,
+                restore,
+                menu,
+                association,
+            }
         }),
-        skipped || restore_skipped,
+        skipped || restore_skipped || assoc_skipped || menu_skipped,
     ))
 }
 
 impl Cleanup {
     pub(crate) fn stage(&self, tx: &Transaction) -> Result<()> {
+        if let Some(menu) = &self.menu {
+            menu.stage(CLASSES, None, tx)?;
+        }
+        if let Some(assoc) = &self.association {
+            assoc.stage(tx)?;
+        }
         if let Some(exe) = &self.restore {
             restore::remove_checked(exe, tx)?;
         }
@@ -450,23 +492,59 @@ fn application() -> Result<String> {
 
 pub fn status() -> Result<Value> {
     let exe = application()?;
-    Menu {
+    cascade::status(&Menu {
         root: CLASSES,
         exe: &exe,
-    }
-    .status()
+    })
 }
 
-pub fn set(enabled: bool) -> Result<Value> {
+pub fn set(enabled: bool, items: Option<Vec<String>>) -> Result<Value> {
     let exe = application()?;
     let menu = Menu {
         root: CLASSES,
         exe: &exe,
     };
-    if menu.update(enabled)? {
-        notify();
+    cascade::set(&menu, enabled, items)
+}
+
+pub(crate) fn migrate_legacy() {
+    let Ok(exe) = application() else { return };
+    let menu = Menu {
+        root: CLASSES,
+        exe: &exe,
+    };
+    if crate::window_context::ordinary_client() {
+        let _ = cascade::migrate(&menu);
     }
-    menu.status()
+}
+
+fn run_selection(action: &str, paths: Vec<String>) -> Result<()> {
+    if paths.is_empty() || paths.iter().any(|s| !std::path::Path::new(s).is_absolute()) {
+        return Err(conflict());
+    }
+    let mut args: Vec<String> = match action {
+        "split" => {
+            if paths.len() != 2 || paths.iter().any(|s| !std::path::Path::new(s).is_dir()) {
+                return Err(t(
+                    "请选择两个文件夹进行双栏浏览。",
+                    "Select two folders for split view.",
+                )
+                .into());
+            }
+            vec!["--open".into(), "--split".into(), "--new-window".into()]
+        }
+        "locate" => vec!["--select".into(), "--reuse".into()],
+        "zip" | "7z" | "shelf" | "transfer" | "rename" => {
+            vec!["--shell-action".into(), action.into()]
+        }
+        _ => return Err(conflict()),
+    };
+    args.extend(paths);
+    let code = crate::automation::run(args);
+    if code != 0 && matches!(action, "split" | "locate") {
+        return Err(t("无法打开选择的项目。", "Could not open the selected items.").into());
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -510,6 +588,113 @@ mod tests {
             );
             assert!(Key::open(&self.0, None).unwrap().is_none());
         }
+    }
+
+    #[test]
+    fn legacy_migration_is_idempotent_and_respects_disabled_menus() {
+        let scratch = Scratch::new();
+        let menu = scratch.menu();
+        cascade::migrate(&menu).unwrap();
+        assert_eq!(cascade::status(&menu).unwrap()["enabled"], false);
+        menu.update(true).unwrap();
+        cascade::migrate(&menu).unwrap();
+        assert_eq!(menu.status().unwrap()["enabled"], false);
+        assert_eq!(cascade::status(&menu).unwrap()["enabled"], true);
+        cascade::set(&menu, false, None).unwrap();
+        cascade::migrate(&menu).unwrap();
+        assert_eq!(cascade::status(&menu).unwrap()["enabled"], false);
+    }
+
+    #[test]
+    fn cascade_migrates_without_changing_the_default_or_other_apps() {
+        let scratch = Scratch::new();
+        let menu = scratch.menu();
+        assert!(menu.update(true).unwrap());
+        let parent = format!(r"{}\Directory\shell", menu.root);
+        let tx = Transaction::begin().unwrap();
+        let k = Key::open(&parent, Some(&tx)).unwrap().unwrap();
+        k.set("", "OtherApp").unwrap();
+        drop(k);
+        tx.commit().unwrap();
+        let ids: Vec<_> = choices()
+            .into_iter()
+            .map(|(_, id, _)| id.to_owned())
+            .collect();
+        let all = cascade::set(&menu, true, Some(ids.clone())).unwrap();
+        assert_eq!(all["menuItems"], json!(ids));
+        assert_eq!(all["enabled"], true);
+        assert_eq!(menu.status().unwrap()["enabled"], false);
+        let prev = cascade::owned(menu.root, EXE).unwrap().unwrap();
+        let next = std::path::Path::new(r"C:\test\FileSkiff.exe");
+        let tx = Transaction::begin().unwrap();
+        prev.stage(menu.root, Some(next), &tx).unwrap();
+        tx.commit().unwrap();
+        assert!(cascade::owned(menu.root, EXE).unwrap().is_none());
+        let menu = Menu {
+            root: menu.root,
+            exe: next.to_str().unwrap(),
+        };
+        let few: Vec<String> = vec!["preview".into(), "open".into()];
+        let applied = cascade::set(&menu, true, Some(few.clone())).unwrap();
+        assert_eq!(applied["menuItems"], json!(few));
+        assert_eq!(applied["enabled"], true);
+        assert!(cascade::set(&menu, true, Some(vec!["made-up".into()])).is_err());
+        let off = cascade::set(&menu, false, None).unwrap();
+        assert_eq!(off["enabled"], false);
+        assert_eq!(off["menuItems"], json!(few));
+        for c in ["Directory", "Drive", "*", r"Directory\Background"] {
+            assert!(
+                Key::open(&format!(r"{}\{c}\shell\FileSkiff.Menu", menu.root), None)
+                    .unwrap()
+                    .is_none()
+            );
+        }
+        assert_eq!(
+            cascade::set(&menu, true, None).unwrap()["menuItems"],
+            json!(few)
+        );
+        let tx = Transaction::begin().unwrap();
+        cascade::owned(menu.root, menu.exe)
+            .unwrap()
+            .unwrap()
+            .stage(menu.root, None, &tx)
+            .unwrap();
+        tx.commit().unwrap();
+        assert_eq!(
+            Key::open(&parent, None)
+                .unwrap()
+                .unwrap()
+                .read("")
+                .unwrap()
+                .as_deref(),
+            Some("OtherApp")
+        );
+    }
+
+    #[test]
+    fn cascade_refuses_foreign_items_before_disabling() {
+        let scratch = Scratch::new();
+        let menu = scratch.menu();
+        cascade::set(&menu, true, None).unwrap();
+        let path = format!(r"{}\Drive\shell\FileSkiff.Menu", menu.root);
+        let tx = Transaction::begin().unwrap();
+        Key::open(&path, Some(&tx))
+            .unwrap()
+            .unwrap()
+            .set("Extra", "preserve")
+            .unwrap();
+        tx.commit().unwrap();
+        assert_eq!(cascade::status(&menu).unwrap()["conflict"], true);
+        assert!(cascade::set(&menu, false, None).is_err());
+        assert_eq!(
+            Key::open(&path, None)
+                .unwrap()
+                .unwrap()
+                .read("Extra")
+                .unwrap()
+                .as_deref(),
+            Some("preserve")
+        );
     }
 
     #[test]

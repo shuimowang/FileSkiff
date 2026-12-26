@@ -483,11 +483,15 @@ impl Browser {
                         .line_height(px(22.))
                         .child(file),
                 )
-                .when(enabled, |d| {
-                    d.child(
+                .when(enabled, |header| {
+                    header.child(
                         action(
                             "open-externally",
-                            t("用默认应用打开", "Open in default app"),
+                            if d.choose_app {
+                                t("选择其他应用", "Choose another app")
+                            } else {
+                                t("用默认应用打开", "Open in default app")
+                            },
                             p,
                             false,
                         )
@@ -636,6 +640,15 @@ impl Browser {
                         t("解锁", "Unlock")
                     } else {
                         t("重试", "Retry")
+                    }
+                } else if d.layout != Extraction::Default {
+                    match d.layout {
+                        Extraction::ExtractHere => t("解压到此处", "Extract here"),
+                        Extraction::ExtractTo => {
+                            t("解压到同名文件夹", "Extract to matching folder")
+                        }
+                        Extraction::SmartExtract => t("智能解压", "Smart extract"),
+                        Extraction::Default => unreachable!(),
                     }
                 } else if d.selected.is_empty() {
                     t("全部解压", "Extract all")

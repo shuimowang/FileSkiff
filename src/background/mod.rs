@@ -1,5 +1,6 @@
 //! One resident per profile serves Win+E, dialog assistance, the tray and
 //! configured folder monitors without keeping a browser or disk index open.
+mod browse;
 mod dialogs;
 pub(crate) use dialogs::can_present_picker;
 mod launch;
@@ -46,6 +47,9 @@ const NO_ICON: usize = 3;
 const STOPPED: usize = 4;
 const WIN_E_UNAVAILABLE: usize = 5;
 const DIALOG_UNAVAILABLE: usize = 6;
+const BROWSE_UNAVAILABLE: usize = 7;
+const FOLDER_ACTIVE: u32 = WM_APP + 195;
+const LAUNCH_ACTIVE: u32 = WM_APP + 196;
 const WIN_E_ACTIVE: u32 = WM_APP + 174;
 const MONITOR_READY: u32 = WM_APP + 175;
 pub(crate) const SHOW_MONITOR: u32 = WM_APP + 176;
@@ -70,6 +74,11 @@ fn other_copy() -> String {
 }
 fn status_error(code: usize) -> String {
     match code {
+        BROWSE_UNAVAILABLE => t(
+            "无法连接 Windows 资源管理器。请关闭该选项或重试。",
+            "Could not connect to File Explorer. Turn this option off or retry.",
+        )
+        .into(),
         DIALOG_UNAVAILABLE => t(
             "未能启用青屿文件选择器，请重试。",
             "Could not enable the FileSkiff picker. Try again.",
@@ -117,6 +126,18 @@ struct Options {
     owner: PathBuf,
     #[serde(default, rename = "winE", skip_serializing_if = "std::ops::Not::not")]
     win_e: bool,
+    #[serde(
+        default,
+        rename = "folderOpen",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    folder_open: bool,
+    #[serde(
+        default,
+        rename = "explorerLaunch",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    explorer_launch: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     dialogs: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -146,6 +167,8 @@ impl Default for Options {
         Self {
             owner: PathBuf::new(),
             win_e: false,
+            folder_open: false,
+            explorer_launch: false,
             dialogs: false,
             desktop: false,
             dialog_keys: true,
@@ -225,8 +248,33 @@ impl Options {
         self.dialog_auto = auto;
         Ok(())
     }
+    fn update_open(&mut self, action: &str, value: bool, previous: &Value) -> Result<()> {
+        let conflict = if action == "folderOpen" {
+            previous["folderOpen"] != self.folder_open
+        } else {
+            previous["winE"] != self.win_e || previous["explorerLaunch"] != self.explorer_launch
+        };
+        if previous.is_object() && conflict {
+            return Err(t(
+                "系统设置已变化，请刷新状态后重试。",
+                "System settings changed. Refresh the status and try again.",
+            )
+            .into());
+        }
+        match action {
+            "folderOpen" => self.folder_open = value,
+            "winE" | "explorerLaunch" => {
+                self.win_e = value;
+                self.explorer_launch = value && action == "explorerLaunch";
+            }
+            _ => return Err(unavailable()),
+        }
+        Ok(())
+    }
     fn stored(&self) -> Value {
         if self.win_e
+            || self.folder_open
+            || self.explorer_launch
             || self.desktop
             || self.dialogs
             || !self.dialog_auto
@@ -513,7 +561,9 @@ impl Profile {
         let flag = || a["value"].as_bool().ok_or_else(unavailable);
         match action {
             "status" => (),
-            "winE" => next.win_e = flag()?,
+            "winE" | "folderOpen" | "explorerLaunch" => {
+                next.update_open(action, flag()?, &a["previous"])?
+            }
             "dialogs" => next.update_dialogs(a)?,
             "desktop" => next.desktop = flag()?,
             "startup" if self.roots.is_empty() => {
@@ -531,7 +581,10 @@ impl Profile {
             if startup != before {
                 login::set(self.target()?, startup)?;
             }
-            let update_profile = matches!(action, "winE" | "dialogs" | "desktop") && updated != raw;
+            let update_profile = matches!(
+                action,
+                "winE" | "dialogs" | "desktop" | "folderOpen" | "explorerLaunch"
+            ) && updated != raw;
             if update_profile {
                 preferences::replace_background(&self.storage, &raw, &updated)?;
             }
@@ -549,6 +602,9 @@ impl Profile {
                 // explicit opt-out. Keep the switch off even on an IPC timeout.
                 let disabled = match action {
                     "winE" if !next.win_e => Some(WIN_E_ACTIVE),
+                    "folderOpen" if !next.folder_open => Some(FOLDER_ACTIVE),
+                    "explorerLaunch" if !next.explorer_launch => Some(LAUNCH_ACTIVE),
+                    "winE" if old.explorer_launch => Some(LAUNCH_ACTIVE),
                     "dialogs" if !next.dialogs => Some(DIALOG_ACTIVE),
                     "desktop" if !next.desktop => Some(surface::STATE),
                     _ => None,
@@ -580,6 +636,10 @@ impl Profile {
         let win_e_active =
             state != STOPPED && !h.is_null() && self.message(h, WIN_E_ACTIVE) == Ok(1);
         let dialogs_active = state != STOPPED && self.message(h, DIALOG_ACTIVE) == Ok(1);
+        let folder_active =
+            next.folder_open && state != STOPPED && self.message(h, FOLDER_ACTIVE) == Ok(1);
+        let home_active =
+            next.explorer_launch && win_e_active && self.message(h, LAUNCH_ACTIVE) == Ok(1);
         let tray = state != STOPPED && self.message(h, TRAY_ACTIVE) == Ok(1);
         let desktop_state = if state != STOPPED {
             self.message(h, surface::STATE).unwrap_or_default()
@@ -597,6 +657,8 @@ impl Profile {
             "desktopState":surface::phase(next.desktop, desktop_state),
             "dialogs":next.dialogs,"dialogsActive":dialogs_active,
             "dialogKeys":next.dialog_keys,"dialogAuto":next.dialog_auto,"dialogExcluded":next.dialog_excluded,
+            "folderOpen":next.folder_open,"folderOpenActive":folder_active,
+            "explorerLaunch":next.explorer_launch,"explorerLaunchActive":home_active,
             "winE":next.win_e,"winEActive":win_e_active,"warning":warning,"startupError":login.err(),"scoped":!self.roots.is_empty()}))
     }
 }
@@ -669,6 +731,31 @@ pub(crate) fn standby(args: Vec<String>) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn shell_handoff_preserves_old_shortcut_and_independent_switches() {
+        let mut v = Options::from_saved(json!({"owner":"FileSkiff.exe","winE":true})).unwrap();
+        assert!(v.win_e && !v.explorer_launch && !v.folder_open);
+        v.update_open("folderOpen", true, &Value::Null).unwrap();
+        assert!(
+            v.update_open("folderOpen", false, &json!({"folderOpen":false}))
+                .is_err()
+        );
+        v.update_open(
+            "explorerLaunch",
+            true,
+            &json!({"winE":true,"explorerLaunch":false}),
+        )
+        .unwrap();
+        assert!(v.folder_open && v.win_e && v.explorer_launch);
+        assert_eq!(Options::from_saved(v.stored()).unwrap(), v);
+        v.update_open("winE", true, &Value::Null).unwrap();
+        assert!(v.folder_open && v.win_e && !v.explorer_launch);
+        v.update_open("explorerLaunch", false, &Value::Null)
+            .unwrap();
+        assert!(v.folder_open && !v.win_e && !v.explorer_launch);
+        v.update_open("folderOpen", false, &Value::Null).unwrap();
+        assert!(v.stored().is_null());
+    }
     #[test]
     fn file_picker_is_opt_in_and_independent_of_win_e() {
         let old = json!({"owner":"C:\\Apps\\FileSkiff.exe","winE":true});

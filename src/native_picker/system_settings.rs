@@ -9,6 +9,8 @@ use crate::window_context::{ProcessElevation, client_elevation};
 use gpui_component::{Disableable, switch::Switch};
 mod indexing;
 mod pages;
+mod registration;
+use registration::{Choices, Editors};
 type WindowIndex = std::sync::Weak<OnceLock<crate::index::IndexService>>;
 
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -49,6 +51,12 @@ enum Change {
     Recheck,
     Background(Value),
     Layout(Value),
+    Choices {
+        kind: Choices,
+        selected: Vec<String>,
+        previous: Value,
+    },
+    DefaultApps,
     Shell {
         path: bool,
         enable: bool,
@@ -115,7 +123,7 @@ fn shell_state(info: &Value, path: bool) -> Value {
     if path {
         return info["pathEntry"].clone();
     }
-    json!({"enabled":info["enabled"],"partial":info["partial"],"stale":info["stale"],"conflict":info["conflict"],"menuError":info["menuError"]})
+    json!({"enabled":info["enabled"],"partial":info["partial"],"stale":info["stale"],"conflict":info["conflict"],"menuError":info["menuError"],"menuItems":info["menuItems"]})
 }
 fn writable(info: &Value, path: bool) -> bool {
     let state = shell_state(info, path);
@@ -210,7 +218,7 @@ impl Services {
                 // edit requiring a background record needs a settings baseline.
                 if matches!(
                     args["action"].as_str(),
-                    Some("winE" | "dialogs" | "desktop")
+                    Some("winE" | "explorerLaunch" | "folderOpen" | "dialogs" | "desktop")
                 ) {
                     let prefs = Preferences::new(self.storage.clone(), true);
                     let (current, error) = prefs.load();
@@ -230,6 +238,18 @@ impl Services {
                 // lock, preserving mappings, positions and other layout data.
                 self.profile()?.desktop_preferences(&args)?;
             }
+            Change::DefaultApps => {
+                launch::integration(&json!({"action":"defaultApps"}), self.hwnd)?;
+            }
+            Change::Choices {
+                kind,
+                selected,
+                previous,
+            } => {
+                let current = launch::integration(&json!({"action":"status"}), self.hwnd)?;
+                let request = kind.request(&current, &previous, selected)?;
+                launch::integration(&request, self.hwnd)?;
+            }
             Change::Shell {
                 path,
                 enable,
@@ -244,8 +264,12 @@ impl Services {
                     )
                     .into());
                 }
-                let action = if path { "path" } else { "set" };
-                launch::integration(&json!({"action":action,"enabled":enable}), self.hwnd)?;
+                let request = if path {
+                    json!({"action":"path","enabled":enable})
+                } else {
+                    json!({"action":"set","enabled":enable,"menuItems":previous["menuItems"]})
+                };
+                launch::integration(&request, self.hwnd)?;
             }
         }
         Ok(())
@@ -266,6 +290,7 @@ pub(super) struct SystemSettings {
     message: String,
     excluded: Entity<InputState>,
     show_exclusions: bool,
+    editors: Editors,
 }
 impl SystemSettings {
     pub(super) fn new(
@@ -303,6 +328,7 @@ impl SystemSettings {
             message: String::new(),
             excluded,
             show_exclusions: false,
+            editors: Editors::default(),
         }
     }
     pub(super) fn busy(&self) -> bool {
@@ -363,6 +389,7 @@ impl SystemSettings {
         }
         let page = self.page;
         let services = self.services.clone();
+        self.editors.saving = matches!(change, Some(Change::Choices { .. }));
         self.writing = change.is_some();
         self.loading = !self.writing;
         self.message.clear();
@@ -381,6 +408,7 @@ impl SystemSettings {
                 }
                 s.writing = false;
                 s.loading = false;
+                s.editors.saving = false;
                 if s.page != page {
                     s.run(None, cx);
                     // The parent may be waiting to close while a hidden page
@@ -391,6 +419,7 @@ impl SystemSettings {
                 s.message = failure
                     .filter(|error| !state.issues.contains(error))
                     .unwrap_or_default();
+                s.editors.observe(&state.shell);
                 s.state = state;
                 cx.notify();
                 if s.page == Section::Indexing && s.state.index["building"] == true {
@@ -555,6 +584,17 @@ mod tests {
             hwnd: 0,
         };
         assert!(s.apply(Change::Recheck).is_err());
+        assert!(s.apply(Change::DefaultApps).is_err());
+        for kind in [super::Choices::Formats, super::Choices::Menu] {
+            assert!(
+                s.apply(Change::Choices {
+                    kind,
+                    selected: vec!["zip".into()],
+                    previous: json!({})
+                })
+                .is_err()
+            );
+        }
         assert!(
             s.apply(Change::Enhanced {
                 enable: true,
@@ -562,7 +602,15 @@ mod tests {
             })
             .is_err()
         );
-        for action in ["startup", "desktop", "winE", "dialogs", "retry"] {
+        for action in [
+            "startup",
+            "desktop",
+            "winE",
+            "explorerLaunch",
+            "folderOpen",
+            "dialogs",
+            "retry",
+        ] {
             assert!(
                 s.apply(Change::Background(json!({"action":action,"value":true})))
                     .is_err()

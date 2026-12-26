@@ -297,6 +297,7 @@ impl Workspace {
                 wait: false,
                 from_desktop: false,
                 recycle_bin: false,
+                shell_action: None,
             });
             let mut destinations = vec![];
             let mut created = vec![];
@@ -723,10 +724,58 @@ impl Workspace {
                 return preview_failed();
             }
         }
-        Some(
-            json!({"status":"ready","ok":true,"safeToRetry":false,"tabId":tab_key(first.tab),
-           "results":results,"previewed":preview,"createdTabs":nav.created}),
-        )
+        let mut reply = json!({"status":"ready","ok":true,"safeToRetry":false,"tabId":tab_key(first.tab),
+            "results":results,"previewed":preview,"createdTabs":nav.created});
+        // Only dispatch once, after the directory and *entire* selection have
+        // been confirmed. A successful handoff is not a completed file job.
+        if let Some(action) = nav.req.shell_action.as_deref() {
+            if !nav.foreground
+                || nav.req.background
+                || nav.req.split
+                || nav.req.recycle_bin
+                || preview
+                || nav.req.targets.len() != 1
+            {
+                return Some(nav_error(
+                    "invalid_argument",
+                    "Expected one foreground file operation.",
+                    false,
+                ));
+            }
+            if self.viewer.is_some()
+                || self.settings.is_some()
+                || self.services.is_some()
+                || self.task_panel
+                || self.locked(cx)
+                || self.has_work(self.tab(), cx)
+            {
+                return Some(nav_error("busy", "The window is busy.", false));
+            }
+            let pane = self.current();
+            let accepted = match action {
+                "monitor" if pane.read(cx).selected.is_empty() => {
+                    self.open_services(true, w, cx);
+                    self.services.as_ref().is_some_and(|panel| {
+                        panel.update(cx, |s, _| s.request_monitor_editor());
+                        true
+                    })
+                }
+                "transfer" if pane.read(cx).can_send_selection() => {
+                    self.open_services(false, w, cx);
+                    self.services.is_some()
+                }
+                _ => pane.update(cx, |b, cx| b.shell_operation(action, w, cx)),
+            };
+            if !accepted {
+                return Some(nav_error(
+                    "invalid_argument",
+                    "This action is not available for the selected items.",
+                    false,
+                ));
+            }
+            reply["shellAction"] = json!(action);
+        }
+        Some(reply)
     }
 }
 

@@ -2,11 +2,41 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[下载 FileSkiff.exe · Windows x64 · 27.87 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.99/FileSkiff.exe) · [2.0.0-preview.99 发布说明](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.99) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.99/SHA256SUMS.txt)
+[下载 FileSkiff.exe · Windows x64 · 28.12 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.101/FileSkiff.exe) · [2.0.0-preview.101 发布说明](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.101) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.101/SHA256SUMS.txt)
 
 青屿把文件搜索、预览和整理放在同一个 Windows 窗口里。按 **Ctrl+F** 找文件，按 **空格** 看内容，用 **F3** 把散落在不同目录的项目放到暂存栏，最后选好目标文件夹再一起复制。
 
-## 本次更新 · 文件夹监控
+## 本次更新 · 右键菜单与压缩包关联（preview.101）
+
+### 自定义「青屿」子菜单
+
+按 **F10** 打开「设置 → 系统集成 → Windows 右键菜单」，展开「自定义菜单」。从 18 项操作里勾选常用项。右键点击文件或文件夹时，青屿会根据选中内容显示适用的命令。Windows 11 上如果没看到「青屿」，请先点「显示更多选项」。
+
+![青屿系统集成设置，展开自定义菜单后可按文件、文件夹和压缩操作逐项勾选](docs/screenshots/zh-context-menu-101.png)
+
+想对照两个目录，可以勾选「双栏打开」，在资源管理器里选中两个文件夹后右键调用。想把多个文件打成一个包，可以多选后点「压缩为 ZIP」。关闭右键菜单后，青屿会保留你的勾选，下次开启即可恢复。
+
+### 从资源管理器直接浏览压缩包
+
+在「压缩包关联」中可以选择 13 种格式，初始勾选 ZIP 和 7z。开启后，青屿会出现在所选格式的「打开方式」里，原有默认应用保持不变。
+
+![青屿系统集成设置中的压缩包关联开关和可选格式](docs/screenshots/zh-archive-associations-101.png)
+
+要双击压缩包直接浏览内容，点「Windows 默认应用」，为对应格式选择青屿。如果以后想取消关联，请先在 Windows 改选其他默认应用，再回到青屿刷新设置。
+
+「智能解压」遇到单个顶层文件或文件夹时直接提取。例如 `照片.zip` 里有多个并列项目时，青屿会先建一个「照片」文件夹，再把它们放进去。遇到重名时会为新项目自动编号，保留原文件。
+
+## 首次使用
+
+1. 把 `FileSkiff.exe` 放在准备长期使用的目录，双击启动。独立版只需一个 EXE。主界面使用 Rust + GPUI，桌面使用 Windows 原生透明图层，无需 WebView2。若缺少运行库，请安装 [Visual C++ x64 运行库](https://aka.ms/vs/17/release/vc_redist.x64.exe)。
+2. 此预览版未签名，Windows 可能提示「未知发布者」。可用 PowerShell 运行 `Get-FileHash .\FileSkiff.exe -Algorithm SHA256`，与下方校验值核对。
+3. 首次向导可选择启用青屿桌面、将 `fileskiff` 加入用户 PATH。也可以先跳过，之后点侧栏底部的「设置」或按 **F10**。语言默认跟随系统，支持简体中文、繁体中文、英语、日语和韩语。
+
+**2.0.0-preview.101 · SHA-256**
+
+`F3E2BDB344B11C00CBBC5F10BD960F45C985825DD8B291475E7A0B70D6C19515`
+
+## 文件夹监控
 
 点击「压缩」右侧的「监控」，首先看到「变化记录」，最新变化排在最上面。可以按新建、删除、修改或重命名筛选，直接复制路径，或点「定位」选中文件。文件已删除时，青屿会在监控范围内打开最近仍存在的上级目录。
 
@@ -16,21 +46,11 @@
 - **复制时只提醒一次。** 例如用青屿把文件复制到「下载」下的子文件夹，默认通知只显示复制完成的文件。青屿会合并复制时产生的临时文件事件和父目录时间戳变化。单独修改文件夹，或新建、重命名、删除文件夹，仍会正常记录。
 - **选择通知方式。** 新规则默认填入 [Quicker 剪贴板动作](https://getquicker.net/Sharedaction?code=06563728-27be-49ae-27c7-08de9afcb260) 的 ID。安装该动作后，它会接收变化的文件路径并显示通知卡片。如不想向动作传递路径，保存前清空动作 ID 即可继续在青屿内监控。自定义动作仍接收原始 JSON 事件，请只填写可信的动作 ID。
 
-## 首次使用
-
-1. 把 `FileSkiff.exe` 放在准备长期使用的目录，双击启动。独立版只需一个 EXE。主界面使用 Rust + GPUI，桌面使用 Windows 原生透明图层，无需 WebView2。若缺少运行库，请安装 [Visual C++ x64 运行库](https://aka.ms/vs/17/release/vc_redist.x64.exe)。
-2. 此预览版未签名，Windows 可能提示「未知发布者」。可用 PowerShell 运行 `Get-FileHash .\FileSkiff.exe -Algorithm SHA256`，与下方校验值核对。
-3. 首次向导可选择启用青屿桌面、将 `fileskiff` 加入用户 PATH。也可以先跳过，之后点侧栏底部的「设置」或按 **F10**。语言默认跟随系统，支持简体中文、繁体中文、英语、日语和韩语。
-
-**2.0.0-preview.99 · SHA-256**
-
-`A2A55818D9536F833F6E9300ED9781936E5726D6C31CF675991F044B0475D164`
-
 ## 按盘符搜索
 
 要找「蔚蓝港湾」的项目文档，又记不清存在 D 盘还是 E 盘？按 **Ctrl+F**，展开「筛选」，在「磁盘」一行点选 D 和 E，再选「文档」，输入「蔚蓝港湾」。图中的 6 份文档来自两个盘，还可以按修改时间、大小和排除词继续缩小范围。
 
-*上方是 preview.99 的文件夹监控实机图。下方截图来自早期版本，部分工具栏按钮和设置项的位置已调整。*
+*文件夹监控截图来自 preview.99。下方截图来自早期版本，部分工具栏按钮和设置项的位置已调整。*
 
 ![同时选中 D 盘和 E 盘，搜索结果显示文件名和所在目录](docs/screenshots/zh-drives-95.png)
 
@@ -153,6 +173,13 @@
 
 ## 与其他应用协作
 
+### 文件夹接管与快捷键（preview.100）
+
+- **打开文件夹**　在「设置 → 系统集成」开启「用青屿打开文件夹」，其他应用新开的普通文件夹和可识别的「在文件夹中显示」会转到青屿。资源管理器可能短暂出现，青屿核对目录和选区后才会关闭新窗口。已有窗口及其中新开的标签页保持原样。
+- **Win+E 和资源管理器图标**　可以只启用 Win+E，也可以点「同时启用图标」，让新开的「主页」或「此电脑」唤出青屿。点击任务栏上已有的资源管理器窗口仍会切回该窗口。两项集成都可独立关闭，从托盘退出青屿后均停止生效。
+
+### 更多集成
+
 - **打开和保存**　「设置 → 系统集成 → 用青屿选择文件」默认关闭。在识别出的标准文件框中，确认后会把选择直接提交给原应用。网页可能立即开始上传，请先核对接收方。**Esc** 取消，**F12** 切回系统文件框。自绘窗口和管理员窗口可能不支持。
 - **局域网互传。** 点击右上角的「局域网互传」。两台 Windows 电脑可直接收发，接收端先开启接收，再核对文件清单。Android 手机可选用 [Quicker Link](https://github.com/shuimowang/QuickerLink/releases)，或在「局域网互传」中配置自定义 Quicker 收发动作。
 - **可选的 Quicker 接入**　可通过 [青屿动作](https://getquicker.net/Sharedaction?code=8203df46-3205-4466-a393-944edd208461) 启动。V2 动作首次运行时会提示文件大小，随后下载并校验程序。独立版可单独使用，电脑间互传和本机搜索均不要求安装 Quicker。
@@ -165,6 +192,7 @@
 ```powershell
 fileskiff --help select
 fileskiff --open "C:\Windows" --reuse
+fileskiff --archive "D:\Downloads\sample.zip"
 fileskiff --select "C:\Windows\notepad.exe" --reuse --wait-ready --timeout-ms 5000 --json --no-dialog
 fileskiff --query active --json
 ```
@@ -180,7 +208,7 @@ fileskiff --query active --json
 在 Windows x64 安装 [Rust stable MSVC](https://rustup.rs/)、Visual Studio Build Tools 的「使用 C++ 的桌面开发」工作负载及 Windows SDK，在开发者 PowerShell 中运行以下命令。
 
 ```powershell
-git clone --branch v2.0.0-preview.99 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.101 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1

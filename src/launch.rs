@@ -370,16 +370,37 @@ pub(crate) fn integration(
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let action = crate::text(args, "action")?;
     let mut value = match action {
-        "status" | "path" => {
+        "status" | "path" | "association" | "defaultApps" => {
             shell_menu::status().unwrap_or_else(|e| serde_json::json!({"menuError":e}))
         }
         "set" => shell_menu::set(
             args["enabled"]
                 .as_bool()
                 .ok_or(t("未指定右键菜单状态。", "Missing menu state."))?,
+            args.get("menuItems")
+                .cloned()
+                .map(serde_json::from_value)
+                .transpose()
+                .map_err(|e| e.to_string())?,
         )?,
         _ => return Err(t("未知的系统集成操作。", "Unknown integration action.").into()),
     };
+    let association = match action {
+        "association" => {
+            let formats: Vec<String> =
+                serde_json::from_value(args["formats"].clone()).map_err(|e| e.to_string())?;
+            Ok(shell_menu::association::set(&formats)?)
+        }
+        "defaultApps" => {
+            shell_menu::association::open_settings()?;
+            shell_menu::association::status()
+        }
+        _ => shell_menu::association::status(),
+    };
+    match association {
+        Ok(info) => value["association"] = info,
+        Err(e) => value["associationError"] = e.into(),
+    }
     let path_change = if action == "path" {
         Some(
             args["enabled"]

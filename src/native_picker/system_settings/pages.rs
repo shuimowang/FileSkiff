@@ -7,6 +7,63 @@ pub(super) fn separator(p: Palette) -> Div {
 }
 const ICON_SLOT: f32 = 16.;
 const ROW_GAP: f32 = 12.;
+
+// The shortcut was an independent preference before the Explorer integration.
+// Only an explicit choice should extend an existing shortcut to the icon.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ExplorerMode {
+    Off,
+    ShortcutOnly,
+    ShortcutAndIcon,
+}
+
+impl ExplorerMode {
+    fn read(bg: &Value) -> Self {
+        if bg["explorerLaunch"] == true || bg["explorerLaunchActive"] == true {
+            Self::ShortcutAndIcon
+        } else if bg["winE"] == true || bg["winEActive"] == true {
+            Self::ShortcutOnly
+        } else {
+            Self::Off
+        }
+    }
+
+    fn toggled(self) -> Self {
+        if self == Self::Off {
+            Self::ShortcutAndIcon
+        } else {
+            Self::Off
+        }
+    }
+
+    fn alternative(self) -> Self {
+        if self == Self::ShortcutOnly {
+            Self::ShortcutAndIcon
+        } else {
+            Self::ShortcutOnly
+        }
+    }
+
+    fn edit(self, bg: &Value) -> Value {
+        json!({
+            "action": if self == Self::ShortcutOnly { "winE" } else { "explorerLaunch" },
+            "value": self != Self::Off,
+            "previous": {"winE":bg["winE"], "explorerLaunch":bg["explorerLaunch"]}
+        })
+    }
+}
+
+fn needs_retry(bg: &Value) -> bool {
+    [
+        ("dialogs", "dialogsActive"),
+        ("winE", "winEActive"),
+        ("folderOpen", "folderOpenActive"),
+        ("explorerLaunch", "explorerLaunchActive"),
+    ]
+    .iter()
+    .any(|&(saved, active)| bg[saved] == true && bg[active] != true)
+}
+
 pub(super) fn row(
     title: &'static str,
     hint: &str,
@@ -76,7 +133,7 @@ impl SystemSettings {
         let data = &self.state.background;
         let active = match key {
             "desktop" => data["desktopActive"] == true,
-            "winE" => data["winEActive"] == true,
+            "folderOpen" => data["folderOpenActive"] == true,
             "dialogs" => data["dialogsActive"] == true,
             _ => false,
         };
@@ -86,6 +143,8 @@ impl SystemSettings {
             && !(key == "desktop" && self.state.busy());
         let payload = if matches!(key, "dialogAuto" | "dialogKeys") {
             json!({"action":"dialogs",(key):!checked})
+        } else if key == "folderOpen" {
+            json!({"action":key,"value":!checked,"previous":{"folderOpen":data[key]}})
         } else {
             json!({"action":key,"value":!checked})
         };
@@ -323,11 +382,11 @@ impl SystemSettings {
             )
         } else {
             t(
-                "在文件夹、文件夹空白处和磁盘的右键菜单中显示「用青屿打开此目录」。",
-                "Show “Open in FileSkiff” when you right-click a folder, empty space in a folder, or a drive.",
+                "常用操作集中在「青屿」子菜单。Windows 11 中可能需要先点「显示更多选项」。",
+                "Find your commands under FileSkiff. On Windows 11, you may need to choose Show more options first.",
             )
         };
-        let controls = if allowed && repair {
+        let controls = if writable(data, path) && repair {
             let title = if elsewhere {
                 t("绑定当前版本", "Use this version")
             } else if path {
@@ -343,7 +402,12 @@ impl SystemSettings {
                 .gap_1()
                 .child(
                     action(if path { "fix-path" } else { "fix-menu" }, title, p, false)
-                        .on_click(cx.listener(move |s, _, _, cx| s.run(Some(set.clone()), cx))),
+                        .when(!allowed, |d| d.opacity(0.45).cursor_default())
+                        .when(allowed, |d| {
+                            d.tab_index(0).on_click(
+                                cx.listener(move |s, _, _, cx| s.run(Some(set.clone()), cx)),
+                            )
+                        }),
                 )
                 .child(
                     action(
@@ -352,7 +416,12 @@ impl SystemSettings {
                         p,
                         false,
                     )
-                    .on_click(cx.listener(move |s, _, _, cx| s.run(Some(unset.clone()), cx))),
+                    .when(!allowed, |d| d.opacity(0.45).cursor_default())
+                    .when(allowed, |d| {
+                        d.tab_index(0).on_click(
+                            cx.listener(move |s, _, _, cx| s.run(Some(unset.clone()), cx)),
+                        )
+                    }),
                 )
                 .into_any_element()
         } else {
@@ -424,6 +493,11 @@ impl SystemSettings {
                     .pl(px(ICON_SLOT + ROW_GAP))
                     .when(conflict || failure.is_some(), |d| d.text_color(p.danger)),
             );
+        }
+        if !path && data["menuItems"].is_array() {
+            group = group
+                .child(separator(p))
+                .child(self.options_editor(Choices::Menu, p, cx));
         }
         group
     }
@@ -715,37 +789,113 @@ impl SystemSettings {
         }
         body
     }
-    fn integration(&self, p: Palette, cx: &mut Context<Self>) -> Div {
+    fn explorer_card(&self, p: Palette, cx: &mut Context<Self>) -> Div {
         let bg = &self.state.background;
-        let name = t("使用 Win+E 打开青屿", "Use Win+E to open FileSkiff");
-        let hint = if bg["winEActive"] == true {
+        let folders = t("用青屿打开文件夹", "Open folders in FileSkiff");
+        let folder_hint = t(
+            "仅接管新开的普通文件夹窗口，包括可识别的「在文件夹中显示」。打开失败时保留原窗口。",
+            "Handles new folder windows, including supported “Show in folder” requests. The original window stays open if this fails.",
+        );
+        let mode = ExplorerMode::read(bg);
+        let shortcut_only = mode == ExplorerMode::ShortcutOnly;
+        let title = if shortcut_only {
+            t("仅用 Win+E 打开青屿", "Open FileSkiff with Win+E only")
+        } else {
             t(
-                "关闭所有窗口后，按 Win+E 仍可唤出青屿。关闭此开关或从托盘退出青屿后，Win+E 恢复打开资源管理器。",
-                "Win+E reopens FileSkiff even after all windows close. Turn this off or quit from the tray to restore File Explorer.",
+                "Win+E 和资源管理器图标打开青屿",
+                "Open FileSkiff with Win+E and the File Explorer icon",
             )
-        } else if bg["winE"] == true {
+        };
+        let hint = if shortcut_only {
             t(
-                "Win+E 已暂停，恢复前仍打开 Windows 资源管理器。",
-                "Win+E is paused. File Explorer handles it until you resume.",
+                "按 Win+E 唤出青屿。资源管理器图标仍由 Windows 处理。",
+                "Win+E brings back FileSkiff. The File Explorer icon still works as usual.",
             )
         } else {
             t(
-                "开启后，按 Win+E 即可打开青屿或唤回最近使用的窗口。",
-                "Use Win+E to open FileSkiff or bring back your most recent window.",
+                "仅接管图标新开的「主页」或「此电脑」。点击任务栏上已有的窗口仍会切回该窗口。",
+                "The icon opens FileSkiff for new Home or This PC windows. Clicking an existing window on the taskbar still restores it.",
             )
         };
-        let win = row(
-            name,
-            hint,
-            "\u{e765}",
-            self.standby_switch("winE", name, p, cx),
-            p,
-        );
+        let alternative = if shortcut_only {
+            t("同时启用图标", "Include the icon")
+        } else {
+            t("仅启用 Win+E", "Use Win+E only")
+        };
+        let allowed = bg["winE"].is_boolean() && bg["explorerLaunch"].is_boolean();
+        let other = Change::Background(mode.alternative().edit(bg));
+        let controls = div()
+            .flex()
+            .flex_none()
+            .gap_2()
+            .items_center()
+            .when(allowed && !self.services.scoped(), |d| {
+                d.child(
+                    gpui_component::button::Button::new("explorer-alternative")
+                        .label(alternative)
+                        .outline()
+                        .disabled(!self.can_edit())
+                        .on_click(cx.listener(move |s, _, _, cx| {
+                            if s.page == Section::Integration {
+                                s.run(Some(other.clone()), cx);
+                            }
+                        })),
+                )
+            })
+            .child(self.switch(
+                "explorerLaunch",
+                title,
+                mode != ExplorerMode::Off,
+                allowed,
+                Change::Background(mode.toggled().edit(bg)),
+                p,
+                cx,
+            ));
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(7.))
+            .flex_none()
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .gap_1()
+                    .child(note("Windows", p).font_weight(FontWeight::MEDIUM))
+                    .child(
+                        note(
+                            t(
+                                "仅在青屿驻留托盘时生效，退出后恢复。",
+                                "Quit FileSkiff from the tray to restore Windows behavior.",
+                            ),
+                            p,
+                        )
+                        .min_w_0(),
+                    ),
+            )
+            .child(
+                card(p)
+                    .child(row(
+                        folders,
+                        folder_hint,
+                        "\u{e8b7}",
+                        self.standby_switch("folderOpen", folders, p, cx),
+                        p,
+                    ))
+                    .child(separator(p))
+                    .child(row(title, hint, "\u{e765}", controls, p)),
+            )
+    }
+    fn integration(&self, p: Palette, cx: &mut Context<Self>) -> Div {
         div()
             .flex()
             .flex_col()
             .gap(px(12.))
-            .child(self.shell_card(false, p, cx).child(separator(p)).child(win))
+            .child(self.explorer_card(p, cx))
+            .child(self.shell_card(false, p, cx))
+            .child(self.association_card(p, cx))
             .child(self.dialogs(p, cx))
             .child(self.shell_card(true, p, cx))
             .child(self.examples(p, cx))
@@ -773,9 +923,7 @@ impl Render for SystemSettings {
             messages.push(self.message.clone());
         }
         let bg = &self.state.background;
-        let retry = self.page == Section::Integration
-            && ((bg["dialogs"] == true && bg["dialogsActive"] != true)
-                || (bg["winE"] == true && bg["winEActive"] != true));
+        let retry = self.page == Section::Integration && needs_retry(bg);
         if retry && let Some(message) = bg["warning"].as_str() {
             messages.push(message.to_owned());
         }
@@ -786,7 +934,8 @@ impl Render for SystemSettings {
             panel = panel.child(note(protected(), p).text_color(p.dim));
         }
         let problem = !messages.is_empty();
-        if problem || (!normal && (self.loading || self.writing || retry)) {
+        if problem || (!normal && (self.loading || (self.writing && !self.editors.saving) || retry))
+        {
             let text = if problem {
                 messages.join("\n")
             } else if self.writing {
@@ -822,5 +971,54 @@ impl Render for SystemSettings {
             );
         }
         panel.child(controls)
+    }
+}
+
+#[cfg(test)]
+mod explorer_tests {
+    use super::{ExplorerMode, json, needs_retry};
+
+    #[test]
+    fn keep_the_shortcut_independent_until_the_icon_is_requested() {
+        let bg = json!({"winE": true, "explorerLaunch": false});
+        let mode = ExplorerMode::read(&bg);
+        assert_eq!(mode, ExplorerMode::ShortcutOnly);
+        assert_eq!(
+            mode.toggled().edit(&bg),
+            json!({"action":"explorerLaunch","value":false,"previous":bg})
+        );
+        assert_eq!(
+            mode.alternative().edit(&bg),
+            json!({"action":"explorerLaunch","value":true,"previous":bg})
+        );
+    }
+
+    #[test]
+    fn shortcut_and_icon_can_be_enabled_together_or_separately() {
+        let bg = json!({"winE": false, "explorerLaunch": false});
+        let mode = ExplorerMode::read(&bg);
+        assert_eq!(mode, ExplorerMode::Off);
+        assert_eq!(mode.toggled(), ExplorerMode::ShortcutAndIcon);
+        assert_eq!(mode.toggled().toggled(), ExplorerMode::Off);
+        for state in [mode, mode.toggled()] {
+            assert_eq!(
+                state.alternative().edit(&bg),
+                json!({"action":"winE","value":true,"previous":bg})
+            );
+        }
+    }
+
+    #[test]
+    fn paused_integrations_can_be_retried_or_turned_off() {
+        assert!(!needs_retry(&json!({})));
+        assert!(needs_retry(
+            &json!({"folderOpen":true,"folderOpenActive":false})
+        ));
+        let bg = json!({"winE":true, "winEActive":true, "explorerLaunch":true, "explorerLaunchActive":false});
+        assert!(needs_retry(&bg));
+        assert_eq!(ExplorerMode::read(&bg).toggled(), ExplorerMode::Off);
+        assert!(!needs_retry(
+            &json!({"folderOpen":true,"folderOpenActive":true})
+        ));
     }
 }

@@ -41,6 +41,124 @@ fn validates_windows_archive_names() {
 }
 
 #[test]
+fn explicit_layouts_preserve_conflicts_and_do_not_merge_roots() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path();
+    let input = home.join("src");
+    let output = home.join("out");
+    let nested = input.join("资料.v1");
+    fs::create_dir_all(&nested).unwrap();
+    fs::create_dir_all(output.join("资料.v1")).unwrap();
+    fs::write(nested.join("new.txt"), "new").unwrap();
+    fs::write(output.join("资料.v1/old.txt"), "old").unwrap();
+    fs::write(output.join("a.txt"), "keep").unwrap();
+    fs::write(input.join("a.txt"), "first").unwrap();
+    fs::write(input.join("a (2).txt"), "second").unwrap();
+    let paths = [nested.clone(), input.join("a.txt"), input.join("a (2).txt")];
+    let bundle = home.join("files.zip");
+    handle(
+        "archive_create",
+        &json!({"paths":paths, "target":bundle, "format":"zip"}),
+        home,
+    )
+    .unwrap();
+    write_zone(&bundle, b'3').unwrap();
+    let run = |layout: &str| {
+        open(
+            &bundle,
+            json!({"destination":output,"layout":layout}),
+            home,
+            "archive_extract",
+        )
+    };
+    assert!(run("invalid").is_err());
+    let raw = run("extract-here").unwrap();
+    assert_eq!(raw["paths"].as_array().unwrap().len(), 3);
+    assert_eq!(fs::read_to_string(output.join("a.txt")).unwrap(), "keep");
+    assert_eq!(
+        fs::read_to_string(output.join("a (2).txt")).unwrap(),
+        "second"
+    );
+    assert_eq!(
+        fs::read_to_string(output.join("a (3).txt")).unwrap(),
+        "first"
+    );
+    assert_eq!(
+        fs::read_to_string(output.join("资料.v1/old.txt")).unwrap(),
+        "old"
+    );
+    assert!(!output.join("资料.v1/new.txt").exists());
+    assert_eq!(
+        fs::read_to_string(output.join("资料.v1 (2)/new.txt")).unwrap(),
+        "new"
+    );
+    assert_eq!(
+        read_zone(&output.join("资料.v1 (2)/new.txt")).unwrap(),
+        Some(b'3')
+    );
+    let raw = run("smart-extract").unwrap();
+    assert_eq!(raw["path"], json!(output.join("files")));
+    assert_eq!(
+        fs::read_to_string(output.join("files/a.txt")).unwrap(),
+        "first"
+    );
+    let raw = run("extract-to").unwrap();
+    assert_eq!(raw["path"], json!(output.join("files (2)")));
+    assert_eq!(
+        fs::read_to_string(output.join("files (2)/a.txt")).unwrap(),
+        "first"
+    );
+    let listed = open(&bundle, json!({}), home, "archive_list").unwrap();
+    let file = listed["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["name"] == "new.txt")
+        .unwrap();
+    let raw = open(
+        &bundle,
+        json!({"layout":"smart-extract","ids":[file["id"]],"destination":output}),
+        home,
+        "archive_extract",
+    )
+    .unwrap();
+    assert_eq!(raw["path"], json!(output.join("资料.v1 (3)")));
+    assert_eq!(
+        fs::read_to_string(output.join("资料.v1 (3)/new.txt")).unwrap(),
+        "new"
+    );
+}
+
+#[test]
+fn smart_layout_publishes_single_file_directly_and_keeps_an_existing_archive() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path();
+    let input = home.join("one.txt");
+    fs::write(&input, "sample").unwrap();
+    let bundle = home.join("single.7z");
+    handle(
+        "archive_create",
+        &json!({"paths":[input],"target":bundle,"format":"7z"}),
+        home,
+    )
+    .unwrap();
+    let raw = open(
+        &bundle,
+        json!({"layout":"smart-extract"}),
+        home,
+        "archive_extract",
+    )
+    .unwrap();
+    assert_eq!(raw["path"], json!(home.join("one (2).txt")));
+    assert_eq!(fs::read_to_string(&input).unwrap(), "sample");
+    assert_eq!(
+        fs::read_to_string(home.join("one (2).txt")).unwrap(),
+        "sample"
+    );
+    assert!(bundle.exists());
+}
+
+#[test]
 fn smart_compression_round_trips_chinese_paths_and_keeps_conflicts() {
     let root = tempfile::tempdir().unwrap();
     let input = root.path().join("源目录");

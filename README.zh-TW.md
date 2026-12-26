@@ -2,11 +2,41 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[下載 FileSkiff.exe · Windows x64 · 27.87 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.99/FileSkiff.exe) · [2.0.0-preview.99 版本說明](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.99) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.99/SHA256SUMS.txt)
+[下載 FileSkiff.exe · Windows x64 · 28.12 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.101/FileSkiff.exe) · [2.0.0-preview.101 版本說明](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.101) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.101/SHA256SUMS.txt)
 
 青嶼是以 Rust 和 GPUI 開發的 Windows 檔案管理器。按 **Ctrl+F** 尋找檔案，按 **空白鍵** 確認內容，再用 **F3** 開啟暫存欄。先收集散落在各資料夾的檔案，選好目的地後再一起複製。
 
-## 本次更新 · 資料夾監看
+## 本次更新 · 右鍵選單與壓縮檔關聯（preview.101）
+
+### 自訂「青嶼」子選單
+
+按 **F10** 開啟「設定 → 系統整合 → Windows 右鍵選單」，展開「自訂功能表」，從 18 項操作中勾選常用項目。在檔案總管按右鍵時，青嶼會依選取的內容顯示適用的指令。Windows 11 上若看不到「青嶼」，請先按「顯示其他選項」。
+
+![青嶼系統整合設定的自訂功能表，可勾選檔案、資料夾和壓縮指令](docs/screenshots/tw-context-menu-101.png)
+
+勾選「以雙欄開啟」後，選取兩個資料夾就能並排瀏覽。也可以一次選取多個檔案，按「壓縮為 ZIP」打包成同一個壓縮檔。關閉右鍵選單後會保留勾選項目，下次開啟即可沿用。
+
+### 從檔案總管直接瀏覽壓縮檔
+
+「壓縮檔關聯」提供 13 種格式，已預先勾選 ZIP 和 7z。啟用後，「開啟方式」會列出青嶼，原有預設應用程式保持不變。
+
+![青嶼系統整合設定中的壓縮檔關聯開關與可選格式](docs/screenshots/tw-archive-associations-101.png)
+
+若想按兩下壓縮檔就能瀏覽內容，請按「Windows 預設應用程式」，為所選格式指定青嶼。日後要取消關聯，請先在 Windows 改用其他預設應用程式，再回青嶼重新整理設定。
+
+「智慧解壓縮」會直接解出最上層的單一檔案或資料夾。如果 `相片.zip` 的最上層有多個項目，青嶼會把它們放進新的「相片」資料夾。遇到同名項目時會為新項目加上編號，保留原檔。
+
+## 開始使用
+
+1. 將 `FileSkiff.exe` 存到準備長期使用的資料夾，按兩下即可啟動。獨立版只需一個 EXE，無需 WebView2、Quicker 或其他搜尋工具。若電腦缺少執行階段，請安裝 [Visual C++ x64 執行階段](https://aka.ms/vs/17/release/vc_redist.x64.exe)。
+2. 此預覽版**尚未簽署**，Windows 可能顯示「未知的發行者」。在 PowerShell 執行 `Get-FileHash .\FileSkiff.exe -Algorithm SHA256`，即可與下方的雜湊值比對。
+3. 初次啟動時，可選擇啟用青嶼桌面，或將 `fileskiff` 加入使用者 PATH。之後可按側邊欄底部的「設定」或按 **F10** 調整。語言預設跟隨系統，支援繁體中文、簡體中文、英文、日文和韓文。
+
+**FileSkiff.exe 2.0.0-preview.101 的 SHA-256**
+
+`F3E2BDB344B11C00CBBC5F10BD960F45C985825DD8B291475E7A0B70D6C19515`
+
+## 資料夾監看
 
 按一下「壓縮」右側的「監看」，會先開啟「變更記錄」，最新的變更排在最上方。可以按事件類型篩選、複製路徑，或按「定位」選取檔案。若檔案已刪除，青嶼會在監看範圍內開啟最近一層仍存在的上層資料夾。
 
@@ -16,21 +46,11 @@
 - **複製檔案時只通知一次。** 例如用青嶼將檔案複製到「下載」底下的子資料夾，預設通知只顯示複製完成的檔案。青嶼會合併複製時產生的暫存檔事件與上層資料夾的時間戳記更新。單獨變更資料夾，或新增、重新命名、刪除資料夾，仍會正常記錄。
 - **選擇通知方式。** 新規則預先填入 [Quicker 剪貼簿動作](https://getquicker.net/Sharedaction?code=06563728-27be-49ae-27c7-08de9afcb260) 的 ID。安裝這個動作後，它會接收變更的檔案路徑並顯示通知卡片。如不想將路徑傳給動作，儲存前清空動作 ID 即可繼續在青嶼內監看。自訂動作仍會收到原始 JSON 事件，請只填入信任的動作 ID。
 
-## 開始使用
-
-1. 將 `FileSkiff.exe` 存到準備長期使用的資料夾，按兩下即可啟動。獨立版只需一個 EXE，無需 WebView2、Quicker 或其他搜尋工具。若電腦缺少執行階段，請安裝 [Visual C++ x64 執行階段](https://aka.ms/vs/17/release/vc_redist.x64.exe)。
-2. 此預覽版**尚未簽署**，Windows 可能顯示「未知的發行者」。在 PowerShell 執行 `Get-FileHash .\FileSkiff.exe -Algorithm SHA256`，即可與下方的雜湊值比對。
-3. 初次啟動時，可選擇啟用青嶼桌面，或將 `fileskiff` 加入使用者 PATH。之後可按側邊欄底部的「設定」或按 **F10** 調整。語言預設跟隨系統，支援繁體中文、簡體中文、英文、日文和韓文。
-
-**FileSkiff.exe 2.0.0-preview.99 的 SHA-256**
-
-`A2A55818D9536F833F6E9300ED9781936E5726D6C31CF675991F044B0475D164`
-
 ## 依磁碟機搜尋
 
 忘了「蔚藍港灣」的文件放在 D 槽還是 E 槽？按 **Ctrl+F**，展開「篩選」，在「磁碟機」這一列選取 D 和 E，再選「文件」並輸入「蔚藍港灣」。下圖列出兩個磁碟機上的 6 份文件，還能搭配修改日期、大小和排除字詞縮小範圍。
 
-*上方是 preview.99 的資料夾監看實機畫面。以下截圖來自較早的版本，部分工具列按鈕與設定項目的位置已調整。*
+*資料夾監看畫面擷取自 preview.99。以下截圖來自較早的版本，部分按鈕與設定項目的位置已調整。*
 
 ![同時搜尋 D 槽與 E 槽，結果顯示檔名和所在資料夾](docs/screenshots/tw-drives-95.png)
 
@@ -153,6 +173,13 @@
 
 ## 與其他應用程式整合
 
+### 開啟資料夾與快速鍵（preview.100）
+
+- **開啟資料夾**　在「設定 → 系統整合」開啟「用青嶼開啟資料夾」，其他應用程式新開的一般資料夾和支援的「在資料夾中顯示」請求會轉到青嶼。檔案總管可能短暫出現，青嶼確認路徑和選取項目後才會關閉新視窗。現有視窗及其中新增的索引標籤會保留。
+- **Win+E 和檔案總管圖示**　可只啟用 Win+E，也可選「同時啟用圖示」，讓新開的「首頁」或「本機」視窗喚出青嶼。按一下工作列上已有的視窗仍會切回該視窗。兩項整合可分別關閉，從系統匣結束青嶼後都會停止運作。
+
+### 其他整合功能
+
 - **開啟與另存**　「設定 → 系統整合 → 用青嶼選擇檔案」預設關閉。啟用後可在支援的 Windows 對話方塊中直接提交選擇。確認前請先核對接收方，網頁可能立即上傳檔案。按 **Esc** 取消或 **F12** 切回系統視窗。自訂對話方塊或以系統管理員身分執行的程式可能不適用。
 - **區域網路互傳。** 按一下右上角的「區域網路互傳」。兩台 Windows 電腦可直接傳送檔案。接收端先啟用接收，再核對檔案清單。Android 手機可選用 [Quicker Link](https://github.com/shuimowang/QuickerLink/releases) 或自訂的 Quicker 動作。
 - **Quicker 動作**　可透過 [青嶼動作](https://getquicker.net/Sharedaction?code=8203df46-3205-4466-a393-944edd208461) 啟動。V2 動作首次使用時會顯示檔案大小，接著下載並驗證程式。獨立版的本機搜尋和電腦間互傳均可單獨使用。
@@ -165,6 +192,7 @@
 ```powershell
 fileskiff --help select
 fileskiff --open "C:\Windows" --reuse
+fileskiff --archive "D:\Downloads\sample.zip"
 fileskiff --select "C:\Windows\notepad.exe" --reuse --wait-ready --timeout-ms 5000 --json --no-dialog
 fileskiff --query active --json
 ```
@@ -180,7 +208,7 @@ fileskiff --query active --json
 請在 Windows x64 安裝 [Rust stable MSVC](https://rustup.rs/)、Visual Studio Build Tools 的「使用 C++ 的桌面開發」工作負載和 Windows SDK，然後在開發人員 PowerShell 執行以下命令。
 
 ```powershell
-git clone --branch v2.0.0-preview.99 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.101 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1

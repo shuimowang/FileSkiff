@@ -79,6 +79,7 @@ pub(super) struct Panel {
     phone_id: [Entity<InputState>; 2],
     rule: Value,
     rule_origin: Page,
+    open_monitor_editor: bool,
     activity_filter: u64,
     activity_scroll: UniformListScrollHandle,
     rules: Value,
@@ -190,6 +191,12 @@ fn pick_folder(storage: &Session, hint: &str) -> Result<Value, String> {
     Ok(data["paths"][0].clone())
 }
 impl Panel {
+    pub(super) fn request_monitor_editor(&mut self) {
+        // Wait for the initial monitor status. A rejected or offline
+        // configuration must report its error before an editor can submit.
+        self.open_monitor_editor = true;
+    }
+
     pub(super) fn new(
         pane: Entity<Browser>,
         monitor: bool,
@@ -215,6 +222,7 @@ impl Panel {
         let mut panel = Self {
             comparison,
             rule_origin: Page::History,
+            open_monitor_editor: false,
             activity_filter: 0,
             activity_scroll: UniformListScrollHandle::new(),
             page: if monitor {
@@ -433,7 +441,12 @@ impl Panel {
                             s.activity_scroll = UniformListScrollHandle::new();
                         }
                         s.rules = data;
-                        if !poll && s.page == Page::Edit {
+                        if !poll
+                            && std::mem::take(&mut s.open_monitor_editor)
+                            && s.page == Page::History
+                        {
+                            s.edit_rule(None, w, cx);
+                        } else if !poll && s.page == Page::Edit {
                             s.change(s.rule_origin, cx)
                         }
                     }

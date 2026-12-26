@@ -76,7 +76,12 @@ fn detail(rule: &Value) -> String {
     names.join(" · ")
 }
 impl Panel {
-    fn edit_rule(&mut self, rule: Option<Value>, w: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn edit_rule(
+        &mut self,
+        rule: Option<Value>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.pending {
             return;
         }

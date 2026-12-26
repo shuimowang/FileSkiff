@@ -6,7 +6,7 @@ use super::{
     view::{Palette, action, bytes, field, glyph, icon_button},
     *,
 };
-use crate::archive::{self, Format};
+use crate::archive::{self, Extraction, Format};
 use std::sync::atomic::{AtomicU64, Ordering};
 mod browse;
 mod panel;
@@ -53,6 +53,8 @@ struct Draft {
     paths: Vec<String>,
     shelf: Option<Value>,
     extract: bool,
+    layout: Extraction,
+    choose_app: bool,
     seven: bool,
     separate: bool,
     locked: bool,
@@ -195,9 +197,49 @@ fn pack_entries(value: &Value) -> Vec<Member> {
 struct Reply {
     raw: Value,
     entries: Vec<Member>,
+    choose_app: bool,
 }
 
 impl Browser {
+    pub(super) fn shell_archive(
+        &mut self,
+        action: &str,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.archives.modal() || self.archives.active() {
+            return false;
+        }
+        match action {
+            "browse" => self.browse_archive(w, cx),
+            "zip" | "7z" => {
+                self.archive_start(false, w, cx);
+                if action == "7z"
+                    && let Some(d) = &mut self.archives.draft
+                {
+                    d.seven = true;
+                    let name = formatted(&self.archives.name.read(cx).value(), true);
+                    self.archives
+                        .name
+                        .update(cx, |i, cx| i.set_value(name, w, cx));
+                }
+            }
+            _ => {
+                let Some(layout) = Extraction::parse(action).filter(|l| *l != Extraction::Default)
+                else {
+                    return false;
+                };
+                self.archive_start(true, w, cx);
+                if let Some(d) = &mut self.archives.draft {
+                    d.layout = layout;
+                }
+            }
+        }
+        // Opening a request just prepares the dialog. Creation and extraction
+        // require an explicit confirmation through the regular archive UI.
+        self.archives.modal()
+    }
+
     pub(super) fn can_extract(&self) -> bool {
         self.session.mode == Mode::Browse
             && self.selected.len() == 1
@@ -254,6 +296,8 @@ impl Browser {
             listing: browse::Listing::default(),
             paths,
             extract,
+            layout: Extraction::Default,
+            choose_app: true,
             shelf,
             seven: false,
             separate: false,
@@ -343,6 +387,7 @@ impl Browser {
             }
             if kind == TaskKind::Extract {
                 args["destination"] = json!(folder);
+                args["layout"] = json!(d.layout);
                 if !d.selected.is_empty() {
                     args["ids"] = json!(d.selected);
                 }
@@ -398,15 +443,14 @@ impl Browser {
                     };
                     let raw = archive::monitored(kind.command(), &args, &home, Some(progress))
                         .map_err(|e| message(&e))?;
-                    let paths = if kind == TaskKind::Extract {
-                        raw["path"]
-                            .as_str()
-                            .map(str::to_owned)
-                            .into_iter()
-                            .collect()
-                    } else {
-                        crate::strings(&raw, "paths")?
-                    };
+                    // Only retain as many paths as the task center can reveal.
+                    let paths = raw["paths"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .take(2048)
+                        .filter_map(|p| p.as_str().map(str::to_owned))
+                        .collect();
                     Ok((
                         paths,
                         raw["warning"].as_str().unwrap_or_default().to_owned(),
@@ -436,7 +480,14 @@ impl Browser {
             let mut entries = pack_entries(&raw);
             entries.sort_by_cached_key(|entry| (!entry.folder, entry.path.to_lowercase()));
             raw["entries"] = Value::Null;
-            Ok::<_, String>(Reply { raw, entries })
+            let choose_app = args["path"]
+                .as_str()
+                .is_some_and(|path| crate::shell_menu::association::is_default(Path::new(path)));
+            Ok::<_, String>(Reply {
+                raw,
+                entries,
+                choose_app,
+            })
         });
         cx.spawn_in(w, async move |this, cx| {
             let result = pending.await;
@@ -461,6 +512,7 @@ impl Browser {
                         let warning = raw["warning"].as_str().unwrap_or_default().to_owned();
                         match kind {
                             TaskKind::List | TaskKind::Verify => {
+                                d.choose_app = reply.choose_app;
                                 d.entries = Arc::new(reply.entries);
                                 d.listing.relist(&d.entries);
                                 d.locked = raw["encrypted"] == true;

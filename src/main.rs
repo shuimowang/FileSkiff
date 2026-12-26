@@ -172,6 +172,16 @@ fn main() {
     i18n::select(i18n::FOLLOW_SYSTEM);
     let mut arguments = std::env::args().skip(1);
     let command = arguments.next();
+    if command.as_deref() == Some("--fileskiff-selection") {
+        i18n::select(
+            preferences::saved_language(&get_profile().join("Rust")).unwrap_or(i18n::FOLLOW_SYSTEM),
+        );
+        if let Err(e) = shell_menu::selection::run(arguments.collect()) {
+            launch::print_message(&e, true);
+            std::process::exit(1);
+        }
+        return;
+    }
     if command.as_deref() == Some("--index-service-status") && arguments.len() == 0 {
         match enhanced::status() {
             Ok(status) => println!("{}", status),

@@ -12,7 +12,7 @@ use windows_sys::Win32::{
     System::Registry::{
         HKEY, HKEY_CURRENT_USER, KEY_READ, KEY_WRITE, REG_CREATED_NEW_KEY, REG_OPTION_NON_VOLATILE,
         REG_OPTION_OPEN_LINK, REG_SZ, RegCloseKey, RegCreateKeyTransactedW, RegOpenKeyExW,
-        RegOpenKeyTransactedW, RegQueryValueExW, RegSetValueExW,
+        RegOpenKeyTransactedW, RegQueryInfoKeyW, RegQueryValueExW, RegSetValueExW,
     },
 };
 type Result<T> = std::result::Result<T, String>;
@@ -75,6 +75,73 @@ impl Drop for Key {
 }
 
 impl Key {
+    // REG_SZ only. Recheck both the type and size after allocating: another
+    // process may replace a value between the two reads.
+    pub(crate) fn read(&self, name: &str) -> Result<Option<String>> {
+        let name = wide(name);
+        let invalid = || failure(io::Error::from(io::ErrorKind::InvalidData));
+        let mut kind = 0;
+        let mut size = 0;
+        let rc = unsafe {
+            RegQueryValueExW(
+                self.0,
+                name.as_ptr(),
+                null(),
+                &mut kind,
+                null_mut(),
+                &mut size,
+            )
+        };
+        if rc == ERROR_FILE_NOT_FOUND {
+            return Ok(None);
+        }
+        check(rc)?;
+        if kind != REG_SZ || !(2..=65536).contains(&size) || size % 2 != 0 {
+            return Err(invalid());
+        }
+        let mut data = vec![0u16; size as usize / 2];
+        check(unsafe {
+            RegQueryValueExW(
+                self.0,
+                name.as_ptr(),
+                null(),
+                &mut kind,
+                data.as_mut_ptr().cast(),
+                &mut size,
+            )
+        })?;
+        if kind != REG_SZ
+            || size as usize != data.len() * 2
+            || data.pop() != Some(0)
+            || data.contains(&0)
+        {
+            return Err(invalid());
+        }
+        String::from_utf16(&data).map(Some).map_err(|_| invalid())
+    }
+
+    /// (subkeys, values), including the default value if present.
+    pub(crate) fn counts(&self) -> Result<(u32, u32)> {
+        let (mut children, mut values) = (0, 0);
+        check(unsafe {
+            RegQueryInfoKeyW(
+                self.0,
+                null_mut(),
+                null_mut(),
+                null(),
+                &mut children,
+                null_mut(),
+                null_mut(),
+                &mut values,
+                null_mut(),
+                null_mut(),
+                null_mut(),
+                null_mut(),
+            )
+        })?;
+        Ok((children, values))
+    }
+
     // If another owner created the key since inspection, leave it as-is.
     pub(crate) fn create_new(path: &str, tx: &Transaction) -> Result<Option<Self>> {
         let mut key = null_mut();
