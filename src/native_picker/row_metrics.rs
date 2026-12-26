@@ -10,13 +10,22 @@ pub(super) struct RowMetrics {
 }
 
 impl RowMetrics {
-    fn from_size(rows: usize, content: f32, viewport: f32, offset: f32, fallback: f32) -> Self {
+    pub(super) fn from_size(
+        rows: usize,
+        content: f32,
+        viewport: f32,
+        offset: f32,
+        fallback: f32,
+    ) -> Self {
         let pitch = content / rows.max(1) as f32;
-        let height = if rows > 0 && pitch.is_finite() && pitch >= 1.0 {
-            pitch
-        } else {
-            fallback.max(1.)
-        };
+        // Immediately after a filter, resize or view change, the last extent
+        // can belong to an entirely different layout. Only tolerate pixel rounding.
+        let height =
+            if rows > 0 && pitch.is_finite() && pitch >= 1.0 && (pitch - fallback).abs() <= 1.0 {
+                pitch
+            } else {
+                fallback.max(1.)
+            };
         // The first readable line is the one whose centre is still visible.
         // Near a boundary the measured f32 extent can be a fraction of a pixel short.
         let first = (f64::from((-offset).max(0.)) / f64::from(height)).round() as usize;
@@ -49,17 +58,19 @@ mod tests {
     fn measured_pitch_prevents_line_number_drift_at_fractional_dpi() {
         let n = 23002;
         for h in [25.6, 26., 26.4, 31.2, 32.] {
-            let m = RowMetrics::from_size(n, h * n as f32, 450., -h * 19996., 26.);
+            let m = RowMetrics::from_size(n, h * n as f32, 450., -h * 19996., h.round());
             assert_eq!(m.first, 19996);
             assert!((m.height - h).abs() < 0.00001);
             for error in [-0.3, 0.3] {
                 assert_eq!(
-                    RowMetrics::from_size(n, h * n as f32, 450., -h * 19996. + error, 26.).first,
+                    RowMetrics::from_size(n, h * n as f32, 450., -h * 19996. + error, h.round())
+                        .first,
                     19996
                 );
             }
             assert!(m.step > 10 && m.step < 18);
         }
+        assert_eq!(RowMetrics::from_size(10, 3600., 400., 0., 32.).height, 32.);
         let empty = RowMetrics::from_size(0, 0., 0., -200., 26.);
         assert_eq!((empty.first, empty.step, empty.height), (0, 1, 26.));
     }

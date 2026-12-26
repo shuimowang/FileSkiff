@@ -905,10 +905,7 @@ impl Browser {
             return bounds.origin + point(px(24.), px(24.));
         };
         let cols = self.columns();
-        let rows = self.shown.len().div_ceil(cols).max(1);
-        let height =
-            super::row_metrics::RowMetrics::measure(&self.scroll, rows, self.detail_row_height())
-                .height;
+        let height = self.measured_rows().height;
         let x =
             24. + (index % cols) as f32 * (f32::from(bounds.size.width) - 8.).max(0.) / cols as f32;
         let y = f32::from(offset.y) + (index / cols + 1) as f32 * height;

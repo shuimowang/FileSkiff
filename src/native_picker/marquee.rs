@@ -63,6 +63,8 @@ pub(super) struct Band {
     original: BTreeSet<usize>,
     old_cursor: Option<usize>,
     old_anchor: Option<usize>,
+    old_focus: Option<usize>,
+    columns: usize,
     modifiers: Modifiers,
     clicked: Option<usize>,
     double: bool,
@@ -75,7 +77,7 @@ impl Browser {
         let scroll = self.scroll.0.borrow();
         let bounds = scroll.base_handle.bounds();
         let offset = f32::from(scroll.base_handle.offset().y);
-        let height = self.row_height();
+        let height = self.measured_rows().height;
         (
             bounds,
             offset,
@@ -95,6 +97,7 @@ impl Browser {
             self.selected = band.original;
             self.cursor = band.old_cursor;
             self.anchor = band.old_anchor;
+            self.focus_only = band.old_focus;
         }
     }
     pub(super) fn marquee_begin(
@@ -115,6 +118,8 @@ impl Browser {
         {
             return;
         }
+        // A new press must not inherit a half-made selection after capture loss.
+        self.cancel_marquee(true);
         let (bounds, off, grid) = self.geometry();
         let pt = ev.position;
         if !bounds.contains(&pt) || pt.x > bounds.right() - px(11.) {
@@ -164,6 +169,8 @@ impl Browser {
             original: self.selected.clone(),
             old_cursor: self.cursor,
             old_anchor: self.anchor,
+            old_focus: self.focus_only,
+            columns: grid.cols,
             modifiers: ev.modifiers,
             clicked,
             double: ev.click_count >= 2,
@@ -179,8 +186,9 @@ impl Browser {
         let Some(band) = self.marquee.as_mut() else {
             return;
         };
-        if self.generation != band.generation || !self.visible {
-            self.marquee = None;
+        if self.generation != band.generation || !self.visible || band.columns != grid.cols {
+            self.cancel_marquee(true);
+            cx.notify();
             return;
         }
         band.point = pt;
@@ -311,7 +319,9 @@ impl Browser {
                             if ev.pressed_button == Some(MouseButton::Left) {
                                 s.update_marquee(ev.position, false, cx);
                             } else {
-                                s.cancel_marquee(false);
+                                // No matching release was observed. Escape and capture loss
+                                // should both leave the original files selected.
+                                s.cancel_marquee(true);
                                 cx.notify();
                             }
                         });
@@ -367,6 +377,45 @@ impl Browser {
 #[cfg(test)]
 mod tests {
     use super::Grid;
+    #[test]
+    fn clicks_and_drags_at_the_end_of_a_scaled_view_match_the_rendered_cells() {
+        // Actual client geometry from the 1,400-item fixture at 125% scaling.
+        for (cols, pitch_px, nominal) in [
+            (1, 40., 32.),
+            (7, 132., 106.),
+            (5, 182., 146.),
+            (4, 37., 30.),
+            (1, 42., 34.),
+        ] {
+            let count = 1400usize;
+            let rows = count.div_ceil(cols);
+            let height = pitch_px / 1.25;
+            let extent = rows as f32 * height;
+            let layout = super::super::row_metrics::RowMetrics::from_size(
+                rows,
+                extent,
+                546.,
+                546. - extent,
+                nominal,
+            );
+            let grid = Grid {
+                width: 936.,
+                cols,
+                height: layout.height,
+                tiles: nominal != 32.,
+            };
+            let y = extent - height / 2.;
+            assert_eq!(grid.at(7., y), Some(count - cols));
+            assert_eq!(
+                grid.hits((7., y - 2. * height), (64., y), count),
+                [count - 3 * cols, count - 2 * cols, count - cols]
+            );
+            assert_eq!(
+                grid.hits((64., y), (7., y - 2. * height), count),
+                [count - 3 * cols, count - 2 * cols, count - cols]
+            );
+        }
+    }
     #[test]
     fn reverse_drag_hits_partial_rows_and_stops_at_last_item() {
         let grid = Grid {

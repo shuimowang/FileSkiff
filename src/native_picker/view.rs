@@ -1029,7 +1029,7 @@ impl Browser {
         let cols = self.columns();
         let edge = self.tile_edge as f32;
         let compact = edge <= 20.;
-        let height = if compact { edge + 14. } else { edge + 50. };
+        let height = self.requested_height();
         let list = uniform_list(
             "icon-rows",
             self.shown.len().div_ceil(cols),

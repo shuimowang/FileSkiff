@@ -62,12 +62,17 @@ impl TypeJump {
 }
 
 impl Browser {
-    pub(super) fn row_height(&self) -> f32 {
+    pub(super) fn requested_height(&self) -> f32 {
         match self.tile_edge {
             0 => self.detail_row_height(),
             16 | 20 => self.tile_edge as f32 + 14.,
             n => n as f32 + 50.,
         }
+    }
+
+    pub(super) fn measured_rows(&self) -> super::row_metrics::RowMetrics {
+        let rows = self.shown.len().div_ceil(self.columns());
+        super::row_metrics::RowMetrics::measure(&self.scroll, rows, self.requested_height())
     }
 
     pub(super) fn view_anchor(&self) -> usize {
@@ -76,16 +81,15 @@ impl Browser {
         let top = -f32::from(scroll.offset().y);
         let bottom = top + f32::from(scroll.bounds().size.height);
         let cols = self.columns();
-        let height = self.row_height();
+        let measured = self.measured_rows();
+        let height = measured.height;
         self.focus_only
             .or(self.cursor)
             .filter(|pos| {
                 let y = (pos / cols) as f32 * height;
                 y < bottom && y + height > top
             })
-            .unwrap_or_else(|| {
-                ((top / height) as usize * cols).min(self.shown.len().saturating_sub(1))
-            })
+            .unwrap_or_else(|| (measured.first * cols).min(self.shown.len().saturating_sub(1)))
     }
 
     pub(super) fn view_wheel(&self, cx: &Context<Self>) -> AnyElement {
@@ -175,13 +179,7 @@ impl Browser {
         let focus = self.focus_only.or(self.cursor).filter(|n| *n <= end);
         let i = focus.unwrap_or(0);
         let cols = self.columns();
-        let page = || {
-            let height = f32::from(self.scroll.0.borrow().base_handle.bounds().size.height);
-            ((height / self.row_height()).floor() as usize)
-                .saturating_sub(1)
-                .max(1)
-                * cols
-        };
+        let page = || self.measured_rows().step * cols;
         let multiple = self.session.mode == Mode::Browse || self.session.config["multiple"] == true;
         let at = match k.key.as_str() {
             "up" => i.saturating_sub(cols),

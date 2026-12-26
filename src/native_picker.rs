@@ -809,7 +809,7 @@ impl Browser {
         if self.tile_edge == edge {
             return;
         }
-        self.cancel_marquee(false);
+        self.cancel_marquee(true);
         let anchor = self.view_anchor();
         self.tiles.begin_frame();
         self.tile_edge = edge;
