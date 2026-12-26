@@ -46,11 +46,37 @@ fn build_desktop_entry() -> io::Result<()> {
     Ok(())
 }
 
-// Keep language packs inside the portable EXE. Only the selected one is
-// inflated by the host. The web view receives that same catalog via RPC.
-fn build_languages() -> io::Result<()> {
+// The English keys are shared by all supported translations. Grouping them
+// separately also improves compression of the text in each language.
+fn write_table<'a>(
+    file: PathBuf,
+    rows: impl ExactSizeIterator<Item = &'a String>,
+) -> io::Result<()> {
     use flate2::{Compression, write::ZlibEncoder};
-    use std::{collections::BTreeMap, fs, io::Write};
+    use std::io::Write;
+    let count = rows.len();
+    let mut payload = Vec::new();
+    for text in rows {
+        assert!(
+            !text.is_empty() && !text.contains('\0'),
+            "Invalid entry in {file:?}"
+        );
+        payload.extend_from_slice(text.as_bytes());
+        payload.push(0);
+    }
+    assert!(
+        (1..=65535).contains(&count) && payload.len() <= 8 * 1024 * 1024,
+        "Language table too large: {file:?}"
+    );
+    let mut out = (payload.len() as u32).to_le_bytes().to_vec();
+    out.extend_from_slice(&(count as u32).to_le_bytes());
+    let mut encoder = ZlibEncoder::new(out, Compression::best());
+    encoder.write_all(&payload)?;
+    std::fs::write(file, encoder.finish()?)
+}
+
+fn build_languages() -> io::Result<()> {
+    use std::{collections::BTreeMap, fs};
     println!("cargo:rerun-if-changed=locales");
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     let mut keys = None;
@@ -88,14 +114,14 @@ fn build_languages() -> io::Result<()> {
                 "Placeholder mismatch for {key} in {path:?}"
             );
         }
-        let mut encoder = ZlibEncoder::new(Vec::new(), Compression::best());
-        encoder.write_all(&serde_json::to_vec(&strings)?)?;
-        fs::write(
+        write_table(
             out.join(path.file_name().unwrap()).with_extension("z"),
-            encoder.finish()?,
+            strings.values(),
         )?;
     }
-    Ok(())
+    let keys =
+        keys.ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "No language catalogs"))?;
+    write_table(out.join("messages.z"), keys.iter())
 }
 
 fn main() -> io::Result<()> {
