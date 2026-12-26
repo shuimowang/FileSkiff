@@ -1,6 +1,8 @@
 //! One-shot CLI clients, independent of the desktop renderer and optional
 //! third-party protocol. Acknowledgements always belong to one request.
 mod help;
+mod present;
+pub(crate) use present::Origin;
 pub(crate) mod transport;
 mod windows;
 use crate::{
@@ -625,7 +627,9 @@ pub(crate) fn open_from_desktop(
     select: bool,
     roots: &[String],
 ) -> std::result::Result<(), String> {
+    let origin = Origin::capture();
     let mut options = Options {
+        wait: true,
         from_desktop: true,
         mode: Mode::Reuse,
         ..Default::default()
@@ -637,13 +641,11 @@ pub(crate) fn open_from_desktop(
     for root in roots {
         options.launch.extend(["--index-root".into(), root.clone()]);
     }
-    let budget = Budget {
-        start: Instant::now(),
-        limit: Duration::from_millis(DEFAULT_TIMEOUT),
-        state: AtomicU8::new(0),
-    };
-    let reply = perform(options, unique(), &budget).map_err(|failure| failure.message)?;
+    let start = Instant::now();
+    let limit = Duration::from_millis(DEFAULT_TIMEOUT);
+    let reply = invoke_bounded(Ok(options), unique(), start, limit);
     if reply["ok"] == true {
+        origin.finish(&reply, roots, start + limit);
         return Ok(());
     }
     Err(reply["message"]
@@ -710,6 +712,85 @@ pub(crate) fn handles(args: &[String]) -> bool {
         )
     })
 }
+fn invoke_bounded(parsed: Result<Options>, id: String, start: Instant, limit: Duration) -> Value {
+    let budget = Arc::new(Budget {
+        start,
+        limit,
+        state: AtomicU8::new(0),
+    });
+    let (tx, rx) = mpsc::sync_channel(1);
+    let run_budget = budget.clone();
+    let worker_id = id.clone();
+    let _ = std::thread::Builder::new()
+        .name("fileskiff-cli".into())
+        .spawn(move || {
+            let result = parsed.and_then(|opts| perform(opts, worker_id, &run_budget));
+            let _ = tx.send(result);
+        });
+    let mut body = match rx.recv_timeout(budget.remaining().unwrap_or_default()) {
+        Ok(Ok(reply)) => reply,
+        Ok(Err(error)) => error.json(budget.uncommitted()),
+        Err(mpsc::RecvTimeoutError::Timeout) => Failure::timeout().json(budget.cancel()),
+        Err(_) => {
+            Failure::failed("Command processor ended unexpectedly.").json(budget.uncommitted())
+        }
+    };
+    body["requestId"] = json!(id);
+    body
+}
+
+fn can_open_separately(reply: &Value) -> bool {
+    reply["ok"] == false
+        && reply["safeToRetry"] == true
+        && matches!(
+            reply["error"].as_str(),
+            Some("busy" | "tab_limit" | "window_not_found" | "not_ready")
+        )
+}
+
+// The Shell hands us an ordinary directory and optionally some selected
+// children. Keep a valid directory target when the last download disappears.
+// Do not automatically retry a caller's explicit CLI or HWND request.
+pub(crate) fn open_from_shell(folder: String, items: Vec<String>, origin: Origin) -> i32 {
+    let start = Instant::now();
+    let limit = Duration::from_millis(DEFAULT_TIMEOUT);
+    let mut launch = vec!["--open".to_string(), folder];
+    let missing = if items.is_empty() {
+        Missing::Fail
+    } else {
+        launch.push("--select".into());
+        launch.extend(items);
+        Missing::Skip
+    };
+    let attempt = |mode, paths| {
+        invoke_bounded(
+            Ok(Options {
+                mode,
+                launch: paths,
+                missing,
+                wait: true,
+                quiet: true,
+                ..Default::default()
+            }),
+            unique(),
+            start,
+            limit,
+        )
+    };
+    let mut reply = attempt(Mode::Reuse, launch.clone());
+    // New budget state, same deadline. The first host positively rejected
+    // this request before touching the document, tab or pending operation.
+    if can_open_separately(&reply) && start.elapsed() < limit {
+        reply = attempt(Mode::NewWindow, launch);
+    }
+    if reply["ok"] == true {
+        origin.finish(&reply, &[], start + limit);
+        return 0;
+    }
+    let code = reply["error"].as_str().unwrap_or("launch_failed");
+    launch::print_message(reply["message"].as_str().unwrap_or(code), true);
+    exit_code(code)
+}
 pub(crate) fn run(mut args: Vec<String>) -> i32 {
     let start = Instant::now();
     if args.first().is_some_and(|s| s == "--cli") {
@@ -763,29 +844,7 @@ pub(crate) fn run(mut args: Vec<String>) -> i32 {
         .ok()
         .and_then(|o| o.timeout)
         .unwrap_or(DEFAULT_TIMEOUT);
-    let budget = Arc::new(Budget {
-        start,
-        limit: Duration::from_millis(ms),
-        state: AtomicU8::new(0),
-    });
-    let (tx, rx) = mpsc::sync_channel(1);
-    let run_budget = budget.clone();
-    let worker_id = id.clone();
-    let _ = std::thread::Builder::new()
-        .name("fileskiff-cli".into())
-        .spawn(move || {
-            let result = parsed.and_then(|opts| perform(opts, worker_id, &run_budget));
-            let _ = tx.send(result);
-        });
-    let mut body = match rx.recv_timeout(budget.remaining().unwrap_or_default()) {
-        Ok(Ok(reply)) => reply,
-        Ok(Err(error)) => error.json(budget.uncommitted()),
-        Err(mpsc::RecvTimeoutError::Timeout) => Failure::timeout().json(budget.cancel()),
-        Err(_) => {
-            Failure::failed("Command processor ended unexpectedly.").json(budget.uncommitted())
-        }
-    };
-    body["requestId"] = json!(id);
+    let body = invoke_bounded(parsed, id, start, Duration::from_millis(ms));
     let code = if body["ok"] == true {
         0
     } else {
@@ -814,6 +873,24 @@ pub(crate) fn run(mut args: Vec<String>) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn shell_opens_separately_only_after_an_explicit_safe_refusal() {
+        for code in ["busy", "tab_limit", "window_not_found", "not_ready"] {
+            assert!(can_open_separately(
+                &json!({"ok":false,"error":code,"safeToRetry":true})
+            ));
+            assert!(!can_open_separately(&json!({"ok":false,"error":code})));
+            assert!(!can_open_separately(
+                &json!({"ok":false,"error":code,"safeToRetry":false})
+            ));
+        }
+        for code in ["timeout", "launch_failed", "access_denied", "not_found"] {
+            assert!(!can_open_separately(
+                &json!({"ok":false,"error":code,"safeToRetry":true})
+            ));
+        }
+        assert!(!can_open_separately(&json!({"ok":true,"foreground":false})));
+    }
 
     #[test]
     fn archive_request_routes_to_one_foreground_panel() {

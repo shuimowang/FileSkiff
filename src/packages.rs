@@ -493,6 +493,10 @@ impl References {
     }
 
     fn integration(&mut self) -> io::Result<()> {
+        // A moved or customized directory command may still reference an old package.
+        self.paths.push(
+            query_string(r"Software\Classes\Directory\shell\open\command", "")?.to_lowercase(),
+        );
         for (key, name) in shell_menu::references() {
             self.paths.push(query_string(&key, name)?.to_lowercase());
         }

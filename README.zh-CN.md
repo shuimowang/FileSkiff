@@ -2,11 +2,27 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[下载 FileSkiff.exe · Windows x64 · 28.12 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.101/FileSkiff.exe) · [2.0.0-preview.101 发布说明](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.101) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.101/SHA256SUMS.txt)
+[下载 FileSkiff.exe · Windows x64 · 28.22 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.105/FileSkiff.exe) · [2.0.0-preview.105 发布说明](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.105) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.105/SHA256SUMS.txt)
 
 青屿把文件搜索、预览和整理放在同一个 Windows 窗口里。按 **Ctrl+F** 找文件，按 **空格** 看内容，用 **F3** 把散落在不同目录的项目放到暂存栏，最后选好目标文件夹再一起复制。
 
-## 本次更新 · 右键菜单与压缩包关联（preview.101）
+## 本次更新 · 用青屿直接打开文件夹和定位文件（preview.105）
+
+按 **F10**，在「设置 → 系统集成」中开启「用青屿直接打开文件夹」。Windows 会把当前用户的普通文件夹打开请求交给青屿。即使已从托盘退出青屿，这项设置仍然生效。
+
+![系统集成里的普通文件夹直开与管理员应用请求开关](docs/screenshots/zh-direct-105.png)
+
+在 Chrome 下载记录里点「在文件夹中显示」，青屿会直接打开所在目录并选中刚下载的文件。已有对应标签页时会优先复用，窗口最小化时会还原。如果你正开着设置页，或标签页已满，青屿可以另开窗口，保留手头的操作。
+
+![青屿打开下载文件所在的目录，并在文件列表中选中该文件](docs/screenshots/zh-reveal-105.png)
+
+需要从管理员工具定位文件时，再开启「**接收管理员应用的请求**」。安装或移除组件时，用当前登录账户确认 Windows 的 UAC 提示。青屿仍以普通权限运行，只能查看当前账户有权访问的内容。
+
+直接指定 `explorer.exe` 的软件、控制面板等虚拟位置仍可能打开 Windows 资源管理器。
+
+要恢复 Windows 原来的文件夹打开方式，请关闭直开选项和「接收资源管理器窗口（兼容模式）」。**Win+E** 可单独设置。
+
+## 右键菜单与压缩包关联（preview.101）
 
 ### 自定义「青屿」子菜单
 
@@ -32,9 +48,9 @@
 2. 此预览版未签名，Windows 可能提示「未知发布者」。可用 PowerShell 运行 `Get-FileHash .\FileSkiff.exe -Algorithm SHA256`，与下方校验值核对。
 3. 首次向导可选择启用青屿桌面、将 `fileskiff` 加入用户 PATH。也可以先跳过，之后点侧栏底部的「设置」或按 **F10**。语言默认跟随系统，支持简体中文、繁体中文、英语、日语和韩语。
 
-**2.0.0-preview.101 · SHA-256**
+**2.0.0-preview.105 · SHA-256**
 
-`F3E2BDB344B11C00CBBC5F10BD960F45C985825DD8B291475E7A0B70D6C19515`
+`ed4023ce85d3b5306a5440363dc74a47031c84d12c367ad0b67f853f21ad00d0`
 
 ## 文件夹监控
 
@@ -173,10 +189,10 @@
 
 ## 与其他应用协作
 
-### 文件夹接管与快捷键（preview.100）
+### 兼容模式与 Win+E
 
-- **打开文件夹**　在「设置 → 系统集成」开启「用青屿打开文件夹」，其他应用新开的普通文件夹和可识别的「在文件夹中显示」会转到青屿。资源管理器可能短暂出现，青屿核对目录和选区后才会关闭新窗口。已有窗口及其中新开的标签页保持原样。
-- **Win+E 和资源管理器图标**　可以只启用 Win+E，也可以点「同时启用图标」，让新开的「主页」或「此电脑」唤出青屿。点击任务栏上已有的资源管理器窗口仍会切回该窗口。两项集成都可独立关闭，从托盘退出青屿后均停止生效。
+- **接收资源管理器窗口（兼容模式）**　有些应用会直接启动资源管理器。开启此项后，青屿可接收这类应用新开的文件夹窗口，原生窗口可能短暂出现。青屿核对目录和选区、确认目标窗口已到前台后，才会关闭新开的原生窗口。已有窗口及其中的标签页保持原样。
+- **Win+E 和资源管理器图标**　可以只启用 Win+E，也可以点「同时启用图标」，让新开的「主页」或「此电脑」唤出青屿。点击任务栏上已有的资源管理器窗口仍会切回该窗口。从托盘退出青屿后，兼容模式和 Win+E 集成会停止，直开设置仍然生效。
 
 ### 更多集成
 
@@ -208,7 +224,7 @@ fileskiff --query active --json
 在 Windows x64 安装 [Rust stable MSVC](https://rustup.rs/)、Visual Studio Build Tools 的「使用 C++ 的桌面开发」工作负载及 Windows SDK，在开发者 PowerShell 中运行以下命令。
 
 ```powershell
-git clone --branch v2.0.0-preview.101 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.105 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1

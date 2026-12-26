@@ -106,7 +106,17 @@ pub(super) fn user() -> Result<String> {
 }
 
 // Do not bind to a different administrator supplied in a credential prompt.
-pub(super) fn installer_user() -> Result<String> {
+pub(crate) fn installer_user() -> Result<String> {
+    desktop_account(true)
+}
+
+// A local bridge must be bound to the interactive account even when only
+// reading its status. Installation and removal additionally require elevation.
+pub(crate) fn desktop_user() -> Result<String> {
+    desktop_account(false)
+}
+
+fn desktop_account(require_admin: bool) -> Result<String> {
     let (user, admin) = identity(unsafe { GetCurrentProcess() })?;
     let mut pid = 0;
     let shell = unsafe { GetShellWindow() };
@@ -117,7 +127,10 @@ pub(super) fn installer_user() -> Result<String> {
         )
         .to_owned()
     };
-    if !admin || shell.is_null() || unsafe { GetWindowThreadProcessId(shell, &mut pid) } == 0 {
+    if (require_admin && !admin)
+        || shell.is_null()
+        || unsafe { GetWindowThreadProcessId(shell, &mut pid) } == 0
+    {
         return Err(mismatch());
     }
     let shell = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
@@ -131,11 +144,11 @@ pub(super) fn installer_user() -> Result<String> {
     Ok(user)
 }
 
-pub(super) fn wide(path: &Path) -> Vec<u16> {
+pub(crate) fn wide(path: &Path) -> Vec<u16> {
     path.as_os_str().encode_wide().chain(Some(0)).collect()
 }
 
-pub(super) fn program_files() -> Result<PathBuf> {
+pub(crate) fn program_files() -> Result<PathBuf> {
     let mut raw = null_mut();
     let status =
         unsafe { SHGetKnownFolderPath(&FOLDERID_ProgramFilesX64, 0, null_mut(), &mut raw) };
@@ -232,7 +245,7 @@ fn check_acl(file: &File) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn directory(path: &Path) -> Result<File> {
+pub(crate) fn directory(path: &Path) -> Result<File> {
     let file = OpenOptions::new()
         .access_mode(READ_CONTROL | FILE_READ_ATTRIBUTES)
         .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
@@ -250,7 +263,7 @@ pub(super) fn directory(path: &Path) -> Result<File> {
     Ok(file)
 }
 
-pub(super) fn read(path: &Path, max: u64) -> Result<Vec<u8>> {
+pub(crate) fn read(path: &Path, max: u64) -> Result<Vec<u8>> {
     let mut file = OpenOptions::new()
         .access_mode(GENERIC_READ)
         .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
@@ -273,7 +286,7 @@ pub(super) fn read(path: &Path, max: u64) -> Result<Vec<u8>> {
 
 // Explicit owner and DACL at creation so even an administrator with a split
 // token cannot change the service via the ordinary desktop account.
-pub(super) fn create(path: &Path, bytes: Option<&[u8]>) -> Result<()> {
+pub(crate) fn create(path: &Path, bytes: Option<&[u8]>) -> Result<()> {
     let mut raw = null_mut();
     if unsafe {
         ConvertStringSecurityDescriptorToSecurityDescriptorW(

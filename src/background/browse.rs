@@ -493,7 +493,7 @@ fn handoff(item: Opened, routes: Routes, live: &AtomicBool) {
     }
     unsafe {
         if item.since.elapsed() > Duration::from_secs(9)
-            || ![h, dest].contains(&GetForegroundWindow())
+            || GetForegroundWindow() != dest
             || !idle(h)
             || IsWindowVisible(dest) == 0
             || IsIconic(dest) != 0

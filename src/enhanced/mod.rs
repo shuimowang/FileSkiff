@@ -1,7 +1,7 @@
 //! Optional MFT scheduling service. Only the ordinary FileSkiff process can
 //! enumerate names or open the per-user index. The service returns coarse
 //! preallocation and queue weights, never names, paths or usable file IDs.
-mod install;
+pub(crate) mod install;
 #[path = "../../tools/index_service/pipe.rs"]
 mod pipe;
 #[path = "../../tools/index_service/protocol.rs"]

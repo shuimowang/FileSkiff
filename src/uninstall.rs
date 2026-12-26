@@ -424,6 +424,7 @@ pub(crate) fn run() -> Result<(), String> {
         return Ok(());
     }
     let finalizer = Recycle::prepare(&exe)?;
+    crate::shell_menu::admin::remove_if_owned()?;
     crate::enhanced::remove_if_owned()?;
     crate::background::stop_for_uninstall(&exe)?;
     integration.apply(remove_links)?;

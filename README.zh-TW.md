@@ -2,11 +2,27 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[下載 FileSkiff.exe · Windows x64 · 28.12 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.101/FileSkiff.exe) · [2.0.0-preview.101 版本說明](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.101) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.101/SHA256SUMS.txt)
+[下載 FileSkiff.exe · Windows x64 · 28.22 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.105/FileSkiff.exe) · [2.0.0-preview.105 版本說明](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.105) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.105/SHA256SUMS.txt)
 
 青嶼是以 Rust 和 GPUI 開發的 Windows 檔案管理器。按 **Ctrl+F** 尋找檔案，按 **空白鍵** 確認內容，再用 **F3** 開啟暫存欄。先收集散落在各資料夾的檔案，選好目的地後再一起複製。
 
-## 本次更新 · 右鍵選單與壓縮檔關聯（preview.101）
+## 本次更新 · 用青嶼直接開啟資料夾並選取檔案（preview.105）
+
+按 **F10**，在「設定 → 系統整合」開啟「用青嶼直接開啟資料夾」。Windows 會將目前使用者開啟一般資料夾的要求交給青嶼處理。即使從系統匣結束青嶼，這項設定仍然有效。
+
+![系統整合設定中的直接開啟資料夾與接收系統管理員應用程式要求選項](docs/screenshots/tw-direct-105.png)
+
+在 Chrome 的下載記錄中按一下「在資料夾中顯示」，青嶼會直接開啟所在資料夾並選取下載的檔案。若已有對應的分頁，青嶼會切回該分頁，視窗已最小化時則會還原。若正在使用設定頁或分頁數已達上限，青嶼可另開視窗，保留目前的工作。
+
+![青嶼開啟下載檔案所在的資料夾，並在清單中選取該檔案](docs/screenshots/tw-reveal-105.png)
+
+若要從以系統管理員身分執行的工具定位檔案，請再開啟「**接收系統管理員應用程式的要求**」。安裝或移除元件時，請用目前登入的帳戶確認 Windows 的 UAC 提示。青嶼仍以一般使用者權限執行，僅能查看帳戶有權存取的內容。
+
+直接啟動 `explorer.exe` 的程式或控制台等虛擬位置仍可能開啟 Windows 檔案總管。
+
+若要還原 Windows 原本開啟資料夾的方式，請關閉直接開啟選項及「接收檔案總管視窗（相容模式）」。**Win+E** 可另行設定。
+
+## 右鍵選單與壓縮檔關聯（preview.101）
 
 ### 自訂「青嶼」子選單
 
@@ -32,9 +48,9 @@
 2. 此預覽版**尚未簽署**，Windows 可能顯示「未知的發行者」。在 PowerShell 執行 `Get-FileHash .\FileSkiff.exe -Algorithm SHA256`，即可與下方的雜湊值比對。
 3. 初次啟動時，可選擇啟用青嶼桌面，或將 `fileskiff` 加入使用者 PATH。之後可按側邊欄底部的「設定」或按 **F10** 調整。語言預設跟隨系統，支援繁體中文、簡體中文、英文、日文和韓文。
 
-**FileSkiff.exe 2.0.0-preview.101 的 SHA-256**
+**FileSkiff.exe 2.0.0-preview.105 的 SHA-256**
 
-`F3E2BDB344B11C00CBBC5F10BD960F45C985825DD8B291475E7A0B70D6C19515`
+`ed4023ce85d3b5306a5440363dc74a47031c84d12c367ad0b67f853f21ad00d0`
 
 ## 資料夾監看
 
@@ -173,10 +189,10 @@
 
 ## 與其他應用程式整合
 
-### 開啟資料夾與快速鍵（preview.100）
+### 相容模式與 Win+E
 
-- **開啟資料夾**　在「設定 → 系統整合」開啟「用青嶼開啟資料夾」，其他應用程式新開的一般資料夾和支援的「在資料夾中顯示」請求會轉到青嶼。檔案總管可能短暫出現，青嶼確認路徑和選取項目後才會關閉新視窗。現有視窗及其中新增的索引標籤會保留。
-- **Win+E 和檔案總管圖示**　可只啟用 Win+E，也可選「同時啟用圖示」，讓新開的「首頁」或「本機」視窗喚出青嶼。按一下工作列上已有的視窗仍會切回該視窗。兩項整合可分別關閉，從系統匣結束青嶼後都會停止運作。
+- **接收檔案總管視窗（相容模式）**　若應用程式直接啟動檔案總管，青嶼可接收新開啟的資料夾視窗。檔案總管可能短暫出現。青嶼會核對資料夾與選取項目，確認目標視窗已在前景，才關閉新開啟的檔案總管視窗。原有視窗與分頁會保留。
+- **Win+E 和檔案總管圖示**　可只啟用 Win+E，也可選「同時啟用圖示」，讓新開的「首頁」或「本機」視窗喚出青嶼。按一下工作列上已有的視窗仍會切回該視窗。從系統匣結束青嶼後，相容模式和 Win+E 整合會停止，直接開啟資料夾的設定仍然有效。
 
 ### 其他整合功能
 
@@ -208,7 +224,7 @@ fileskiff --query active --json
 請在 Windows x64 安裝 [Rust stable MSVC](https://rustup.rs/)、Visual Studio Build Tools 的「使用 C++ 的桌面開發」工作負載和 Windows SDK，然後在開發人員 PowerShell 執行以下命令。
 
 ```powershell
-git clone --branch v2.0.0-preview.101 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.105 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1

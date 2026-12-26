@@ -32,6 +32,7 @@ mod previews;
 mod profile_cleanup;
 mod quicker;
 mod recent;
+mod reveal;
 mod shelf;
 mod shell_menu;
 mod startup;
@@ -172,6 +173,76 @@ fn main() {
     i18n::select(i18n::FOLLOW_SYSTEM);
     let mut arguments = std::env::args().skip(1);
     let command = arguments.next();
+    if matches!(
+        command.as_deref(),
+        Some("--fileskiff-folder-install" | "--fileskiff-folder-remove")
+    ) {
+        if arguments.len() != 0 {
+            std::process::exit(2)
+        }
+        let install = command.as_deref() == Some("--fileskiff-folder-install");
+        if let Err(code) = shell_menu::admin::elevated(install) {
+            std::process::exit(code)
+        }
+        return;
+    }
+    if command.as_deref() == Some("--fileskiff-folder-com") {
+        if arguments.len() != 1
+            || !arguments
+                .next()
+                .is_some_and(|a| a.eq_ignore_ascii_case("-Embedding"))
+        {
+            std::process::exit(2);
+        }
+        if shell_menu::admin::serve().is_err() {
+            std::process::exit(1)
+        }
+        return;
+    }
+    if command.as_deref() == Some("--folder-handler")
+        || (command.as_deref() == Some("--cli")
+            && std::env::args().nth(2).as_deref() == Some("--folder-handler"))
+    {
+        if command.as_deref() == Some("--cli") {
+            arguments.next();
+        }
+        let result = match arguments.next().filter(|_| arguments.len() == 0).as_deref() {
+            Some("status") => shell_menu::direct::status(),
+            Some("enable") => shell_menu::direct::set(true),
+            Some("disable") => shell_menu::direct::set(false),
+            Some("admin-status") => shell_menu::admin::status(),
+            Some("admin-enable") => shell_menu::admin::set(true, 0),
+            Some("admin-disable") => shell_menu::admin::set(false, 0),
+            _ => {
+                eprintln!(
+                    "fileskiff --folder-handler status|enable|disable|admin-status|admin-enable|admin-disable"
+                );
+                std::process::exit(2)
+            }
+        };
+        match result {
+            Ok(value) => {
+                println!("{value}");
+                return;
+            }
+            Err(message) => {
+                eprintln!("{message}");
+                std::process::exit(1)
+            }
+        }
+    }
+    if command.as_deref() == Some("--fileskiff-browse")
+        || (command.as_deref() == Some("--cli")
+            && std::env::args().nth(2).as_deref() == Some("--fileskiff-browse"))
+    {
+        if command.as_deref() == Some("--cli") {
+            arguments.next();
+        }
+        let Some(path) = arguments.next().filter(|_| arguments.len() == 0) else {
+            std::process::exit(2)
+        };
+        std::process::exit(reveal::run(&path));
+    }
     if command.as_deref() == Some("--fileskiff-selection") {
         i18n::select(
             preferences::saved_language(&get_profile().join("Rust")).unwrap_or(i18n::FOLLOW_SYSTEM),

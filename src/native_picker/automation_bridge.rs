@@ -547,23 +547,13 @@ impl Workspace {
                 viewer.update(cx, |v, cx| v.close(w, cx));
             }
             self.drawer = false;
-            // Avoid toggling an already maximized window back to normal.
-            use windows_sys::Win32::UI::WindowsAndMessaging::{
-                IsIconic, IsWindowVisible, SW_MAXIMIZE, SW_RESTORE, SW_SHOW, SetForegroundWindow,
-                ShowWindowAsync,
-            };
-            unsafe {
-                let h = hwnd as _;
-                if req.maximized {
-                    ShowWindowAsync(h, SW_MAXIMIZE);
-                } else if IsIconic(h) != 0 {
-                    ShowWindowAsync(h, SW_RESTORE);
-                } else if IsWindowVisible(h) == 0 {
-                    ShowWindowAsync(h, SW_SHOW);
-                }
-                SetForegroundWindow(h);
-            }
-            w.activate_window();
+            let origin = cli::Origin::capture();
+            let maximize = req.maximized;
+            cx.foreground_executor()
+                .spawn(async move {
+                    origin.show_owned(hwnd, maximize);
+                })
+                .detach();
         }
         let mut session = self.current().read(cx).session.clone();
         session.config = Value::Null;

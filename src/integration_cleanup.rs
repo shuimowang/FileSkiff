@@ -221,6 +221,7 @@ fn collect_links(exe: &Path, roots: &[PathBuf]) -> (Vec<CheckedFile>, bool) {
 pub(crate) struct Plan {
     path: Option<path_entry::Cleanup>,
     menu: Option<shell_menu::Cleanup>,
+    direct: Option<shell_menu::direct::Cleanup>,
     login: Option<login::Cleanup>,
     shortcuts: Vec<CheckedFile>,
     warnings: Vec<String>,
@@ -239,6 +240,7 @@ pub(crate) fn inspect(exe: &Path) -> Result<Plan> {
         warnings.push(t("命令注册属于其他安装或无法验证，已保留。","The command registration belongs to another installation or could not be verified. It will be kept.").into());
         None
     });
+    let direct = shell_menu::direct::cleanup(exe)?;
     let (menu, other) = shell_menu::cleanup(exe).unwrap_or((None, true));
     if other {
         warnings.push(t("其他安装或无法验证的右键菜单项将保留。","Context menu entries for other installations or with unknown ownership will be kept.").into());
@@ -260,6 +262,7 @@ pub(crate) fn inspect(exe: &Path) -> Result<Plan> {
     Ok(Plan {
         path,
         menu,
+        direct,
         login,
         shortcuts,
         warnings,
@@ -268,7 +271,7 @@ pub(crate) fn inspect(exe: &Path) -> Result<Plan> {
 
 impl Plan {
     pub(crate) fn view(&self) -> Value {
-        json!({"path":self.path.is_some(),"menu":self.menu.is_some(),"login":self.login.is_some(),
+        json!({"path":self.path.is_some(),"menu":self.menu.is_some()||self.direct.is_some(),"direct":self.direct.is_some(),"login":self.login.is_some(),
             "shortcuts":self.shortcuts.iter().map(|f|f.path.to_string_lossy()).collect::<Vec<_>>(),
             "warnings":self.warnings})
     }
@@ -282,7 +285,11 @@ impl Plan {
         } else {
             Vec::new()
         };
-        if self.path.is_some() || self.menu.is_some() || self.login.is_some() {
+        if self.path.is_some()
+            || self.menu.is_some()
+            || self.login.is_some()
+            || self.direct.is_some()
+        {
             let tx = Transaction::begin()?;
             if let Some(login) = &self.login {
                 login.stage(&tx)?;
@@ -291,8 +298,11 @@ impl Plan {
             if let Some(menu) = &self.menu {
                 menu.stage(&tx)?;
             }
+            if let Some(direct) = &self.direct {
+                direct.stage(&tx)?;
+            }
             tx.commit()?;
-            if self.menu.is_some() {
+            if self.menu.is_some() || self.direct.is_some() {
                 shell_menu::notify();
             }
             if let Some(command) = command {
@@ -336,6 +346,7 @@ mod tests {
         Plan {
             path: None,
             menu: None,
+            direct: None,
             login: None,
             shortcuts,
             warnings: if other {

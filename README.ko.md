@@ -2,11 +2,27 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[FileSkiff.exe 다운로드 · Windows x64 · 28.12 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.101/FileSkiff.exe) · [2.0.0-preview.101 릴리스 노트](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.101) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.101/SHA256SUMS.txt)
+[FileSkiff.exe 다운로드 · Windows x64 · 28.22 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.105/FileSkiff.exe) · [2.0.0-preview.105 릴리스 노트](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.105) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.105/SHA256SUMS.txt)
 
 FileSkiff는 Rust와 GPUI로 만든 Windows 파일 관리자입니다. **Ctrl+F**로 파일을 찾고 **스페이스바**로 내용을 확인하세요. 여러 폴더에 흩어진 파일은 **F3**으로 연 임시 목록에 모아 두었다가 대상 폴더를 정한 뒤 한꺼번에 복사할 수 있습니다.
 
-## preview.101의 새 기능 · 바로 가기 메뉴와 압축 파일 연결
+## preview.105 · FileSkiff에서 폴더 바로 열기 및 파일 선택
+
+**F10**을 누르고 **설정 → 시스템 통합**에서 **FileSkiff로 폴더 바로 열기**를 켭니다. 현재 Windows 계정으로 일반 폴더를 열면 FileSkiff가 실행됩니다. 트레이에서 FileSkiff를 종료해도 이 설정은 유지됩니다.
+
+![폴더 바로 열기와 관리자 권한 앱의 요청 받기 설정](docs/screenshots/ko-direct-105.png)
+
+Chrome 다운로드 목록에서 **폴더에 표시**를 누르면 FileSkiff가 저장 폴더를 열고 다운로드한 파일을 선택합니다. 이미 열려 있는 폴더라면 해당 탭으로 전환하고, 창이 최소화되어 있으면 복원합니다. 설정을 열어 두었거나 탭 수가 한도에 도달한 경우에는 기존 작업을 그대로 두고 별도 창에서 열 수 있습니다.
+
+![FileSkiff에서 다운로드한 파일이 선택된 저장 폴더](docs/screenshots/ko-reveal-105.png)
+
+관리자 권한으로 실행하는 도구에서 파일 위치를 열려면 **관리자 권한 앱의 요청 받기**도 켜세요. 구성 요소를 설치하거나 제거할 때 현재 로그인한 계정으로 Windows UAC 요청을 승인하세요. FileSkiff는 일반 권한으로 실행되며 파일 접근 권한은 바뀌지 않습니다.
+
+`explorer.exe`를 직접 실행하는 앱이나 제어판 같은 가상 위치에서는 Windows 파일 탐색기가 열릴 수 있습니다.
+
+Windows의 원래 동작으로 되돌리려면 폴더 바로 열기와 **파일 탐색기 창 이어받기(호환 모드)**를 모두 끄세요. **Win+E**는 별도로 설정할 수 있습니다.
+
+## 바로 가기 메뉴와 압축 파일 연결 (preview.101)
 
 ### 자주 쓰는 명령을 마우스 오른쪽 단추 메뉴에 추가하기
 
@@ -32,9 +48,9 @@ FileSkiff는 Rust와 GPUI로 만든 Windows 파일 관리자입니다. **Ctrl+F*
 2. 이 미리 보기 버전은 **디지털 서명이 없습니다**. Windows에서 게시자를 알 수 없다는 메시지가 표시될 수 있습니다. PowerShell에서 `Get-FileHash .\FileSkiff.exe -Algorithm SHA256`을 실행하고 아래 해시와 비교하세요.
 3. 처음 시작할 때 FileSkiff 바탕 화면을 켜거나 사용자 PATH에 `fileskiff`를 추가할 수 있습니다. 두 설정 모두 나중에 사이드바 아래의 설정 또는 **F10**으로 변경할 수 있습니다. 표시 언어는 기본적으로 시스템을 따르며 한국어, 영어, 일본어, 중국어 간체와 번체를 지원합니다.
 
-**FileSkiff.exe 2.0.0-preview.101의 SHA-256**
+**FileSkiff.exe 2.0.0-preview.105의 SHA-256**
 
-`F3E2BDB344B11C00CBBC5F10BD960F45C985825DD8B291475E7A0B70D6C19515`
+`ed4023ce85d3b5306a5440363dc74a47031c84d12c367ad0b67f853f21ad00d0`
 
 ## 폴더 감시
 
@@ -173,10 +189,10 @@ FileSkiff는 Rust와 GPUI로 만든 Windows 파일 관리자입니다. **Ctrl+F*
 
 ## 다른 프로그램과 연동
 
-### 폴더 열기와 바로 가기 키(preview.100)
+### 호환 모드와 Win+E
 
-- **폴더 열기**　**설정 → 시스템 통합**에서 **FileSkiff로 폴더 열기**를 켜면 다른 프로그램에서 새 창으로 여는 폴더와 지원되는 **폴더에 표시** 요청을 FileSkiff에서 처리합니다. 파일 탐색기가 잠시 보일 수 있습니다. 폴더와 선택 항목이 일치할 때만 새 창을 닫습니다. 기존 창과 그 안에서 연 새 탭은 그대로 둡니다.
-- **Win+E 및 파일 탐색기 아이콘**　Win+E만 쓰거나 **아이콘도 사용**을 선택해 새로 열리는 홈 또는 내 PC 창에서 FileSkiff를 불러올 수 있습니다. 작업 표시줄에서 기존 창을 클릭하면 해당 창으로 돌아갑니다. 두 기능은 따로 끌 수 있으며 트레이에서 FileSkiff를 종료하면 모두 중지됩니다.
+- **파일 탐색기 창 이어받기(호환 모드)**　앱이 파일 탐색기를 직접 실행하면 새로 열린 폴더를 FileSkiff에서 이어받을 수 있습니다. 파일 탐색기가 잠깐 보일 수 있습니다. 폴더와 선택 항목이 일치하고 FileSkiff 창이 맨 앞으로 나온 것을 확인한 다음 새 파일 탐색기 창만 닫습니다. 기존 창과 탭은 그대로 유지됩니다.
+- **Win+E 및 파일 탐색기 아이콘**　Win+E만 쓰거나 **아이콘도 사용**을 선택해 새로 열리는 홈 또는 내 PC 창에서 FileSkiff를 불러올 수 있습니다. 작업 표시줄에서 기존 창을 클릭하면 해당 창으로 돌아갑니다. 트레이에서 FileSkiff를 종료하면 호환 모드와 Win+E 통합은 중지되지만 폴더 바로 열기 설정은 유지됩니다.
 
 ### 기타 연동 기능
 
@@ -208,7 +224,7 @@ fileskiff --query active --json
 Windows x64에 [Rust stable MSVC](https://rustup.rs/), Visual Studio Build Tools의 **C++를 사용한 데스크톱 개발** 워크로드와 Windows SDK를 설치합니다. 개발자 PowerShell에서 다음 명령을 실행하세요.
 
 ```powershell
-git clone --branch v2.0.0-preview.101 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.105 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1

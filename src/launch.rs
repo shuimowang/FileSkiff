@@ -370,7 +370,7 @@ pub(crate) fn integration(
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let action = crate::text(args, "action")?;
     let mut value = match action {
-        "status" | "path" | "association" | "defaultApps" => {
+        "status" | "path" | "association" | "defaultApps" | "direct" | "adminFolders" => {
             shell_menu::status().unwrap_or_else(|e| serde_json::json!({"menuError":e}))
         }
         "set" => shell_menu::set(
@@ -385,6 +385,41 @@ pub(crate) fn integration(
         )?,
         _ => return Err(t("未知的系统集成操作。", "Unknown integration action.").into()),
     };
+    let direct = if action == "direct" {
+        let enabled = args["enabled"]
+            .as_bool()
+            .ok_or_else(crate::integration_cleanup::changed)?;
+        Ok(shell_menu::direct::set(enabled)?)
+    } else {
+        shell_menu::direct::status()
+    };
+    match direct {
+        Ok(info) => value["direct"] = info,
+        Err(reason) => value["directError"] = reason.into(),
+    }
+    let admin = if action == "adminFolders" {
+        let enabled = args["enabled"]
+            .as_bool()
+            .ok_or_else(crate::integration_cleanup::changed)?;
+        if enabled
+            && (value["direct"]["enabled"] != true
+                || value["direct"]["conflict"] != false
+                || value["direct"]["stale"] != false)
+        {
+            return Err(t(
+                "请先开启「用青屿直接打开文件夹」。",
+                "Turn on direct folder opening first.",
+            )
+            .into());
+        }
+        Ok(shell_menu::admin::set(enabled, hwnd)?)
+    } else {
+        shell_menu::admin::status()
+    };
+    match admin {
+        Ok(info) => value["adminFolders"] = info,
+        Err(reason) => value["adminFoldersError"] = reason.into(),
+    }
     let association = match action {
         "association" => {
             let formats: Vec<String> =

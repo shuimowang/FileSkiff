@@ -1,7 +1,9 @@
-//! Opt-in Explorer verbs and archive support. Never set a Windows default.
+//! Opt-in Explorer integration. Archive associations never force a default.
 //! Keep the old three locations readable for safe migration and uninstall.
+pub(crate) mod admin;
 pub(crate) mod association;
 mod cascade;
+pub(crate) mod direct;
 pub(crate) mod restore;
 pub(crate) mod selection;
 use crate::i18n::t;

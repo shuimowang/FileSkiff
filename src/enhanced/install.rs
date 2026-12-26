@@ -1,6 +1,6 @@
 //! Opt-in Windows service lifecycle. There are no caller-supplied paths,
 //! service names, binaries, account names or arguments in the elevated entry.
-mod identity;
+pub(crate) mod identity;
 use crate::i18n::t;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};

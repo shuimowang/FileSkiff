@@ -2,11 +2,27 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[Download FileSkiff.exe · Windows x64 · 28.12 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.101/FileSkiff.exe) · [2.0.0-preview.101 release notes](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.101) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.101/SHA256SUMS.txt)
+[Download FileSkiff.exe · Windows x64 · 28.22 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.105/FileSkiff.exe) · [2.0.0-preview.105 release notes](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.105) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.105/SHA256SUMS.txt)
 
 FileSkiff is a Windows file manager built with Rust and GPUI. Find a file with **Ctrl+F**, press **Space** to check its contents, then drag it onto the **F3** shelf. Collect files from several folders before choosing where to copy them.
 
-## New in preview.101 · Explorer commands and archive associations
+## Open folders and reveal files directly in FileSkiff · preview.105
+
+Press **F10**, open **Settings → Integration**, and turn on **Open folders directly in FileSkiff**. Windows will send ordinary folder requests to FileSkiff for your account, even after you quit the app.
+
+![The controls for opening folders directly and accepting requests from elevated apps](docs/screenshots/en-direct-105.png)
+
+In Chrome’s downloads list, choose **Show in folder**. FileSkiff opens the containing folder with the download selected. It reuses a matching tab when possible and restores a minimized window. If Settings is open or the tab limit has been reached, FileSkiff can open a separate window without interrupting your work.
+
+![FileSkiff showing the downloaded file selected in its folder](docs/screenshots/en-reveal-105.png)
+
+If you need to locate files from tools running as administrator, turn on **Accept requests from elevated apps**. Approve the Windows UAC prompt with the signed-in account to install or remove the component. FileSkiff keeps running with standard permissions and can only show content you can access.
+
+Programs that launch `explorer.exe` explicitly and virtual locations such as Control Panel may still open File Explorer.
+
+To restore the normal Windows behavior, turn off direct opening and **File Explorer handoff (compatibility mode)**. You can configure **Win+E** separately.
+
+## Explorer commands and archive associations · preview.101
 
 ### Choose what appears on right-click
 
@@ -32,9 +48,9 @@ To browse an archive on double-click, choose FileSkiff for its format in **Windo
 2. This preview build is **unsigned**. Windows may identify the publisher as unknown. Run `Get-FileHash .\FileSkiff.exe -Algorithm SHA256` in PowerShell and compare the result with the checksum below.
 3. The first-run wizard offers FileSkiff Desktop and a `fileskiff` command on your user PATH. Both are optional. Open Settings at the bottom of the sidebar or press **F10** to revisit them. The interface follows Windows by default and supports English, Simplified Chinese, Traditional Chinese, Japanese and Korean.
 
-**SHA-256 for FileSkiff.exe · 2.0.0-preview.101**
+**SHA-256 for FileSkiff.exe · 2.0.0-preview.105**
 
-`F3E2BDB344B11C00CBBC5F10BD960F45C985825DD8B291475E7A0B70D6C19515`
+`ed4023ce85d3b5306a5440363dc74a47031c84d12c367ad0b67f853f21ad00d0`
 
 ## Folder monitoring
 
@@ -173,10 +189,10 @@ Mapped folders show real files. Closing a tab removes its mapping. Renaming or d
 
 ## Working with other apps
 
-### Folder and shortcut integration (preview.100)
+### Compatibility mode and Win+E
 
-- **Opening folders.** In **Settings → Integration**, enable **Open folders in FileSkiff** for new folder windows and supported **Show in folder** requests. Explorer may appear briefly. FileSkiff checks the folder and selection before closing the new window. Existing Explorer windows and new tabs in them stay open.
-- **Win+E and the File Explorer icon.** Use Win+E alone or choose **Include the icon** to bring up FileSkiff when Explorer opens a new Home or This PC window. Clicking an existing taskbar window still restores it. Each integration has its own switch. Both stop when you quit FileSkiff from the tray.
+- **File Explorer handoff (compatibility mode).** If an app starts File Explorer explicitly, this option can move a newly opened folder into FileSkiff. Explorer may appear briefly. FileSkiff verifies the folder, selection and foreground window before closing that new Explorer window. Existing windows and their tabs stay open.
+- **Win+E and the File Explorer icon.** Use Win+E alone or choose **Include the icon** to bring up FileSkiff when Explorer opens a new Home or This PC window. Clicking an existing taskbar window still restores it. Quitting FileSkiff from the tray stops compatibility mode and the Win+E integration. The direct folder setting stays in effect.
 
 ### More integrations
 
@@ -208,7 +224,7 @@ Closing the last window leaves FileSkiff in the tray so monitoring can continue.
 On Windows x64, install [stable Rust with the MSVC toolchain](https://rustup.rs/), the Visual Studio Build Tools **Desktop development with C++** workload and the Windows SDK. Run these commands in Developer PowerShell.
 
 ```powershell
-git clone --branch v2.0.0-preview.101 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.105 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1

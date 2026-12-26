@@ -789,12 +789,198 @@ impl SystemSettings {
         }
         body
     }
+    fn direct_card(&self, p: Palette, cx: &mut Context<Self>) -> Div {
+        let info = &self.state.shell;
+        let state = &info["direct"];
+        let title = t("用青屿直接打开文件夹", "Open folders directly in FileSkiff");
+        let edit = |enable| Change::Direct {
+            enable,
+            previous: state.clone(),
+        };
+        let writable = direct_writable(info);
+        let stale = writable && state["stale"] == true;
+        let hint = if stale {
+            t(
+                "文件夹打开命令已过期。可绑定当前版本，或移除设置以还原。",
+                "The folder command is out of date. Use this version or remove the setting to restore the previous behavior.",
+            )
+        } else {
+            t(
+                "直接打开普通文件夹，支持从浏览器等应用「在文件夹中显示」并选中文件。退出青屿后仍生效。",
+                "Open regular folders and reveal files from supported apps directly in FileSkiff. Works even after quitting FileSkiff.",
+            )
+        };
+        let controls = if stale {
+            let button = |id: &'static str, label: &'static str, enable, cx: &mut Context<Self>| {
+                let change = edit(enable);
+                gpui_component::button::Button::new(id)
+                    .label(label)
+                    .outline()
+                    .disabled(!self.can_edit())
+                    .on_click(cx.listener(move |s, _, _, cx| {
+                        if s.page == Section::Integration {
+                            s.run(Some(change.clone()), cx);
+                        }
+                    }))
+            };
+            div()
+                .flex()
+                .flex_none()
+                .gap_1()
+                .child(button(
+                    "direct-repair",
+                    t("绑定当前版本", "Use this version"),
+                    true,
+                    cx,
+                ))
+                .child(button("direct-remove", t("移除", "Remove"), false, cx))
+                .into_any_element()
+        } else {
+            let enabled = state["enabled"] == true;
+            self.switch(
+                "direct-open",
+                title,
+                enabled,
+                writable,
+                edit(!enabled),
+                p,
+                cx,
+            )
+            .into_any_element()
+        };
+        let mut group = card(p).child(row(title, hint, "\u{e8da}", controls, p));
+        let error = info["directError"].as_str().or_else(|| {
+            (state["conflict"] == true).then(|| {
+                t(
+                    "已有其他程序设置了文件夹的打开方式，未作更改。",
+                    "Another app manages folder opening. No changes were made.",
+                )
+            })
+        });
+        if let Some(text) = error {
+            group = group.child(
+                note(text.to_owned(), p)
+                    .pl(px(28.))
+                    .pb_3()
+                    .text_color(p.danger),
+            );
+        }
+        group
+            .child(separator(p))
+            .child(self.admin_folders_row(p, cx))
+    }
+    fn admin_folders_row(&self, p: Palette, cx: &mut Context<Self>) -> Div {
+        let info = &self.state.shell;
+        let state = &info["adminFolders"];
+        let title = t("接收管理员应用的请求", "Accept requests from elevated apps");
+        let hint = t(
+            "允许以管理员身份运行的应用打开普通文件夹和定位文件。安装或移除组件需要 UAC 授权，青屿仍以普通权限运行。",
+            "Apps running as administrator can open folders and locate files. Installing or removing the component requires UAC approval. FileSkiff keeps running with standard permissions.",
+        );
+        let edit = |enable| Change::AdminFolders {
+            enable,
+            previous: state.clone(),
+        };
+        let enabled = state["enabled"] == true;
+        let installed = state["installed"] == true;
+        let controls = if installed && !enabled && admin_folders_allowed(info, false) {
+            let button = |id: &'static str, label: &'static str, enable, cx: &mut Context<Self>| {
+                let change = edit(enable);
+                gpui_component::button::Button::new(id)
+                    .label(label)
+                    .outline()
+                    .disabled(!self.can_edit() || !admin_folders_allowed(info, enable))
+                    .on_click(cx.listener(move |s, _, _, cx| {
+                        if s.page == Section::Integration {
+                            s.run(Some(change.clone()), cx);
+                        }
+                    }))
+            };
+            div()
+                .flex()
+                .flex_none()
+                .gap_1()
+                .child(button(
+                    "admin-folders-repair",
+                    t("修复", "Repair"),
+                    true,
+                    cx,
+                ))
+                .child(button(
+                    "admin-folders-remove",
+                    t("移除", "Remove"),
+                    false,
+                    cx,
+                ))
+                .into_any_element()
+        } else {
+            self.switch(
+                "admin-folders",
+                title,
+                enabled,
+                admin_folders_allowed(info, !enabled),
+                edit(!enabled),
+                p,
+                cx,
+            )
+            .into_any_element()
+        };
+        let mut body = div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .child(row(title, hint, "\u{ea18}", controls, p));
+        let error = info["adminFoldersError"].as_str().or_else(|| {
+            (state["conflict"] == true).then(|| {
+                t(
+                    "无法验证青屿文件夹组件或其归属。",
+                    "Could not verify the FileSkiff folder bridge or its owner.",
+                )
+            })
+        });
+        if let Some(text) = error {
+            body = body.child(
+                note(text.to_owned(), p)
+                    .pl(px(28.))
+                    .pb_3()
+                    .text_color(p.danger),
+            );
+        } else if installed {
+            body = body.child(
+                note(
+                    t(
+                        "关闭文件夹直开后，本账户不再接收请求。已安装的组件可在此单独移除。",
+                        "Turning off direct folder opening stops requests for this account. You can remove the installed component here.",
+                    ),
+                    p,
+                )
+                .pl(px(28.))
+                .pb_3(),
+            );
+        } else if info["direct"]["enabled"] == false {
+            body = body.child(
+                note(
+                    t(
+                        "请先开启「用青屿直接打开文件夹」。",
+                        "Turn on direct folder opening first.",
+                    ),
+                    p,
+                )
+                .pl(px(28.))
+                .pb_3(),
+            );
+        }
+        body
+    }
     fn explorer_card(&self, p: Palette, cx: &mut Context<Self>) -> Div {
         let bg = &self.state.background;
-        let folders = t("用青屿打开文件夹", "Open folders in FileSkiff");
+        let folders = t(
+            "接收资源管理器窗口（兼容模式）",
+            "File Explorer handoff (compatibility mode)",
+        );
         let folder_hint = t(
-            "仅接管新开的普通文件夹窗口，包括可识别的「在文件夹中显示」。打开失败时保留原窗口。",
-            "Handles new folder windows, including supported “Show in folder” requests. The original window stays open if this fails.",
+            "仅在其他应用指定启动资源管理器时需要。可能短暂显示原生窗口，只需直接打开时可关闭此项。",
+            "For apps that start File Explorer explicitly. An Explorer window may briefly appear. Leave this off for direct opening only.",
         );
         let mode = ExplorerMode::read(bg);
         let shortcut_only = mode == ExplorerMode::ShortcutOnly;
@@ -863,12 +1049,14 @@ impl SystemSettings {
                     .items_center()
                     .justify_between()
                     .gap_1()
-                    .child(note("Windows", p).font_weight(FontWeight::MEDIUM))
+                    .child(
+                        note(t("后台联动", "Tray integrations"), p).font_weight(FontWeight::MEDIUM),
+                    )
                     .child(
                         note(
                             t(
                                 "仅在青屿驻留托盘时生效，退出后恢复。",
-                                "Quit FileSkiff from the tray to restore Windows behavior.",
+                                "These options apply only while FileSkiff runs in the tray.",
                             ),
                             p,
                         )
@@ -893,6 +1081,7 @@ impl SystemSettings {
             .flex()
             .flex_col()
             .gap(px(12.))
+            .child(self.direct_card(p, cx))
             .child(self.explorer_card(p, cx))
             .child(self.shell_card(false, p, cx))
             .child(self.association_card(p, cx))

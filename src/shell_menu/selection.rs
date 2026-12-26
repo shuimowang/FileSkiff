@@ -60,6 +60,7 @@ pub(super) fn clsid(action: &str) -> Option<String> {
 #[derive(Default)]
 struct Delivery {
     submitted: Cell<bool>,
+    released: Cell<bool>,
     items: Cell<Option<IShellItemArray>>,
 }
 
@@ -109,6 +110,12 @@ impl IClassFactory_Impl for Factory_Impl {
 struct Command {
     delivery: Rc<Delivery>,
     selection: Cell<Option<IShellItemArray>>,
+}
+
+impl Drop for Command {
+    fn drop(&mut self) {
+        self.delivery.released.set(true);
+    }
 }
 
 #[allow(non_snake_case)]
@@ -224,6 +231,9 @@ fn wait_for_selection(delivery: &Delivery, timeout: Duration) -> ComResult<IShel
         if let Some(array) = delivery.items.take() {
             return Ok(array);
         }
+        if delivery.released.get() {
+            return Err(E_ABORT.into());
+        }
         let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
             return Err(E_ABORT.into());
         };
@@ -238,7 +248,7 @@ fn wait_for_selection(delivery: &Delivery, timeout: Duration) -> ComResult<IShel
     }
 }
 
-fn receive(id: GUID) -> ComResult<Vec<String>> {
+pub(super) fn receive(id: GUID) -> ComResult<Vec<String>> {
     unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) }.ok()?;
     struct Apartment;
     impl Drop for Apartment {

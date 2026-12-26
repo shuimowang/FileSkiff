@@ -2,11 +2,27 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[FileSkiff.exe をダウンロード · Windows x64 · 28.12 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.101/FileSkiff.exe) · [2.0.0-preview.101 リリースノート](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.101) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.101/SHA256SUMS.txt)
+[FileSkiff.exe をダウンロード · Windows x64 · 28.22 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.105/FileSkiff.exe) · [2.0.0-preview.105 リリースノート](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.105) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.105/SHA256SUMS.txt)
 
 FileSkiff は Rust と GPUI で開発した Windows 向けファイルマネージャーです。**Ctrl+F** でファイルを探し、**スペースキー** で中身を確認できます。別々のフォルダーからファイルを集めるときは、**F3** で開く一時リストにドラッグしておき、保存先を決めてからまとめてコピーできます。
 
-## preview.101 の新機能 · 右クリックメニューと圧縮ファイルの関連付け
+## preview.105 · フォルダーを直接開いてファイルを選択
+
+**F10** を押し、「設定 → システム連携」で「FileSkiff でフォルダーを直接開く」をオンにします。現在の Windows ユーザーが通常のフォルダーを開くと、FileSkiff が起動します。タスクトレイから終了した後も設定は有効です。
+
+![フォルダーを直接開く設定と管理者権限のアプリからの要求を受け付ける設定](docs/screenshots/ja-direct-105.png)
+
+Chrome のダウンロード履歴でフォルダーのアイコンをクリックすると、FileSkiff が保存先を開き、ダウンロードしたファイルを選択します。すでに開いているフォルダーなら該当するタブに切り替え、ウィンドウが最小化されていれば元に戻します。設定画面を開いている場合やタブ数が上限に達している場合は、作業を中断せずに別のウィンドウで開けます。
+
+![保存先のフォルダーでダウンロードしたファイルが選択されている様子](docs/screenshots/ja-reveal-105.png)
+
+管理者として実行しているツールからファイルの場所を開くには、「**管理者権限のアプリからの要求を受け付ける**」もオンにします。コンポーネントをインストールまたは削除する際は、現在サインインしているアカウントで Windows の UAC を承認してください。FileSkiff は標準権限で動作し、アクセスできる範囲は変わりません。
+
+`explorer.exe` を直接起動するアプリや、コントロール パネルなどの仮想フォルダーでは、エクスプローラーが開くことがあります。
+
+Windows の元の動作に戻すには、直接開く設定と「エクスプローラーから引き継ぐ（互換モード）」をオフにします。**Win+E** は個別に設定できます。
+
+## 右クリックメニューと圧縮ファイルの関連付け（preview.101）
 
 ### よく使う操作を右クリックメニューに追加する
 
@@ -32,9 +48,9 @@ FileSkiff は Rust と GPUI で開発した Windows 向けファイルマネー�
 2. このプレビュー版は**未署名**です。Windows で発行元が不明と表示されることがあります。PowerShell で `Get-FileHash .\FileSkiff.exe -Algorithm SHA256` を実行し、次のハッシュ値と照合できます。
 3. 初回起動時に FileSkiff デスクトップを有効にしたり、`fileskiff` をユーザーの PATH に追加したりできます。どちらも任意です。後からサイドバー下部の「設定」または **F10** で変更できます。表示言語は既定でシステムに従い、日本語、英語、簡体字中国語、繁体字中国語、韓国語に対応しています。
 
-**FileSkiff.exe 2.0.0-preview.101 の SHA-256**
+**FileSkiff.exe 2.0.0-preview.105 の SHA-256**
 
-`F3E2BDB344B11C00CBBC5F10BD960F45C985825DD8B291475E7A0B70D6C19515`
+`ed4023ce85d3b5306a5440363dc74a47031c84d12c367ad0b67f853f21ad00d0`
 
 ## フォルダー監視
 
@@ -173,10 +189,10 @@ FileSkiff は Rust と GPUI で開発した Windows 向けファイルマネー�
 
 ## 他のアプリとの連携
 
-### フォルダーの表示とショートカット（preview.100）
+### 互換モードと Win+E
 
-- **フォルダーを開く**　「設定 → システム連携」で「FileSkiff でフォルダーを開く」をオンにすると、他のアプリから新しく開くフォルダーや、対応する「フォルダーに表示」の操作を FileSkiff で受け取れます。エクスプローラーが一瞬表示されることがあります。フォルダーと選択項目の一致を確認してから新しいウィンドウを閉じます。既存のウィンドウやその中で開いたタブには影響しません。
-- **Win+E とエクスプローラーのアイコン**　Win+E だけを使うことも、「アイコンも有効にする」を選んで新しい「ホーム」や「PC」のウィンドウから FileSkiff を呼び出すこともできます。タスクバーで既存のウィンドウをクリックすると元の画面に戻ります。各機能は個別にオフにでき、トレイから FileSkiff を終了すると両方とも停止します。
+- **エクスプローラーから引き継ぐ（互換モード）**　アプリがエクスプローラーを直接起動した場合、新しく開いたフォルダーを FileSkiff で引き継げます。エクスプローラーが一瞬表示されることがあります。フォルダーと選択項目が一致し、FileSkiff が前面に出たことを確認してから、新しく開いたウィンドウだけを閉じます。既存のウィンドウやタブはそのままです。
+- **Win+E とエクスプローラーのアイコン**　Win+E だけを使うことも、「アイコンも有効にする」を選んで新しい「ホーム」や「PC」のウィンドウから FileSkiff を呼び出すこともできます。タスクバーで既存のウィンドウをクリックすると、そのウィンドウに戻ります。タスクトレイから FileSkiff を終了すると、互換モードと Win+E 連携は停止します。フォルダーを直接開く設定は有効なままです。
 
 ### その他の連携機能
 
@@ -208,7 +224,7 @@ fileskiff --query active --json
 Windows x64 に [Rust stable MSVC](https://rustup.rs/)、Visual Studio Build Tools の「C++ によるデスクトップ開発」ワークロードと Windows SDK をインストールし、開発者用 PowerShell で次のコマンドを実行してください。
 
 ```powershell
-git clone --branch v2.0.0-preview.101 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.105 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1

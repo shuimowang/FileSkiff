@@ -1,6 +1,6 @@
 [package]
 name = "fileskiff"
-version = "2.0.0-preview.101"
+version = "2.0.0-preview.105"
 edition = "2024"
 description = "FileSkiff, a dual-pane Windows file manager with local search and file previews"
 license = "GPL-3.0-only"
@@ -35,7 +35,7 @@ sevenz-rust2 = { version = "0.27", features = ["deflate", "lz4", "zstd"] }
 sha2 = "0.10"
 spake2 = "0.4"
 windows-core = "0.62"
-windows = { version = "0.62", features = ["Data_Pdf", "Foundation", "Media_MediaProperties", "Media_Transcoding", "Media_Playback", "Media_Core", "Graphics_DirectX_Direct3D11", "Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Direct3D", "Win32_System_WinRT_Direct3D11", "Storage_FileProperties", "Storage_Streams", "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Graphics_Imaging", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_SystemServices", "Win32_System_Com_StructuredStorage", "Win32_Storage_IndexServer", "Win32_System_Ole", "Win32_System_WinRT", "Win32_UI_Shell_PropertiesSystem", "Win32_System_Variant", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell", "Win32_UI_Shell_Common"] }
+windows = { version = "0.62", features = ["Data_Pdf", "Foundation", "Media_MediaProperties", "Media_Transcoding", "Media_Playback", "Media_Core", "Graphics_DirectX_Direct3D11", "Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Direct3D", "Win32_System_WinRT_Direct3D11", "Storage_FileProperties", "Storage_Streams", "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Graphics_Imaging", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_SystemServices", "Win32_System_Com_StructuredStorage", "Win32_Storage_IndexServer", "Win32_System_Ole", "Win32_System_WinRT", "Win32_UI_Controls", "Win32_UI_Shell_PropertiesSystem", "Win32_System_Variant", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell", "Win32_UI_Shell_Common"] }
 tao = "0.38"
 tar = { version = "0.4", default-features = false }
 tempfile = "3.27"
