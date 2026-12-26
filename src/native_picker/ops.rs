@@ -428,22 +428,21 @@ impl Browser {
         let Some(center) = self.ops.center.clone() else {
             return;
         };
-        let selected = paths.clone();
-        let output_dir = dest.clone();
-        let ticket = tasks::Ticket::transfer(&paths, dest, moving, move || {
-            let outputs = if let Some(mut args) = shelf {
-                args["action"] = json!(if moving { "move" } else { "copy" });
-                args["path"] = json!(output_dir);
-                let response = crate::shelf::request(&args)?;
-                if let Some(v) = response["warning"].as_str().filter(|v| !v.is_empty()) {
-                    return Err(v.to_owned());
-                }
-                crate::strings(&response, "outputs")?
-            } else {
-                files::transfer(&selected, &output_dir, moving)?
-            };
-            Ok(output_paths(outputs, &output_dir))
-        });
+        let ticket =
+            tasks::Ticket::transfer(paths.into(), dest, moving, move |selected, output_dir| {
+                let outputs = if let Some(mut args) = shelf {
+                    args["action"] = json!(if moving { "move" } else { "copy" });
+                    args["path"] = json!(output_dir);
+                    let response = crate::shelf::request(&args)?;
+                    if let Some(v) = response["warning"].as_str().filter(|v| !v.is_empty()) {
+                        return Err(v.to_owned());
+                    }
+                    crate::strings(&response, "outputs")?
+                } else {
+                    files::transfer(selected, output_dir, moving)?
+                };
+                Ok(output_paths(outputs, output_dir))
+            });
         center.update(cx, |c, cx| c.enqueue(ticket, cx));
     }
     fn queue_paste(&mut self, cx: &mut Context<Self>) {
@@ -454,11 +453,13 @@ impl Browser {
         self.ops.pending = Some(t("粘贴", "Paste"));
         cx.notify();
         let work = cx.background_spawn(async move {
-            let (paths, moving, apply) = files::paste_snapshot(&dest)?;
-            let target = dest.clone();
-            Ok::<_, String>(tasks::Ticket::transfer(&paths, dest, moving, move || {
-                apply().map(|p| output_paths(p, &target))
-            }))
+            let paste = files::paste_snapshot()?;
+            Ok::<_, String>(tasks::Ticket::transfer(
+                paste.paths.clone(),
+                dest,
+                paste.cut,
+                move |_, target| paste.apply(target).map(|p| output_paths(p, target)),
+            ))
         });
         cx.spawn(async move |this, cx| {
             let result = work.await;

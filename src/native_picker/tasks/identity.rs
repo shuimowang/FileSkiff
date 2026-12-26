@@ -13,7 +13,8 @@ use windows_sys::Win32::Storage::FileSystem::{
 };
 
 pub(super) struct Snapshot {
-    sources: Vec<(PathBuf, Stamp)>,
+    paths: std::sync::Arc<[String]>,
+    sources: Vec<Stamp>,
     destination: (PathBuf, Stamp),
 }
 
@@ -117,23 +118,38 @@ impl Stamp {
 }
 
 impl Snapshot {
-    pub(super) fn capture(paths: &[String], destination: &str) -> Result<Self, String> {
+    pub(super) fn capture(
+        paths: std::sync::Arc<[String]>,
+        destination: &str,
+        stop: impl Fn() -> bool,
+    ) -> Result<Self, String> {
+        if stop() {
+            return Err(t("已取消", "Cancelled").into());
+        }
         let dir = PathBuf::from(destination);
         let dest = Stamp::read(&dir, true)?;
         let mut sources = Vec::with_capacity(paths.len());
-        for source in paths {
-            let path = PathBuf::from(source);
-            let stamp = Stamp::read(&path, false)?;
-            sources.push((path, stamp));
+        for source in paths.iter() {
+            if stop() {
+                return Err(t("已取消", "Cancelled").into());
+            }
+            sources.push(Stamp::read(Path::new(source), false)?);
         }
         Ok(Self {
+            paths,
             sources,
             destination: (dir, dest),
         })
     }
-    pub(super) fn verify(&self) -> Result<(), String> {
-        for (path, source) in &self.sources {
-            source.verify(path, false)?;
+    pub(super) fn verify(&self, stop: impl Fn() -> bool) -> Result<(), String> {
+        for (path, source) in self.paths.iter().zip(&self.sources) {
+            if stop() {
+                return Err(t("已取消", "Cancelled").into());
+            }
+            source.verify(Path::new(path), false)?;
+        }
+        if stop() {
+            return Err(t("已取消", "Cancelled").into());
         }
         self.destination.1.verify(&self.destination.0, true)
     }
@@ -144,8 +160,9 @@ mod tests {
     use super::{Path, Snapshot, fs};
     fn capture(source: &Path, dest: &Path) -> Snapshot {
         Snapshot::capture(
-            &[source.to_str().unwrap().to_owned()],
+            vec![source.to_str().unwrap().to_owned()].into(),
             dest.to_str().unwrap(),
+            || false,
         )
         .unwrap()
     }
@@ -158,13 +175,13 @@ mod tests {
         let input = sandbox.path().join("样本.bin");
         fs::write(&input, b"old").unwrap();
         let snapshot = capture(&input, &dest);
-        snapshot.verify().unwrap();
+        snapshot.verify(|| false).unwrap();
         fs::rename(&input, sandbox.path().join("previous")).unwrap();
         fs::write(&input, b"new").unwrap();
-        assert!(snapshot.verify().is_err());
+        assert!(snapshot.verify(|| false).is_err());
         let edited = capture(&input, &dest);
         fs::write(&input, b"longer").unwrap();
-        assert!(edited.verify().is_err());
+        assert!(edited.verify(|| false).is_err());
         assert_eq!(fs::read_dir(&dest).unwrap().count(), 0);
     }
 
@@ -178,13 +195,13 @@ mod tests {
         let snapshot = capture(&src, &dst);
         fs::write(src.join("new"), b"child").unwrap();
         fs::write(dst.join("previous-output"), b"output").unwrap();
-        snapshot.verify().unwrap();
+        snapshot.verify(|| false).unwrap();
         fs::rename(&dst, sandbox.path().join("old-dest")).unwrap();
         fs::create_dir(&dst).unwrap();
-        assert!(snapshot.verify().is_err());
+        assert!(snapshot.verify(|| false).is_err());
         let snapshot = capture(&src, &dst);
         fs::rename(&src, sandbox.path().join("old-source")).unwrap();
         fs::create_dir(&src).unwrap();
-        assert!(snapshot.verify().is_err());
+        assert!(snapshot.verify(|| false).is_err());
     }
 }

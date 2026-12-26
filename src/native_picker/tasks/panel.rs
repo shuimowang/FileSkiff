@@ -1,4 +1,7 @@
-use super::super::appearance::{BODY, LINE, META};
+use super::super::{
+    appearance::{BODY, LINE, META},
+    data::label,
+};
 use super::*;
 
 fn caption(r: &Running) -> &'static str {
@@ -9,6 +12,8 @@ fn caption(r: &Running) -> &'static str {
         t("有同名项目", "Name conflict")
     } else if v["paused"] == true {
         t("已暂停", "Paused")
+    } else if r.job.check.as_ref().is_some_and(|check| check.active()) {
+        t("正在核对项目…", "Verifying items…")
     } else if v["shell"] == true {
         t("由 Windows 处理", "Handled by Windows")
     } else if v.is_null() {
@@ -170,8 +175,57 @@ impl Center {
             };
             (format!("{name}  {state}"), v["conflict"].is_object())
         } else {
-            (name.to_owned(), false)
+            let unseen = self.unseen_failures();
+            if unseen != 0 {
+                (format!("{name}  {} {unseen}", t("失败", "Failed")), true)
+            } else {
+                (name.to_owned(), false)
+            }
         }
+    }
+
+    fn waiting_row(&self, info: &Info, p: Palette, cx: &Context<Self>) -> Stateful<Div> {
+        let id = info.id;
+        let from = Path::new(&info.source)
+            .parent()
+            .and_then(Path::to_str)
+            .unwrap_or(&info.source);
+        let route = format!("{}  →  {}", label(from), label(&info.dest));
+        let tip = format!("{}\n→  {}", info.source, info.dest);
+        div()
+            .id(("task", id))
+            .h(px(54.))
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap_3()
+            .px_3()
+            .rounded_md()
+            .border_1()
+            .border_color(p.edge)
+            .bg(p.group)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(title(info, t("等待中", "Queued"), p.dim, p))
+                    .child(
+                        div()
+                            .id("route")
+                            .ml(px(23.))
+                            .text_size(px(META))
+                            .text_color(p.dim)
+                            .truncate()
+                            .child(route)
+                            .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx)),
+                    ),
+            )
+            .child(
+                action_button("remove", t("移出队列", "Remove from queue"), p, false)
+                    .on_click(cx.listener(move |s, _, _, cx| s.remove(id, cx))),
+            )
     }
 
     fn progress(&self, r: &Running, p: Palette, cx: &Context<Self>) -> Stateful<Div> {
@@ -314,11 +368,12 @@ impl Center {
         active
     }
     fn history_card(&self, receipt: &Receipt, p: Palette, cx: &Context<Self>) -> Stateful<Div> {
-        let (name, tone) = match receipt.outcome {
-            ResultKind::Complete => (t("已完成", "Completed"), p.active),
-            ResultKind::Partial => (t("部分完成或跳过", "Partial or skipped"), p.warning),
-            ResultKind::Cancelled => (t("已取消", "Cancelled"), p.dim),
-            ResultKind::Failed => (t("失败", "Failed"), p.danger),
+        let name = receipt.outcome.label();
+        let tone = match receipt.outcome {
+            ResultKind::Complete => p.active,
+            ResultKind::Partial => p.warning,
+            ResultKind::Cancelled => p.dim,
+            ResultKind::Failed => p.danger,
         };
         let mut result = card(receipt.info.id, p)
             .child(title(&receipt.info, name, tone, p))
@@ -373,15 +428,22 @@ impl Center {
     }
     fn tab(
         &self,
-        done: bool,
+        section: Section,
         title: &'static str,
         n: usize,
         p: Palette,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
-        let selected = done == self.finished;
+        let selected = section == self.section;
+        let color = if section == Section::Failed {
+            p.danger
+        } else if selected {
+            p.active
+        } else {
+            p.dim
+        };
         div()
-            .id(("task-filter", done as usize))
+            .id(("task-filter", section as usize))
             .role(Role::Button)
             .aria_label(title)
             .aria_selected(selected)
@@ -391,13 +453,12 @@ impl Center {
             .items_center()
             .rounded_md()
             .cursor_pointer()
-            .text_color(if selected { p.active } else { p.dim })
+            .text_color(color)
             .when(selected, |d| d.bg(p.soft).font_weight(FontWeight::MEDIUM))
             .hover(move |d| d.bg(if selected { p.soft } else { p.over }))
             .child(format!("{title}  {n}"))
             .on_click(cx.listener(move |s, _, _, cx| {
-                s.finished = done;
-                s.scroll = ScrollHandle::new();
+                s.show(section);
                 cx.notify();
             }))
     }
@@ -430,6 +491,11 @@ impl Render for Center {
                     ))
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(Event::Close))),
             );
+        let failures = self
+            .history
+            .iter()
+            .filter(|r| r.outcome == ResultKind::Failed)
+            .count();
         let mut tools = div()
             .flex()
             .items_center()
@@ -437,29 +503,36 @@ impl Render for Center {
             .px_5()
             .gap_1()
             .flex_none()
-            .child(self.tab(false, t("当前任务", "Active"), active, p, cx))
+            .child(self.tab(Section::Active, t("当前任务", "Active"), active, p, cx))
             .child(self.tab(
-                true,
+                Section::History,
                 t("本次记录", "This session"),
                 self.history.len(),
                 p,
                 cx,
             ))
+            .when(failures > 0, |d| {
+                d.child(self.tab(Section::Failed, t("失败", "Failed"), failures, p, cx))
+            })
             .child(div().flex_1());
-        if self.finished && !self.history.is_empty() {
+        if self.section == Section::History && !self.history.is_empty() {
             tools = tools.child(
                 action_button("clear", t("清除记录", "Clear list"), p, false).on_click(
                     cx.listener(|s, _, _, cx| {
                         s.history.clear();
-                        s.finished = false;
+                        s.show(Section::Active);
                         cx.notify();
                     }),
                 ),
             );
         }
-        let mut content = div().flex().flex_col().px_5().pt_3().pb_5().gap_3();
-        if self.finished {
-            for row in &self.history {
+        let mut content = div().flex().flex_col().px_5().pt_3().pb_5().gap_2();
+        if self.section != Section::Active {
+            for row in self
+                .history
+                .iter()
+                .filter(|r| self.section.shows(r.outcome))
+            {
                 content = content.child(self.history_card(row, p, cx));
             }
         } else {
@@ -467,26 +540,10 @@ impl Render for Center {
                 content = content.child(self.progress(job, p, cx));
             }
             for row in &self.waiting {
-                let id = row.info.id;
-                content = content.child(
-                    card(id, p)
-                        .child(title(&row.info, t("等待中", "Queued"), p.dim, p))
-                        .child(paths(&row.info, p))
-                        .child(
-                            div().flex().justify_end().child(
-                                action_button(
-                                    "remove",
-                                    t("移出队列", "Remove from queue"),
-                                    p,
-                                    false,
-                                )
-                                .on_click(cx.listener(move |s, _, _, cx| s.remove(id, cx))),
-                            ),
-                        ),
-                );
+                content = content.child(self.waiting_row(&row.info, p, cx));
             }
         }
-        if if self.finished {
+        if if self.section != Section::Active {
             self.history.is_empty()
         } else {
             !self.busy()
@@ -510,7 +567,7 @@ impl Render for Center {
                         div()
                             .text_color(p.ink)
                             .font_weight(FontWeight::MEDIUM)
-                            .child(if self.finished {
+                            .child(if self.section != Section::Active {
                                 t("本次还没有完成的任务", "No tasks finished this session")
                             } else {
                                 t("当前没有文件任务", "No active tasks")
@@ -527,7 +584,7 @@ impl Render for Center {
                 "还有未完成的文件任务。请先完成或取消，再关闭窗口。",
                 "Finish or cancel pending tasks before closing this window.",
             )
-        } else if self.finished {
+        } else if self.section != Section::Active {
             t(
                 "只保留最近 40 条。清除记录不会删除文件。",
                 "Only the last 40 tasks are shown. Clearing this list keeps your files.",
@@ -562,7 +619,7 @@ impl Render for Center {
                     .border_1()
                     .border_color(p.edge)
                     .w(px(732.))
-                    .h(px(520.))
+                    .h(px(646.))
                     .max_w(relative(0.965))
                     .max_h(relative(0.96))
                     .child(heading)

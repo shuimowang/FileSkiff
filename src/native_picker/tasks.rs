@@ -9,6 +9,7 @@ use gpui_component::{scroll::Scrollbar, tooltip::Tooltip};
 use std::{collections::VecDeque, time::Instant};
 mod identity;
 mod panel;
+mod prepare;
 
 const HISTORY: usize = 40;
 #[derive(Clone, Copy, PartialEq)]
@@ -91,12 +92,13 @@ struct Work {
     info: Info,
     control: Controller,
     call: Option<Operation>,
+    check: Option<Arc<prepare::Check>>,
 }
-pub(super) struct Ticket(Work, Vec<String>);
+pub(super) struct Ticket(Work, Arc<[String]>);
 impl Ticket {
     fn new(
         kind: Kind,
-        paths: &[String],
+        paths: Arc<[String]>,
         dest: String,
         control: Controller,
         call: Operation,
@@ -112,19 +114,26 @@ impl Ticket {
                 },
                 control,
                 call: Some(call),
+                check: None,
             },
-            paths.to_vec(),
+            paths,
         )
     }
     pub(super) fn transfer(
-        paths: &[String],
+        paths: Arc<[String]>,
         dest: String,
         moving: bool,
-        operation: impl FnOnce() -> Result<Vec<String>, String> + Send + 'static,
+        operation: impl FnOnce(&[String], &str) -> Result<Vec<String>, String> + Send + 'static,
     ) -> Self {
         let control = Arc::new(files::TransferControl::new());
         let worker = control.clone();
-        let run = Box::new(move || worker.run(operation).map(|v| (v, String::new())));
+        let inputs = paths.clone();
+        let target = dest.clone();
+        let run = Box::new(move || {
+            worker
+                .run(move || operation(&inputs, &target))
+                .map(|v| (v, String::new()))
+        });
         Self::new(
             if moving { Kind::Move } else { Kind::Copy },
             paths,
@@ -154,7 +163,13 @@ impl Ticket {
             })?;
             Ok((outputs, message))
         });
-        Self::new(Kind::Copy, paths, dest, Controller::Files(control), run)
+        Self::new(
+            Kind::Copy,
+            paths.into(),
+            dest,
+            Controller::Files(control),
+            run,
+        )
     }
     pub(super) fn archive(
         paths: &[String],
@@ -166,7 +181,7 @@ impl Ticket {
         let worker = progress.clone();
         Self::new(
             if extract { Kind::Extract } else { Kind::Pack },
-            paths,
+            paths.into(),
             dest,
             Controller::Archive(progress),
             Box::new(move || operation(worker)),
@@ -181,6 +196,56 @@ enum ResultKind {
     Cancelled,
     Failed,
 }
+impl ResultKind {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Complete => t("已完成", "Completed"),
+            Self::Partial => t("部分完成或跳过", "Partial or skipped"),
+            Self::Cancelled => t("已取消", "Cancelled"),
+            Self::Failed => t("失败", "Failed"),
+        }
+    }
+}
+// The history is bounded and may be cleared while the queue is running.
+// Accumulate only counts so a final success cannot mask an earlier failure.
+#[derive(Default)]
+struct Batch {
+    counts: [usize; 4],
+}
+impl Batch {
+    fn record(&mut self, kind: ResultKind) {
+        self.counts[kind as usize] += 1;
+    }
+    fn summary(&self) -> Option<(String, bool)> {
+        use ResultKind::*;
+        if self.counts.iter().sum::<usize>() <= 1 {
+            return None;
+        }
+        let mut messages = vec![t("任务", "Tasks").to_owned()];
+        for kind in [Failed, Partial, Cancelled, Complete] {
+            let n = self.counts[kind as usize];
+            if n > 0 {
+                messages.push(format!("{} {n}", kind.label()));
+            }
+        }
+        Some((
+            messages.join(" · "),
+            self.counts[Failed as usize] + self.counts[Partial as usize] > 0,
+        ))
+    }
+}
+#[derive(Clone, Copy, PartialEq)]
+enum Section {
+    Active,
+    History,
+    Failed,
+}
+impl Section {
+    fn shows(self, outcome: ResultKind) -> bool {
+        self == Self::History || (self == Self::Failed && outcome == ResultKind::Failed)
+    }
+}
+
 struct Receipt {
     info: Info,
     outcome: ResultKind,
@@ -254,7 +319,9 @@ pub(super) struct Center {
     waiting: VecDeque<Work>,
     running: Option<Running>,
     history: VecDeque<Receipt>,
-    finished: bool,
+    batch: Batch,
+    section: Section,
+    last_seen_failure: usize,
     closing: bool,
     scroll: ScrollHandle,
     focus: FocusHandle,
@@ -267,7 +334,9 @@ impl Center {
             waiting: VecDeque::new(),
             running: None,
             history: VecDeque::new(),
-            finished: false,
+            batch: Batch::default(),
+            section: Section::Active,
+            last_seen_failure: 0,
             closing: false,
             scroll: ScrollHandle::new(),
             focus: cx.focus_handle(),
@@ -276,6 +345,28 @@ impl Center {
     }
     pub(super) fn busy(&self) -> bool {
         self.running.is_some() || !self.waiting.is_empty()
+    }
+    fn unseen_failures(&self) -> usize {
+        self.history
+            .iter()
+            .filter(|entry| {
+                entry.info.id > self.last_seen_failure && entry.outcome == ResultKind::Failed
+            })
+            .count()
+    }
+    fn show(&mut self, section: Section) {
+        self.section = section;
+        self.scroll = ScrollHandle::new();
+        if section == Section::Failed {
+            // A queued job can fail later. Only acknowledge completed jobs.
+            self.last_seen_failure = self
+                .history
+                .iter()
+                .filter(|entry| entry.outcome == ResultKind::Failed)
+                .map(|entry| entry.info.id)
+                .max()
+                .unwrap_or(self.last_seen_failure);
+        }
     }
     pub(super) fn open(
         &mut self,
@@ -286,9 +377,15 @@ impl Center {
     ) {
         self.focus.focus(w, cx);
         self.dark = dark;
-        self.finished = !self.busy() && !self.history.is_empty();
+        let section = if self.busy() || self.history.is_empty() {
+            Section::Active
+        } else if self.unseen_failures() > 0 {
+            Section::Failed
+        } else {
+            Section::History
+        };
+        self.show(section);
         self.closing = closing;
-        self.scroll = ScrollHandle::new();
         cx.notify();
     }
     pub(super) fn enqueue(&mut self, ticket: Ticket, cx: &mut Context<Self>) {
@@ -297,25 +394,18 @@ impl Center {
             // Take this snapshot at enqueue time. A directory may have been
             // renamed or a different file put at the same path while the
             // previous task waited for a conflict decision.
-            let destination = job.info.dest.clone();
-            let (tx, rx) = std::sync::mpsc::sync_channel(1);
-            cx.background_spawn(async move {
-                let _ = tx.send(identity::Snapshot::capture(&paths, &destination));
-            })
-            .detach();
-            let call = job.call.take().expect("enqueued operation");
-            job.call = Some(Box::new(move || {
-                let snapshot = rx.recv().map_err(|_| {
-                    t("文件任务意外中断。", "File task interrupted unexpectedly.").to_owned()
-                })??;
-                snapshot.verify()?;
-                call()
-            }));
+            let run = job.call.take().expect("enqueued operation");
+            let (check, guarded, read) = prepare::prepare(paths, job.info.dest.clone(), run);
+            job.call = Some(guarded);
+            job.check = Some(check);
+            cx.background_spawn(read).detach();
+        } else {
+            self.batch = Batch::default();
         }
         self.serial += 1;
         job.info.id = self.serial;
         self.waiting.push_back(job);
-        self.finished = false;
+        self.section = Section::Active;
         self.launch(cx);
         cx.notify();
     }
@@ -368,8 +458,7 @@ impl Center {
                             return false;
                         };
                         if r.update() {
-                            s.finished = false;
-                            s.scroll = ScrollHandle::new();
+                            s.show(Section::Active);
                             cx.emit(Event::Attention);
                         }
                         cx.notify();
@@ -442,20 +531,32 @@ impl Center {
             outputs: locate,
             took: r.start.elapsed(),
         });
+        let (message, warn) = if self.waiting.is_empty() {
+            self.batch.summary().unwrap_or((message, warn))
+        } else {
+            (message, warn)
+        };
         cx.emit(Event::Completed {
             outputs,
             message,
             warn,
         });
         self.launch(cx);
+        if self.section == Section::Failed
+            && !self.history.iter().any(|x| x.outcome == ResultKind::Failed)
+        {
+            self.show(Section::History);
+        }
         if !self.busy() {
-            self.finished = true;
+            if self.section == Section::Active {
+                self.show(Section::History);
+            }
             self.closing = false;
-            self.scroll = ScrollHandle::new();
         }
         cx.notify();
     }
     fn remember(&mut self, receipt: Receipt) {
+        self.batch.record(receipt.outcome);
         self.history.push_front(receipt);
         self.history.truncate(HISTORY);
     }
@@ -463,6 +564,9 @@ impl Center {
         if let Some(i) = self.waiting.iter().position(|v| v.info.id == id)
             && let Some(job) = self.waiting.remove(i)
         {
+            if let Some(check) = &job.check {
+                check.cancel();
+            }
             self.remember(Receipt {
                 info: job.info,
                 outcome: ResultKind::Cancelled,
@@ -483,6 +587,9 @@ impl Center {
             "cancel" if v["canCancel"] == true => {
                 r.stopped = true;
                 r.job.control.cancel();
+                if let Some(check) = &r.job.check {
+                    check.cancel();
+                }
             }
             "all" => r.all = !r.all,
             "keep" | "skip" if v["conflict"].is_object() => {
@@ -511,7 +618,38 @@ impl Center {
 
 #[cfg(test)]
 mod tests {
-    use super::{fraction, json, processed};
+    use super::{ResultKind, Section, fraction, json, processed};
+    #[test]
+    fn queue_summary_preserves_failure_even_after_history_would_have_rotated() {
+        let mut batch = super::Batch::default();
+        batch.record(ResultKind::Failed);
+        assert!(batch.summary().is_none());
+        for _ in 0..42 {
+            batch.record(ResultKind::Complete);
+        }
+        let (summary, warn) = batch.summary().unwrap();
+        assert!(warn && summary.contains(ResultKind::Failed.label()) && summary.contains("42"));
+        let mut next = super::Batch::default();
+        next.record(ResultKind::Cancelled);
+        next.record(ResultKind::Complete);
+        assert!(!next.summary().unwrap().1);
+    }
+    #[test]
+    fn failures_exclude_deliberate_skips_and_cancelled_tasks() {
+        for outcome in [
+            ResultKind::Partial,
+            ResultKind::Complete,
+            ResultKind::Cancelled,
+            ResultKind::Failed,
+        ] {
+            assert!(Section::History.shows(outcome));
+            assert!(!Section::Active.shows(outcome));
+            assert_eq!(
+                Section::Failed.shows(outcome),
+                outcome == ResultKind::Failed
+            );
+        }
+    }
     #[test]
     fn progress_resists_overruns_and_has_no_fake_totals() {
         assert_eq!(fraction(&json!({"total":0})), None);

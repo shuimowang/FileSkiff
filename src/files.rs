@@ -1054,25 +1054,27 @@ pub fn paste(destination: &str) -> Result<Vec<String>, String> {
     })
 }
 
-// Snapshot the clipboard before a native transfer waits in the queue. Do
-// not hold the clipboard open while a job is queued, paused or copying.
-pub fn paste_snapshot(
-    destination: &str,
-) -> Result<
-    (
-        Vec<String>,
-        bool,
-        impl FnOnce() -> Result<Vec<String>, String> + Send + 'static + use<>,
-    ),
-    String,
-> {
+// Share the exact immutable selection with the checks and operation. Do not
+// keep the system clipboard open while a transfer waits or is paused.
+pub(crate) struct Paste {
+    pub(crate) paths: std::sync::Arc<[String]>,
+    pub(crate) cut: bool,
+    sequence: u32,
+}
+pub(crate) fn paste_snapshot() -> Result<Paste, String> {
     let (paths, cut, sequence) = Clipboard::read_files()?;
-    let dest = destination.to_owned();
-    Ok((paths.clone(), cut, move || {
-        history::track("paste", "", &dest, paths.len(), |entry| {
-            paste_files(&dest, &paths, cut, sequence, entry)
+    Ok(Paste {
+        paths: paths.into(),
+        cut,
+        sequence,
+    })
+}
+impl Paste {
+    pub(crate) fn apply(self, destination: &str) -> Result<Vec<String>, String> {
+        history::track("paste", "", destination, self.paths.len(), |entry| {
+            paste_files(destination, &self.paths, self.cut, self.sequence, entry)
         })
-    }))
+    }
 }
 
 fn paste_files(

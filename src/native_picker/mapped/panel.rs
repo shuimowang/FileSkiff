@@ -101,7 +101,7 @@ impl Board {
                     .gap_2()
                     .cursor_pointer()
                     .hover(move |d| d.bg(p.over))
-                    .when(busy, |d| {
+                    .when(busy || attention, |d| {
                         d.bg(p.soft)
                             .text_color(if attention { p.danger } else { p.active })
                     })

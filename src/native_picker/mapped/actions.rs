@@ -285,32 +285,37 @@ impl Board {
         cx: &mut Context<Self>,
     ) {
         let roots = self.roots.clone();
-        let source = paths.clone();
-        let dest = target.clone();
-        let task = tasks::Ticket::transfer(&paths, target, moving, move || {
-            if !data::in_scope(&dest, &roots) || source.iter().any(|s| !data::in_scope(s, &roots)) {
+        let task = tasks::Ticket::transfer(paths.into(), target, moving, move |source, dest| {
+            if !data::in_scope(dest, &roots) || source.iter().any(|s| !data::in_scope(s, &roots)) {
                 return Err(t(
                     "此文件夹不在映射范围内。",
                     "The folder is outside this mapping.",
                 )
                 .into());
             }
-            files::transfer(&source, &dest, moving)
+            files::transfer(source, dest, moving)
         });
         self.tasks.update(cx, |t, cx| t.enqueue(task, cx));
     }
     fn paste(&mut self, dest: String, cx: &mut Context<Self>) {
         let roots = self.roots.clone();
         let result = cx.background_spawn(async move {
-            let (paths, moving, run) = files::paste_snapshot(&dest)?;
-            if !data::in_scope(&dest, &roots) || paths.iter().any(|s| !data::in_scope(s, &roots)) {
+            let paste = files::paste_snapshot()?;
+            if !data::in_scope(&dest, &roots)
+                || paste.paths.iter().any(|s| !data::in_scope(s, &roots))
+            {
                 return Err(t(
                     "此文件夹不在映射范围内。",
                     "The folder is outside this mapping.",
                 )
                 .into());
             }
-            Ok::<_, String>(tasks::Ticket::transfer(&paths, dest, moving, run))
+            Ok::<_, String>(tasks::Ticket::transfer(
+                paste.paths.clone(),
+                dest,
+                paste.cut,
+                move |_, dir| paste.apply(dir),
+            ))
         });
         cx.spawn(async move |this, cx| {
             let ticket = result.await;

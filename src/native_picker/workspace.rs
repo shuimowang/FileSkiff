@@ -1312,7 +1312,7 @@ impl Workspace {
             .rounded_md()
             .cursor_pointer()
             .text_size(px(12.))
-            .when(busy || self.task_panel, |d| {
+            .when(busy || attention || self.task_panel, |d| {
                 d.bg(p.soft)
                     .text_color(if attention { p.danger } else { p.active })
             })

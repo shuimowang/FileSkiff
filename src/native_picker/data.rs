@@ -53,7 +53,7 @@ impl Row {
     }
 }
 
-fn label(path: &str) -> &str {
+pub(super) fn label(path: &str) -> &str {
     Path::new(path)
         .file_name()
         .and_then(|n| n.to_str())
