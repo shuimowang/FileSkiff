@@ -216,7 +216,11 @@ impl Browser {
         if self.session.mode != Mode::Browse {
             // Keep the picker's file name, scroll position and type filter.
             if !self.source.is_empty() {
-                self.reload(w, cx);
+                if self.busy {
+                    self.reload(w, cx);
+                } else {
+                    self.refresh_preserving(w, cx);
+                }
             } else {
                 self.invalidate_content(None, cx);
                 self.refresh_preserving(w, cx);

@@ -1342,7 +1342,18 @@ impl Browser {
                 .text_size(px(12.))
                 .text_color(p.dim)
                 .child(glyph("\u{e8b7}").text_color(p.active))
-                .child(div().flex_1().truncate().child(path))
+                .child(
+                    div()
+                        .id("picker-target")
+                        .min_w_0()
+                        .flex_1()
+                        .truncate()
+                        .text_ellipsis_middle()
+                        .child(path.clone())
+                        .when(count < 2 && !path.is_empty(), |line| {
+                            line.tooltip(fixed_hint(path, ""))
+                        }),
+                )
                 .child(
                     div()
                         .max_w(px(390.))

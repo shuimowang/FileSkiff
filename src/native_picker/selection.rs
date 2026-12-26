@@ -2,6 +2,13 @@
 //! directory and are no longer meaningful after sorting, filtering or reload.
 use super::Browser;
 use gpui::{App, Pixels, Point};
+use std::path::{Path, PathBuf};
+
+pub(super) fn result_parent(path: &str, folder: bool) -> Option<PathBuf> {
+    let path = Path::new(path);
+    let dir = if folder { path } else { path.parent()? };
+    dir.is_absolute().then(|| dir.to_owned())
+}
 
 #[derive(Default, Clone)]
 pub(super) struct Position {
@@ -124,6 +131,20 @@ impl Browser {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn editing_a_result_uses_its_folder_even_for_a_network_share() {
+        let path = Path::new(r"C:\资料");
+        assert_eq!(
+            result_parent(r"C:\资料\草稿.txt", false).as_deref(),
+            Some(path)
+        );
+        assert_eq!(result_parent(r"C:\资料", true).as_deref(), Some(path));
+        assert_eq!(
+            result_parent(r"\\server\share\item.txt", false).as_deref(),
+            Some(Path::new(r"\\server\share\"))
+        );
+        assert_eq!(result_parent("label", false), None);
+    }
     #[test]
     fn cursor_and_keyboard_can_follow_items_independently() {
         let rows = || ["00", "A", "C", "D", "E"].into_iter();

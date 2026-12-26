@@ -560,6 +560,9 @@ struct Browser {
     cursor: Option<usize>,
     anchor: Option<usize>,
     typed: bool,
+    // A row in Recent, Search, Shelf or Tabs can represent another folder.
+    // Keep its directory with the name, not with the current list cursor.
+    name_parent: Option<PathBuf>,
     error: String,
     busy: bool,
     saving: bool,
@@ -628,15 +631,10 @@ impl Browser {
             |this, _, event: &InputEvent, w, cx| match event {
                 InputEvent::Change => {
                     this.typed = true;
-                    if this.source.is_empty() {
-                        // A name edited by the user supersedes a previously
-                        // clicked row. A live refresh must not reselect it.
-                        this.selected.clear();
-                        this.anchor = None;
-                        this.cursor = None;
-                    }
+                    this.reset_row_focus();
+                    this.session.reveal.clear();
+                    this.restore_position = None;
                     this.error.clear();
-                    this.overwrite = None;
                     cx.notify();
                 }
                 InputEvent::PressEnter { .. } => this.accept(w, cx),
@@ -732,6 +730,7 @@ impl Browser {
             cursor: None,
             anchor: None,
             typed: false,
+            name_parent: None,
             error: String::new(),
             busy: false,
             saving: false,
@@ -848,7 +847,11 @@ impl Browser {
         self.dirty = false;
         self.busy = true;
         self.error.clear();
-        self.clear_selection(w, cx);
+        if self.typed && self.session.mode != Mode::Browse {
+            self.reset_row_focus();
+        } else {
+            self.clear_selection(w, cx);
+        }
         self.shown.clear();
         self.search.cancel_request();
         if self.source == "search" {
@@ -969,15 +972,26 @@ impl Browser {
                 .scroll_to_item(pos / self.columns(), ScrollStrategy::Nearest);
         }
     }
-    fn clear_selection(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+    fn reset_row_focus(&mut self) {
         self.selected.clear();
         self.focus_only = None;
         self.jump.clear();
         self.cursor = None;
         self.anchor = None;
         self.overwrite = None;
-        if matches!(self.session.mode, Mode::File | Mode::Folder) {
+    }
+    fn leave_name_parent(&mut self) {
+        self.name_parent = None;
+        // Keep a Save As name across deliberate navigation, but no longer
+        // use the previous location for its destination.
+        if self.session.mode != Mode::Save {
             self.typed = false;
+        }
+    }
+    fn clear_selection(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.reset_row_focus();
+        if matches!(self.session.mode, Mode::File | Mode::Folder) {
+            self.leave_name_parent();
             self.name.update(cx, |f, cx| f.set_value("", w, cx));
         }
     }
@@ -1203,6 +1217,7 @@ impl Browser {
         cx: &mut Context<Self>,
     ) {
         self.history_menu = None;
+        self.leave_name_parent();
         self.session.path = v.path.clone();
         self.source = v.source;
         self.search.restore(v.search, w, cx);
@@ -1284,12 +1299,31 @@ impl Browser {
         if self.session.mode == Mode::Browse {
             return;
         }
+        self.name_parent = if !self.source.is_empty()
+            && self.selected.len() == 1
+            && matches!(self.session.mode, Mode::File | Mode::Save)
+        {
+            self.at()
+                .and_then(|row| selection::result_parent(&row.path, row.dir))
+        } else {
+            None
+        };
         let text = if self.selected.len() > 128 {
             format!("{} {}", self.selected.len(), t("项", "items"))
         } else if self.selected.len() > 1 {
             self.selected
                 .iter()
-                .map(|i| format!("\"{}\"", self.rows[*i].name))
+                .map(|i| {
+                    let row = &self.rows[*i];
+                    // Quoted names must still identify the same files when
+                    // edited. A virtual list can span different parents.
+                    let value = if self.source.is_empty() {
+                        &row.name
+                    } else {
+                        &row.path
+                    };
+                    format!("\"{value}\"")
+                })
                 .collect::<Vec<_>>()
                 .join(" ")
         } else if let Some(row) = self.at().filter(|_| !self.selected.is_empty()) {
@@ -1361,20 +1395,10 @@ impl Browser {
     }
     fn typed_paths(&self, cx: &App) -> Result<Vec<String>, String> {
         let name = self.name.read(cx).value();
-        // Renaming a result from Search, Recent or Shelf keeps its original parent.
-        let base = if self.session.mode == Mode::Save && !self.source.is_empty() {
-            self.at().and_then(|row| {
-                if row.dir {
-                    Some(Path::new(&row.path))
-                } else {
-                    Path::new(&row.path).parent()
-                }
-            })
-        } else {
-            None
-        };
         address::resolve::typed_paths(
-            base.unwrap_or_else(|| Path::new(&self.session.path)),
+            self.name_parent
+                .as_deref()
+                .unwrap_or_else(|| Path::new(&self.session.path)),
             &name,
             self.session.mode == Mode::File && self.session.config["multiple"] == true,
             &self.session.roots,
@@ -1557,6 +1581,7 @@ impl Browser {
         }
         if self.source != kind {
             self.remember(cx);
+            self.leave_name_parent();
             self.search.restore(Default::default(), w, cx);
         }
         self.source = kind.into();
