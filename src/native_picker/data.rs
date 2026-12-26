@@ -127,7 +127,7 @@ pub(super) fn list(
     picker: Option<&Picker>,
     show_hidden: bool,
 ) -> Result<Vec<Row>, String> {
-    list_files(path, picker, show_hidden, false, &[])
+    list_files(path, picker, show_hidden, false, &[], || false)
 }
 pub(super) fn list_files(
     path: &str,
@@ -135,15 +135,17 @@ pub(super) fn list_files(
     show_hidden: bool,
     show_protected: bool,
     revealed: &[String],
+    cancelled: impl Fn() -> bool,
 ) -> Result<Vec<Row>, String> {
     // Same directory-first natural ordering, attributes and filename checks as
     // the existing browser. Reuse DirEntry metadata instead of statting again.
-    let entries = files::list_matching(
+    let entries = files::list_until(
         path,
         show_hidden,
         show_hidden && show_protected,
         &revealed.iter().map(String::as_str).collect::<HashSet<_>>(),
         |dir, name, path| accepts(picker, dir, name) && !files::staging::writing(path),
+        cancelled,
     )?
     .entries;
     Ok(entries
@@ -351,6 +353,23 @@ mod tests {
     fn picker(args: &[&str]) -> Arc<Picker> {
         let args = args.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         crate::picker::parse(&args).unwrap().unwrap()
+    }
+
+    #[test]
+    fn cancelled_listing_is_not_published_and_later_scan_is_complete() {
+        let dir = tempdir().unwrap();
+        for n in 0..80 {
+            fs::write(dir.path().join(format!("Sample {n}.txt")), b"sample").unwrap();
+        }
+        let path = dir.path().to_str().unwrap();
+        let calls = std::cell::Cell::new(0);
+        let stale = list_files(path, None, false, false, &[], || {
+            calls.set(calls.get() + 1);
+            calls.get() >= 8
+        });
+        assert!(stale.is_err());
+        assert_eq!(calls.get(), 8);
+        assert_eq!(list(path, None, false).unwrap().len(), 80);
     }
 
     // Keep the comparison in the same process, on the same directory, and

@@ -1,4 +1,11 @@
 {
+  "Path not found. Check the address or press Esc to go back.": "パスが見つかりません。アドレスを確認するか、Esc で戻ってください。",
+  "You do not have permission to read this location.": "この場所を読み取る権限がありません。",
+  "Checking path…": "パスを確認中…",
+  "Choose a folder.": "フォルダーを選択してください。",
+  "File not found.": "ファイルが見つかりません。",
+  "Other paths are still loading. Try again shortly.": "別のパスを読み込んでいます。少し待ってからやり直してください。",
+  "Reading this folder timed out. Check the path and try again.": "フォルダーの読み込みがタイムアウトしました。パスを確認してやり直してください。",
   "The original was moved or deleted. Save a TXT copy to keep your draft.": "元のファイルは移動または削除されました。下書きを残すには TXT のコピーを保存してください。",
   "The original is in use. Try again later or save a TXT copy.": "元のファイルは使用中です。後でもう一度試すか、TXT のコピーを保存してください。",
   "Save TXT copy": "TXT のコピーを保存",

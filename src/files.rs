@@ -140,6 +140,22 @@ pub(crate) fn list_matching(
     revealed: &HashSet<&str>,
     include: impl Fn(bool, &str, &str) -> bool,
 ) -> Result<Directory<DiskEntry>, String> {
+    list_until(path, show_hidden, show_protected, revealed, include, || {
+        false
+    })
+}
+
+pub(crate) fn list_until(
+    path: &str,
+    show_hidden: bool,
+    show_protected: bool,
+    revealed: &HashSet<&str>,
+    include: impl Fn(bool, &str, &str) -> bool,
+    cancelled: impl Fn() -> bool,
+) -> Result<Directory<DiskEntry>, String> {
+    if cancelled() {
+        return Err(String::new());
+    }
     let path = absolute(path)?;
     let listing = fs::read_dir(path).map_err(|error| {
         crate::i18n::fmt!(
@@ -150,6 +166,11 @@ pub(crate) fn list_matching(
     let mut rows = Vec::new();
     let mut omitted = 0;
     for row in listing {
+        // A superseded request must not finish scanning, sorting or publish
+        // an incomplete directory as if it were the full listing.
+        if cancelled() {
+            return Err(String::new());
+        }
         let Ok(row) = row else {
             omitted += 1;
             continue;
@@ -195,6 +216,9 @@ pub(crate) fn list_matching(
                 attributes,
             },
         ));
+    }
+    if cancelled() {
+        return Err(String::new());
     }
     rows.sort_unstable_by(|(ka, a), (kb, b)| {
         b.is_dir

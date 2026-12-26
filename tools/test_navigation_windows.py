@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -84,6 +85,12 @@ def run(executable: Path, work: Path):
         post(0x20B, (button << 16) | (32 if button == 1 else 64), point)
         post(0x20C, button << 16, point)
 
+    def address(text):
+        key(0x73)  # F4
+        for (unit,) in struct.iter_unpack("<H", text.encode("utf-16le")):
+            post(0x102, unit, 1)
+        key(0x0D)
+
     def expect(directory, selected=None):
         deadline = time.monotonic() + 5
         while time.monotonic() < deadline:
@@ -138,6 +145,22 @@ def run(executable: Path, work: Path):
         expect(root / "Alpha", "Deep")
         side(2)
         expect(deep)
+        # Invalid typed paths must not commit a visit or clear the selection.
+        key(8)
+        expect(root / "Alpha", "Deep")
+        sample = root / "Bravo" / "A, 中文 2.txt"
+        sample.write_text("address fixture", encoding="utf-8")
+        address("no such folder")
+        time.sleep(0.25)
+        expect(root / "Alpha", "Deep")
+        key(0x1B)
+        address(f'"{sample}"')
+        expect(sample.parent, sample.name)
+        key(8)
+        expect(root / "Alpha", "Deep")
+        address(r"..\Bravo")
+        expect(sample.parent)
+        print("Address errors, file reveal and history passed")
     finally:
         if owned():
             post(0x10)

@@ -1,4 +1,11 @@
 {
+  "Path not found. Check the address or press Esc to go back.": "경로를 찾을 수 없습니다. 주소를 확인하거나 Esc 키를 눌러 돌아가세요.",
+  "You do not have permission to read this location.": "이 위치를 읽을 권한이 없습니다.",
+  "Checking path…": "경로 확인 중…",
+  "Choose a folder.": "폴더를 선택하세요.",
+  "File not found.": "파일을 찾을 수 없습니다.",
+  "Other paths are still loading. Try again shortly.": "다른 경로를 불러오고 있습니다. 잠시 후 다시 시도하세요.",
+  "Reading this folder timed out. Check the path and try again.": "폴더 읽기 시간이 초과되었습니다. 경로를 확인하고 다시 시도하세요.",
   "The original was moved or deleted. Save a TXT copy to keep your draft.": "원본을 이동하거나 삭제했습니다. 초안을 보관하려면 TXT 사본을 저장하세요.",
   "The original is in use. Try again later or save a TXT copy.": "원본이 사용 중입니다. 나중에 다시 시도하거나 TXT 사본을 저장하세요.",
   "Save TXT copy": "TXT 사본 저장",

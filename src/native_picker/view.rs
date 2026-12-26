@@ -384,9 +384,7 @@ impl Browser {
                             d.child(self.breadcrumbs(p, w, cx))
                         }
                     })
-                    .when(mode != Mode::Browse, |d| {
-                        d.child(field(Input::new(&self.location), p))
-                    }),
+                    .when(mode != Mode::Browse, |d| d.child(self.address_field(p))),
             )
             .when(mode == Mode::Browse, |d| {
                 d.child(self.favorite_action(p, cx))
@@ -1254,9 +1252,16 @@ impl Browser {
                         .child(filter.to_owned()),
                 )
             });
-        let editable = self.typed_path(cx);
-        let mut path = if self.typed || (mode == Mode::Save && self.selected.is_empty()) {
-            editable
+        let editing = self.typed || (mode == Mode::Save && self.selected.is_empty());
+        let typed = editing.then(|| self.typed_paths(cx));
+        let invalid = typed.as_ref().is_some_and(|p| p.is_err())
+            && !self.name.read(cx).value().trim().is_empty();
+        let entries = typed
+            .as_ref()
+            .and_then(|v| v.as_deref().ok())
+            .unwrap_or_default();
+        let mut path = if editing {
+            entries.first().cloned().unwrap_or_default()
         } else {
             self.at()
                 .map(|r| r.path.clone())
@@ -1278,12 +1283,13 @@ impl Browser {
         let valid_type = dir
             || folder
             || missing
-            || self
-                .session
-                .picker
-                .as_ref()
-                .is_none_or(|picker| picker.matches(&path));
-        let ready = !missing && !self.saving;
+            || self.session.picker.as_ref().is_none_or(|picker| {
+                picker.matches(&path) && entries.iter().skip(1).all(|p| picker.matches(p))
+            });
+        if entries.len() > 1 {
+            path = format!("{} {}", entries.len(), t("项", "items"));
+        }
+        let ready = !missing && !self.saving && !self.address.checking();
         row = row
             .child(
                 action("accept", label, p, true)
@@ -1300,7 +1306,9 @@ impl Browser {
                     .tooltip(hint(t("取消", "Cancel"), "Esc"))
                     .on_click(|_, _, _| picker::cancel()),
             );
-        let tip = if !valid_type {
+        let tip = if invalid {
+            t("文件路径无效。", "Invalid file path.").to_owned()
+        } else if !valid_type {
             t(
                 "文件类型不符合当前筛选条件。",
                 "The file type does not match the current filter.",
@@ -1332,7 +1340,7 @@ impl Browser {
                         .max_w(px(390.))
                         .truncate()
                         .when(self.session.recipient.is_some(), |d| d.text_color(p.active))
-                        .when(!valid_type, |d| d.text_color(p.danger))
+                        .when(invalid || !valid_type, |d| d.text_color(p.danger))
                         .child(tip),
                 ),
         )

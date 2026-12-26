@@ -1,4 +1,11 @@
 {
+  "Path not found. Check the address or press Esc to go back.": "找不到此路徑。請檢查位址，或按 Esc 返回。",
+  "You do not have permission to read this location.": "沒有讀取此位置的權限。",
+  "Checking path…": "正在檢查路徑…",
+  "Choose a folder.": "請選取資料夾。",
+  "File not found.": "找不到此檔案。",
+  "Other paths are still loading. Try again shortly.": "其他路徑仍在載入。請稍後再試。",
+  "Reading this folder timed out. Check the path and try again.": "讀取資料夾逾時。請檢查路徑後重試。",
   "The original was moved or deleted. Save a TXT copy to keep your draft.": "原始檔已移動或刪除。可另存 TXT 副本以保留草稿。",
   "The original is in use. Try again later or save a TXT copy.": "原始檔正被使用。請稍後重試或另存 TXT 副本。",
   "Save TXT copy": "另存 TXT 副本",

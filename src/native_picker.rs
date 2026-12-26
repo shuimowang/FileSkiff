@@ -532,6 +532,8 @@ struct Browser {
     session: Session,
     focus: FocusHandle,
     location: Entity<InputState>,
+    address: address::resolve::Address,
+    listing_owner: Arc<()>,
     filter: Entity<InputState>,
     folder_input: Entity<InputState>,
     creating: bool,
@@ -596,16 +598,18 @@ impl Browser {
             window,
             |this, field, event: &InputEvent, w, cx| match event {
                 InputEvent::PressEnter { .. } => {
-                    let raw = field.read(cx).value().to_string();
-                    let path = Path::new(&this.session.path).join(raw.trim().trim_matches('"'));
-                    this.go(path.to_string_lossy().into_owned(), w, cx);
+                    this.submit_address(field.read(cx).value().to_string(), w, cx);
                 }
                 InputEvent::Focus => cx.notify(),
-                InputEvent::Blur if this.session.mode == Mode::Browse => {
+                InputEvent::Change => {
+                    this.address.clear();
+                    cx.notify();
+                }
+                InputEvent::Blur => {
+                    this.address.clear();
                     field.update(cx, |f, cx| f.set_value(this.session.path.clone(), w, cx));
                     cx.notify();
                 }
-                _ => (),
             },
         )
         .detach();
@@ -699,6 +703,8 @@ impl Browser {
             session,
             focus,
             location,
+            address: Default::default(),
+            listing_owner: Arc::new(()),
             name,
             filter,
             folder_input,
@@ -811,6 +817,11 @@ impl Browser {
         });
     }
     fn reload(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.load_listing(None, w, cx)
+    }
+    fn load_listing(&mut self, ready: Option<Vec<Row>>, w: &mut Window, cx: &mut Context<Self>) {
+        self.address.clear();
+        self.listing_owner = Arc::new(());
         self.deferred = false;
         if let Some(watch) = self.picker_watch.as_mut() {
             watch.set(if self.source.is_empty() {
@@ -844,6 +855,10 @@ impl Browser {
             self.bin_list(cx);
             return;
         }
+        if let Some(rows) = ready {
+            self.finish_listing(Ok(rows), w, cx);
+            return;
+        }
         let (path, source, storage, roots, picker, hidden) = (
             self.session.path.clone(),
             self.source.clone(),
@@ -854,12 +869,20 @@ impl Browser {
         );
         let protected = self.session.options.protected && hidden;
         let reveal = self.session.reveal.clone();
+        let task = Arc::downgrade(&self.listing_owner);
         cx.notify();
         cx.spawn_in(w, async move |this, cx| {
             let result = cx
                 .background_spawn(async move {
                     if source.is_empty() {
-                        data::list_files(&path, picker.as_deref(), hidden, protected, &reveal)
+                        data::list_files(
+                            &path,
+                            picker.as_deref(),
+                            hidden,
+                            protected,
+                            &reveal,
+                            || task.strong_count() == 0,
+                        )
                     } else {
                         data::sources(&source, &storage, &roots, picker.as_deref())
                     }
@@ -869,25 +892,34 @@ impl Browser {
                 if ticket != s.generation {
                     return;
                 }
-                s.busy = false;
-                s.rows = match result {
-                    Ok(list) => list,
-                    Err(message) => {
-                        s.error = message;
-                        Vec::new()
-                    }
-                };
-                s.refilter(w, cx);
-                let reveal = std::mem::take(&mut s.session.reveal);
-                let offset = s.restore_offset.take();
-                s.restore_selection(reveal, offset);
-                if !s.typed && !s.selected.is_empty() {
-                    s.sync_picker_name(w, cx);
-                }
-                cx.notify();
+                s.finish_listing(result, w, cx);
             });
         })
         .detach();
+    }
+
+    fn finish_listing(
+        &mut self,
+        result: Result<Vec<Row>, String>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.busy = false;
+        self.rows = match result {
+            Ok(list) => list,
+            Err(message) => {
+                self.error = message;
+                Vec::new()
+            }
+        };
+        self.refilter(w, cx);
+        let reveal = std::mem::take(&mut self.session.reveal);
+        let offset = self.restore_offset.take();
+        self.restore_selection(reveal, offset);
+        if !self.typed && !self.selected.is_empty() {
+            self.sync_picker_name(w, cx);
+        }
+        cx.notify();
     }
 
     fn restore_selection(&mut self, reveal: Vec<String>, offset: Option<Point<Pixels>>) {
@@ -1066,6 +1098,7 @@ impl Browser {
         let path = self.session.path.clone();
         let hidden = self.session.show_hidden;
         let protected = self.session.options.protected && hidden;
+        let task = Arc::downgrade(&self.listing_owner);
         let visible_selection = self.visit(cx).selection;
         let picker = self.session.picker.clone();
         let work = cx.background_executor().spawn(async move {
@@ -1075,6 +1108,7 @@ impl Browser {
                 hidden,
                 protected,
                 &visible_selection,
+                || task.strong_count() == 0,
             )
         });
         cx.spawn_in(w, async move |this, cx| {
@@ -1149,6 +1183,16 @@ impl Browser {
         );
     }
     fn navigate(&mut self, v: Visit, restore: bool, w: &mut Window, cx: &mut Context<Self>) {
+        self.change_location(v, restore, None, w, cx);
+    }
+    fn change_location(
+        &mut self,
+        v: Visit,
+        restore: bool,
+        ready: Option<Vec<Row>>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.history_menu = None;
         self.session.path = v.path.clone();
         self.source = v.source;
@@ -1162,7 +1206,7 @@ impl Browser {
             f.set_value(v.filter, w, cx)
         });
         self.focus.focus(w, cx);
-        self.reload(w, cx);
+        self.load_listing(ready, w, cx);
     }
 }
 
@@ -1299,12 +1343,8 @@ impl Browser {
         let r = self.at()?;
         r.dir.then(|| r.path.clone())
     }
-    fn typed_path(&self, cx: &App) -> String {
+    fn typed_paths(&self, cx: &App) -> Result<Vec<String>, String> {
         let name = self.name.read(cx).value();
-        let text = name.trim().trim_matches('"');
-        if text.is_empty() {
-            return String::new();
-        }
         // Renaming a result from Search, Recent or Shelf keeps its original parent.
         let base = if self.session.mode == Mode::Save && !self.source.is_empty() {
             self.at().and_then(|row| {
@@ -1317,17 +1357,19 @@ impl Browser {
         } else {
             None
         };
-        base.unwrap_or_else(|| Path::new(&self.session.path))
-            .join(text)
-            .to_string_lossy()
-            .into_owned()
+        address::resolve::typed_paths(
+            base.unwrap_or_else(|| Path::new(&self.session.path)),
+            &name,
+            self.session.mode == Mode::File && self.session.config["multiple"] == true,
+            &self.session.roots,
+        )
     }
-    fn candidate(&self, cx: &App) -> Value {
+    fn candidate(&self, cx: &App) -> Result<Value, String> {
         if self.typed || (self.session.mode == Mode::Save && self.selected.is_empty()) {
-            return json!({"paths":[self.typed_path(cx)]});
+            return Ok(json!({"paths":self.typed_paths(cx)?}));
         }
         if self.selected.is_empty() && self.session.mode == Mode::Folder && self.source.is_empty() {
-            return json!({"paths":[self.session.path]});
+            return Ok(json!({"paths":[self.session.path]}));
         }
         let paths: Vec<_> = self.selected.iter().map(|i| &self.rows[*i].path).collect();
         let mut args = json!({"paths":paths});
@@ -1341,7 +1383,7 @@ impl Browser {
                 args["shelf"] = json!({"ids":ids,"revision":revision});
             }
         }
-        args
+        Ok(args)
     }
     fn accept(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if self.saving {
@@ -1366,7 +1408,15 @@ impl Browser {
             }
             return;
         };
-        let mut args = self.candidate(cx);
+        let expected = match self.candidate(cx) {
+            Ok(v) => v,
+            Err(message) => {
+                self.error = message;
+                cx.notify();
+                return;
+            }
+        };
+        let mut args = expected.clone();
         if let Some(path) = self.overwrite.take() {
             args = json!({"paths":[path],"overwrite":true});
         }
@@ -1379,7 +1429,6 @@ impl Browser {
         self.error.clear();
         cx.notify();
         let revision = self.generation;
-        let expected = self.candidate(cx);
         let submitted = cx.background_executor().spawn(async move {
             if let Some(path) = args["paths"][0].as_str()
                 && args["paths"].as_array().is_some_and(|v| v.len() == 1)
@@ -1395,7 +1444,7 @@ impl Browser {
             let result = submitted.await;
             let _ = this.update_in(cx, |s, w, cx| {
                 s.saving = false;
-                if s.generation != revision || s.candidate(cx) != expected {
+                if s.generation != revision || s.candidate(cx).as_ref() != Ok(&expected) {
                     cx.notify();
                     return;
                 }
@@ -1678,6 +1727,14 @@ impl Browser {
             && self.overwrite.is_none()
         {
             self.show_history(w, cx);
+            cx.stop_propagation();
+            return;
+        }
+        if key == "escape"
+            && self.overwrite.is_none()
+            && self.location.read(cx).focus_handle(cx).is_focused(w)
+        {
+            self.abandon_address(w, cx);
             cx.stop_propagation();
             return;
         }

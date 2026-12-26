@@ -1,5 +1,6 @@
 //! Breadcrumbs are derived from the path already in memory. No directory
 //! enumeration or path resolution runs from GPUI's render callback.
+pub(super) mod resolve;
 use super::{
     Browser,
     view::{Palette, glyph, icon_button},
@@ -99,9 +100,66 @@ fn arrange(parts: &[Part<'_>], room: f32) -> Vec<Slot> {
 }
 
 impl Browser {
+    pub(super) fn address_field(&self, p: Palette) -> Div {
+        let warning = self.address.notice.as_deref();
+        let message = warning.or_else(|| {
+            self.address
+                .waiting
+                .then(|| t("正在检查路径…", "Checking path…"))
+        });
+        let tone = if warning.is_some() {
+            p.danger
+        } else {
+            p.active
+        };
+        let input = super::view::field(Input::new(&self.location), p)
+            .when(message.is_some(), |v| v.border_color(tone));
+        div()
+            .relative()
+            .w_full()
+            .child(input)
+            .when_some(message, |d, line| {
+                let text = line.to_owned();
+                let note = div()
+                    .id("address-feedback")
+                    .occlude()
+                    .flex()
+                    .gap_2()
+                    .items_center()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(p.edge)
+                    .shadow_md()
+                    .bg(p.panel)
+                    .px_3()
+                    .py_2()
+                    .max_w_full()
+                    .text_color(p.ink)
+                    .text_size(px(12.))
+                    .line_height(px(18.))
+                    .child(
+                        glyph(if warning.is_some() {
+                            "\u{e7ba}"
+                        } else {
+                            "\u{e823}"
+                        })
+                        .text_color(tone),
+                    )
+                    .child(div().flex_1().min_w_0().child(text));
+                d.child(
+                    div()
+                        .absolute()
+                        .top(px(35.))
+                        .left_0()
+                        .right_0()
+                        .child(deferred(note).with_priority(2)),
+                )
+            })
+    }
+
     pub(super) fn breadcrumbs(&self, p: Palette, w: &Window, cx: &mut Context<Self>) -> AnyElement {
         if self.location.read(cx).focus_handle(cx).is_focused(w) {
-            return super::view::field(Input::new(&self.location), p).into_any_element();
+            return self.address_field(p).into_any_element();
         }
         let width = self.address_width.max(0.);
         let folder = width >= 125.;

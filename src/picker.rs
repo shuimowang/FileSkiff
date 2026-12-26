@@ -83,7 +83,7 @@ fn filter(value: &str) -> Result<Vec<String>> {
 
 // Accept only absolute filesystem paths. Device namespaces, alternate data
 // streams and ambiguous spellings cannot be represented by the picker UI.
-fn absolute(text: &str) -> Result<PathBuf> {
+pub(crate) fn absolute(text: &str) -> Result<PathBuf> {
     let path = Path::new(text);
     let invalid = || t("文件路径无效。", "Invalid file path.").to_string();
     if !path.is_absolute() || text.contains('\0') || text.encode_utf16().count() > 32767 {
