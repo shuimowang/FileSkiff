@@ -60,34 +60,6 @@ pub fn config_path(home: &Path, scopes: &[String]) -> PathBuf {
     root.join("folder-monitors.xml")
 }
 
-// Only a UI process may show dialogs or open a location. None of these
-// operations are accepted by the standby IPC server.
-pub(crate) fn local(hwnd: isize, args: &Value) -> Result<Value, String> {
-    match args["action"].as_str() {
-        Some("choose") => {
-            let folder = args["folder"].as_str().unwrap_or_default();
-            let path = crate::files::choose_folder(hwnd, folder)?;
-            return Ok(json!(path));
-        }
-        Some("locate") => {
-            let root = settings::normalize(Path::new(args["folder"].as_str().unwrap_or_default()))?;
-            let parent = args["path"]
-                .as_str()
-                .and_then(|path| Path::new(path).parent());
-            let folder = parent.filter(|p| p.is_dir()).unwrap_or(&root);
-            if !folder.is_dir() {
-                return Err(t(
-                    "该位置已经不可用。",
-                    "This location is no longer available.",
-                )
-                .into());
-            }
-            return crate::files::open(&folder.to_string_lossy()).map(|_| Value::Null);
-        }
-        _ => Err(t("未知监控操作。", "Unknown monitoring operation.").into()),
-    }
-}
-
 pub(crate) fn enabled(path: &Path) -> bool {
     settings::read(path).is_ok_and(|rules| rules.iter().any(|rule| rule.enabled))
 }

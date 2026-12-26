@@ -311,6 +311,10 @@ impl TransferControl {
     pub(super) fn copy_size(&self, total: u64) {
         self.lock().total = total;
     }
+    pub(super) fn add_stream_bytes(&self, additional: u64) {
+        let mut s = self.lock();
+        s.total = s.total.saturating_add(additional);
+    }
     pub(super) fn progress(&self, bytes: u64) -> bool {
         let mut s = self.lock();
         s.transferred = bytes;

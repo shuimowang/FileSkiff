@@ -37,14 +37,7 @@ impl Field {
 
     fn items(self) -> Vec<Item> {
         match self {
-            Self::Language => vec![
-                ("system", t("跟随系统", "System")),
-                ("zh-CN", "简体中文"),
-                ("zh-TW", "繁體中文"),
-                ("en", "English"),
-                ("ja", "日本語"),
-                ("ko", "한국어"),
-            ],
+            Self::Language => crate::i18n::choices(),
             Self::Startup => vec![
                 (
                     "remember",

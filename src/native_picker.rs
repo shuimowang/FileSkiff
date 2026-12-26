@@ -416,7 +416,7 @@ fn run_window(
                 });
                 cx.new(|cx| Root::new(view, window, cx))
             } else {
-                let view = cx.new(|cx| Browser::new(session, window, cx));
+                let view = cx.new(|cx| Browser::new(session, InitialRead::Now, window, cx));
                 cx.new(|cx| Root::new(view, window, cx))
             }
         });
@@ -495,6 +495,14 @@ enum PaneEvent {
 }
 impl EventEmitter<PaneEvent> for Browser {}
 
+// Explicit launches and external file selections are always eager. Only
+// panes restored from a saved workspace can be idle until first activation.
+#[derive(Clone, Copy, PartialEq)]
+enum InitialRead {
+    Now,
+    WhenShown,
+}
+
 struct Browser {
     sizes: folder_sizes::State,
     shelf_panel: shelf_panel::State,
@@ -515,6 +523,7 @@ struct Browser {
     next_selection: Vec<String>,
     address_width: f32,
     visible: bool,
+    deferred: bool,
     reading: bool,
     detached: bool,
     dirty: bool,
@@ -552,7 +561,13 @@ struct Browser {
     index: Arc<OnceLock<crate::index::IndexService>>,
 }
 impl Browser {
-    fn new(session: Session, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(
+        session: Session,
+        initial: InitialRead,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let deferred = session.mode == Mode::Browse && initial == InitialRead::WhenShown;
         let focus = cx.focus_handle();
         let location = cx.new(|cx| InputState::new(window, cx).default_value(session.path.clone()));
         let name = cx.new(|cx| {
@@ -666,7 +681,8 @@ impl Browser {
             picker_watch: None,
             next_selection: vec![],
             address_width: 540.,
-            visible: true,
+            visible: !deferred,
+            deferred,
             reading: false,
             detached: false,
             dirty: false,
@@ -727,6 +743,9 @@ impl Browser {
             })
             .detach();
         }
+        if deferred {
+            return app;
+        }
         if app.source == "search" {
             app.focus_input(&app.filter, window, cx);
         } else if app.session.mode == Mode::Save {
@@ -785,6 +804,7 @@ impl Browser {
         self.load_page(w, cx, 0);
     }
     fn load_page(&mut self, w: &mut Window, cx: &mut Context<Self>, attempt: u8) {
+        self.deferred = false;
         if let Some(watch) = self.picker_watch.as_mut() {
             watch.set(if self.source.is_empty() {
                 vec![self.session.path.clone()]

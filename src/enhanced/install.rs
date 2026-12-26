@@ -461,22 +461,6 @@ pub(super) fn owns_files() -> bool {
         .is_ok()
 }
 
-pub(super) fn start() -> Result<()> {
-    let s = inspect()?;
-    if !s.compatible {
-        return Err(conflict());
-    }
-    if s.pid.is_some() {
-        return Ok(());
-    }
-    let target = Installation::new(identity::user()?)?;
-    let svc = Service::manager(false)?
-        .lookup(READ | SERVICE_START)?
-        .ok_or_else(failed)?;
-    svc.validate(&target.command)?;
-    svc.start()
-}
-
 pub(super) fn elevated(enable: bool) -> Result<()> {
     let target = Installation::new(identity::installer_user()?)?;
     let manager = Service::manager(enable)?;

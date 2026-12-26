@@ -215,7 +215,12 @@ impl Workspace {
                 .update(cx, |b, cx| b.browse_source("bin", w, cx));
         }
         if session.config["session"] == true {
-            s.persistence = SessionWriter::start(&session, s.snapshot(cx));
+            s.persistence = SessionWriter::start(
+                session.storage.clone(),
+                session.roots.clone(),
+                s.snapshot(cx),
+                s.session_key(cx),
+            );
         }
         if let Some(e) = session.config["profileError"].as_str() {
             s.status = e.into();
@@ -239,10 +244,16 @@ impl Workspace {
         s.preview = target.preview;
         s
     }
-    fn pane(&self, session: Session, w: &mut Window, cx: &mut Context<Self>) -> Pane {
+    fn pane(
+        &self,
+        session: Session,
+        initial: InitialRead,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Pane {
         let shared = self.index.clone();
         let view = cx.new(|cx| {
-            let mut s = Browser::new(session, w, cx);
+            let mut s = Browser::new(session, initial, w, cx);
             s.index = shared;
             s.ops.center = Some(self.center.clone());
             s
@@ -344,8 +355,18 @@ impl Workspace {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let right = other.map(|r| self.pane(Self::target(&session, r), w, cx));
-        let left = self.pane(session, w, cx);
+        self.push_tab(session, other, InitialRead::Now, w, cx);
+    }
+    fn push_tab(
+        &mut self,
+        session: Session,
+        other: Option<launch::Target>,
+        initial: InitialRead,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let right = other.map(|r| self.pane(Self::target(&session, r), initial, w, cx));
+        let left = self.pane(session, initial, w, cx);
         self.sequence += 1;
         self.tabs.push(Tab {
             id: self.sequence,
@@ -378,7 +399,7 @@ impl Workspace {
             let mut session = self.tab().current().view.read(cx).session.clone();
             session.reveal.clear();
             session.config["source"] = json!("shelf");
-            let pane = self.pane(session, w, cx);
+            let pane = self.pane(session, InitialRead::Now, w, cx);
             pane.view.update(cx, |b, _| {
                 b.session.config["source"] = Value::Null;
             });
@@ -614,11 +635,12 @@ impl Workspace {
             return false;
         }
         self.persist(cx);
-        if let Some(writer) = &self.persistence
+        if let Some(writer) = &mut self.persistence
             && let Err(message) = writer.finish()
+            && !writer.warned
         {
-            self.status = message;
-            self.persistence = None;
+            writer.warned = true;
+            self.status = crate::i18n::fmt!("{message} 再次关闭时将重试，仍失败则不保存本次标签页。","{message} Close again to retry. If that fails, close without saving these tabs.";message);
             cx.notify();
             return false;
         }
@@ -669,6 +691,8 @@ impl Workspace {
                         v.tiles.begin_frame();
                         v.icons.trim_grid(cx);
                         v.dirty = true;
+                    } else if v.deferred {
+                        v.reload(w, cx);
                     } else if v.dirty && !v.busy {
                         v.refresh_preserving(w, cx);
                     }
@@ -811,7 +835,7 @@ impl Workspace {
             if self.tabs[i].right.is_none() {
                 let mut s = self.tabs[i].left.view.read(cx).session.clone();
                 s.reveal.clear();
-                let pane = self.pane(s, w, cx);
+                let pane = self.pane(s, InitialRead::Now, w, cx);
                 self.tabs[i].right = Some(pane);
             }
             self.tabs[i].split = true;

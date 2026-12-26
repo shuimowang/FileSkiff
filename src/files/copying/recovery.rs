@@ -300,7 +300,7 @@ impl Recovery {
     pub(in crate::files) fn retry(&mut self, args: &Value) -> Result<Attempt, String> {
         let selected = self.selection(args)?;
         let mut dir = self.reopen()?;
-        let running = Running::start(selected.len());
+        let running = Running::start();
         let task = &running.0;
         let mut total = 0u64;
         for item in &self.items {
@@ -310,7 +310,9 @@ impl Recovery {
                 total += item.source.len;
             }
         }
-        task.current.lock().unwrap_or_else(|e| e.into_inner()).total = total;
+        if let Some(control) = &task.control {
+            control.copy_size(total);
+        }
         self.revision += 1;
         let mut attempt = Attempt {
             copied: 0,
@@ -341,6 +343,9 @@ impl Recovery {
             {
                 Ok(path) => {
                     attempt.copied += 1;
+                    if let Some(control) = &task.control {
+                        control.committed(attempt.copied, row.source.len);
+                    }
                     attempt.output = Some(path.to_string_lossy().into_owned());
                     false
                 }

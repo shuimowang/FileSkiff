@@ -150,9 +150,12 @@ fn pane_snapshot(b: &Browser, include_selection: bool) -> Value {
     };
     let mut result = json!({
         "path":direct.then_some(&b.session.path),
-        "ready":direct && !b.busy && b.error.is_empty(),
+        "ready":direct && !b.deferred && !b.busy && b.error.is_empty(),
         "view":view,"selectionCount":selection_count,"truncated":false
     });
+    if b.deferred {
+        result["deferred"] = Value::Bool(true);
+    }
     if include_selection {
         let mut bytes = 0;
         let selection = b
@@ -604,6 +607,11 @@ impl Workspace {
                         cx,
                     );
                 });
+            }
+            // A handle-only activation must load the target before recording
+            // the navigation generation. Explicit targets already called navigate().
+            if pane.view.read(cx).deferred {
+                pane.view.update(cx, |b, cx| b.reload(w, cx));
             }
             destinations.push(Destination {
                 tab: tab.id,

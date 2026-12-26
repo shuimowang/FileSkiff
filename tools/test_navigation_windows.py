@@ -97,8 +97,9 @@ def run(executable: Path, work: Path):
             time.sleep(0.06)
         raise AssertionError((directory, selected, state.get("path"), state.get("selection")))
 
-    proc = subprocess.Popen([app, "--open", str(root), *args], **common)
-    try:
+    def wait_window():
+        nonlocal hwnd
+        hwnd = None
         deadline = time.monotonic() + 12
         while time.monotonic() < deadline and proc.poll() is None:
             windows = call("--list-windows").get("windows", [])
@@ -108,6 +109,10 @@ def run(executable: Path, work: Path):
             time.sleep(0.12)
         if not owned():
             raise RuntimeError("No matching test window")
+
+    proc = subprocess.Popen([app, "--open", str(root), *args], **common)
+    try:
+        wait_window()
         expect(root)
         key(0x24)
         expect(root, "00")
@@ -140,9 +145,67 @@ def run(executable: Path, work: Path):
     if proc.returncode:
         raise RuntimeError(f"Test process exited with {proc.returncode}")
 
+    # A new process using the generated profile only. The active split
+    # must be ready without enumerating the other saved tabs.
+    def side_state(path):
+        return dict(path=str(path), sort="type", descending=True, viewMode="list")
+
+    def tab(left, right=None):
+        return dict(left=side_state(left), right=side_state(right or left),
+                    split=right is not None, active="right" if right else "left")
+
+    sample = root / "Atlas" / "中文 01.txt"
+    sample.write_text("fixture", encoding="utf-8")
+    tabs = [tab(root / "00", root / "Amber"), tab(root / "Alpha", deep), tab(sample.parent)]
+    prefs["restoreTabs"] = True
+    settings = profile / "settings.json"
+    if not settings.resolve().is_relative_to(work) or settings.is_symlink():
+        raise RuntimeError("Unexpected test settings path")
+    settings.write_text(json.dumps(dict(prefs=prefs, tabs=tabs, favorites=[], active=1)), encoding="utf-8")
+    proc = subprocess.Popen([app, *args], **common)
+    try:
+        wait_window()
+        expect(deep)
+
+        def wait_split(index):
+            deadline = time.monotonic() + 6
+            while time.monotonic() < deadline:
+                state = call("--query", str(hwnd))
+                if state.get("activeTab") == index and state.get("activePane") == "right":
+                    sides = state["tabs"][index]["panes"]
+                    if sides["left"]["ready"] and sides["right"]["ready"]:
+                        return state["tabs"]
+                time.sleep(0.05)
+            raise AssertionError("Restored split did not finish loading")
+
+        restored = wait_split(1)
+        assert len(restored) == 3
+        for index in (0, 2):
+            pane = restored[index]["panes"]["left"]
+            assert pane["deferred"] and not pane["ready"]
+        receipt = call("--activate", "--window", str(hwnd), "--tab", restored[0]["id"], "--wait-ready")
+        assert receipt["ok"] and receipt["ready"], receipt
+        assert wait_split(0)[2]["panes"]["left"]["deferred"]
+        request = call("--select", str(sample), "--tab", restored[2]["id"], "--window",
+                       str(hwnd), "--background", "--wait-ready")
+        assert request["ok"], request
+        loaded = wait_split(0)
+        assert loaded[2]["id"] == restored[2]["id"]
+        assert loaded[2]["selection"] == [str(sample)]
+        assert loaded[2]["ready"] and not loaded[2]["panes"]["left"].get("deferred")
+    finally:
+        if owned():
+            post(0x10)
+        proc.wait(timeout=10)
+    assert proc.returncode == 0
+    saved = json.loads(settings.read_text(encoding="utf-8-sig"))
+    assert saved["active"] == 0 and len(saved["tabs"]) == 3
+    assert saved["tabs"][1]["right"]["viewMode"] == "list"
+    print("Deferred restore, split activation and background selection passed")
+
 
 if __name__ == "__main__":
-    if sys.platform != "win32" or len(sys.argv) != 2:
+    if sys.platform != "win32" or len(sys.argv) != 2 or not __debug__:
         raise SystemExit(__doc__)
     source = Path(sys.argv[1]).resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix="FileSkiff-navigation-") as tmp:

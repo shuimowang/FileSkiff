@@ -118,10 +118,12 @@ fn system_language(id: u16) -> &'static str {
     }
 }
 
-pub(crate) fn ui() -> serde_json::Value {
-    let language = current();
-    let choices: Vec<_> = LANGUAGES.iter().map(|l| (l.tag, l.name)).collect();
-    serde_json::json!({"tag":language.tag, "choices":choices, "strings":language.catalog()})
+pub(crate) fn choices() -> Vec<(&'static str, &'static str)> {
+    let mut choices = Vec::with_capacity(LANGUAGES.len() + 1);
+    choices.push((FOLLOW_SYSTEM, t("跟随系统", "System")));
+    choices.extend(LANGUAGES.iter().map(|l| (l.tag, l.name)));
+    choices[1..].sort_by_key(|(code, _)| !code.starts_with("zh-"));
+    choices
 }
 
 pub(crate) fn t(zh: &'static str, en: &'static str) -> &'static str {

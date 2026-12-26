@@ -55,12 +55,7 @@ pub(super) fn profiles(session: &Session, save: Option<Value>) -> Result<Value, 
             )
             .into());
         }
-        saved["initial"] = true.into();
-        prefs.note(1, &saved);
-        saved
-            .as_object_mut()
-            .ok_or(t("设置无法读取。", "Could not read settings."))?
-            .remove("initial");
+        prefs.begin(&saved)?;
         saved["prefs"]["phone"] = data;
         prefs.save(2, &saved)?;
         saved = favorites::load(&prefs, &session.roots)?;

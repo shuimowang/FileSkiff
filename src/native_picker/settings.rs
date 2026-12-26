@@ -78,9 +78,7 @@ fn edit(
     let prefs = Preferences::new(storage, true);
     let mut saved = favorites::load(&prefs, roots)?;
     if let Some((key, value)) = change {
-        saved["initial"] = true.into();
-        prefs.note(1, &saved);
-        saved.as_object_mut().unwrap().remove("initial");
+        prefs.begin(&saved)?;
         saved["prefs"][key] = value;
         prefs.save(2, &saved)?;
         // Read the merged snapshot in case a second workspace changed another key.

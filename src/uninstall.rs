@@ -32,20 +32,6 @@ use windows_sys::Win32::{
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain([0]).collect()
 }
-pub(crate) fn confirm_close(hwnd: isize) -> bool {
-    let msg = wide(t(
-        "仍有任务在运行，关闭可能中断文件操作。确定关闭？",
-        "Tasks are running. Closing may interrupt file operations. Close anyway?",
-    ));
-    unsafe {
-        MessageBoxW(
-            hwnd as _,
-            msg.as_ptr(),
-            wide("FileSkiff").as_ptr(),
-            MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING,
-        ) == IDYES
-    }
-}
 fn busy() -> String {
     t(
         "请先关闭其他青屿窗口，再重试。",

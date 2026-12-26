@@ -87,9 +87,7 @@ fn edit_pins(
     let mut base = load(&prefs, roots)?;
     // Record the in-memory baseline without publishing it. A second window
     // can change the profile before save() acquires the per-profile lock.
-    base["initial"] = true.into();
-    prefs.note(1, &base);
-    base.as_object_mut().unwrap().remove("initial");
+    prefs.begin(&base)?;
     let rows = base["favorites"]
         .as_array_mut()
         .ok_or_else(|| t("设置正忙。", "Settings are busy.").to_string())?;

@@ -274,7 +274,7 @@ mod tests {
                 fs::write(path, format!("file {i}")).unwrap();
             }
             let mut dir = Directory::open(&target).unwrap();
-            let task = Running::start(paths.len());
+            let task = Running::start();
             let inputs =
                 prepare(&paths.each_ref().map(|p| p.as_path()), &mut dir, &task.0).unwrap();
             Self {
@@ -292,7 +292,7 @@ mod tests {
     #[test]
     fn interrupted_final_rename_is_never_a_retry_candidate() {
         let mut scene = Scene::new();
-        let task = Running::start(3);
+        let task = Running::start();
         let lease = scene.start();
         let first = Slot {
             ticket: Some(&lease),

@@ -9,8 +9,7 @@ use std::{
     io::{self, Read, Write},
     os::windows::fs::{MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
-    sync::{Mutex, mpsc::Receiver},
-    time::Duration,
+    sync::Mutex,
 };
 use windows_sys::Win32::{
     Foundation::{CloseHandle, HANDLE, WAIT_ABANDONED, WAIT_OBJECT_0},
@@ -295,20 +294,11 @@ struct Session {
     protected: bool,
 }
 
-#[derive(Default)]
-struct Pending {
-    initial: Option<Value>,
-    last: Option<(u64, Value)>,
-}
-
 pub(crate) struct Preferences {
     path: PathBuf,
     preserve_tabs: bool,
     first_read: Mutex<Option<(Value, Option<String>)>>,
     session: Mutex<Session>,
-    // Independent of disk I/O. The UI can record an accepted save while
-    // all request workers are busy, and shutdown can still commit it.
-    pending: Mutex<Pending>,
 }
 
 impl Preferences {
@@ -318,7 +308,6 @@ impl Preferences {
             preserve_tabs,
             first_read: Mutex::default(),
             session: Mutex::default(),
-            pending: Mutex::default(),
         }
     }
 
@@ -348,13 +337,15 @@ impl Preferences {
         }
     }
 
-    pub(crate) fn note(&self, id: u64, args: &Value) {
-        let mut pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
-        if args["initial"] == true {
-            pending.initial = Some(args.clone());
-        } else {
-            pending.last = Some((id, args.clone()));
+    // Capture what this window actually read, without publishing defaults or
+    // keeping a second copy of its session for a WebView shutdown callback.
+    pub(crate) fn begin(&self, snapshot: &Value) -> Result<(), String> {
+        let mut session = self.session.lock().map_err(|_| busy())?;
+        if session.protected || !valid(snapshot) || session.base.is_some() {
+            return Err(invalid());
         }
+        session.base = Some(snapshot.clone());
+        Ok(())
     }
 
     pub(crate) fn save(&self, id: u64, args: &Value) -> Result<Value, String> {
@@ -391,15 +382,6 @@ impl Preferences {
                 return Ok(Value::Null);
             }
             // The final handshake can overtake the queued initial save.
-            if session.base.is_none() {
-                session.base = self
-                    .pending
-                    .lock()
-                    .map_err(|_| busy())?
-                    .initial
-                    .clone()
-                    .filter(valid);
-            }
             let base = session.base.as_ref().ok_or_else(busy)?;
             merge(latest.clone(), base, &next, self.preserve_tabs)
         } else {
@@ -417,30 +399,6 @@ impl Preferences {
         session.base = Some(next);
         session.last = id;
         Ok(Value::Null)
-    }
-
-    pub(crate) fn finish(&self, reply: Receiver<String>) {
-        let final_state = reply
-            .recv_timeout(Duration::from_millis(750))
-            .ok()
-            .filter(|raw| raw.len() <= 1024 * 1024)
-            .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
-            .filter(valid);
-        if let Some(state) = final_state
-            && self.save(u64::MAX, &state).is_ok()
-        {
-            return;
-        }
-        let pending = {
-            let mut queue = self.pending.lock().unwrap_or_else(|e| e.into_inner());
-            queue
-                .last
-                .take()
-                .or_else(|| queue.initial.clone().map(|v| (u64::MAX, v)))
-        };
-        if let Some((id, args)) = pending {
-            let _ = self.save(id, &args);
-        }
     }
 }
 
@@ -477,7 +435,6 @@ mod tests {
         let p = Preferences::new(dir.to_owned(), external);
         let mut v = data.clone();
         v["initial"] = true.into();
-        p.note(1, &v);
         p.save(1, &v).unwrap();
         p
     }
@@ -620,25 +577,20 @@ mod tests {
     }
 
     #[test]
-    fn final_callback_wins_over_queued_saves_and_falls_back_when_webview_exits() {
+    fn later_session_revision_wins_and_opening_never_publishes_defaults() {
         let dir = tempdir().unwrap();
-        let mut v = snapshot();
-        let a = initialize(dir.path(), &v, false);
-        v["prefs"]["theme"] = "light".into();
-        a.note(2, &v);
-        let (tx, rx) = std::sync::mpsc::channel();
-        drop(tx);
-        a.finish(rx);
-        assert_eq!(a.load().0, v);
-        let b = initialize(dir.path(), &v, false);
-        let mut latest = v.clone();
+        let mut first = snapshot();
+        let a = Preferences::new(dir.path().to_owned(), false);
+        a.begin(&first).unwrap();
+        assert!(!a.path.exists());
+        first["prefs"]["theme"] = "light".into();
+        a.save(2, &first).unwrap();
+        let mut latest = first.clone();
         latest["prefs"]["theme"] = "dark".into();
-        b.note(3, &v);
-        let (tx, rx) = std::sync::mpsc::channel();
-        tx.send(latest.to_string()).unwrap();
-        b.finish(rx);
-        b.save(3, &v).unwrap();
-        assert_eq!(b.load().0, latest);
+        a.save(4, &latest).unwrap();
+        a.save(3, &first).unwrap();
+        assert_eq!(a.load().0, latest);
+        assert!(a.begin(&first).is_err());
     }
 
     #[test]

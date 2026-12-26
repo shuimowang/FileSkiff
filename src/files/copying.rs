@@ -9,7 +9,6 @@ pub(super) use recovery::Recovery;
 
 use super::{child_path, dissolve, history, identity, move_handle_no_replace, path_key, wide};
 use crate::i18n::t;
-use serde_json::{Value, json};
 use std::{
     collections::HashSet,
     ffi::c_void,
@@ -23,7 +22,7 @@ use std::{
     ptr,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, Ordering},
     },
 };
 use windows_sys::Win32::{
@@ -93,26 +92,13 @@ fn cancelled() -> String {
     .into()
 }
 
-// Only short-lived memory operations take these locks. The WebView can ask
-// for progress and cancel even when all ordinary RPC workers are copying.
-#[derive(Default)]
-struct Current {
-    completed: usize,
-    position: usize,
-    name: String,
-    copied: u64,
-    total: u64,
-}
+// The workspace's TransferControl is the single source of progress. This
+// registry keeps only cancellation handles, including non-UI recovery jobs.
 struct Task {
-    id: u64,
-    count: usize,
     cancelled: AtomicBool,
-    current: Mutex<Current>,
-    transferred: AtomicU64,
     control: Option<super::TransferControl>,
 }
 static ACTIVE: Mutex<Vec<Arc<Task>>> = Mutex::new(Vec::new());
-static NEXT: AtomicU64 = AtomicU64::new(1);
 
 pub fn cancel_copies() {
     for task in ACTIVE.lock().unwrap_or_else(|e| e.into_inner()).iter() {
@@ -126,13 +112,9 @@ pub fn copies_active() -> bool {
 
 struct Running(Arc<Task>);
 impl Running {
-    fn start(count: usize) -> Self {
+    fn start() -> Self {
         let task = Arc::new(Task {
-            id: NEXT.fetch_add(1, Ordering::Relaxed),
-            count,
             cancelled: AtomicBool::new(false),
-            current: Mutex::default(),
-            transferred: AtomicU64::new(0),
             control: super::transfer_control::current(),
         });
         ACTIVE
@@ -147,29 +129,8 @@ impl Drop for Running {
         ACTIVE
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .retain(|job| job.id != self.0.id);
+            .retain(|job| !Arc::ptr_eq(job, &self.0));
     }
-}
-
-pub fn copy_status(args: &Value) -> Result<Value, String> {
-    let cancel = args
-        .get("cancel")
-        .map(|id| id.as_u64().filter(|n| *n != 0).ok_or_else(cancelled))
-        .transpose()?;
-    let jobs = ACTIVE.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    Ok(Value::Array(
-        jobs.iter()
-            .map(|job| {
-                if cancel == Some(job.id) {
-                    job.request_cancel();
-                }
-                let info = job.current.lock().unwrap_or_else(|e| e.into_inner());
-                json!({"id":job.id,"name":info.name,"count":job.count,"completed":info.completed,"position":info.position,
-            "bytes":info.copied.saturating_add(job.transferred.load(Ordering::Relaxed)),
-            "totalBytes":info.total,"cancelled":job.cancelled.load(Ordering::Acquire)})
-            })
-            .collect(),
-    ))
 }
 
 impl Task {
@@ -183,17 +144,6 @@ impl Task {
         if let Some(control) = &self.control {
             control.item(path, position, completed);
         }
-        let mut info = self.current.lock().unwrap_or_else(|e| e.into_inner());
-        info.position = position;
-        info.completed = completed;
-        info.copied = info
-            .copied
-            .saturating_add(self.transferred.swap(0, Ordering::Relaxed));
-        info.name = path
-            .file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .into_owned();
     }
 
     fn check(&self) -> Result<(), String> {
@@ -408,10 +358,8 @@ impl Copy<'_> {
             && total > 0
             && total as u64 > self.length
         {
-            let mut current = task.current.lock().unwrap_or_else(|e| e.into_inner());
-            current.total = current.total.saturating_add(total as u64 - self.length);
             if let Some(control) = &task.control {
-                control.copy_size(current.total);
+                control.add_stream_bytes(total as u64 - self.length);
             }
         }
         Ok(stage)
@@ -463,9 +411,6 @@ unsafe extern "system" fn progress(
     if stream > 1 && stream_bytes == stream_size && unsafe { FlushFileBuffers(destination) } == 0 {
         result.error = Some(copy_error(io::Error::last_os_error()));
         return PROGRESS_CANCEL;
-    }
-    if let Tracking::Batch(task) = ctx.tracking {
-        task.transferred.store(bytes, Ordering::Relaxed);
     }
     PROGRESS_CONTINUE
 }
@@ -742,7 +687,7 @@ pub(super) fn run(
         return None;
     }
     let mut dir = Directory::open(destination)?;
-    let running = Running::start(paths.len());
+    let running = Running::start();
     let task = &running.0;
     entry.count = paths.len();
     entry.source = paths.first()?.to_str()?.to_owned();
@@ -834,7 +779,6 @@ fn prepare(paths: &[&Path], dir: &mut Directory, task: &Task) -> Option<Vec<Inpu
         total = total.checked_add(len)?;
         dir.reserved.insert(path_key(Path::new(name)));
     }
-    task.current.lock().unwrap_or_else(|e| e.into_inner()).total = total;
     if let Some(control) = &task.control {
         control.copy_size(total);
     }
@@ -844,7 +788,7 @@ fn prepare(paths: &[&Path], dir: &mut Directory, task: &Task) -> Option<Vec<Inpu
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{fs, os::windows::fs::OpenOptionsExt};
+    use std::{fs, os::windows::fs::OpenOptionsExt, sync::atomic::AtomicU64};
     use windows_sys::Win32::Foundation::GENERIC_WRITE;
     use windows_sys::Win32::Storage::FileSystem::DELETE;
 
@@ -910,7 +854,7 @@ mod tests {
         let path = root.path().join("source.txt");
         fs::write(&path, b"first").unwrap();
         let mut dir = Directory::open(root.path()).unwrap();
-        let run = Running::start(1);
+        let run = Running::start();
         let input = prepare(&[path.as_path()], &mut dir, &run.0)
             .unwrap()
             .pop()
@@ -977,8 +921,8 @@ mod tests {
             .access_mode(GENERIC_READ | GENERIC_WRITE | DELETE)
             .open(&path)
             .unwrap();
-        let one = Running::start(1);
-        let other = Running::start(1);
+        let one = Running::start();
+        let other = Running::start();
         let ctx = Copy {
             tracking: Tracking::Batch(&one.0),
             source: identity::identify(&source).unwrap(),
@@ -1000,7 +944,7 @@ mod tests {
             )
         };
         assert_eq!(call(), PROGRESS_CONTINUE);
-        copy_status(&json!({"cancel":one.0.id})).unwrap();
+        one.0.request_cancel();
         assert_eq!(call(), PROGRESS_CANCEL);
         assert!(other.0.check().is_ok());
         drop(ctx);

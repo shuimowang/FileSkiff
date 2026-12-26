@@ -63,62 +63,80 @@ fn restore_side(b: &mut Browser, side: &Value) {
 
 struct SessionWriter {
     tx: std::sync::mpsc::Sender<SessionChange>,
+    // Never queue entire snapshots behind slow disk access. At most one
+    // uncommitted snapshot and one in-progress save are held at a time.
+    latest: Arc<std::sync::Mutex<Option<Value>>>,
     last: u64,
+    warned: bool,
 }
 enum SessionChange {
-    Update(Value),
+    Update,
     Flush(std::sync::mpsc::Sender<Result<(), String>>),
 }
 impl SessionWriter {
-    fn start(session: &Session, first: Value) -> Option<Self> {
-        let storage = session.storage.clone();
-        let roots = session.roots.clone();
+    fn start(
+        storage: std::path::PathBuf,
+        roots: Vec<String>,
+        first: Value,
+        last: u64,
+    ) -> Option<Self> {
         let (tx, rx) = std::sync::mpsc::channel();
+        let latest = Arc::new(std::sync::Mutex::new(None::<Value>));
+        let pending = latest.clone();
         std::thread::Builder::new()
             .name("fileskiff-session".into())
             .spawn(move || {
                 let prefs = Preferences::new(storage, false);
-                let mut state = favorites::load(&prefs, &roots);
-                if let Ok(v) = &mut state {
-                    v["initial"] = true.into();
+                let mut state = favorites::load(&prefs, &roots).and_then(|mut v| {
                     v["tabs"] = first["tabs"].clone();
                     v["active"] = first["active"].clone();
-                    prefs.note(1, v);
-                    v.as_object_mut().unwrap().remove("initial");
-                }
+                    prefs.begin(&v)?;
+                    Ok(v)
+                });
+                drop(first);
                 let mut seq = 1;
                 let mut result = state.as_ref().map(|_| ()).map_err(Clone::clone);
                 while let Ok(msg) = rx.recv() {
-                    let mut ack = None;
-                    if let SessionChange::Update(mut latest) = msg {
-                        // Coalesce a burst of tab changes without starving the
-                        // final flush on an immediate close.
-                        while let Ok(next) = rx.try_recv() {
-                            match next {
-                                SessionChange::Update(v) => latest = v,
-                                SessionChange::Flush(done) => {
-                                    ack = Some(done);
-                                    break;
-                                }
-                            }
-                        }
-                        if let Ok(v) = &mut state {
+                    let next = pending.lock().unwrap_or_else(|e| e.into_inner()).take();
+                    let changed = next.is_some();
+                    if let Ok(v) = &mut state {
+                        if let Some(mut latest) = next {
                             v["tabs"] = latest["tabs"].take();
                             v["active"] = latest["active"].take();
                             v["prefs"]["sidebarHidden"] = latest["sidebarHidden"].take();
+                        }
+                        // A previous write can fail transiently, e.g. if the
+                        // profile is locked. Retry the most recent state on
+                        // flush even if there has been no further navigation.
+                        if changed || result.is_err() {
                             seq += 1;
                             result = prefs.save(seq, v).map(|_| ());
                         }
-                    } else if let SessionChange::Flush(done) = msg {
-                        ack = Some(done)
                     }
-                    if let Some(done) = ack {
+                    if let SessionChange::Flush(done) = msg {
                         let _ = done.send(result.clone());
                     }
                 }
             })
             .ok()?;
-        Some(Self { tx, last: 0 })
+        Some(Self {
+            tx,
+            latest,
+            last,
+            warned: false,
+        })
+    }
+    fn submit(&mut self, next: Value, key: u64) {
+        self.warned = false;
+        self.last = key;
+        let previous = self
+            .latest
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .replace(next);
+        if previous.is_none() {
+            let _ = self.tx.send(SessionChange::Update);
+        }
     }
     fn finish(&self) -> Result<(), String> {
         let (tx, rx) = std::sync::mpsc::channel();
@@ -153,7 +171,9 @@ impl Workspace {
             if tab.active {
                 index = self.tabs.len();
             }
-            self.push(left, right, w, cx);
+            // Restore tab identities and layout before doing I/O. activate()
+            // starts both visible panes, even if the active split is on the right.
+            self.push_tab(left, right, InitialRead::WhenShown, w, cx);
             let current = self.tabs.last_mut().unwrap();
             current.use_right = tab.use_right;
             current
@@ -191,11 +211,8 @@ impl Workspace {
         }).collect::<Vec<_>>();
         json!({"tabs":tabs,"active":self.active,"sidebarHidden":!self.rail})
     }
-    fn persist(&mut self, cx: &App) {
+    fn session_key(&self, cx: &App) -> u64 {
         use std::hash::{Hash, Hasher};
-        if self.persistence.is_none() || self.tabs.is_empty() {
-            return;
-        }
         let mut h = std::collections::hash_map::DefaultHasher::new();
         (self.active, self.rail, self.tabs.len()).hash(&mut h);
         for tab in &self.tabs {
@@ -211,24 +228,55 @@ impl Workspace {
                     .hash(&mut h);
             }
         }
-        let key = h.finish();
-        let writer = self.persistence.as_mut().unwrap();
-        if writer.last == key {
+        h.finish()
+    }
+    fn persist(&mut self, cx: &App) {
+        if self.persistence.is_none() || self.tabs.is_empty() {
             return;
         }
-        let first = writer.last == 0;
-        writer.last = key;
-        if !first {
-            let tx = writer.tx.clone();
-            let _ = tx.send(SessionChange::Update(self.snapshot(cx)));
+        let key = self.session_key(cx);
+        if self.persistence.as_ref().is_some_and(|w| w.last != key) {
+            let next = self.snapshot(cx);
+            self.persistence.as_mut().unwrap().submit(next, key);
         }
     }
 }
 
 #[cfg(test)]
 mod session_tests {
-    use super::restored_tabs;
-    use serde_json::json;
+    use super::{SessionWriter, restored_tabs};
+    use serde_json::{Value, json};
+    #[test]
+    fn flush_keeps_the_latest_tabs_after_a_temporary_save_failure() {
+        let temp = tempfile::tempdir().unwrap();
+        let file = temp.path().join("settings.json");
+        let snapshot = |n| json!({"active":0,"tabs":[{"left":{"path":format!(r"D:\file{n}")}}],"sidebarHidden":n%2!=0});
+        let initial =
+            json!({"active":0,"tabs":snapshot(0)["tabs"],"prefs":{"theme":"light"},"favorites":[]});
+        let write = |v: &Value| std::fs::write(&file, serde_json::to_vec(v).unwrap()).unwrap();
+        let read = || serde_json::from_slice::<Value>(&std::fs::read(&file).unwrap()).unwrap();
+        write(&initial);
+        let mut writer =
+            SessionWriter::start(temp.path().to_owned(), vec![], snapshot(0), 0).unwrap();
+        writer.finish().unwrap();
+        for n in 1..=500 {
+            writer.submit(snapshot(n), n);
+        }
+        writer.finish().unwrap();
+        assert_eq!(read()["tabs"], snapshot(500)["tabs"]);
+        std::fs::write(&file, b"{incomplete").unwrap();
+        writer.submit(snapshot(501), 501);
+        assert!(writer.finish().is_err());
+        assert_eq!(std::fs::read(&file).unwrap(), b"{incomplete");
+        let mut concurrent = initial;
+        concurrent["prefs"]["theme"] = "dark".into();
+        write(&concurrent);
+        writer.finish().unwrap();
+        let saved = read();
+        assert_eq!(saved["tabs"], snapshot(501)["tabs"]);
+        assert_eq!(saved["prefs"]["sidebarHidden"], true);
+        assert_eq!(saved["prefs"]["theme"], "dark");
+    }
     #[test]
     fn restore_active_split_tabs_and_confine_to_scope() {
         let value = json!({"tabs":[{"left":{"path":r"D:\qa\a"},"right":{"path":r"D:\elsewhere"},"split":true},{"left":{"path":r"D:\qa\b"},"right":{"path":r"D:\qa\c"},"active":"right","split":true},{"left":{"path":r"D:\qa\..\elsewhere"}}],"active":1});
