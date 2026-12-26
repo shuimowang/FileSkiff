@@ -909,7 +909,7 @@ impl Browser {
                                             d.font_family("Segoe UI").text_size(px(12.))
                                         })
                                         .text_color(p.dim)
-                                        .child(cols.date(&row.modified).to_owned()),
+                                        .child(cols.timestamp(row.modified)),
                                 )
                             })
                             .when(cols.kind > 0., |d| {

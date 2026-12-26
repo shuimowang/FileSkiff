@@ -32,7 +32,7 @@ impl Item {
             path: self.path.clone(),
             dir: self.dir,
             name: self.name.clone(),
-            modified: super::data::modified(Some(self.modified)),
+            modified: super::data::ModifiedTime::from_ms(Some(self.modified)),
             bytes: self.size,
             shelf: None,
         }
@@ -376,7 +376,13 @@ impl Board {
             focus,
             art: Default::default(),
             drag: Default::default(),
-            watch: DirectoryWatch::for_view(w, cx, Self::watch_refresh),
+            watch: DirectoryWatch::for_view(w, cx, |s, changes, w, cx| {
+                if s.groups.get(s.active).is_some_and(|g| {
+                    changes.contains_key(&crate::files::path_key(std::path::Path::new(&g.path)))
+                }) {
+                    s.watch_refresh(w, cx);
+                }
+            }),
             tab_scroll: ScrollHandle::new(),
             columns: 1,
             menu: None,

@@ -484,6 +484,7 @@ enum PaneEvent {
     ShelfUpdated(bool),
     ShelfFolder(String, Option<String>),
     Preview,
+    RefreshPreview(String),
     OpenTab(String),
     PlaceMenu(String, Point<Pixels>),
     LocateTab(String),

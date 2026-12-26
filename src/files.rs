@@ -58,10 +58,10 @@ pub struct Entry {
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Directory {
+pub struct Directory<T = Entry> {
     pub path: String,
     pub parent: Option<String>,
-    pub entries: Vec<Entry>,
+    pub entries: Vec<T>,
     pub omitted: usize,
 }
 
@@ -79,13 +79,55 @@ pub struct DriveSpace {
     pub total: u64,
 }
 
+// Keep the native write timestamp until a consumer explicitly needs a
+// serialized index entry. Formatting it for presentation loses precision.
+pub(crate) struct DiskEntry {
+    pub name: String,
+    pub path: String,
+    pub is_dir: bool,
+    pub size: Option<u64>,
+    pub write_ticks: u64,
+    attributes: u32,
+}
+
+impl From<DiskEntry> for Entry {
+    fn from(item: DiskEntry) -> Self {
+        let extension = if item.is_dir {
+            String::new()
+        } else {
+            Path::new(&item.name)
+                .extension()
+                .and_then(OsStr::to_str)
+                .unwrap_or_default()
+                .to_lowercase()
+        };
+        Self {
+            name: item.name,
+            path: item.path,
+            is_dir: item.is_dir,
+            size: item.size,
+            modified: Some(
+                ((i128::from(item.write_ticks) - 116_444_736_000_000_000) / 10_000) as i64,
+            ),
+            extension,
+            attributes: item.attributes,
+        }
+    }
+}
+
 pub fn list_directory(
     path: &str,
     show_hidden: bool,
     show_protected: bool,
     revealed: &HashSet<&str>,
 ) -> Result<Directory, String> {
-    list_matching(path, show_hidden, show_protected, revealed, |_, _, _| true)
+    let listing = list_matching(path, show_hidden, show_protected, revealed, |_, _, _| true)?;
+    Ok(Directory {
+        path: listing.path,
+        parent: listing.parent,
+        omitted: listing.omitted,
+        entries: listing.entries.into_iter().map(Entry::from).collect(),
+    })
 }
 
 // Reject rows the picker cannot use *before* allocating display names, sort
@@ -97,7 +139,7 @@ pub(crate) fn list_matching(
     show_protected: bool,
     revealed: &HashSet<&str>,
     include: impl Fn(bool, &str, &str) -> bool,
-) -> Result<Directory, String> {
+) -> Result<Directory<DiskEntry>, String> {
     let path = absolute(path)?;
     let listing = fs::read_dir(path).map_err(|error| {
         crate::i18n::fmt!(
@@ -141,25 +183,15 @@ pub(crate) fn list_matching(
         if !include(is_dir, name, &path_text) {
             continue;
         }
-        let extension = if is_dir {
-            String::new()
-        } else {
-            Path::new(name)
-                .extension()
-                .and_then(OsStr::to_str)
-                .unwrap_or("")
-                .to_lowercase()
-        };
         let key = name.to_lowercase();
         rows.push((
             key,
-            Entry {
+            DiskEntry {
                 name: name.to_owned(),
                 path: path_text,
                 is_dir,
                 size: if is_dir { None } else { Some(meta.len()) },
-                modified: meta.modified().ok().and_then(timestamp_millis),
-                extension,
+                write_ticks: meta.last_write_time(),
                 attributes,
             },
         ));

@@ -319,6 +319,14 @@ impl Workspace {
                         workspace.show_viewer(w, cx);
                     }
                 }
+                PaneEvent::RefreshPreview(path) => {
+                    if workspace.preview_open
+                        && workspace.viewer.is_none()
+                        && workspace.current().entity_id() == pane.entity_id()
+                    {
+                        workspace.preview.update(cx, |i, cx| i.reread(path, cx));
+                    }
+                }
                 PaneEvent::Refresh => workspace.invalidate(None, w, cx),
                 PaneEvent::Reveal(paths) => workspace.invalidate(Some(paths), w, cx),
                 PaneEvent::Activate => workspace.focus_pane(pane.entity_id(), w, cx),
@@ -452,11 +460,25 @@ impl Workspace {
             .collect();
         self.watch.set(paths);
     }
-    pub(super) fn watch_refresh(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn watch_refresh(
+        &mut self,
+        changes: &watch::Batch,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         for pane in self.tab().panes() {
-            if self.is_visible(pane.view.entity_id()) && pane.view.read(cx).source.is_empty() {
-                pane.view.update(cx, |b, cx| b.refresh_preserving(w, cx));
+            let current = pane.view.read(cx);
+            if !self.is_visible(pane.view.entity_id()) || !current.source.is_empty() {
+                continue;
             }
+            let Some(group) = changes.get(&files::path_key(Path::new(&current.session.path)))
+            else {
+                continue;
+            };
+            pane.view.update(cx, |b, cx| {
+                b.invalidate_content(Some(group), cx);
+                b.refresh_preserving(w, cx)
+            });
         }
     }
     fn invalidate(&mut self, changes: Option<&[String]>, w: &mut Window, cx: &mut Context<Self>) {
@@ -1424,7 +1446,9 @@ impl Workspace {
         view::command_icon("monitor", "\u{e9d9}", p, true, false)
             .role(Role::Button)
             .aria_label(title)
-            .when(label, |d| d.w_auto().px_2().gap_1().child(t("监控", "Monitor")))
+            .when(label, |d| {
+                d.w_auto().px_2().gap_1().child(t("监控", "Monitor"))
+            })
             .tooltip(view::hint(title, ""))
             .on_click(cx.listener(|s, _, w, cx| s.open_services(true, w, cx)))
     }
@@ -1437,7 +1461,8 @@ impl Workspace {
             && !pane.read(cx).selected.is_empty();
         let compact = available < 1060. - RAIL_WIDTH;
         if pane.read(cx).source == "bin" {
-            return pane.update(cx, |b, cx| b.bin_commands(p, cx))
+            return pane
+                .update(cx, |b, cx| b.bin_commands(p, cx))
                 .child(Self::monitor_button(p, !compact, cx));
         }
         let tools = pane.update(cx, |b, cx| b.ops_toolbar(cx));

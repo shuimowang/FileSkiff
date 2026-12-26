@@ -36,6 +36,37 @@ impl DetailColumns {
             value
         }
     }
+    fn timestamp(&self, time: data::ModifiedTime) -> SharedString {
+        if time.is_empty() {
+            return SharedString::default();
+        }
+        // Paint can run multiple times during one pointer move. Keep a small
+        // cache of visible labels, never one string per file. Refresh it
+        // periodically so a system time zone change doesn't require a restart.
+        use std::{cell::RefCell, collections::HashMap, time::Instant};
+        type Labels = HashMap<(u64, bool), SharedString>;
+        thread_local! {
+            static DATES: RefCell<(Instant, Labels)> = RefCell::new((Instant::now(), Labels::new()));
+        }
+        DATES.with_borrow_mut(|(since, labels)| {
+            if since.elapsed() >= Duration::from_secs(30) {
+                labels.clear();
+                *since = Instant::now();
+            }
+            let key = (time.minute(), self.modified < 120.);
+            if let Some(value) = labels.get(&key) {
+                return value.clone();
+            }
+            if labels.len() >= 512 {
+                labels.clear();
+            }
+            let mut full = time.text();
+            full.truncate(self.date(&full).len());
+            let value = SharedString::from(full);
+            labels.insert(key, value.clone());
+            value
+        })
+    }
 }
 
 impl Browser {
@@ -100,7 +131,46 @@ pub(super) fn order_by_type(shown: &mut [usize], rows: &[Row], descending: bool)
 
 #[cfg(test)]
 mod detail_tests {
+    use super::data::ModifiedTime;
     use super::{DetailColumns, Row, order_by_type, suffix};
+    #[test]
+    fn cached_labels_follow_column_width_without_rounding_sort_keys() {
+        let wide = DetailColumns::new(850., true);
+        let narrow = DetailColumns::new(450., true);
+        assert!(wide.timestamp(ModifiedTime::default()).is_empty());
+        for i in 0..520 {
+            let t = ModifiedTime::from_ms(Some(1_794_255_300_000 + i * 60_000));
+            let sub = ModifiedTime::from_ms(Some(1_794_255_300_010 + i * 60_000));
+            assert_eq!(wide.timestamp(t).as_ref(), t.text());
+            assert_eq!(narrow.timestamp(t).as_ref(), &t.text()[..10]);
+            assert_eq!(wide.timestamp(sub), wide.timestamp(t));
+            assert!(sub > t);
+        }
+    }
+    #[test]
+    #[ignore = "timing comparison for large directories and repeated repaints"]
+    fn date_format_timing() {
+        use std::{hint::black_box, time::Instant};
+        let times: Vec<_> = (0..60_000)
+            .map(|i| ModifiedTime::from_ms(Some(1_794_255_300_000 - i * 60_000)))
+            .collect();
+        let cols = DetailColumns::new(850., true);
+        let start = Instant::now();
+        let all: Vec<_> = times.iter().map(|v| v.text()).collect();
+        let eager = start.elapsed();
+        let start = Instant::now();
+        let first: Vec<_> = times.iter().take(30).map(|v| cols.timestamp(*v)).collect();
+        let visible = start.elapsed();
+        assert_eq!(first[29].as_ref(), all[29]);
+        let start = Instant::now();
+        for t in times[..30].iter().cycle().take(60_000) {
+            black_box(cols.timestamp(*t));
+        }
+        let cached = start.elapsed();
+        eprintln!(
+            "60K date labels {eager:?}, first 30 labels {visible:?}, 2000 repaints of 30 cached labels {cached:?}"
+        );
+    }
     #[test]
     fn widths_keep_space_for_the_name_and_compact_date() {
         for w in [228., 309., 310., 400., 435., 540., 700., 1200.] {

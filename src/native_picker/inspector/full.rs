@@ -842,7 +842,7 @@ impl Inspector {
             card = card.child(detail(Fact::Size, bytes(row.bytes), p));
         }
         if !row.modified.is_empty() {
-            card = card.child(detail(Fact::Modified, row.modified.clone(), p));
+            card = card.child(detail(Fact::Modified, row.modified.text(), p));
         }
         if let Some(err) = &self.error {
             card = card.child(

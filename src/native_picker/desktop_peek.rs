@@ -43,7 +43,7 @@ fn snapshot(request: &Value, roots: &[String]) -> Result<(Vec<Row>, usize), Stri
             path: path.to_owned(),
             dir,
             bytes: item["size"].as_u64().unwrap_or(0),
-            modified: data::modified(item["modified"].as_i64()),
+            modified: data::ModifiedTime::from_ms(item["modified"].as_i64()),
             shelf: None,
         });
     }

@@ -17,7 +17,7 @@ pub(super) struct Row {
     pub path: String,
     pub dir: bool,
     pub bytes: u64,
-    pub modified: String,
+    pub modified: ModifiedTime,
     /// The exact item and snapshot shown to the user (id, revision).
     pub shelf: Option<(u64, u64)>,
 }
@@ -29,7 +29,7 @@ impl Row {
             path,
             dir: true,
             bytes: 0,
-            modified: String::new(),
+            modified: ModifiedTime::default(),
             shelf: None,
         }
     }
@@ -47,7 +47,7 @@ impl Row {
             path: path.to_owned(),
             dir: item["isDir"].as_bool()?,
             bytes: item["size"].as_u64().unwrap_or_default(),
-            modified: modified(item["modifiedUnixMs"].as_i64().filter(|&ms| ms != 0)),
+            modified: ModifiedTime::from_ms(item["modifiedUnixMs"].as_i64().filter(|&ms| ms != 0)),
             shelf: None,
         })
     }
@@ -60,20 +60,41 @@ fn label(path: &str) -> &str {
         .unwrap_or(path)
 }
 
+// A timestamp is part of a row's version, including for thumbnail and
+// preview reuse. Keep 100 ns FILETIME ticks, and only format visible rows.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(super) struct ModifiedTime(u64);
+
+impl ModifiedTime {
+    pub(super) fn from_ms(ms: Option<i64>) -> Self {
+        Self(
+            ms.and_then(|v| v.checked_add(11_644_473_600_000))
+                .and_then(|v| u64::try_from(v).ok())
+                .and_then(|v| v.checked_mul(10_000))
+                .unwrap_or(0),
+        )
+    }
+    pub(super) fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+    pub(super) fn minute(self) -> u64 {
+        self.0 / 600_000_000
+    }
+    pub(super) fn text(self) -> String {
+        format_time(self.0, false)
+    }
+}
 pub(super) fn modified(ms: Option<i64>) -> String {
     local_timestamp(ms, false)
 }
 
 pub(super) fn local_timestamp(ms: Option<i64>, seconds: bool) -> String {
-    // FILETIME uses 100 ns ticks from 1601. Do not render an absent timestamp
-    // as the Unix epoch or localize the filename itself.
-    let Some(raw) = ms
-        .and_then(|v| v.checked_add(11_644_473_600_000))
-        .and_then(|v| v.checked_mul(10_000))
-        .and_then(|v| u64::try_from(v).ok())
-    else {
+    format_time(ModifiedTime::from_ms(ms).0, seconds)
+}
+fn format_time(raw: u64, seconds: bool) -> String {
+    if raw == 0 {
         return String::new();
-    };
+    }
     let time = FILETIME {
         dwLowDateTime: raw as u32,
         dwHighDateTime: (raw >> 32) as u32,
@@ -132,7 +153,7 @@ pub(super) fn list_files(
             path: e.path,
             dir: e.is_dir,
             bytes: e.size.unwrap_or_default(),
-            modified: modified(e.modified),
+            modified: ModifiedTime(e.write_ticks),
             shelf: None,
         })
         .collect())
@@ -304,7 +325,7 @@ pub(super) fn sources(
                         path: path.to_owned(),
                         dir,
                         bytes: item["size"].as_u64().unwrap_or_default(),
-                        modified: modified(item["modified"].as_i64()),
+                        modified: ModifiedTime::from_ms(item["modified"].as_i64()),
                         shelf: if on_shelf {
                             Some((item["id"].as_u64()?, result["revision"].as_u64()?))
                         } else {
@@ -397,6 +418,46 @@ mod tests {
     }
 
     #[test]
+    fn equal_display_dates_do_not_erase_raw_time_or_sort_order() {
+        let t = ModifiedTime::from_ms(Some(1794255300000));
+        for more in [1, 9999, 10_000, 209_999_999] {
+            let later = ModifiedTime(t.0 + more);
+            assert_eq!(later.text(), t.text());
+            assert!(t < later);
+        }
+        assert_eq!(ModifiedTime::from_ms(None), ModifiedTime::default());
+        assert!(ModifiedTime::from_ms(Some(i64::MAX)).is_empty());
+    }
+
+    #[test]
+    fn same_size_same_minute_changes_reach_the_native_listing() {
+        use std::time::{Duration, UNIX_EPOCH};
+        let root = tempdir().unwrap();
+        let path = root.path().join("draft.txt");
+        let dir = root.path().to_str().unwrap();
+        let time = UNIX_EPOCH + Duration::from_secs(1_794_255_300);
+        let version = |n| {
+            fs::write(&path, [n; 16]).unwrap();
+            fs::OpenOptions::new()
+                .write(true)
+                .open(&path)
+                .unwrap()
+                .set_modified(time + Duration::from_secs(u64::from(n)))
+                .unwrap();
+            list(dir, None, false).unwrap().pop().unwrap()
+        };
+        let before = version(1);
+        let after = version(19);
+        assert_eq!(before.bytes, after.bytes);
+        assert_eq!(before.modified.text(), after.modified.text());
+        assert_ne!(before, after);
+        assert!(before.modified < after.modified);
+        let shared = files::list_directory(dir, false, false, &HashSet::new()).unwrap();
+        assert_eq!(shared.entries[0].modified, Some(1_794_255_319_000));
+        assert_eq!(shared.entries[0].extension, "txt");
+    }
+
+    #[test]
     fn native_listing_shares_natural_sort_visibility_and_compound_filters() {
         let root = tempdir().unwrap();
         let path = root.path().to_str().unwrap();
@@ -422,7 +483,7 @@ mod tests {
         let all = list(path, None, false).unwrap();
         assert_eq!(all.len(), 5);
         assert_eq!(all[2].bytes, 6);
-        assert_eq!(all[2].modified.len(), 16);
+        assert_eq!(all[2].modified.text().len(), 16);
         assert_eq!(list(path, None, true).unwrap().len(), 6);
         let files = picker(&["--pick-file", "--filter", "*.tar.gz;*.zip"]);
         let shown = list(path, Some(&files), false).unwrap();

@@ -4,7 +4,7 @@ use super::workspace::Workspace;
 use async_channel::{Receiver, Sender, bounded};
 use gpui::{Context, Window};
 use notify::{EventKind, RecursiveMode, Watcher};
-use std::{cell::RefCell, collections::BTreeMap, path::PathBuf, rc::Rc, time::Duration};
+use std::{collections::BTreeMap, path::PathBuf, time::Duration};
 
 type Directories = BTreeMap<String, PathBuf>;
 const QUIET: Duration = Duration::from_millis(140);
@@ -25,7 +25,48 @@ fn visible(paths: Vec<String>) -> Directories {
     result
 }
 
-fn listen(requests: Receiver<Directories>, changes: Sender<String>) {
+const CHANGE_LIMIT: usize = 128;
+#[derive(Default)]
+pub(super) struct Changes {
+    rescan: bool,
+    names: std::collections::HashSet<String>,
+}
+impl Changes {
+    fn record(&mut self, event: &notify::Result<notify::Event>) {
+        if self.rescan {
+            return;
+        }
+        if let Ok(e) = event
+            && !e.need_rescan()
+            && !e.paths.is_empty()
+        {
+            for path in &e.paths {
+                if !path.is_absolute() || self.names.len() >= CHANGE_LIMIT {
+                    self.names.clear();
+                    self.rescan = true;
+                    return;
+                }
+                self.names.insert(crate::files::path_key(path));
+            }
+        } else {
+            self.names.clear();
+            self.rescan = true;
+        }
+    }
+    pub(super) fn affects(&self, path: &str) -> bool {
+        self.rescan
+            || self
+                .names
+                .contains(&crate::files::path_key(std::path::Path::new(path)))
+    }
+}
+
+// Notification paths and wakeups have different lifetimes. A burst of
+// changes in one pane must not fill a channel and lose the other pane's edit.
+pub(super) type Batch = BTreeMap<String, Changes>;
+type Inbox = std::sync::Arc<std::sync::Mutex<Batch>>;
+
+fn listen(requests: Receiver<Directories>, changes: Sender<()>, inbox: Inbox) {
     let mut watches = BTreeMap::new();
     while let Ok(desired) = requests.recv_blocking() {
         if requests.is_closed() {
@@ -41,14 +82,21 @@ fn listen(requests: Receiver<Directories>, changes: Sender<String>) {
             }
             let tx = changes.clone();
             let changed = key.clone();
+            let pending = inbox.clone();
             let Ok(mut watcher) = notify::recommended_watcher(
                 move |event: notify::Result<notify::Event>| {
                     if matches!(event, Ok(ref e) if matches!(e.kind, EventKind::Access(_)) && !e.need_rescan())
                     {
                         return;
                     }
-                    // An overflow means "re-enumerate", just like a file change.
-                    let _ = tx.try_send(changed.clone());
+                    let mut batch = pending.lock().unwrap_or_else(|e| e.into_inner());
+                    // Watch replacement is asynchronous. Ignore old events.
+                    let Some(info) = batch.get_mut(&changed) else {
+                        return;
+                    };
+                    info.record(&event);
+                    drop(batch);
+                    let _ = tx.try_send(());
                 },
             ) else {
                 continue;
@@ -60,10 +108,28 @@ fn listen(requests: Receiver<Directories>, changes: Sender<String>) {
     }
 }
 
+fn set_visible(inbox: &Inbox, desired: &Directories) {
+    let mut batch = inbox.lock().unwrap_or_else(|e| e.into_inner());
+    batch.retain(|key, _| desired.contains_key(key));
+    for key in desired.keys() {
+        batch.entry(key.clone()).or_default();
+    }
+}
+fn take_changes(inbox: &Inbox) -> Batch {
+    inbox
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter_mut()
+        .filter(|(_, item)| item.rescan || !item.names.is_empty())
+        .map(|(key, item)| (key.clone(), std::mem::take(item)))
+        .collect()
+}
+
 pub(super) struct DirectoryWatch {
     requests: Sender<Directories>,
-    changes: Receiver<String>,
-    visible: Rc<RefCell<Directories>>,
+    changes: Receiver<()>,
+    visible: Directories,
+    inbox: Inbox,
 }
 
 impl DirectoryWatch {
@@ -73,50 +139,34 @@ impl DirectoryWatch {
     pub(super) fn for_view<V: 'static>(
         w: &mut Window,
         cx: &mut Context<V>,
-        refresh: fn(&mut V, &mut Window, &mut Context<V>),
+        refresh: fn(&mut V, &Batch, &mut Window, &mut Context<V>),
     ) -> Self {
-        // Only the latest pair of panes is needed, even when jumping rapidly
-        // between tabs while a previous watch is still being established.
         let (requests, updates) = bounded(1);
-        let (output, changes) = bounded(2);
+        let (output, changes) = bounded(1);
+        let inbox = Inbox::default();
+        let producer = inbox.clone();
         let _ = std::thread::Builder::new()
             .name("fileskiff-gpui-watch".into())
-            .spawn(move || listen(updates, output));
-
-        let visible = Rc::new(RefCell::new(Directories::new()));
-        let active = visible.clone();
+            .spawn(move || listen(updates, output, producer));
+        let pending = inbox.clone();
         let events = changes.clone();
         cx.spawn_in(w, async move |this, cx| {
-            while let Ok(first) = events.recv().await {
-                if !active.borrow().contains_key(&first) {
-                    continue;
-                }
-                let mut dirty = vec![first];
-                // Debounce name/size/mtime bursts but make progress during a
-                // sustained transfer. Sleep only when there was an event.
+            while events.recv().await.is_ok() {
+                // Sleep only on changes; keep making progress during a copy.
                 for _ in 0..BURST_WINDOWS {
                     cx.background_executor().timer(QUIET).await;
                     if events.is_closed() {
                         return;
                     }
-                    let mut more = false;
-                    for _ in 0..2 {
-                        let Ok(key) = events.try_recv() else {
-                            break;
-                        };
-                        if active.borrow().contains_key(&key) {
-                            more = true;
-                            if !dirty.contains(&key) {
-                                dirty.push(key);
-                            }
-                        }
-                    }
-                    if !more {
+                    if events.try_recv().is_err() {
                         break;
                     }
                 }
-                if dirty.iter().any(|k| active.borrow().contains_key(k))
-                    && this.update_in(cx, |s, w, cx| refresh(s, w, cx)).is_err()
+                let dirty = take_changes(&pending);
+                if !dirty.is_empty()
+                    && this
+                        .update_in(cx, |s, w, cx| refresh(s, &dirty, w, cx))
+                        .is_err()
                 {
                     break;
                 }
@@ -126,17 +176,44 @@ impl DirectoryWatch {
         Self {
             requests,
             changes,
-            visible,
+            visible: Directories::new(),
+            inbox,
         }
     }
 
     pub(super) fn set(&mut self, paths: Vec<String>) {
         let desired = visible(paths);
-        if self.visible.borrow().keys().eq(desired.keys()) {
+        if self.visible.keys().eq(desired.keys()) {
             return;
         }
-        *self.visible.borrow_mut() = desired.clone();
+        set_visible(&self.inbox, &desired);
+        self.visible = desired.clone();
         let _ = self.requests.force_send(desired);
+    }
+}
+
+impl super::Browser {
+    pub(super) fn invalidate_content(&mut self, changed: Option<&Changes>, cx: &mut Context<Self>) {
+        let directory = crate::files::path_key(std::path::Path::new(&self.session.path));
+        self.tiles.invalidate(
+            |path| {
+                if let Some(changes) = changed
+                    && !changes.affects(path)
+                {
+                    return false;
+                }
+                std::path::Path::new(path)
+                    .parent()
+                    .is_some_and(|p| crate::files::path_key(p) == directory)
+            },
+            cx,
+        );
+        if self.selected.len() == 1
+            && let Some(item) = self.at()
+            && changed.is_none_or(|c| c.affects(&item.path))
+        {
+            cx.emit(super::PaneEvent::RefreshPreview(item.path.clone()));
+        }
     }
 }
 
@@ -152,6 +229,39 @@ impl Drop for DirectoryWatch {
 mod tests {
     use super::*;
 
+    #[test]
+    fn changes_in_one_pane_cannot_displace_another_or_follow_navigation() {
+        let batch = Inbox::default();
+        set_visible(&batch, &visible(vec![r"D:\A".into(), r"D:\B".into()]));
+        {
+            let mut locked = batch.lock().unwrap();
+            for n in 0..=CHANGE_LIMIT {
+                locked
+                    .get_mut(r"d:\a")
+                    .unwrap()
+                    .record(&Ok(notify::Event::new(EventKind::Any)
+                        .add_path(PathBuf::from(format!(r"D:\A\{n}")))));
+            }
+            locked.get_mut(r"d:\b").unwrap().record(&Ok(
+                notify::Event::new(EventKind::Any).add_path(PathBuf::from(r"D:\B\report.txt"))
+            ));
+        }
+        let changed = take_changes(&batch);
+        assert_eq!(changed.len(), 2);
+        assert!(changed[r"d:\a"].rescan);
+        assert!(changed[r"d:\a"].names.is_empty());
+        assert!(changed[r"d:\b"].affects(r"d:\B\REPORT.txt"));
+        assert!(!changed[r"d:\b"].affects(r"d:\B\other.txt"));
+        assert!(take_changes(&batch).is_empty());
+        batch
+            .lock()
+            .unwrap()
+            .get_mut(r"d:\a")
+            .unwrap()
+            .record(&Err(notify::Error::generic("overflow")));
+        set_visible(&batch, &visible(vec![r"D:\B".into()]));
+        assert!(take_changes(&batch).is_empty());
+    }
     #[test]
     fn duplicate_paths_and_pane_order_do_not_change_watches() {
         let a = visible(vec![r"C:\one".into(), r"C:\two".into()]);

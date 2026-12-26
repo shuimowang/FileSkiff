@@ -255,7 +255,7 @@ impl Browser {
             path: item.path.clone(),
             dir: false,
             bytes: item.bytes,
-            modified: String::new(),
+            modified: Default::default(),
             shelf: None,
         };
         let dark = self.session.dark;

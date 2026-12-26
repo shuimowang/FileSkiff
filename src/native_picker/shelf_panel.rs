@@ -32,7 +32,7 @@ fn snapshot(value: Value, roots: &[String]) -> (State, Vec<Row>) {
         row.dir = item["isDir"] == true;
         row.shelf = Some((id, revision));
         row.bytes = item["size"].as_u64().unwrap_or_default();
-        row.modified = data::modified(item["modified"].as_i64());
+        row.modified = data::ModifiedTime::from_ms(item["modified"].as_i64());
         rows.push(row);
     }
     (

@@ -488,6 +488,21 @@ impl Inspector {
             cx.notify();
         }
     }
+    // A content notification or F5 can invalidate the selected item even
+    // when the writer kept both the original size and modification time.
+    // Do not reset an active editor, playback session or archive member.
+    pub(super) fn reread(&mut self, path: &str, cx: &mut Context<Self>) {
+        if self.editor.is_some()
+            || self.player.is_some()
+            || self.member.is_some()
+            || self.full.is_some()
+            || self.row.as_ref().is_none_or(|r| r.path != path)
+        {
+            return;
+        }
+        self.meta = None;
+        self.fetch(0, None, cx);
+    }
     pub(super) fn show(&mut self, row: Option<Row>, count: usize, cx: &mut Context<Self>) {
         if self.editor.is_some() {
             return;
@@ -534,6 +549,9 @@ impl Inspector {
             cx.drop_image(image, None);
         }
         self.page = Page::default();
+        if let Some(job) = self.read_job.take() {
+            job.cancel();
+        }
         self.scroll = ScrollHandle::new();
         cx.notify();
         let Some(row) = self.row.clone() else {
@@ -581,9 +599,6 @@ impl Inspector {
         self.loading = true;
         let renderer = cx.svg_renderer();
         let expanded = self.full.is_some();
-        if let Some(job) = self.read_job.take() {
-            job.cancel();
-        }
         let member = self.member.clone().map(|source| {
             let job = Arc::new(crate::archive::Activity::default());
             self.read_job = Some(job.clone());
@@ -1082,7 +1097,7 @@ impl Render for Inspector {
         let modified = if meta["modified"].is_i64() {
             data::modified(meta["modified"].as_i64())
         } else {
-            row.modified.clone()
+            row.modified.text()
         };
         if !created.is_empty() {
             facts = facts.child(detail(Fact::Created, created, p));

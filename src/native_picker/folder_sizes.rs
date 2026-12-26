@@ -215,6 +215,7 @@ impl Browser {
         // Carry the refresh across re-enumeration. Clearing it immediately
         // would lose F5 when a second item also changed in this directory.
         self.sizes.manual_refresh = self.measure_folders();
+        self.invalidate_content(None, cx);
         self.refresh_preserving(w, cx);
     }
     pub(super) fn reset_listing_sizes(&mut self, changed: bool) {

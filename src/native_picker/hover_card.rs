@@ -27,7 +27,7 @@ impl HoverCard {
                     details.push((t("统计", "Measurement").into(), value.note(cx)));
                 }
                 if !row.modified.is_empty() {
-                    details.push((t("修改时间", "Modified").into(), row.modified));
+                    details.push((t("修改时间", "Modified").into(), row.modified.text()));
                 }
                 let path = row.path.clone();
                 if Path::new(&path).is_absolute() && !path.starts_with(r"\\") {

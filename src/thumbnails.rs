@@ -1,16 +1,12 @@
 mod icon_bounds;
 use crate::i18n::t;
 use base64::{Engine, engine::general_purpose::STANDARD};
-use serde_json::{Map, Value};
 use std::{
-    collections::VecDeque,
-    fs,
     mem::size_of,
     os::windows::{ffi::OsStrExt, fs::MetadataExt},
     path::{Component, Path, Prefix},
     sync::mpsc::{self, SyncSender},
     thread,
-    time::{Duration, Instant},
 };
 use windows::{
     Win32::{
@@ -19,10 +15,14 @@ use windows::{
             BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, DIB_RGB_COLORS,
             DeleteDC, DeleteObject, GetDIBits, GetObjectW, HBITMAP, HDC,
         },
-        System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize, IBindCtx},
+        System::Com::{
+            CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
+            CoUninitialize, IBindCtx,
+        },
         UI::Shell::{
-            IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF, SIIGBF_ICONONLY,
-            SIIGBF_THUMBNAILONLY,
+            IShellItem, IShellItemImageFactory, IThumbnailCache, LocalThumbnailCache,
+            SHCreateItemFromParsingName, SIIGBF, SIIGBF_ICONONLY, SIIGBF_THUMBNAILONLY,
+            WTS_FORCEEXTRACTION, WTS_SCALETOREQUESTEDSIZE,
         },
     },
     core::PCWSTR,
@@ -30,33 +30,57 @@ use windows::{
 
 const MAX_BATCH: usize = 8;
 const QUEUE_DEPTH: usize = 2;
-const CACHE_ITEMS: usize = 256;
-const CACHE_BYTES: usize = 24 * 1024 * 1024;
-const MISS_TTL: Duration = Duration::from_secs(3);
+// The Windows worker and GPUI agree on BGRA. Keep pixels in that layout
+// until upload. A single, bounded decoded cache lives in native_picker::tiles.
+pub(crate) struct Thumbnail {
+    pub width: u32,
+    pub height: u32,
+    pub bgra: Vec<u8>,
+}
 
-type Reply = Box<dyn FnOnce(Result<Value, String>) + Send>;
+type Reply = Box<dyn FnOnce(Result<Vec<Option<Thumbnail>>, String>) + Send>;
 
 struct Job {
-    paths: Vec<String>,
+    paths: Vec<(String, bool)>,
     side: i32,
     reply: Reply,
 }
 
-pub struct ThumbnailService {
+pub(crate) struct ThumbnailService {
     sender: Option<SyncSender<Job>>,
 }
 
 impl ThumbnailService {
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let (sender, receiver) = mpsc::sync_channel::<Job>(QUEUE_DEPTH);
         let started = thread::Builder::new()
-            .name("qingyu-shell-thumbnails".to_owned())
+            .name("fileskiff-shell-thumbnails".into())
             .spawn(move || {
                 let apartment = Apartment::new();
-                let mut cache = Cache::default();
+                let mut shell_cache = None;
                 for job in receiver {
                     let result = if apartment.is_ok() {
-                        Ok(cache.batch(job.paths, job.side))
+                        Ok(job
+                            .paths
+                            .into_iter()
+                            .map(|(path, refresh)| {
+                                let source = Path::new(&path);
+                                if !media_path(source) {
+                                    return None;
+                                }
+                                let info = std::fs::metadata(source).ok()?;
+                                if !info.is_file() || !resident(info.file_attributes()) {
+                                    return None;
+                                }
+                                if refresh
+                                    && let Some(image) =
+                                        refresh_thumbnail(&mut shell_cache, source, job.side)
+                                {
+                                    return Some(image);
+                                }
+                                extract(source, job.side, SIIGBF_THUMBNAILONLY).ok()
+                            })
+                            .collect())
                     } else {
                         Err(t(
                             "Windows 缩略图服务无法初始化。",
@@ -73,42 +97,36 @@ impl ThumbnailService {
         }
     }
 
-    pub fn submit(
+    pub(crate) fn submit(
         &self,
-        args: Value,
-        reply: impl FnOnce(Result<Value, String>) + Send + 'static,
+        paths: Vec<(String, bool)>,
+        side: u16,
+        reply: impl FnOnce(Result<Vec<Option<Thumbnail>>, String>) + Send + 'static,
     ) -> Result<(), String> {
-        let entries = args["entries"].as_array().ok_or(t(
-            "缺少缩略图项目。",
-            "No items were specified for thumbnails.",
-        ))?;
-        if entries.len() > MAX_BATCH {
-            return Err(crate::i18n::fmt!(
-                "每批最多请求 {MAX_BATCH} 个缩略图。",
-                "Request up to {MAX_BATCH} thumbnails per batch."; MAX_BATCH
-            ));
+        if paths.is_empty() {
+            return Err(t(
+                "缺少缩略图项目。",
+                "No items were specified for thumbnails.",
+            )
+            .into());
         }
-        let side = match args["size"].as_u64() {
-            Some(96) => 96,
-            Some(192) => 192,
-            _ => return Err(t("缩略图尺寸无效。", "Invalid thumbnail size.").to_owned()),
-        };
-        let paths = entries
-            .iter()
-            .filter_map(|entry| entry["path"].as_str())
-            .filter(|path| {
-                path.len() <= 32_768 && !path.contains('\0') && media_path(Path::new(path))
-            })
-            .map(str::to_owned)
-            .collect();
-        let sender = self.sender.as_ref().ok_or(t(
-            "Windows 缩略图服务不可用。",
-            "The Windows thumbnail service is unavailable.",
-        ))?;
-        sender
+        if paths.len() > MAX_BATCH {
+            return Err(
+                crate::i18n::fmt!("每批最多请求 {MAX_BATCH} 个缩略图。","Request up to {MAX_BATCH} thumbnails per batch."; MAX_BATCH),
+            );
+        }
+        if !matches!(side, 96 | 192) {
+            return Err(t("缩略图尺寸无效。", "Invalid thumbnail size.").into());
+        }
+        self.sender
+            .as_ref()
+            .ok_or(t(
+                "Windows 缩略图服务不可用。",
+                "The Windows thumbnail service is unavailable.",
+            ))?
             .try_send(Job {
                 paths,
-                side,
+                side: i32::from(side),
                 reply: Box::new(reply),
             })
             .map_err(|_| {
@@ -121,8 +139,52 @@ impl ThumbnailService {
     }
 }
 
+fn resident(attributes: u32) -> bool {
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS, FILE_ATTRIBUTE_RECALL_ON_OPEN,
+    };
+    attributes
+        & (FILE_ATTRIBUTE_OFFLINE
+            | FILE_ATTRIBUTE_RECALL_ON_OPEN
+            | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS)
+        == 0
+}
+
+// The shell can reuse an old thumbnail for a replacement that preserves the
+// size and time. Force a single source read only after an invalidation, never
+// for a routine render or scroll. The shell retains its normal isolation.
+fn refresh_thumbnail(
+    cache: &mut Option<IThumbnailCache>,
+    path: &Path,
+    side: i32,
+) -> Option<Thumbnail> {
+    if cache.is_none() {
+        *cache = unsafe { CoCreateInstance(&LocalThumbnailCache, None, CLSCTX_INPROC_SERVER) }.ok();
+    }
+    let cache = cache.as_ref()?;
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    unsafe {
+        let item: IShellItem =
+            SHCreateItemFromParsingName(PCWSTR(wide.as_ptr()), None::<&IBindCtx>).ok()?;
+        let mut shared = None;
+        cache
+            .GetThumbnail(
+                &item,
+                side as u32,
+                WTS_FORCEEXTRACTION | WTS_SCALETOREQUESTEDSIZE,
+                Some(&mut shared),
+                None,
+                None,
+            )
+            .ok()?;
+        let owned = Bitmap(shared?.Detach().ok()?);
+        read_pixels(owned, side, SIIGBF_THUMBNAILONLY).ok()
+    }
+}
 fn media_path(path: &Path) -> bool {
-    if !path.is_absolute()
+    if path.as_os_str().len() > 32768
+        || path.as_os_str().as_encoded_bytes().contains(&0)
+        || !path.is_absolute()
         || !matches!(
             path.components().next(),
             Some(Component::Prefix(prefix))
@@ -134,6 +196,9 @@ fn media_path(path: &Path) -> bool {
     {
         return false;
     }
+    supports_name(path)
+}
+pub(crate) fn supports_name(path: &Path) -> bool {
     let extension = path
         .extension()
         .and_then(|extension| extension.to_str())
@@ -188,78 +253,6 @@ fn media_path(path: &Path) -> bool {
     )
 }
 
-#[derive(PartialEq, Eq)]
-struct CacheKey {
-    path: String,
-    side: i32,
-    updated: u64,
-    size: u64,
-}
-
-struct CacheEntry {
-    key: CacheKey,
-    uri: Option<String>,
-    expires: Option<Instant>,
-}
-
-impl CacheEntry {
-    fn bytes(&self) -> usize {
-        self.key.path.len() + self.uri.as_ref().map_or(0, String::len)
-    }
-}
-
-#[derive(Default)]
-struct Cache {
-    entries: VecDeque<CacheEntry>,
-    bytes: usize,
-}
-
-impl Cache {
-    fn batch(&mut self, paths: Vec<String>, side: i32) -> Value {
-        let mut result = Map::new();
-        for path in paths {
-            let Some(metadata) = fs::metadata(&path).ok().filter(|data| data.is_file()) else {
-                continue;
-            };
-            let key = CacheKey {
-                path,
-                side,
-                updated: metadata.last_write_time(),
-                size: metadata.len(),
-            };
-            if let Some(index) = self.entries.iter().position(|entry| entry.key == key) {
-                let entry = self.entries.remove(index).expect("cache index exists");
-                if entry.expires.is_none_or(|expires| expires > Instant::now()) {
-                    if let Some(uri) = &entry.uri {
-                        result.insert(key.path, Value::String(uri.clone()));
-                    }
-                    self.entries.push_back(entry);
-                    continue;
-                }
-                self.bytes -= entry.bytes();
-            }
-            let uri = extract(Path::new(&key.path), side, SIIGBF_THUMBNAILONLY).ok();
-            if let Some(uri) = &uri {
-                result.insert(key.path.clone(), Value::String(uri.clone()));
-            }
-            let entry = CacheEntry {
-                key,
-                expires: uri.is_none().then(|| Instant::now() + MISS_TTL),
-                uri,
-            };
-            self.bytes += entry.bytes();
-            self.entries.push_back(entry);
-            while self.bytes > CACHE_BYTES || self.entries.len() > CACHE_ITEMS {
-                let Some(oldest) = self.entries.pop_front() else {
-                    break;
-                };
-                self.bytes -= oldest.bytes();
-            }
-        }
-        Value::Object(result)
-    }
-}
-
 pub(crate) struct Apartment;
 impl Apartment {
     pub(crate) fn new() -> windows::core::Result<Self> {
@@ -272,7 +265,16 @@ impl Apartment {
         if !path.is_absolute() {
             return None;
         }
-        extract(path, 128, SIIGBF_ICONONLY).ok()
+        let Thumbnail {
+            width,
+            height,
+            mut bgra,
+        } = extract(path, 128, SIIGBF_ICONONLY).ok()?;
+        for p in bgra.chunks_exact_mut(4) {
+            p.swap(0, 2);
+        }
+        let png = crate::previews::encode_rgba_png(&bgra, width, height).ok()?;
+        Some(format!("data:image/png;base64,{}", STANDARD.encode(png)))
     }
 }
 impl Drop for Apartment {
@@ -299,7 +301,7 @@ impl Drop for Dc {
     }
 }
 
-fn extract(path: &Path, side: i32, flags: SIIGBF) -> Result<String, String> {
+fn extract(path: &Path, side: i32, flags: SIIGBF) -> Result<Thumbnail, String> {
     let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
     let item: IShellItemImageFactory =
         unsafe { SHCreateItemFromParsingName(PCWSTR(wide.as_ptr()), None::<&IBindCtx>) }
@@ -309,6 +311,9 @@ fn extract(path: &Path, side: i32, flags: SIIGBF) -> Result<String, String> {
         unsafe { item.GetImage(bounds, flags) }
             .map_err(|error| format!("Shell thumbnail: {error}"))?,
     );
+    read_pixels(bitmap, side, flags)
+}
+fn read_pixels(bitmap: Bitmap, side: i32, flags: SIIGBF) -> Result<Thumbnail, String> {
     let mut info = BITMAP::default();
     let object_size = size_of::<BITMAP>() as i32;
     let got = unsafe {
@@ -366,9 +371,21 @@ fn extract(path: &Path, side: i32, flags: SIIGBF) -> Result<String, String> {
         .into());
     }
     // 24-bit providers and opaque DDBs may leave the alpha channel unused.
-    let alpha = info.bmBitsPixel == 32 && pixels.chunks_exact(4).any(|pixel| pixel[3] != 0);
+    let alpha = normalize_bgra(&mut pixels, info.bmBitsPixel == 32);
+    let (width, height) = if alpha && flags == SIIGBF_ICONONLY {
+        icon_bounds::fit(&mut pixels, width, height)
+    } else {
+        (width, height)
+    };
+    Ok(Thumbnail {
+        width: width as u32,
+        height: height as u32,
+        bgra: pixels,
+    })
+}
+fn normalize_bgra(pixels: &mut [u8], has_alpha: bool) -> bool {
+    let alpha = has_alpha && pixels.chunks_exact(4).any(|p| p[3] != 0);
     for pixel in pixels.chunks_exact_mut(4) {
-        pixel.swap(0, 2);
         if !alpha {
             pixel[3] = 255;
         } else if pixel[3] > 0 && pixel[3] < 255 {
@@ -378,13 +395,36 @@ fn extract(path: &Path, side: i32, flags: SIIGBF) -> Result<String, String> {
             }
         }
     }
-    // Do this once, on the Shell worker, before both desktop renderers
-    // cache the result. User images and video frames retain their framing.
-    let (width, height) = if alpha && flags == SIIGBF_ICONONLY {
-        icon_bounds::fit(&mut pixels, width, height)
-    } else {
-        (width, height)
-    };
-    let png = crate::previews::encode_rgba_png(&pixels, width as u32, height as u32)?;
-    Ok(format!("data:image/png;base64,{}", STANDARD.encode(png)))
+    alpha
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn no_forced_download_of_online_only_files() {
+        assert!(resident(0x20));
+        assert!(!resident(0x1000));
+        assert!(!resident(0x40000));
+        assert!(!resident(0x400000));
+    }
+    #[test]
+    fn raw_bgra_matches_the_previous_png_round_trip() {
+        let mut surface = [0, 0, 255, 255, 255, 0, 0, 255, 32, 0, 64, 128, 0, 0, 0, 0];
+        assert!(normalize_bgra(&mut surface, true));
+        assert_eq!(
+            surface,
+            [0, 0, 255, 255, 255, 0, 0, 255, 63, 0, 127, 128, 0, 0, 0, 0]
+        );
+        let mut opaque = [12, 34, 56, 0];
+        assert!(!normalize_bgra(&mut opaque, true));
+        assert_eq!(opaque, [12, 34, 56, 255]);
+    }
+    #[test]
+    fn worker_rejects_non_media_and_relative_paths() {
+        assert!(media_path(Path::new(r"D:\images\Photo.PNG")));
+        assert!(!media_path(Path::new("a.png")));
+        assert!(!media_path(Path::new(r"D:\image.png.exe")));
+        assert!(!media_path(Path::new("D:\\a\0.png")));
+    }
 }
