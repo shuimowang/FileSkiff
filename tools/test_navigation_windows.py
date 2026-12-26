@@ -38,7 +38,8 @@ def run(executable: Path, work: Path):
     scope = hashlib.sha256(str(root).upper().encode()).hexdigest()[:24].upper()
     profile = work / "LOCALAPPDATA" / "QingyuExplorer" / "Rust" / "Scopes" / scope
     profile.mkdir(parents=True)
-    prefs = dict(restoreTabs=False, setupPending=False, language="en", showTips=False)
+    prefs = dict(restoreTabs=False, setupPending=False, language="en", showTips=False,
+                 showHidden=False, shortcuts={"main:Alt+↑": "F1"})
     (profile / "settings.json").write_text(
         json.dumps(dict(prefs=prefs, tabs=[], favorites=[], active=0)), encoding="utf-8"
     )
@@ -161,6 +162,22 @@ def run(executable: Path, work: Path):
         address(r"..\Bravo")
         expect(sample.parent)
         print("Address errors, file reveal and history passed")
+
+        # Explicitly hide the fixture, then use Up. The parent must include
+        # just this item even though the user preference remains unchanged.
+        mark = ctypes.windll.kernel32.SetFileAttributesW
+        mark.argtypes = [wt.LPCWSTR, wt.DWORD]
+        mark.restype = wt.BOOL
+        assert sample.parent.resolve().is_relative_to(work)
+        assert mark(str(sample.parent), 2)
+        key(0x70)
+        expect(root, "Bravo")
+        side(1)
+        expect(sample.parent)
+        side(2)
+        expect(root, "Bravo")
+        assert mark(str(sample.parent), 0x80)
+        print("Explicit hidden selection on Up and Forward passed")
     finally:
         if owned():
             post(0x10)

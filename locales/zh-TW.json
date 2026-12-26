@@ -1,4 +1,7 @@
 {
+  "Cannot open “{folder}”. Check the drive or network connection.": "無法開啟「{folder}」。請檢查磁碟機或網路連線。",
+  "Could not find “{folder}”. It may have been moved or deleted.": "找不到資料夾「{folder}」。可能已經移動或刪除。",
+  "You do not have permission to read “{folder}”.": "沒有讀取資料夾「{folder}」的權限。",
   "Path not found. Check the address or press Esc to go back.": "找不到此路徑。請檢查位址，或按 Esc 返回。",
   "You do not have permission to read this location.": "沒有讀取此位置的權限。",
   "Checking path…": "正在檢查路徑…",

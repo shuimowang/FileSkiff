@@ -600,13 +600,20 @@ impl Browser {
                 InputEvent::PressEnter { .. } => {
                     this.submit_address(field.read(cx).value().to_string(), w, cx);
                 }
-                InputEvent::Focus => cx.notify(),
+                InputEvent::Focus => {
+                    if !this.address.editing() {
+                        this.address.clear();
+                    }
+                    cx.notify();
+                }
                 InputEvent::Change => {
                     this.address.clear();
                     cx.notify();
                 }
                 InputEvent::Blur => {
-                    this.address.clear();
+                    if this.address.editing() {
+                        this.address.clear();
+                    }
                     field.update(cx, |f, cx| f.set_value(this.session.path.clone(), w, cx));
                     cx.notify();
                 }
@@ -1157,30 +1164,25 @@ impl Browser {
         self.back.push(self.visit(cx));
         self.forward.clear();
     }
+
     fn go(&mut self, path: String, w: &mut Window, cx: &mut Context<Self>) {
+        self.go_and_select(path, None, w, cx);
+    }
+    fn go_and_select(
+        &mut self,
+        path: String,
+        reveal: Option<String>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.is_shelf_panel() {
-            cx.emit(PaneEvent::ShelfFolder(path, None));
+            cx.emit(PaneEvent::ShelfFolder(path, reveal));
             return;
         }
         if path.is_empty() {
             return;
         }
-        if path != self.session.path || !self.source.is_empty() {
-            self.remember(cx);
-        }
-        self.navigate(
-            Visit {
-                path,
-                source: String::new(),
-                filter: String::new(),
-                search: Default::default(),
-                selection: vec![],
-                offset: Point::default(),
-            },
-            false,
-            w,
-            cx,
-        );
+        self.load_known(path, reveal.into_iter().collect(), 0, w, cx);
     }
     fn navigate(&mut self, v: Visit, restore: bool, w: &mut Window, cx: &mut Context<Self>) {
         self.change_location(v, restore, None, w, cx);
@@ -1224,6 +1226,7 @@ impl Browser {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.address.clear();
         self.next_selection.clear();
         self.focus_only = None;
         self.jump.clear();
@@ -1386,7 +1389,7 @@ impl Browser {
         Ok(args)
     }
     fn accept(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if self.saving {
+        if self.saving || self.address.checking() {
             return;
         }
         if let Some(path) = self.active_dir()
@@ -1583,21 +1586,11 @@ impl Browser {
             cx.emit(PaneEvent::Shelf);
             return;
         }
-        if let Some(v) = if back {
-            self.back.pop()
-        } else {
-            self.forward.pop()
-        } {
-            let current = self.visit(cx);
-            (if back {
-                &mut self.forward
-            } else {
-                &mut self.back
-            })
-            .push(current);
-            self.navigate(v, true, w, cx);
-        } else if back && !self.source.is_empty() {
+        let previous = self.address.distance();
+        if previous == 0 && back && self.back.is_empty() && !self.source.is_empty() {
             self.go(self.session.path.clone(), w, cx);
+        } else {
+            self.visit_history(previous + if back { -1 } else { 1 }, w, cx);
         }
     }
     fn up(&mut self, w: &mut Window, cx: &mut Context<Self>) {
@@ -1606,8 +1599,7 @@ impl Browser {
         }
         if let Some(parent) = Path::new(&self.session.path).parent() {
             let previous = self.session.path.clone();
-            self.go(parent.to_string_lossy().into_owned(), w, cx);
-            self.session.reveal.push(previous);
+            self.go_and_select(parent.to_string_lossy().into_owned(), Some(previous), w, cx);
         }
     }
     fn preview(&mut self, cx: &mut Context<Self>) {
@@ -1736,6 +1728,12 @@ impl Browser {
         {
             self.abandon_address(w, cx);
             cx.stop_propagation();
+            return;
+        }
+        if key == "escape" && self.address.travelling() {
+            self.address.clear();
+            cx.stop_propagation();
+            cx.notify();
             return;
         }
         if self.source == "search" && self.search_key(e, w, cx) {

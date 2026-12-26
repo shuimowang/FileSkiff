@@ -1,4 +1,7 @@
 {
+  "Cannot open “{folder}”. Check the drive or network connection.": "「{folder}」を開けません。ドライブまたはネットワーク接続を確認してください。",
+  "Could not find “{folder}”. It may have been moved or deleted.": "「{folder}」が見つかりません。移動または削除された可能性があります。",
+  "You do not have permission to read “{folder}”.": "「{folder}」を読み取る権限がありません。",
   "Path not found. Check the address or press Esc to go back.": "パスが見つかりません。アドレスを確認するか、Esc で戻ってください。",
   "You do not have permission to read this location.": "この場所を読み取る権限がありません。",
   "Checking path…": "パスを確認中…",

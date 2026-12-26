@@ -378,8 +378,7 @@ impl Browser {
             return;
         };
         if let Some(parent) = Path::new(&path).parent() {
-            self.go(parent.to_string_lossy().into_owned(), w, cx);
-            self.session.reveal = vec![path];
+            self.go_and_select(parent.to_string_lossy().into_owned(), Some(path), w, cx);
         }
     }
     pub(in super::super) fn search_key(

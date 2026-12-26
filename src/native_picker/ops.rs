@@ -609,11 +609,10 @@ impl Browser {
             Locate if self.source == "search" => self.locate_result(w, cx),
             Locate => {
                 if let Some(parent) = Path::new(&path).parent() {
-                    self.go(parent.to_string_lossy().into_owned(), w, cx);
-                    self.session.reveal = vec![path];
+                    self.go_and_select(parent.to_string_lossy().into_owned(), Some(path), w, cx);
                 }
             }
-            Reload => self.reload(w, cx),
+            Reload => self.manual_refresh(w, cx),
             Favorite | Unfavorite => {
                 // Another pane can change the pin while this menu is open.
                 if self.is_favorite_path(&path, cx) == Some(op == Unfavorite) {

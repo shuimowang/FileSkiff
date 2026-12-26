@@ -49,17 +49,51 @@ impl Browser {
 
     fn jump_history(&mut self, i: usize, w: &mut Window, cx: &mut Context<Self>) {
         self.history_menu = None;
-        let current = self.visit(cx);
-        let n = self.back.len();
-        let target = if i < n {
-            take_visit(&mut self.back, &mut self.forward, current, i + 1)
+        let delta = if i < self.back.len() {
+            -((i + 1) as isize)
         } else {
-            take_visit(&mut self.forward, &mut self.back, current, i - n + 1)
+            (i - self.back.len() + 1) as isize
         };
-        if let Some(v) = target {
-            self.navigate(v, true, w, cx);
-        }
+        self.visit_history(delta, w, cx);
         cx.notify();
+    }
+
+    /// Only transfer history entries after a directory has been successfully
+    /// enumerated. Interrupted or failed visits leave both stacks untouched.
+    pub(super) fn visit_history(&mut self, delta: isize, w: &mut Window, cx: &mut Context<Self>) {
+        self.history_menu = None;
+        let Some(index) = delta.unsigned_abs().checked_sub(1) else {
+            self.address.clear();
+            cx.notify();
+            return;
+        };
+        let source = if delta < 0 { &self.back } else { &self.forward };
+        let Some(target) = source.iter().rev().nth(index) else {
+            return;
+        };
+        if target.source.is_empty() {
+            self.load_known(target.path.clone(), target.selection.clone(), delta, w, cx);
+        } else {
+            self.commit_history(delta, None, w, cx);
+        }
+    }
+    pub(super) fn commit_history(
+        &mut self,
+        delta: isize,
+        listing: Option<Vec<Row>>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let current = self.visit(cx);
+        let steps = delta.unsigned_abs();
+        let visit = if delta < 0 {
+            take_visit(&mut self.back, &mut self.forward, current, steps)
+        } else {
+            take_visit(&mut self.forward, &mut self.back, current, steps)
+        };
+        if let Some(visit) = visit {
+            self.change_location(visit, true, listing, w, cx);
+        }
     }
 
     pub(super) fn history_key(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {

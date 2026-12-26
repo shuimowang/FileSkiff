@@ -19,12 +19,27 @@ use std::{
 #[derive(Default)]
 pub(in crate::native_picker) struct Address {
     owner: Option<Arc<()>>,
+    typed: bool,
+    distance: isize,
     pub(in crate::native_picker) notice: Option<String>,
     pub(in crate::native_picker) waiting: bool,
 }
 impl Address {
     pub(in crate::native_picker) fn clear(&mut self) {
         *self = Self::default();
+    }
+    pub(in crate::native_picker) fn distance(&self) -> isize {
+        if self.owner.is_some() {
+            self.distance
+        } else {
+            0
+        }
+    }
+    pub(in crate::native_picker) fn editing(&self) -> bool {
+        self.typed
+    }
+    pub(in crate::native_picker) fn travelling(&self) -> bool {
+        !self.typed && (self.owner.is_some() || self.notice.is_some())
     }
     pub(in crate::native_picker) fn checking(&self) -> bool {
         self.owner.is_some()
@@ -134,6 +149,14 @@ fn single(text: &str) -> Result<&str, String> {
         return Err(invalid());
     }
     Ok(name)
+}
+enum Request {
+    Input(String),
+    Directory {
+        folder: String,
+        reveal: Vec<String>,
+        delta: isize,
+    },
 }
 struct Listing {
     folder: String,
@@ -253,12 +276,40 @@ impl Browser {
             self.abandon_address(w, cx);
             return;
         }
+        self.propose(Request::Input(raw), w, cx);
+    }
+    pub(in crate::native_picker) fn load_known(
+        &mut self,
+        folder: String,
+        reveal: Vec<String>,
+        delta: isize,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.propose(
+            Request::Directory {
+                folder,
+                reveal,
+                delta,
+            },
+            w,
+            cx,
+        );
+    }
+    fn propose(&mut self, request: Request, w: &mut Window, cx: &mut Context<Self>) {
+        let (typed, distance) = match &request {
+            Request::Input(_) => (true, 0),
+            Request::Directory { delta, .. } => (false, *delta),
+        };
         let owner = Arc::new(());
         let token = Arc::downgrade(&owner);
         self.address = Address {
             owner: Some(owner),
+            typed,
+            distance,
             ..Default::default()
         };
+        cx.notify();
         let generation = self.generation;
         let hidden = self.session.show_hidden;
         let protected = hidden && self.session.options.protected;
@@ -286,6 +337,7 @@ impl Browser {
             let _ = this.update(cx, |s, cx| {
                 if s.address.owns(&watch) {
                     s.address.clear();
+                    s.address.typed = typed;
                     s.address.notice = Some(
                         t(
                             "读取文件夹超时，请检查路径后重试。",
@@ -319,8 +371,27 @@ impl Browser {
                             .to_owned()
                         })?;
                     let _slot = Slot;
-                    let path = resolve(Path::new(&base), &raw, &roots)?;
-                    list(path, mode, picker.as_deref(), hidden, protected, &task)
+                    match request {
+                        Request::Input(raw) => {
+                            let path = resolve(Path::new(&base), &raw, &roots)?;
+                            list(path, mode, picker.as_deref(), hidden, protected, &task)
+                        }
+                        Request::Directory { folder, reveal, .. } => {
+                            let rows = data::list_files(
+                                &folder,
+                                picker.as_deref(),
+                                hidden,
+                                protected,
+                                &reveal,
+                                || task.strong_count() == 0,
+                            )?;
+                            Ok(Listing {
+                                folder,
+                                reveal,
+                                rows,
+                            })
+                        }
+                    }
                 })
                 .await;
             let _ = this.update_in(cx, |s, w, cx| {
@@ -331,7 +402,16 @@ impl Browser {
                 if generation != s.generation
                     || !s.visible
                     || s.saving
-                    || !s.location.read(cx).focus_handle(cx).is_focused(w)
+                    || s.creating
+                    || s.reading
+                    || s.marquee.is_some()
+                    || s.journal.modal()
+                    || s.overwrite.is_some()
+                    || s.ops.modal()
+                    || s.bulk.modal()
+                    || s.archives.modal()
+                    || s.bin.modal()
+                    || (typed && !s.location.read(cx).focus_handle(cx).is_focused(w))
                 {
                     cx.notify();
                     return;
@@ -342,6 +422,10 @@ impl Browser {
                         reveal,
                         rows,
                     }) => {
+                        if distance != 0 {
+                            s.commit_history(distance, Some(rows), w, cx);
+                            return;
+                        }
                         if s.is_shelf_panel() {
                             cx.emit(PaneEvent::ShelfFolder(folder, reveal.into_iter().next()));
                             return;
@@ -368,8 +452,11 @@ impl Browser {
                         );
                     }
                     Err(message) => {
+                        s.address.typed = typed;
                         s.address.notice = Some(message);
-                        s.focus_input(&s.location, w, cx);
+                        if typed {
+                            s.focus_input(&s.location, w, cx);
+                        }
                         cx.notify();
                     }
                 }
@@ -460,6 +547,23 @@ mod tests {
         ] {
             assert!(resolve_path(base, bad).is_err(), "{bad}");
         }
+    }
+    #[test]
+    fn a_cancelled_history_load_cannot_commit_after_a_later_request() {
+        let owner = std::sync::Arc::new(());
+        let token = std::sync::Arc::downgrade(&owner);
+        let mut state = super::Address {
+            owner: Some(owner),
+            distance: -2,
+            ..Default::default()
+        };
+        assert!(state.owns(&token) && state.travelling());
+        assert_eq!(state.distance(), -2);
+        state.clear();
+        assert_eq!(state.distance(), 0);
+        assert_eq!(token.strong_count(), 0);
+        state.owner = Some(std::sync::Arc::new(()));
+        assert!(!state.owns(&token));
     }
     #[test]
     fn a_quoted_batch_is_never_reinterpreted_as_one_name() {

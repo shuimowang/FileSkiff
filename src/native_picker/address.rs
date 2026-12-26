@@ -100,7 +100,12 @@ fn arrange(parts: &[Part<'_>], room: f32) -> Vec<Slot> {
 }
 
 impl Browser {
-    pub(super) fn address_field(&self, p: Palette) -> Div {
+    pub(super) fn address_field(&self, p: Palette) -> Input {
+        super::view::field(Input::new(&self.location), p)
+            .when(self.address.notice.is_some(), |v| v.border_color(p.danger))
+    }
+
+    pub(super) fn with_feedback(&self, p: Palette, content: Div, cx: &Context<Self>) -> Div {
         let warning = self.address.notice.as_deref();
         let message = warning.or_else(|| {
             self.address
@@ -112,49 +117,55 @@ impl Browser {
         } else {
             p.active
         };
-        let input = super::view::field(Input::new(&self.location), p)
-            .when(message.is_some(), |v| v.border_color(tone));
-        div()
-            .relative()
-            .w_full()
-            .child(input)
-            .when_some(message, |d, line| {
-                let text = line.to_owned();
-                let note = div()
-                    .id("address-feedback")
-                    .occlude()
-                    .flex()
-                    .gap_2()
-                    .items_center()
-                    .rounded_md()
-                    .border_1()
-                    .border_color(p.edge)
-                    .shadow_md()
-                    .bg(p.panel)
-                    .px_3()
-                    .py_2()
-                    .max_w_full()
-                    .text_color(p.ink)
-                    .text_size(px(12.))
-                    .line_height(px(18.))
-                    .child(
-                        glyph(if warning.is_some() {
-                            "\u{e7ba}"
-                        } else {
-                            "\u{e823}"
-                        })
-                        .text_color(tone),
-                    )
-                    .child(div().flex_1().min_w_0().child(text));
-                d.child(
-                    div()
-                        .absolute()
-                        .top(px(35.))
-                        .left_0()
-                        .right_0()
-                        .child(deferred(note).with_priority(2)),
+        content.relative().when_some(message, |d, line| {
+            let text = line.to_owned();
+            let note = div()
+                .id("address-feedback")
+                .occlude()
+                .flex()
+                .gap_2()
+                .items_center()
+                .rounded_md()
+                .border_1()
+                .border_color(p.edge)
+                .shadow_md()
+                .bg(p.panel)
+                .px_3()
+                .py_2()
+                .max_w_full()
+                .text_color(p.ink)
+                .text_size(px(12.))
+                .line_height(px(18.))
+                .child(
+                    glyph(if warning.is_some() {
+                        "\u{e7ba}"
+                    } else {
+                        "\u{e823}"
+                    })
+                    .text_color(tone),
                 )
-            })
+                .child(div().flex_1().min_w_0().child(text))
+                .when(!self.address.editing(), |d| {
+                    d.child(
+                        icon_button("cancel-navigation", "\u{e711}", p)
+                            .tooltip(super::view::fixed_hint(t("取消", "Cancel"), "Esc"))
+                            .on_click(cx.listener(|s, _, _, cx| {
+                                s.address.clear();
+                                cx.stop_propagation();
+                                cx.notify();
+                            })),
+                    )
+                });
+
+            d.child(
+                div()
+                    .absolute()
+                    .top(px(35.))
+                    .left_0()
+                    .right_0()
+                    .child(deferred(note).with_priority(2)),
+            )
+        })
     }
 
     pub(super) fn breadcrumbs(&self, p: Palette, w: &Window, cx: &mut Context<Self>) -> AnyElement {

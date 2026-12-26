@@ -150,9 +150,12 @@ fn pane_snapshot(b: &Browser, include_selection: bool) -> Value {
     };
     let mut result = json!({
         "path":direct.then_some(&b.session.path),
-        "ready":direct && !b.deferred && !b.busy && b.error.is_empty(),
+        "ready":direct && !b.deferred && !b.busy && !b.address.checking() && b.error.is_empty(),
         "view":view,"selectionCount":selection_count,"truncated":false
     });
+    if b.address.checking() {
+        result["navigating"] = Value::Bool(true);
+    }
     if b.deferred {
         result["deferred"] = Value::Bool(true);
     }
@@ -673,7 +676,7 @@ impl Workspace {
             if b.generation != d.generation {
                 return not_ready("The directory was changed during navigation.");
             }
-            if b.busy {
+            if b.busy || b.address.checking() {
                 return None;
             }
             if !b.error.is_empty() {

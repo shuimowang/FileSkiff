@@ -212,6 +212,7 @@ impl Browser {
             .then(|| self.sizes.reading(index))
     }
     pub(super) fn manual_refresh(&mut self, w: &mut gpui::Window, cx: &mut Context<Self>) {
+        self.address.clear();
         if self.session.mode != Mode::Browse {
             // Keep the picker's file name, scroll position and type filter.
             if !self.source.is_empty() {

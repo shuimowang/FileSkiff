@@ -314,8 +314,7 @@ impl Workspace {
                 PaneEvent::ShelfFolder(folder, reveal) => {
                     workspace.focus_folder(w, cx);
                     workspace.current().update(cx, |b, cx| {
-                        b.go(folder.clone(), w, cx);
-                        b.session.reveal = reveal.iter().cloned().collect();
+                        b.go_and_select(folder.clone(), reveal.clone(), w, cx);
                     });
                 }
                 PaneEvent::OpenTab(path) => {

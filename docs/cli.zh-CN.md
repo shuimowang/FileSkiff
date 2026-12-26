@@ -39,6 +39,8 @@
 
 地址栏按 Ctrl+L、Alt+D 或 F4 编辑。输入现有目录后按回车进入，输入文件完整路径后会打开父目录并选中该文件。程序和快捷方式只会被选中。可以粘贴带双引号的单一路径，也可以使用 `..`、`~`、`%USERPROFILE%`、`%APPDATA%`、`%LOCALAPPDATA%`、`%TEMP%` 等目录开头的路径。只在目标读取成功后切换目录。错误时保留原列表、选区和历史，按 Esc 撤销地址编辑。
 
+双击文件夹、回到上一级及在历史记录中跳转时，目标目录读取成功后再切换列表。目标暂时不可用时保留原位置和前进、后退记录。上一级或「打开所在位置」可以显示本次需要选中的隐藏项目，不改变全局隐藏文件设置。右键刷新、工具栏刷新和 F5 都保留仍然存在的选中项。
+
 主窗口的标签栏兼作标题栏。Windows 仍可读取窗口标题，`--query` 可获取各标签页的标题和路径。文件列表中的「类型」可按扩展名排序，文件夹排在前面。
 
 ```powershell
@@ -435,6 +437,7 @@ fileskiff --select --paths-file "D:\请求\files.json" --reuse --wait-ready --ti
 
 - `hwnd` 为十进制字符串，`pid` 为数值。`activeTab` 从 0 开始。`activeTabId` 和 `tabs[].id` 在窗口内标识标签，拖动排序时仍然有效。标签关闭或窗口重启后应重新查询。不要跨窗口单独存储标签 ID。
 - `tabId` 表示首个目标标签，`createdTabs` 表示新增标签，`reused` 指是否复用窗口。`results` 按请求中的目录组给出实际标签、栏、路径、数量和就绪状态。需要核对后台请求时，用 `results[i].tabId` 找到 `tabs[].id`，再按 `results[i].pane` 取 `panes.left/right.selection`。顶层 `path/selection/ready` 代表用户当前视图，可能与后台目标不同。
+- 窗口正在核实下一个目录时，相关窗格返回 `navigating=true`、`ready=false`。此时路径和选区仍对应可见的旧列表，请等待操作结束再读取。如果新目录读取失败，窗口维持原位置。
 - 在「最近」或「回收站」页调用 `--query HWND --json` 时，`view` 分别为 `recent` 或 `recycleBin`。此时 `path=null`、`ready=false`、`selection=[]`，不会返回下方目录的原选区。`--current-dir` 和 `--selection` 会返回 `not_ready`。
 - `tabs[].selection` 和 `ready` 是各自活动栏的状态。`left/right` 是兼容字段，保存目录路径。`panes.right=null` 表示没有右栏。`view=search` 时顶层选区来自搜索结果，实际栏的选区看 `panes`。`--query` 读取最近公布的快照，手工交互到快照发布有很短的异步间隔。
 - 普通启动恢复标签时，先加载当前可见栏。其他已恢复栏保留原路径和标签标识，首次加载前返回 `ready=false` 和 `deferred=true`。切换标签，或使用 `--window`、`--tab` 指定它打开目录或定位文件，都会触发读取。需要等待结果时加 `--wait-ready`。只查询状态不会触发读盘。

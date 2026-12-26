@@ -350,41 +350,43 @@ impl Browser {
                 )
             })
             .child(
-                div()
-                    .ml_1()
-                    .mr_1()
-                    .flex_1()
-                    .min_w_0()
-                    .when(mode == Mode::Browse, |d| {
-                        if self.source == "bin"
-                            && !self.location.read(cx).focus_handle(cx).is_focused(w)
-                        {
-                            d.child(
-                                div()
-                                    .id("bin-location")
-                                    .flex()
-                                    .items_center()
-                                    .gap_2()
-                                    .px_3()
-                                    .h(px(33.))
-                                    .bg(p.panel)
-                                    .border_1()
-                                    .border_color(p.edge)
-                                    .rounded_md()
-                                    .text_size(px(13.))
-                                    .child(glyph("\u{e74d}").text_color(p.active))
-                                    .child(t("回收站", "Recycle Bin"))
-                                    .on_click(
-                                        cx.listener(|s, _, w, cx| {
+                self.with_feedback(
+                    p,
+                    div()
+                        .ml_1()
+                        .mr_1()
+                        .flex_1()
+                        .min_w_0()
+                        .when(mode == Mode::Browse, |d| {
+                            if self.source == "bin"
+                                && !self.location.read(cx).focus_handle(cx).is_focused(w)
+                            {
+                                d.child(
+                                    div()
+                                        .id("bin-location")
+                                        .flex()
+                                        .items_center()
+                                        .gap_2()
+                                        .px_3()
+                                        .h(px(33.))
+                                        .bg(p.panel)
+                                        .border_1()
+                                        .border_color(p.edge)
+                                        .rounded_md()
+                                        .text_size(px(13.))
+                                        .child(glyph("\u{e74d}").text_color(p.active))
+                                        .child(t("回收站", "Recycle Bin"))
+                                        .on_click(cx.listener(|s, _, w, cx| {
                                             s.focus_input(&s.location, w, cx)
-                                        }),
-                                    ),
-                            )
-                        } else {
-                            d.child(self.breadcrumbs(p, w, cx))
-                        }
-                    })
-                    .when(mode != Mode::Browse, |d| d.child(self.address_field(p))),
+                                        })),
+                                )
+                            } else {
+                                d.child(self.breadcrumbs(p, w, cx))
+                            }
+                        })
+                        .when(mode != Mode::Browse, |d| d.child(self.address_field(p))),
+                    cx,
+                ),
             )
             .when(mode == Mode::Browse, |d| {
                 d.child(self.favorite_action(p, cx))

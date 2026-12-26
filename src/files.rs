@@ -145,6 +145,45 @@ pub(crate) fn list_matching(
     })
 }
 
+fn open_folder_error(path: &Path, error: io::Error) -> String {
+    use windows_sys::Win32::Foundation::{
+        ERROR_BAD_NET_NAME, ERROR_BAD_NETPATH, ERROR_DEVICE_NOT_CONNECTED,
+        ERROR_NETWORK_UNREACHABLE, ERROR_NOT_READY,
+    };
+    let leaf = path
+        .file_name()
+        .unwrap_or(path.as_os_str())
+        .to_string_lossy();
+    let folder = if let Some((idx, _)) = leaf.char_indices().nth(64) {
+        format!("{}…", &leaf[..idx])
+    } else {
+        leaf.to_string()
+    };
+    if matches!(
+        error.raw_os_error().map(|e| e as u32),
+        Some(
+            ERROR_BAD_NETPATH
+                | ERROR_BAD_NET_NAME
+                | ERROR_DEVICE_NOT_CONNECTED
+                | ERROR_NOT_READY
+                | ERROR_NETWORK_UNREACHABLE
+        )
+    ) {
+        return crate::i18n::fmt!("无法打开「{folder}」。请检查驱动器或网络连接。","Cannot open “{folder}”. Check the drive or network connection.";folder);
+    }
+    match error.kind() {
+        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory => {
+            crate::i18n::fmt!("找不到文件夹「{folder}」。它可能已被移动或删除。","Could not find “{folder}”. It may have been moved or deleted.";folder)
+        }
+        io::ErrorKind::PermissionDenied => {
+            crate::i18n::fmt!("没有权限读取文件夹「{folder}」。","You do not have permission to read “{folder}”.";folder)
+        }
+        _ => {
+            crate::i18n::fmt!("无法读取文件夹：{error}","Could not read the folder: {error}";error)
+        }
+    }
+}
+
 pub(crate) fn list_until(
     path: &str,
     show_hidden: bool,
@@ -157,12 +196,7 @@ pub(crate) fn list_until(
         return Err(String::new());
     }
     let path = absolute(path)?;
-    let listing = fs::read_dir(path).map_err(|error| {
-        crate::i18n::fmt!(
-            "无法读取文件夹：{error}",
-            "Could not read the folder: {error}"; error
-        )
-    })?;
+    let listing = fs::read_dir(path).map_err(|error| open_folder_error(path, error))?;
     let mut rows = Vec::new();
     let mut omitted = 0;
     for row in listing {
