@@ -26,7 +26,7 @@ const MAX_FILES: usize = 100_000;
 const MAX_NODES: usize = 150_000;
 const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024 * 1024;
 const MAX_TOTAL_BYTES: u64 = 128 * 1024 * 1024 * 1024;
-const PREVIEW_LIMIT: u64 = 24 * 1024 * 1024;
+pub(crate) const PREVIEW_LIMIT: u64 = 24 * 1024 * 1024;
 const REPARSE_POINT: u32 = 0x400;
 
 type Result<T> = std::result::Result<T, String>;
@@ -413,6 +413,34 @@ pub(crate) fn monitored(
     home: &Path,
     activity: Option<std::sync::Arc<Activity>>,
 ) -> Result<Value> {
+    run_request(op, args, home, activity, None)
+}
+
+// Keep member bytes out of JSON, URLs and the filesystem. Only the native
+// inspector asks for this payload; listing and extracting never retain it.
+pub(crate) fn inspect_member(
+    args: &Value,
+    home: &Path,
+    activity: std::sync::Arc<Activity>,
+) -> Result<(Value, Option<Vec<u8>>)> {
+    let mut media = None;
+    let reply = run_request(
+        "archive_preview",
+        args,
+        home,
+        Some(activity),
+        Some(&mut media),
+    )?;
+    Ok((reply, media))
+}
+
+fn run_request(
+    op: &str,
+    args: &Value,
+    home: &Path,
+    activity: Option<std::sync::Arc<Activity>>,
+    media: Option<&mut Option<Vec<u8>>>,
+) -> Result<Value> {
     if op == "archive_cancel" {
         return Ok(json!({"cancelled": job::cancel(&args["job"])? }));
     }
@@ -518,22 +546,32 @@ pub(crate) fn monitored(
                 .as_u64()
                 .and_then(|n| u32::try_from(n).ok())
                 .unwrap_or(0);
-            let preview = crate::previews::worker::member(
-                &member.name,
-                bytes,
-                page,
-                args.get("office"),
-                &|| job.check().is_err(),
-            );
-            if let Err(error) = job.check() {
-                if let Ok(data) = &preview {
-                    if let Some(uri) = data["uri"].as_str() {
-                        crate::previews::release_media(uri);
+            job.check()?;
+            let ext = Path::new(&member.name)
+                .extension()
+                .and_then(|s| s.to_str())
+                .unwrap_or_default()
+                .to_ascii_lowercase();
+            let preview = if let Some((_, video)) = crate::previews::media_mime(&ext) {
+                if let Some(slot) = media {
+                    if bytes.is_empty() {
+                        return Err(t("媒体文件为空。", "This media file is empty.").into());
                     }
+                    *slot = Some(bytes);
+                    json!({"kind": if video {"video"} else {"audio"}})
+                } else {
+                    json!({"kind":"external"})
                 }
-                return Err(error);
-            }
-            let preview = preview?;
+            } else {
+                crate::previews::worker::member(
+                    &member.name,
+                    bytes,
+                    page,
+                    args.get("office"),
+                    &|| job.check().is_err(),
+                )?
+            };
+            job.check()?;
             json!({"preview":preview,"name":member.name,"path":member.path})
         }
         "archive_extract" => {

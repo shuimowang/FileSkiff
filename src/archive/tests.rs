@@ -7,6 +7,44 @@ fn open(path: &Path, args: Value, home: &Path, op: &str) -> Result<Value> {
 }
 
 #[test]
+fn native_media_members_are_scoped_to_the_preview_and_do_not_extract_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let source = home.join("预览 01.WAV");
+    // The archive layer transports bytes. Codec validation is performed in
+    // the media worker, never in the archive reader.
+    let payload = b"RIFF test payload";
+    fs::write(&source, payload).unwrap();
+    for kind in ["zip", "7z"] {
+        let archive = home.join(format!("samples.{kind}"));
+        handle(
+            "archive_create",
+            &json!({"paths":[source],"target":archive,"format":kind}),
+            home,
+        )
+        .unwrap();
+        let index = open(&archive, json!({}), home, "archive_list").unwrap();
+        let unchanged = fs::read(&archive).unwrap();
+        let count = fs::read_dir(home).unwrap().count();
+        let args = json!({"path":archive,"id":index["entries"][0]["id"],"archiveStamp":index["archiveStamp"]});
+        let (view, bytes) = inspect_member(&args, home, Default::default()).unwrap();
+        assert_eq!(view["preview"]["kind"], "audio");
+        assert_eq!(bytes.as_deref(), Some(&payload[..]));
+        assert!(view["preview"].get("uri").is_none());
+        assert_eq!(
+            handle("archive_preview", &args, home).unwrap()["preview"]["kind"],
+            "external"
+        );
+        let mut stale = args.clone();
+        stale["archiveStamp"] = "outdated".into();
+        assert!(inspect_member(&stale, home, Default::default()).is_err());
+        assert_eq!(fs::read_dir(home).unwrap().count(), count);
+        assert_eq!(fs::read(&archive).unwrap(), unchanged);
+        assert_eq!(&fs::read(&source).unwrap(), payload);
+    }
+}
+
+#[test]
 fn validates_windows_archive_names() {
     assert_eq!(
         member_path("./资料/上一版.txt", false).unwrap(),

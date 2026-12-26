@@ -1,7 +1,7 @@
 //! One short-lived, read-only decoder per request. Slow filesystem calls,
 //! shell extensions and codecs can outlive a cancelled Future. The host owns
 //! a Windows job and closes it on cancellation, deadline, crash or shutdown.
-use super::{compatibility, extension, media_mime};
+use super::{extension, media_mime};
 use crate::i18n::{self, t};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -14,7 +14,7 @@ use std::{
     path::Path,
     process::{Child, Command, Stdio},
     ptr::null,
-    sync::{Mutex, mpsc},
+    sync::mpsc,
     time::{Duration, Instant},
 };
 use windows_sys::Win32::System::JobObjects::{
@@ -28,7 +28,6 @@ const RESPONSE_LIMIT: usize = 36 * 1024 * 1024;
 const PICTURE_LIMIT: usize = 64 * 1024 * 1024;
 const BINARY_LIMIT: usize = 24 * 1024 * 1024;
 const MAX_DECODE: Duration = Duration::from_millis(7500);
-const MAX_TRANSCODE: Duration = Duration::from_secs(25);
 
 #[derive(Serialize, Deserialize)]
 enum Work {
@@ -72,9 +71,6 @@ enum Work {
         #[serde(skip)]
         destination: Option<String>,
     },
-    Stream {
-        path: String,
-    },
     File {
         path: String,
         folder: bool,
@@ -90,14 +86,6 @@ enum Work {
     Member {
         name: String,
         page: u32,
-    },
-    Transcode {
-        path: String,
-        start: u64,
-    },
-    Player {
-        path: String,
-        owner: isize,
     },
 }
 
@@ -165,8 +153,6 @@ fn serve_request() -> io::Result<()> {
         serde_json::from_slice(&read_block(&mut input, REQUEST_LIMIT)?)?;
     i18n::select(&locale);
     let member = read_block(&mut input, BINARY_LIMIT)?;
-    let mut player = None;
-    let mut stream = None;
     let mut bytes = Vec::new();
     let picture = matches!(work, Work::Picture { .. });
     let result = match work {
@@ -218,21 +204,6 @@ fn serve_request() -> io::Result<()> {
             bytes = png;
             Value::Null
         }),
-        Work::Stream { path } => {
-            // Keep the read-only file alive until the host has acquired its
-            // own reference. The potentially slow open happens only here.
-            std::fs::File::open(&path)
-                .and_then(|file| {
-                    let meta = file.metadata()?;
-                    if !meta.is_file() {
-                        return Err(io::ErrorKind::InvalidInput.into());
-                    }
-                    let result = json!({"file": file.as_raw_handle() as usize, "size": meta.len()});
-                    stream = Some(file);
-                    Ok(result)
-                })
-                .map_err(|e| e.to_string())
-        }
         Work::File {
             path,
             folder,
@@ -243,16 +214,6 @@ fn serve_request() -> io::Result<()> {
         } => super::read(&path, folder, page, expanded, hidden, protected),
         Work::Assets { path, refs } => super::web_assets(&path, &refs),
         Work::Member { name, page } => super::read_member(&name, member, page),
-        Work::Player { path, owner } => compatibility::CompatPlayer::open(owner, &path).map(|p| {
-            player = Some(p);
-            Value::Null
-        }),
-        Work::Transcode { path, start } => {
-            super::decode_clip(&path, start).map(|(video, clip, duration)| {
-                bytes = clip;
-                json!({"video":video,"duration":duration})
-            })
-        }
     };
     let mut out = io::stdout().lock();
     write_block(&mut out, &serde_json::to_vec(&result)?, RESPONSE_LIMIT)?;
@@ -262,13 +223,6 @@ fn serve_request() -> io::Result<()> {
         if picture { PICTURE_LIMIT } else { BINARY_LIMIT },
     )?;
     out.flush()?;
-    if stream.is_some() {
-        let _ = input.read(&mut [0u8; 1]);
-        drop(stream);
-    }
-    if let Some(player) = player {
-        player.run();
-    }
     Ok(())
 }
 
@@ -279,39 +233,6 @@ pub(crate) struct Process {
 }
 
 impl Process {
-    fn take_stream(&self, value: &Value, path: &str) -> Result<Value, String> {
-        use windows_sys::Win32::{
-            Foundation::{DUPLICATE_SAME_ACCESS, DuplicateHandle},
-            Storage::FileSystem::{FILE_TYPE_DISK, GetFileType},
-            System::Threading::GetCurrentProcess,
-        };
-        let raw = value["file"].as_u64().ok_or_else(failed)? as usize;
-        let size = value["size"].as_u64().ok_or_else(failed)?;
-        let mut output = std::ptr::null_mut();
-        // Always use the Child we started, never a process ID or handle
-        // supplied by the UI. Only the stream worker can send a file handle.
-        let file = unsafe {
-            if DuplicateHandle(
-                self.child.as_raw_handle(),
-                raw as _,
-                GetCurrentProcess(),
-                &mut output,
-                0,
-                0,
-                DUPLICATE_SAME_ACCESS,
-            ) == 0
-            {
-                return Err(failed());
-            }
-            let owned = OwnedHandle::from_raw_handle(output);
-            if GetFileType(output) != FILE_TYPE_DISK {
-                return Err(failed());
-            }
-            std::fs::File::from(owned)
-        };
-        super::register_stream(file, size, &extension(Path::new(path)))
-    }
-
     fn start(exe: &Path) -> io::Result<Self> {
         Self::isolated(exe, "--preview-worker")
     }
@@ -358,13 +279,6 @@ impl Process {
     }
 }
 
-static PLAYER: Mutex<Option<Process>> = Mutex::new(None);
-
-pub(crate) fn stop_player() {
-    let previous = PLAYER.lock().unwrap_or_else(|e| e.into_inner()).take();
-    drop(previous);
-}
-
 fn execute(work: Work, payload: Vec<u8>, stop: &dyn Fn() -> bool) -> Result<Value, String> {
     execute_with_picture_sink(work, payload, stop, crate::files::copy_picture)
 }
@@ -378,7 +292,6 @@ fn execute_with_picture_sink(
     stop: &dyn Fn() -> bool,
     publish: impl FnOnce(Vec<u8>, Vec<u8>, u32, &dyn Fn() -> bool) -> Result<(), String>,
 ) -> Result<Value, String> {
-    let player = matches!(work, Work::Player { .. });
     let copy_sequence = matches!(
         work,
         Work::Picture {
@@ -387,10 +300,8 @@ fn execute_with_picture_sink(
         }
     )
     .then(crate::files::clipboard_sequence);
-    let transcode = matches!(work, Work::Transcode { .. });
     let picture = matches!(work, Work::Picture { .. });
-    let timeout = if transcode { MAX_TRANSCODE } else { MAX_DECODE };
-    let deadline = Instant::now() + timeout;
+    let deadline = Instant::now() + MAX_DECODE;
     if stop() {
         return Err(cancelled());
     }
@@ -409,23 +320,17 @@ fn execute_with_picture_sink(
     std::thread::Builder::new()
         .name("fileskiff-decoder-pipe".into())
         .spawn(move || {
-            let exchange =
-                || -> io::Result<(Result<Value, String>, Vec<u8>, std::process::ChildStdin)> {
-                    write_block(&mut input, &request, REQUEST_LIMIT)?;
-                    write_block(&mut input, &payload, BINARY_LIMIT)?;
-                    let result = serde_json::from_slice(&read_block(&mut output, RESPONSE_LIMIT)?)?;
-                    let bytes = read_block(
-                        &mut output,
-                        if picture {
-                            PICTURE_LIMIT
-                        } else if transcode {
-                            BINARY_LIMIT
-                        } else {
-                            0
-                        },
-                    )?;
-                    Ok((result, bytes, input))
-                };
+            let exchange = || -> io::Result<(Result<Value, String>, Vec<u8>)> {
+                write_block(&mut input, &request, REQUEST_LIMIT)?;
+                write_block(&mut input, &payload, BINARY_LIMIT)?;
+                // No handle or token handshake follows the input any more.
+                // Release archive bytes before allocating the response.
+                drop(payload);
+                drop(input);
+                let result = serde_json::from_slice(&read_block(&mut output, RESPONSE_LIMIT)?)?;
+                let bytes = read_block(&mut output, if picture { PICTURE_LIMIT } else { 0 })?;
+                Ok((result, bytes))
+            };
             let _ = tx.send(exchange());
         })
         .map_err(|_| failed())?;
@@ -437,7 +342,7 @@ fn execute_with_picture_sink(
             .checked_duration_since(Instant::now())
             .ok_or_else(timed_out)?;
         match rx.recv_timeout(remaining.min(Duration::from_millis(25))) {
-            Ok(Ok((result, bytes, _keep_input))) => {
+            Ok(Ok((result, bytes))) => {
                 let value = result?;
                 if stop() {
                     return Err(cancelled());
@@ -470,26 +375,8 @@ fn execute_with_picture_sink(
                         return Ok(Value::Null);
                     }
                     edit.verify_output(&bytes)?;
-                    return if let Some(folder) = destination {
-                        super::picture::publish(path, folder, &bytes)
-                    } else {
-                        super::media::register_bytes(bytes, "image/png", false)
-                    };
-                }
-                if let Work::Stream { path } = &work {
-                    return process.take_stream(&value, path);
-                }
-                if player {
-                    let mut handle = PLAYER.lock().unwrap_or_else(|e| e.into_inner());
-                    if stop() {
-                        return Err(cancelled());
-                    }
-                    *handle = Some(process);
-                }
-                if let Work::Transcode { start, .. } = work {
-                    let video = value["video"].as_bool().ok_or_else(failed)?;
-                    let duration = value["duration"].as_u64().ok_or_else(failed)?;
-                    return super::register_clip(video, bytes, start, duration);
+                    let folder = destination.as_deref().ok_or_else(failed)?;
+                    return super::picture::publish(path, folder, &bytes);
                 }
                 return Ok(value);
             }
@@ -542,12 +429,7 @@ fn pdf_work(cmd: &str, args: &Value) -> Result<Work, String> {
     }
 }
 
-pub(crate) fn request(
-    cmd: &str,
-    args: &Value,
-    owner: isize,
-    stop: &dyn Fn() -> bool,
-) -> Result<Value, String> {
+pub(crate) fn request(cmd: &str, args: &Value, stop: &dyn Fn() -> bool) -> Result<Value, String> {
     use crate::{flag, number, strings, text};
     let path = text(args, "path")?;
     let page = number(args, "page", 0).min(u32::MAX as u64) as u32;
@@ -562,7 +444,7 @@ pub(crate) fn request(
             path: Some(path.into()),
             request: super::office::SheetRequest::parse(args, cmd == "sheet_find")?,
         },
-        "picture_detail" | "picture_export" | "picture_copy" => {
+        "picture_export" | "picture_copy" => {
             let export = cmd == "picture_export";
             let copy = cmd == "picture_copy";
             Work::Picture {
@@ -594,7 +476,7 @@ pub(crate) fn request(
             let hidden = flag(args, "showHidden");
             let protected = flag(args, "showProtected");
             if !folder && media_mime(&extension(Path::new(path))).is_some() {
-                return execute(Work::Stream { path: path.into() }, Vec::new(), stop);
+                return Err(failed());
             }
             Work::File {
                 path: path.into(),
@@ -608,14 +490,6 @@ pub(crate) fn request(
         "preview_assets" => Work::Assets {
             path: path.into(),
             refs: strings(args, "refs")?,
-        },
-        "preview_transcode" => Work::Transcode {
-            path: path.into(),
-            start: number(args, "start", 0),
-        },
-        "preview_compat" => Work::Player {
-            path: path.into(),
-            owner,
         },
         _ => return Err(failed()),
     };
@@ -643,7 +517,7 @@ pub(crate) fn member(
             stop,
         );
     }
-    // Only the host owns streaming tokens. Native image/PDF decoders for
+    // Native image/PDF decoders for
     // archived files are subject to the same isolation as ordinary files.
     if stop() {
         return Err(cancelled());
@@ -651,9 +525,6 @@ pub(crate) fn member(
     // A standalone unit test harness has no production command-line entry.
     #[cfg(test)]
     if std::env::var_os("FILESKIFF_COMMAND_TEST_EXE").is_none() {
-        return super::read_member(name, bytes, page);
-    }
-    if media_mime(&extension(Path::new(name))).is_some() {
         return super::read_member(name, bytes, page);
     }
     execute(
@@ -684,7 +555,7 @@ mod tests {
                 Work::PdfText { page, .. } => assert_eq!(page, 0),
                 _ => panic!("unexpected PDF operation"),
             }
-            assert_eq!(request(cmd, &args, 0, &|| true).unwrap_err(), cancelled());
+            assert_eq!(request(cmd, &args, &|| true).unwrap_err(), cancelled());
             for (key, rejected) in [
                 ("path", json!("relative.pdf")),
                 ("path", json!(r"C:\QA\other.txt")),

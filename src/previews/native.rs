@@ -2,17 +2,11 @@ use super::{data_uri, external};
 use crate::i18n::t;
 use serde_json::{Value, json};
 use std::{os::windows::ffi::OsStrExt, path::Path};
+#[cfg(test)]
+use windows::core::HSTRING;
 use windows::{
     Data::Pdf::{PdfDocument, PdfPage, PdfPageRenderOptions},
-    Foundation::TimeSpan,
-    Media::{
-        MediaProperties::{AudioEncodingQuality, MediaEncodingProfile, VideoEncodingQuality},
-        Transcoding::MediaTranscoder,
-    },
-    Storage::{
-        StorageFile,
-        Streams::{DataReader, DataWriter, InMemoryRandomAccessStream},
-    },
+    Storage::Streams::{DataReader, DataWriter, InMemoryRandomAccessStream},
     Win32::{
         Graphics::Imaging::{
             CLSID_WICImagingFactory, CLSID_WICPngEncoder, GUID_WICPixelFormat32bppRGBA,
@@ -25,7 +19,7 @@ use windows::{
         },
         UI::Shell::{IShellLinkW, SLGP_RAWPATH, ShellLink},
     },
-    core::{HSTRING, Interface, PCWSTR},
+    core::{Interface, PCWSTR},
 };
 
 struct Apartment;
@@ -45,72 +39,6 @@ impl Drop for Apartment {
 
 fn pdf_error(e: windows::core::Error) -> String {
     crate::i18n::fmt!("无法预览 PDF：{e}", "Could not preview the PDF: {e}"; e)
-}
-
-pub fn transcode(path: &str, video: bool, start: u64) -> Result<(Vec<u8>, u64), String> {
-    const TICKS_PER_SECOND: i64 = 10_000_000;
-    let read = || -> windows::core::Result<_> {
-        let _apartment = Apartment::open()?;
-        let source = StorageFile::GetFileFromPathAsync(&HSTRING::from(path))?.join()?;
-        let details = source.Properties()?;
-        let (profile, duration) = if video {
-            let properties = details.GetVideoPropertiesAsync()?.join()?;
-            let profile = MediaEncodingProfile::CreateMp4(VideoEncodingQuality::Vga)?;
-            let (width, height) = (properties.Width()?, properties.Height()?);
-            if width > 0 && height > 0 {
-                let ratio = (640.0 / width.max(height) as f64).min(1.0);
-                let encoding = profile.Video()?;
-                encoding.SetWidth(((width as f64 * ratio) as u32).max(2) & !1)?;
-                encoding.SetHeight(((height as f64 * ratio) as u32).max(2) & !1)?;
-                encoding.SetBitrate(1_200_000)?;
-            }
-            (profile, properties.Duration()?.Duration)
-        } else {
-            let properties = details.GetMusicPropertiesAsync()?.join()?;
-            (
-                MediaEncodingProfile::CreateM4a(AudioEncodingQuality::Medium)?,
-                properties.Duration()?.Duration,
-            )
-        };
-        let input = source.OpenReadAsync()?.join()?;
-        let output = InMemoryRandomAccessStream::new()?;
-        let convert = MediaTranscoder::new()?;
-        let start_at = (start as i64).saturating_mul(TICKS_PER_SECOND);
-        let end_at = start_at.saturating_add(super::MEDIA_SEGMENT as i64 * TICKS_PER_SECOND);
-        if start > 0 {
-            if start_at >= duration {
-                return Ok(None);
-            }
-            convert.SetTrimStartTime(TimeSpan { Duration: start_at })?;
-        }
-        if duration == 0 || duration > end_at {
-            convert.SetTrimStopTime(TimeSpan { Duration: end_at })?;
-        }
-        let ready = convert
-            .PrepareStreamTranscodeAsync(&input, &output, &profile)?
-            .join()?;
-        if !ready.CanTranscode()? {
-            return Ok(None);
-        }
-        ready.TranscodeAsync()?.join()?;
-        let size = output.Size()?;
-        if size == 0 || size > 24 * 1024 * 1024 {
-            return Ok(None);
-        }
-        let reader = DataReader::CreateDataReader(&output.GetInputStreamAt(0)?)?;
-        let actual = reader.LoadAsync(size as u32)?.join()?;
-        let mut bytes = vec![0; actual as usize];
-        reader.ReadBytes(&mut bytes)?;
-        let duration_sec = duration.saturating_add(TICKS_PER_SECOND - 1) / TICKS_PER_SECOND;
-        Ok(Some((bytes, duration_sec.max(0) as u64)))
-    };
-    read().ok().flatten().ok_or_else(|| {
-        t(
-            "Windows 没有可用于此媒体的预览解码器，请用默认程序打开。",
-            "Windows has no suitable codec for this preview. Open the file in its default app.",
-        )
-        .into()
-    })
 }
 
 #[derive(Clone, Copy)]

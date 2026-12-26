@@ -164,6 +164,16 @@ fn rotate(source: &RenderImage, turns: u8) -> Option<Arc<RenderImage>> {
 }
 
 impl Inspector {
+    pub(super) fn visible_badge(&self) -> String {
+        if let Some((w, h)) = self.page.image_size
+            && self.full.as_ref().is_some_and(|state| state.turns % 2 == 1)
+        {
+            format!("{h} × {w}")
+        } else {
+            self.page.badge.clone()
+        }
+    }
+
     pub(in super::super) fn new_full(
         dark: bool,
         roots: Vec<String>,

@@ -85,8 +85,16 @@ pub(super) struct Client {
 impl Client {
     pub fn start(
         open: Open,
+        bytes: Option<Arc<Vec<u8>>>,
         delay: Duration,
     ) -> io::Result<(Self, async_channel::Receiver<Packet>)> {
+        if open.embedded != bytes.is_some()
+            || bytes
+                .as_ref()
+                .is_some_and(|b| b.is_empty() || b.len() > crate::archive::PREVIEW_LIMIT as usize)
+        {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
         let (tx, rx) = async_channel::bounded(1);
         let (commands, input) = mpsc::sync_channel(32);
         let cancelled = Arc::new(AtomicBool::new(false));
@@ -110,7 +118,9 @@ impl Client {
                 if closed.load(Ordering::Acquire) {
                     return;
                 }
-                if session(open, input, &tx, &closed).is_err() && !closed.load(Ordering::Acquire) {
+                if session(open, bytes, input, &tx, &closed).is_err()
+                    && !closed.load(Ordering::Acquire)
+                {
                     report(
                         &tx,
                         t(
@@ -141,6 +151,7 @@ impl Drop for Client {
 
 fn session(
     open: Open,
+    bytes: Option<Arc<Vec<u8>>>,
     input: mpsc::Receiver<Control>,
     out: &Sender,
     closed: &AtomicBool,
@@ -168,6 +179,9 @@ fn session(
             .name("media-control".into())
             .spawn(move || -> io::Result<()> {
                 write_block(&mut stdin, &header, HEADER)?;
+                if let Some(bytes) = bytes {
+                    write_block(&mut stdin, &bytes, crate::archive::PREVIEW_LIMIT as usize)?;
+                }
                 stdin.flush()?;
                 while let Ok(command) = input.recv() {
                     write_block(&mut stdin, &serde_json::to_vec(&command)?, COMMAND_LIMIT)?;

@@ -73,7 +73,7 @@ impl Inspector {
                 stale()
                     || sequence.is_some_and(|before| before != crate::files::clipboard_sequence())
             };
-            previews::worker::request(command, &args, 0, &stop).map(Some)
+            previews::worker::request(command, &args, &stop).map(Some)
         });
         cx.spawn(async move |this, cx| {
             let result = work.await;

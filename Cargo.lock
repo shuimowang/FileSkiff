@@ -1596,7 +1596,7 @@ dependencies = [
 
 [[package]]
 name = "fileskiff"
-version = "2.0.0-preview.110"
+version = "2.0.0-preview.111"
 dependencies = [
  "async-channel",
  "base64 0.22.1",
@@ -1609,7 +1609,6 @@ dependencies = [
  "gpui-component",
  "gpui_platform",
  "hkdf 0.12.4",
- "http",
  "if-addrs",
  "image",
  "lzma-rust2",

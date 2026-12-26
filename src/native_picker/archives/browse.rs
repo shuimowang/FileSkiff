@@ -260,7 +260,9 @@ impl Browser {
         };
         let dark = self.session.dark;
         self.focus.focus(w, cx);
-        d.listing.preview = Some(cx.new(|cx| Inspector::for_member(row, dark, args, home, cx)));
+        let autoplay = self.session.options.autoplay;
+        d.listing.preview =
+            Some(cx.new(|cx| Inspector::for_member(row, dark, autoplay, args, home, cx)));
         cx.notify();
     }
     pub(super) fn preview_step(&mut self, next: bool, w: &mut Window, cx: &mut Context<Self>) {

@@ -57,7 +57,9 @@ pub(super) struct Inspector {
 #[derive(Default)]
 struct Page {
     image: Option<Arc<RenderImage>>,
+    media_bytes: Option<Vec<u8>>,
     picture_stamp: Option<String>,
+    image_size: Option<(u64, u64)>,
     badge: String,
     lines: Vec<Line>,
     partial: bool,
@@ -258,6 +260,7 @@ impl Page {
                         .map(str::to_owned);
                 }
                 if let (Some(w), Some(h)) = (v["width"].as_u64(), v["height"].as_u64()) {
+                    page.image_size = Some((w, h));
                     page.badge = format!("{w} × {h}");
                 }
             }
@@ -346,7 +349,7 @@ impl Page {
                 json!({"path":row.path,"isDir":row.dir,"page":index,"expanded":expanded}),
             )
         };
-        let v = previews::worker::request(command, &args, 0, stop)?;
+        let v = previews::worker::request(command, &args, stop)?;
         if stop() {
             return Err(String::new());
         }
@@ -473,10 +476,18 @@ impl Inspector {
         let Some(video) = media::kind(&row.path) else {
             return;
         };
+        let input = if self.member.is_some() {
+            let Some(bytes) = self.page.media_bytes.take() else {
+                return;
+            };
+            media::Source::Member(row.name.clone(), Arc::new(bytes))
+        } else {
+            media::Source::File(row.path.clone())
+        };
         let small = self.full.is_none();
         self.player = Some(cx.new(|cx| {
             Player::new(
-                row.path.clone(),
+                input,
                 video,
                 self.dark,
                 small,
@@ -648,6 +659,9 @@ impl Inspector {
                             reader.widest = page.widest();
                         }
                         s.page = page;
+                        if s.member.is_some() && s.page.media_bytes.is_some() {
+                            s.play(cx);
+                        }
                     }
                     Err(error) => s.error = Some(error),
                 }
@@ -851,7 +865,7 @@ impl Inspector {
                     .min_w_0()
                     .truncate()
                     .flex_1()
-                    .child(self.page.badge.clone()),
+                    .child(self.visible_badge()),
             );
         if total > 1 {
             nav = nav

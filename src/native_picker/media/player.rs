@@ -33,7 +33,7 @@ impl Track {
 }
 
 pub(in super::super) struct Player {
-    path: String,
+    source: super::Source,
     video: bool,
     dark: bool,
     compact: bool,
@@ -61,7 +61,7 @@ fn time(ms: u64) -> String {
 
 impl Player {
     pub(in super::super) fn new(
-        path: String,
+        source: super::Source,
         video: bool,
         dark: bool,
         compact: bool,
@@ -70,7 +70,7 @@ impl Player {
         cx: &mut Context<Self>,
     ) -> Self {
         let mut s = Self {
-            path,
+            source,
             video,
             dark,
             compact,
@@ -114,8 +114,13 @@ impl Player {
         self.drag = None;
         self.revision = self.revision.wrapping_add(1);
         let id = self.revision;
+        let bytes = match &self.source {
+            super::Source::File(_) => None,
+            super::Source::Member(_, data) => Some(data.clone()),
+        };
         let open = Open {
-            path: self.path.clone(),
+            path: self.source.name().to_owned(),
+            embedded: bytes.is_some(),
             video: self.video,
             autoplay: self.desired,
             volume: self.volume,
@@ -123,6 +128,7 @@ impl Player {
         };
         match Client::start(
             open,
+            bytes,
             Duration::from_millis(if self.compact { 0 } else { 98 }),
         ) {
             Err(_) => {
@@ -573,7 +579,7 @@ impl Player {
             .child(row)
     }
     fn poster(&self, p: Palette) -> Div {
-        let file = Path::new(&self.path);
+        let file = Path::new(self.source.name());
         let label = file
             .file_stem()
             .unwrap_or_default()

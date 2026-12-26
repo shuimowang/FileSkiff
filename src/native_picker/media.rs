@@ -30,10 +30,24 @@ const MAX_FRAME: usize = 1280 * 720 * 4;
 #[derive(Serialize, Deserialize)]
 struct Open {
     path: String,
+    #[serde(default)]
+    embedded: bool,
     video: bool,
     autoplay: bool,
     volume: f64,
     muted: bool,
+}
+
+pub(super) enum Source {
+    File(String),
+    Member(String, std::sync::Arc<Vec<u8>>),
+}
+impl Source {
+    fn name(&self) -> &str {
+        match self {
+            Self::File(path) | Self::Member(path, _) => path,
+        }
+    }
 }
 #[derive(Debug, Copy, Clone, Serialize, Deserialize)]
 enum Control {
@@ -93,6 +107,12 @@ fn eligible(open: &Open) -> bool {
         return false;
     }
     let path = Path::new(&open.path);
+    if open.embedded {
+        // A member contributes a single display name for MIME lookup only.
+        // No drive, URI or archive-relative path is ever opened for it.
+        return path.file_name().and_then(|s| s.to_str()) == Some(&open.path)
+            && crate::files::child_path(Path::new(""), &open.path).is_ok();
+    }
     let Some(drive) = local_drive(path) else {
         return false;
     };
@@ -155,6 +175,18 @@ pub(crate) fn serve() -> io::Result<()> {
         )
         .to_owned())
     } else {
+        let inline = if open.embedded {
+            let bytes = read_block(
+                &mut io::stdin().lock(),
+                crate::archive::PREVIEW_LIMIT as usize,
+            )?;
+            if bytes.is_empty() {
+                return Err(io::ErrorKind::InvalidData.into());
+            }
+            Some(bytes)
+        } else {
+            None
+        };
         let (commands, rx) = mpsc::channel();
         thread::Builder::new()
             .name("media-input".into())
@@ -174,7 +206,7 @@ pub(crate) fn serve() -> io::Result<()> {
                     }
                 }
             })?;
-        engine::run(open, rx, |s, b| send_packet(&mut out, s, b).is_ok())
+        engine::run(open, inline, rx, |s, b| send_packet(&mut out, s, b).is_ok())
     };
     if let Err(error) = result {
         send_packet(
@@ -207,6 +239,31 @@ mod tests {
         assert_eq!(kind("a.Mp4"), Some(true));
         assert_eq!(kind("b.FlAc"), Some(false));
         assert_eq!(kind("movie.mp4.exe"), None);
+    }
+    #[test]
+    fn virtual_media_never_opens_a_path() {
+        let mut request = super::Open {
+            path: "音乐 01.wav".into(),
+            embedded: true,
+            video: false,
+            autoplay: false,
+            volume: 0.25,
+            muted: true,
+        };
+        assert!(super::eligible(&request));
+        for invalid in [
+            r"C:\demo.wav",
+            r"..\other.wav",
+            "http://sample.wav",
+            r"\\share\test.wav",
+            "folder/test.wav",
+            "CON.wav",
+            "track.wav.exe",
+            "video.mp4",
+        ] {
+            request.path = invalid.into();
+            assert!(!super::eligible(&request), "{invalid}");
+        }
     }
     #[test]
     fn bounds_and_pixel_counts_must_match() {

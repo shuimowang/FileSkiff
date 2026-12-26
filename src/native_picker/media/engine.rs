@@ -18,12 +18,15 @@ use windows::{
         Core::MediaSource,
         Playback::{MediaPlaybackState, MediaPlayer, MediaPlayerFailedEventArgs},
     },
-    Storage::{StorageFile, Streams::IRandomAccessStreamWithContentType},
+    Storage::{
+        StorageFile,
+        Streams::{DataWriter, IRandomAccessStream, InMemoryRandomAccessStream},
+    },
     Win32::{
         Foundation::E_FAIL,
         System::WinRT::{RO_INIT_MULTITHREADED, RoInitialize, RoUninitialize},
     },
-    core::{HSTRING, IInspectable, Result as WinResult},
+    core::{HSTRING, IInspectable, Interface, Result as WinResult},
 };
 
 const OPENED: u8 = 1;
@@ -83,7 +86,7 @@ fn signal(events: &Arc<AtomicU8>, flag: u8) -> Signal {
 struct Playback {
     player: MediaPlayer,
     source: MediaSource,
-    stream: IRandomAccessStreamWithContentType,
+    stream: IRandomAccessStream,
     events: Arc<AtomicU8>,
 }
 impl Drop for Playback {
@@ -97,11 +100,26 @@ impl Drop for Playback {
     }
 }
 impl Playback {
-    fn new(open: &Open, mime: &str) -> WinResult<Self> {
+    fn new(open: &Open, mime: &str, inline: Option<Vec<u8>>) -> WinResult<Self> {
         // Resolve the selected file once. Never use a URI, an executable
         // handler or a playback list as a media source.
-        let file = StorageFile::GetFileFromPathAsync(&HSTRING::from(open.path.as_str()))?.join()?;
-        let stream = file.OpenReadAsync()?.join()?;
+        let stream: IRandomAccessStream = if let Some(bytes) = inline {
+            let memory = InMemoryRandomAccessStream::new()?;
+            let writer = DataWriter::CreateDataWriter(&memory.GetOutputStreamAt(0)?)?;
+            for block in bytes.chunks(256 * 1024) {
+                writer.WriteBytes(block)?;
+                if writer.StoreAsync()?.join()? as usize != block.len() {
+                    return Err(E_FAIL.into());
+                }
+            }
+            writer.DetachStream()?;
+            memory.Seek(0)?;
+            memory.cast()?
+        } else {
+            let file =
+                StorageFile::GetFileFromPathAsync(&HSTRING::from(open.path.as_str()))?.join()?;
+            file.OpenReadAsync()?.join()?.cast()?
+        };
         let source = MediaSource::CreateFromStream(&stream, &HSTRING::from(mime))?;
         let me = Self {
             player: MediaPlayer::new()?,
@@ -323,6 +341,7 @@ impl Playback {
 
 pub(super) fn run(
     open: Open,
+    inline: Option<Vec<u8>>,
     commands: Receiver<Control>,
     send: impl FnMut(&Status, &[u8]) -> bool,
 ) -> Result<(), String> {
@@ -336,7 +355,7 @@ pub(super) fn run(
     let path = Path::new(&open.path);
     let drive = matches!(path.components().next(), Some(Component::Prefix(p))
         if matches!(p.kind(), Prefix::Disk(_)));
-    if !path.is_absolute() || !drive {
+    if open.embedded != inline.is_some() || (!open.embedded && (!path.is_absolute() || !drive)) {
         return Err(failure());
     }
     let extension = path
@@ -348,7 +367,7 @@ pub(super) fn run(
         .filter(|(_, video)| *video == open.video)
         .ok_or_else(failure)?;
     let _apartment = Apartment::new().map_err(|_| failure())?;
-    Playback::new(&open, mime)
+    Playback::new(&open, mime, inline)
         .and_then(|p| p.pump(&open, commands, send))
         .map_err(|error| {
             eprintln!("MediaPlayer HRESULT {:#010x}", error.code().0 as u32);

@@ -1,4 +1,4 @@
-//! Virtual archive entries never enter ordinary file, shell or media paths.
+//! Virtual archive entries never enter ordinary file or Shell paths.
 use super::*;
 use crate::archive::{self, Activity};
 use std::path::PathBuf;
@@ -28,22 +28,23 @@ impl MemberSource {
         } else {
             None
         };
-        let output =
-            archive::monitored("archive_preview", &args, &self.home, Some(job)).map_err(|e| {
-                if e.starts_with("ARCHIVE_PASSWORD_") {
-                    e.split_once(':')
-                        .map_or(e.as_str(), |(_, v)| v.trim())
-                        .to_owned()
-                } else {
-                    e
-                }
-            })?;
+        let (output, bytes) = archive::inspect_member(&args, &self.home, job).map_err(|e| {
+            if e.starts_with("ARCHIVE_PASSWORD_") {
+                e.split_once(':')
+                    .map_or(e.as_str(), |(_, v)| v.trim())
+                    .to_owned()
+            } else {
+                e
+            }
+        })?;
         let payload = &output["preview"];
-        if let Some(uri) = payload["uri"].as_str().filter(|u| !u.starts_with("data:")) {
-            previews::release_media(uri);
-        }
-        let page = Page::from_payload(payload, renderer, true)?;
-        if page.lines.is_empty() && page.image.is_none() && page.text.is_none() {
+        let mut page = Page::from_payload(payload, renderer, true)?;
+        page.media_bytes = bytes;
+        if page.lines.is_empty()
+            && page.image.is_none()
+            && page.text.is_none()
+            && page.media_bytes.is_none()
+        {
             return Err(t(
                 "此格式可解压后用默认程序打开。",
                 "Extract this entry and open it in its default app.",
@@ -58,12 +59,14 @@ impl Inspector {
     pub(in super::super) fn for_member(
         row: Row,
         dark: bool,
+        autoplay: bool,
         args: Value,
         home: PathBuf,
         cx: &mut Context<Self>,
     ) -> Self {
         let mut s = Self::new_full(dark, vec![], cx);
-        let supported = previews::supports_member(&row.name) && media::kind(&row.name).is_none();
+        let supported = previews::supports_member(&row.name);
+        s.autoplay = autoplay;
         s.row = Some(row);
         s.member = Some(Arc::new(MemberSource { args, home }));
         if supported {

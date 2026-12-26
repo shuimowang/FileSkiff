@@ -1,5 +1,3 @@
-mod compatibility;
-mod media;
 mod native;
 pub(crate) fn linked_directory(path: &std::path::Path) -> Option<String> {
     let link = native::shortcut(path).ok()?;
@@ -25,7 +23,6 @@ mod text;
 mod word;
 
 pub(crate) mod worker;
-pub use media::release_media;
 pub(crate) use picture::encode as encode_rgba_png;
 pub use text::{copy_text, save_text};
 
@@ -46,7 +43,6 @@ const PDF_CAP: u64 = 64 * 1024 * 1024;
 const TEXT_CAP: u64 = 160 * 1024;
 const FULL_TEXT_CAP: u64 = 1024 * 1024;
 const ARCHIVE_ENTRY_CAP: u64 = 32 * 1024 * 1024;
-const MEDIA_SEGMENT: u64 = 75;
 
 pub fn read(
     path: &str,
@@ -77,11 +73,6 @@ pub fn read(
             }
         }
         return Ok(result);
-    }
-    if media_mime(&ext).is_some() {
-        let file = open()?;
-        let size = file.metadata().map_err(|e| e.to_string())?.len();
-        return register_stream(file, size, &ext);
     }
     match ext.as_str() {
         "pdf" => local_pdf_page(path, page, native::PdfView::Preview { expanded }, None),
@@ -170,14 +161,6 @@ fn pdf_page_text(path: &Path, expected: &str, page: u32) -> Result<Value, String
     pdf_find::page_text(&bytes, page, count)
 }
 
-fn register_stream(file: File, size: u64, ext: &str) -> Result<Value, String> {
-    let (mime, video) = media_mime(ext).ok_or(t("媒体文件无效。", "Invalid media file."))?;
-    let mut preview = media::register_file(file, size, mime, video)?;
-    preview["canTranscode"] = json!(legacy_media(ext));
-    preview["canCompatPlay"] = json!(compatibility::supports(ext));
-    Ok(preview)
-}
-
 pub fn read_member(name: &str, data: Vec<u8>, page: u32) -> Result<Value, String> {
     if data.len() as u64 > ARCHIVE_ENTRY_CAP {
         return Err(t(
@@ -190,9 +173,6 @@ pub fn read_member(name: &str, data: Vec<u8>, page: u32) -> Result<Value, String
     let ext = extension(path);
     if image_mime(&ext).is_some() {
         return image(&ext, &data, true, page);
-    }
-    if let Some((mime, video)) = media_mime(&ext) {
-        return media::register_bytes(data, mime, video);
     }
     match ext.as_str() {
         "pdf" => native::pdf(&data, page, native::PdfView::Member),
@@ -391,41 +371,6 @@ pub(crate) fn media_mime(ext: &str) -> Option<(&'static str, bool)> {
     MEDIA
         .iter()
         .find_map(|(suffix, value)| (*suffix == ext).then_some(*value))
-}
-
-fn legacy_media(ext: &str) -> bool {
-    matches!(
-        ext,
-        "wma" | "wmv" | "avi" | "mpg" | "mpeg" | "mov" | "mkv" | "aac"
-    )
-}
-
-fn decode_clip(path: &str, start: u64) -> Result<(bool, Vec<u8>, u64), String> {
-    let filename = Path::new(path);
-    let ext = extension(filename);
-    let (_, video) = media_mime(&ext).filter(|_| legacy_media(&ext)).ok_or(t(
-        "此媒体格式需要用默认程序打开。",
-        "Open this media file in its default app.",
-    ))?;
-    if !filename.is_absolute() || !filename.is_file() || start > (i64::MAX / 10_000_000) as u64 {
-        return Err(t("媒体文件无效。", "Invalid media file.").into());
-    }
-    let (bytes, duration) = native::transcode(path, video, start)?;
-    Ok((video, bytes, duration))
-}
-
-fn register_clip(video: bool, bytes: Vec<u8>, start: u64, duration: u64) -> Result<Value, String> {
-    let mut data =
-        media::register_bytes(bytes, if video { "video/mp4" } else { "audio/mp4" }, video)?;
-    if duration > MEDIA_SEGMENT {
-        data["segment"] = json!({"start":start,"limit":MEDIA_SEGMENT,"total":duration});
-    } else if duration == 0 {
-        data["note"] = json!(t(
-            "源文件时长未知，预览最多 75 秒。",
-            "The duration is unknown. Preview is limited to 75 seconds."
-        ));
-    }
-    Ok(data)
 }
 
 fn extension(path: &Path) -> String {

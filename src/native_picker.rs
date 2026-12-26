@@ -371,7 +371,6 @@ fn run_window(
                 if mode == Mode::Browse {
                     files::compare::cancel_active();
                     files::cancel_copies();
-                    crate::previews::worker::stop_player();
                     services::shutdown();
                 }
                 cx.quit();
