@@ -22,10 +22,10 @@ pub(super) struct Reader {
     revision: u64,
     pub(super) rotated: Option<Arc<RenderImage>>,
     query: Option<Entity<InputState>>,
-    restore: Option<FocusHandle>,
-    lines: UniformListScrollHandle,
-    matches: Vec<usize>,
-    current: usize,
+    pub(super) restore: Option<FocusHandle>,
+    pub(super) lines: UniformListScrollHandle,
+    pub(super) matches: Vec<usize>,
+    pub(super) current: usize,
     query_rev: u64,
     pending: bool,
     output: Option<Output>,
@@ -358,6 +358,10 @@ impl Inspector {
         }
     }
     fn copy_text(&mut self, cx: &mut Context<Self>) {
+        if self.page.grid.is_some() {
+            self.copy_cells(cx);
+            return;
+        }
         if self.page.pdf_stamp.is_some() {
             self.copy_pdf_page(cx);
             return;
@@ -379,6 +383,15 @@ impl Inspector {
         reader.current = 0;
         reader.matches.clear();
         reader.query_rev = reader.query_rev.wrapping_add(1);
+        if self.page.grid.is_some() {
+            let text = reader
+                .query
+                .as_ref()
+                .map(|f| f.read(cx).value().trim().to_owned())
+                .unwrap_or_default();
+            self.find_sheet(text, cx);
+            return;
+        }
         if self.page.pdf_stamp.is_some() {
             let text = reader
                 .query
@@ -436,7 +449,7 @@ impl Inspector {
         .detach();
     }
     fn open_find(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if self.page.lines.is_empty() && self.page.pdf_stamp.is_none() {
+        if self.page.lines.is_empty() && self.page.pdf_stamp.is_none() && self.page.grid.is_none() {
             return;
         }
         let reader = self.full.as_mut().unwrap();
@@ -459,6 +472,7 @@ impl Inspector {
     }
     pub(super) fn close_find(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.clear_pdf_search();
+        self.grid.clear_find();
         let reader = self.full.as_mut().unwrap();
         if let Some(old) = reader.restore.take() {
             old.focus(w, cx);
@@ -478,6 +492,12 @@ impl Inspector {
             } else {
                 (reader.current + 1) % n
             };
+            if self.page.grid.is_some() {
+                let current = reader.current;
+                self.grid_hit(current, cx);
+                cx.notify();
+                return;
+            }
             if self.page.pdf_stamp.is_some() {
                 let target = reader.matches[reader.current];
                 self.pdf_page(target, cx);
@@ -506,9 +526,10 @@ impl Inspector {
                 return scope == Scope::Preview && slot == "Ctrl+S";
             }
             if scope == Scope::Preview && slot == "Ctrl+G" {
-                return self.page.pdf_stamp.is_some() && self.page.total > 1;
+                return self.page.grid.is_some()
+                    || (self.page.pdf_stamp.is_some() && self.page.total > 1);
             }
-            if self.pdf.jump.is_some() {
+            if self.jump.input.is_some() {
                 return false;
             }
             if typing {
@@ -524,7 +545,12 @@ impl Inspector {
                 }
                 Scope::Preview => match slot {
                     "Ctrl+S" => false,
-                    "Ctrl+F" => !self.page.lines.is_empty() || self.page.pdf_stamp.is_some(),
+                    "Ctrl+F" => {
+                        !self.page.lines.is_empty()
+                            || self.page.pdf_stamp.is_some()
+                            || self.page.grid.is_some()
+                    }
+                    "Alt+PageDown" | "Alt+PageUp" => self.page.grid.is_some(),
                     "Ctrl+C" => {
                         !self.page.lines.is_empty()
                             || self.can_output_image()
@@ -564,9 +590,12 @@ impl Inspector {
         let m = e.keystroke.modifiers;
         let ctrl = m.control && !m.shift && !m.alt && !m.platform;
         let plain = !m.control && !m.alt && !m.platform;
-        if key == "g" && ctrl && self.page.pdf_stamp.is_some() && self.page.total > 1 {
+        if key == "g"
+            && ctrl
+            && (self.page.grid.is_some() || self.page.pdf_stamp.is_some() && self.page.total > 1)
+        {
             self.start_jump(w, cx);
-        } else if self.pdf.jump.is_some() {
+        } else if self.jump.input.is_some() {
             if key == "escape" {
                 self.end_jump(w, cx);
                 cx.stop_propagation();
@@ -574,7 +603,9 @@ impl Inspector {
             return true;
         } else if key == "f"
             && ctrl
-            && (!self.page.lines.is_empty() || self.page.pdf_stamp.is_some())
+            && (!self.page.lines.is_empty()
+                || self.page.pdf_stamp.is_some()
+                || self.page.grid.is_some())
         {
             self.open_find(w, cx);
         } else if reader.query.is_some() && key == "escape" {
@@ -586,6 +617,9 @@ impl Inspector {
             .as_ref()
             .is_some_and(|field| field.read(cx).focus_handle(cx).is_focused(w))
         {
+            return true;
+        } else if self.page.grid.is_some() && self.grid_key(key, m, cx) {
+            cx.stop_propagation();
             return true;
         } else if key == "e" && ctrl && self.editable() {
             if !e.is_held {
@@ -649,7 +683,8 @@ impl Inspector {
         let state = self.full.as_ref().unwrap();
         let image = self.page.image.is_some();
         let pdf = self.page.pdf_stamp.is_some();
-        let has_text = !self.page.lines.is_empty() || pdf;
+        let sheet = self.page.grid.is_some();
+        let has_text = !self.page.lines.is_empty() || pdf || sheet;
         let mut bar = div()
             .flex()
             .items_center()
@@ -749,6 +784,8 @@ impl Inspector {
                         "\u{e721}",
                         if pdf {
                             t("在 PDF 中查找", "Find in PDF")
+                        } else if sheet {
+                            t("在此工作表中查找", "Find in this sheet")
                         } else {
                             t("查找", "Find")
                         },
@@ -769,6 +806,10 @@ impl Inspector {
                         },
                         if pdf {
                             t("复制本页文字", "Copy page text")
+                        } else if sheet && self.grid.label().is_some() {
+                            t("复制选中单元格", "Copy selected cells")
+                        } else if sheet {
+                            t("复制当前行段", "Copy current rows")
                         } else {
                             t("复制文本", "Copy text")
                         },
@@ -1094,18 +1135,23 @@ impl Inspector {
         }
         if self.page.image.is_some()
             || !self.page.lines.is_empty()
+            || self.page.grid.is_some()
             || self.page.total > 1
             || self.editable()
         {
             panel = panel.child(self.controls(p, cx));
-            if self.pdf.jump_invalid {
+            if self.jump.invalid {
                 panel = panel.child(
                     div()
                         .px_3()
                         .py_1()
                         .text_color(p.danger)
                         .text_size(px(12.))
-                        .child(t("PDF 页码超出范围。", "PDF page out of range.")),
+                        .child(if self.page.grid.is_some() {
+                            t("单元格不可用或已隐藏。", "Cell unavailable or hidden.")
+                        } else {
+                            t("PDF 页码超出范围。", "PDF page out of range.")
+                        }),
                 );
             }
             if let Some(action) = state.output {
@@ -1240,6 +1286,9 @@ impl Inspector {
             && let Some(summary) = self.pdf_context(state.current, p)
         {
             panel = panel.child(summary);
+        }
+        if self.page.grid.is_some() {
+            return panel.child(self.grid_view(p, cx));
         }
         if self.page.image.is_none() && self.page.lines.is_empty() {
             return panel.child(self.metadata(p));

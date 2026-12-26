@@ -26,6 +26,12 @@ pub(crate) struct Activity {
     group: AtomicU64,
 }
 impl Activity {
+    pub(crate) fn is_cancelled(&self) -> bool {
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .cancelled
+    }
     pub(crate) fn pause(&self, value: bool) {
         let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
         if !state.cancelled {

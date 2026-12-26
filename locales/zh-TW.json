@@ -1,4 +1,12 @@
 {
+  "Copy current rows": "複製目前這批列",
+  "Next sheet": "下一張工作表",
+  "Previous sheet": "上一張工作表",
+  "Go to cell": "定位儲存格",
+  "Go to page or cell": "跳至頁面或儲存格",
+  "Previous rows": "上一組資料列",
+  "Next rows": "下一組資料列",
+  "Cell unavailable or hidden.": "儲存格無法顯示或已隱藏。",
   "FileSkiff": "青嶼檔案總管",
   "Search": "搜尋",
   "Favorites and drives": "常用位置與磁碟機",

@@ -1,4 +1,12 @@
 {
+  "Copy current rows": "現在の行範囲をコピー",
+  "Next sheet": "次のシート",
+  "Previous sheet": "前のシート",
+  "Go to cell": "セルへ移動",
+  "Go to page or cell": "ページまたはセルへ移動",
+  "Previous rows": "前の行へ",
+  "Next rows": "次の行へ",
+  "Cell unavailable or hidden.": "表示できない、または非表示のセルです。",
   "FileSkiff": "FileSkiff",
   "Search": "検索",
   "Favorites and drives": "お気に入りとドライブ",

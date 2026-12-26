@@ -392,8 +392,20 @@ fn bindings() -> Vec<Binding> {
     add(
         Scope::Preview,
         review,
-        t("跳转到页", "Go to page"),
+        t("跳转到页或单元格", "Go to page or cell"),
         &["Ctrl+G"],
+    );
+    add(
+        Scope::Preview,
+        review,
+        t("上一组行", "Previous rows"),
+        &["Alt+PageUp"],
+    );
+    add(
+        Scope::Preview,
+        review,
+        t("下一组行", "Next rows"),
+        &["Alt+PageDown"],
     );
     add(
         Scope::Preview,

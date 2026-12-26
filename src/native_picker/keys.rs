@@ -97,8 +97,24 @@ const SLOTS: &[(Scope, &str, &[&str])] = &[
         Preview,
         "preview",
         &[
-            "←", "→", "↑", "↓", "Home", "End", "F11", "PageUp", "PageDown", "Ctrl+F", "F3",
-            "Shift+F3", "Ctrl+C", "Ctrl+E", "Ctrl+S", "Ctrl+G",
+            "←",
+            "→",
+            "↑",
+            "↓",
+            "Home",
+            "End",
+            "F11",
+            "PageUp",
+            "PageDown",
+            "Ctrl+F",
+            "F3",
+            "Shift+F3",
+            "Ctrl+C",
+            "Ctrl+E",
+            "Ctrl+S",
+            "Ctrl+G",
+            "Alt+PageUp",
+            "Alt+PageDown",
         ],
     ),
     (Media, "media", &["K", "M", "J", "L", "[", "]", "R"]),
@@ -396,6 +412,8 @@ impl Keymap {
             (Main, "Ctrl+Shift+S"),
             (Image, "Ctrl+Shift+S"),
             (Preview, "Ctrl+G"),
+            (Preview, "Alt+PageUp"),
+            (Preview, "Alt+PageDown"),
         ] {
             if !obj.contains_key(&storage_key(scope, original))
                 && edits.iter().any(|c| {
@@ -790,6 +808,16 @@ mod tests {
         );
         let saved = Keymap::read(&map.value());
         assert_eq!(press(&saved, Image, "Ctrl+Shift+S").as_deref(), Some("R"));
+    }
+    #[test]
+    fn new_worksheet_shortcuts_do_not_replace_existing_actions() {
+        let map =
+            Keymap::read(&serde_json::json!({"preview:Ctrl+F":["Alt+PageDown","Alt+PageUp"]}));
+        let reloaded = Keymap::read(&map.value());
+        for key in ["Alt+PageDown", "Alt+PageUp"] {
+            assert_eq!(reloaded.label(Preview, key), "");
+            assert_eq!(press(&reloaded, Preview, key).as_deref(), Some("Ctrl+F"));
+        }
     }
     #[test]
     fn every_slot_is_round_trippable_and_independently_remappable() {

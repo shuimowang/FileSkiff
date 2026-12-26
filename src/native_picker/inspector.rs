@@ -4,7 +4,9 @@ mod editor;
 mod full;
 mod links;
 mod member;
+mod navigation;
 mod pdf;
+mod sheet;
 use super::media::{self, Player};
 use member::MemberSource;
 
@@ -38,7 +40,9 @@ pub(super) struct LinkLocation {
 impl EventEmitter<LinkLocation> for Inspector {}
 
 pub(super) struct Inspector {
+    jump: navigation::Jump,
     pdf: pdf::Document,
+    grid: sheet::State,
     dark: bool,
     roots: Vec<String>,
     full: Option<full::Reader>,
@@ -79,6 +83,7 @@ struct Page {
     current: usize,
     total: usize,
     sheet_stamp: Option<String>,
+    grid: Option<sheet::Grid>,
     text: Option<String>,
     copy_source: bool,
     edit_token: Option<String>,
@@ -309,37 +314,7 @@ impl Page {
                 }
             }
             Some("word" | "slides") => page.document(v, expanded, max_rows),
-            Some("sheet") => {
-                page.current = v["sheet"].as_u64().unwrap_or_default() as usize;
-                page.sheet_stamp = v["officeStamp"].as_str().map(str::to_owned);
-                page.total = values(&v["sheets"]).count();
-                page.badge = limit(v["sheets"][page.current].as_str().unwrap_or_default(), 100);
-                let mut width = 0;
-                for row in values(&v["entries"]).take(max_rows) {
-                    let mut cells = Vec::new();
-                    for cell in values(&row["cells"]) {
-                        let Some(col) = cell["col"].as_u64() else {
-                            continue;
-                        };
-                        if col >= if expanded { 48 } else { 8 } {
-                            page.partial = true;
-                            break;
-                        }
-                        if cells.len() <= col as usize {
-                            cells.resize(col as usize + 1, String::new());
-                        }
-                        cells[col as usize] = limit(cell["text"].as_str().unwrap_or_default(), 100);
-                    }
-                    width = width.max(cells.len());
-                    page.lines.push(Line::Cells(cells));
-                }
-                for line in &mut page.lines {
-                    if let Line::Cells(cells) = line {
-                        cells.resize(width, String::new());
-                    }
-                }
-                page.partial |= values(&v["entries"]).count() > max_rows;
-            }
+            Some("sheet") => page.read_sheet(v, expanded),
             Some("shortcut") => {
                 for kind in ["target", "working", "arguments", "description"] {
                     let Some(item) = values(&v["properties"])
@@ -403,7 +378,7 @@ impl Page {
 
     fn from_payload(v: &Value, renderer: SvgRenderer, expanded: bool) -> Result<Self, String> {
         let mut page = Self::summarize_for(v, expanded);
-        if expanded {
+        if expanded && page.grid.is_none() {
             page.search_rows = Arc::new(
                 page.lines
                     .iter()
@@ -445,7 +420,9 @@ impl Drop for Inspector {
 impl Inspector {
     pub(super) fn new(dark: bool, roots: Vec<String>, _: &mut Context<Self>) -> Self {
         Self {
+            jump: Default::default(),
             pdf: Default::default(),
+            grid: Default::default(),
             dark,
             roots,
             full: None,
@@ -603,7 +580,9 @@ impl Inspector {
         }
     }
     fn fetch(&mut self, index: usize, stamp: Option<String>, cx: &mut Context<Self>) {
+        self.grid = Default::default();
         self.pdf = Default::default();
+        self.jump = Default::default();
         let epoch = self.epoch.clone();
         let ticket = epoch.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
         self.reset_full(cx);
@@ -920,7 +899,11 @@ impl Inspector {
                     icon_button("prev-page", "\u{e76b}", p)
                         .tooltip(crate::native_picker::view::hint_in(
                             crate::native_picker::keys::Scope::Preview,
-                            t("上一页", "Previous page"),
+                            if self.page.sheet_stamp.is_some() {
+                                t("上一张工作表", "Previous sheet")
+                            } else {
+                                t("上一页", "Previous page")
+                            },
                             if self.full.is_some() { "PageUp" } else { "" },
                         ))
                         .when(n == 0, |d| d.opacity(0.35))
@@ -935,7 +918,11 @@ impl Inspector {
                     icon_button("next-page", "\u{e76c}", p)
                         .tooltip(crate::native_picker::view::hint_in(
                             crate::native_picker::keys::Scope::Preview,
-                            t("下一页", "Next page"),
+                            if self.page.sheet_stamp.is_some() {
+                                t("下一张工作表", "Next sheet")
+                            } else {
+                                t("下一页", "Next page")
+                            },
                             if self.full.is_some() { "PageDown" } else { "" },
                         ))
                         .when(n + 1 >= total, |d| d.opacity(0.35))
@@ -1247,8 +1234,8 @@ mod tests {
     #[test]
     fn sparse_cells_keep_their_columns() {
         let page = Page::summarize(&json!({"kind":"sheet","entries":[
-            {"cells":[{"col":2,"text":"C1"}]},{"cells":[{"col":0,"text":"A2"}]}
-        ],"sheet":0,"sheets":["Sheet 1"]}));
+            {"row":0,"cells":[{"col":2,"text":"C1"}]},{"row":1,"cells":[{"col":0,"text":"A2"}]}
+        ],"columns":3,"rowCount":2,"start":0,"end":2,"sheet":0,"sheets":["Sheet 1"]}));
         assert!(matches!(&page.lines[0],Line::Cells(row) if row==&["","","C1"]));
         assert!(matches!(&page.lines[1],Line::Cells(row) if row==&["A2","",""]));
     }

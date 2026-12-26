@@ -1,7 +1,6 @@
 //! Local PDF interaction. Use the existing disposable preview worker and
 //! pin all operations to the exact document revision used for the image.
 use super::*;
-use gpui_component::input::{Input, InputEvent, InputState};
 use std::sync::atomic::AtomicBool;
 
 #[derive(Default)]
@@ -31,9 +30,6 @@ pub(super) struct Document {
     find: Job,
     copy: Job,
     pub(super) pending: Option<usize>,
-    pub(super) jump: Option<Entity<InputState>>,
-    restore: Option<FocusHandle>,
-    pub(super) jump_invalid: bool,
     note: Option<String>,
     hits: Vec<Hit>,
     limited: bool,
@@ -46,123 +42,6 @@ struct Hit {
     highlight: std::ops::Range<usize>,
 }
 
-fn page_index(value: &str, total: usize) -> Option<usize> {
-    let page = value.trim().parse::<usize>().ok()?;
-    if page == 0 || page > total {
-        return None;
-    }
-    Some(page - 1)
-}
-impl Inspector {
-    pub(super) fn start_jump(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if self.page.pdf_stamp.is_none() || self.full.is_none() || self.page.total < 2 {
-            return;
-        }
-        if self.pdf.jump.is_none() {
-            self.close_find(w, cx);
-            self.pdf.restore = w.focused(cx);
-            let n = self.pdf.pending.unwrap_or(self.page.current) + 1;
-            let field = cx.new(|cx| InputState::new(w, cx).default_value(n.to_string()));
-            cx.subscribe_in(&field, w, |s, field, ev: &InputEvent, w, cx| {
-                if s.pdf.jump.as_ref() != Some(field) {
-                    return;
-                }
-                match ev {
-                    InputEvent::PressEnter { .. } => {
-                        if let Some(page) =
-                            page_index(field.read(cx).value().as_ref(), s.page.total)
-                        {
-                            s.end_jump(w, cx);
-                            s.pdf_page(page, cx);
-                        } else {
-                            s.pdf.jump_invalid = true;
-                            field.update(cx, |i, cx| i.select_all(w, cx));
-                            cx.notify();
-                        }
-                    }
-                    InputEvent::Change => {
-                        s.pdf.jump_invalid = false;
-                        cx.notify();
-                    }
-                    InputEvent::Blur => {
-                        s.pdf.jump = None;
-                        s.pdf.restore = None;
-                        s.pdf.jump_invalid = false;
-                        cx.notify();
-                    }
-                    _ => (),
-                }
-            })
-            .detach();
-            self.pdf.jump = Some(field);
-        }
-        if let Some(field) = &self.pdf.jump {
-            field.update(cx, |i, cx| {
-                i.focus(w, cx);
-                i.select_all(w, cx)
-            });
-        }
-        cx.notify();
-    }
-    pub(super) fn end_jump(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        self.pdf.jump = None;
-        self.pdf.jump_invalid = false;
-        if let Some(restore) = self.pdf.restore.take() {
-            restore.focus(w, cx);
-        }
-        cx.notify();
-    }
-    pub(super) fn page_number(
-        &self,
-        index: usize,
-        total: usize,
-        p: Palette,
-        cx: &Context<Self>,
-    ) -> AnyElement {
-        let plain = div()
-            .flex_none()
-            .when(self.pdf.pending.is_some(), |d| d.text_color(p.active));
-        if self.full.is_none() || self.page.pdf_stamp.is_none() {
-            return plain
-                .child(format!("{} / {}", index + 1, total))
-                .into_any_element();
-        }
-        if let Some(input) = &self.pdf.jump {
-            return plain
-                .flex()
-                .gap_1()
-                .items_center()
-                .child(
-                    div()
-                        .w(px(60.))
-                        .child(crate::native_picker::view::field(Input::new(input), p)),
-                )
-                .child(format!("/ {total}"))
-                .into_any_element();
-        }
-        let name = t("跳转到页", "Go to page");
-        plain
-            .id("pdf-goto")
-            .role(Role::Button)
-            .aria_label(name)
-            .rounded_md()
-            .px_2()
-            .py_1()
-            .cursor_pointer()
-            .hover(move |d| d.bg(p.over).text_color(p.active))
-            .child(format!("{} / {}", index + 1, total))
-            .tooltip(crate::native_picker::view::hint_in(
-                crate::native_picker::keys::Scope::Preview,
-                t(
-                    "输入页码后按回车跳转",
-                    "Enter a page number and press Enter",
-                ),
-                "Ctrl+G",
-            ))
-            .on_click(cx.listener(|s, _, w, cx| s.start_jump(w, cx)))
-            .into_any_element()
-    }
-}
 fn byte_at(s: &str, units: usize) -> Option<usize> {
     let mut n = 0;
     for (i, c) in s.char_indices() {
@@ -439,14 +318,6 @@ mod tests {
     use super::{Hit, Job, byte_at, verified_page_text};
     use serde_json::json;
     use std::sync::atomic::Ordering;
-    #[test]
-    fn page_input_is_one_based_and_bounded() {
-        assert_eq!(super::page_index(" 1 ", 5), Some(0));
-        assert_eq!(super::page_index("5", 5), Some(4));
-        for s in ["", "0", "-1", "1.1", "6", "9999999999999999999999999"] {
-            assert_eq!(super::page_index(s, 5), None)
-        }
-    }
     #[test]
     fn snippets_count_utf16_units_but_never_split_a_glyph() {
         let mut entry = json!({"page":2,"count":1,"snippet":"a🚀海岛","matchStart":3,"matchEnd":5});

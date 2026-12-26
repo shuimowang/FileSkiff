@@ -1,4 +1,12 @@
 {
+  "Copy current rows": "현재 행 범위 복사",
+  "Next sheet": "다음 시트",
+  "Previous sheet": "이전 시트",
+  "Go to cell": "셀로 이동",
+  "Go to page or cell": "페이지 또는 셀로 이동",
+  "Previous rows": "이전 행 보기",
+  "Next rows": "다음 행 보기",
+  "Cell unavailable or hidden.": "셀을 표시할 수 없거나 숨겨져 있습니다.",
   "FileSkiff": "FileSkiff",
   "Search": "검색",
   "Favorites and drives": "즐겨찾기 및 드라이브",
