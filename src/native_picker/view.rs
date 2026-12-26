@@ -686,15 +686,14 @@ impl Browser {
                         } else {
                             matches!(sort, Sort::Time | Sort::Size)
                         };
-                        s.focus_only = None;
+                        s.user_selection(cx);
                         s.jump.clear();
-                        let last = s.cursor.and_then(|i| s.shown.get(i)).copied();
                         s.sort = sort;
-                        s.shown.sort_unstable();
-                        s.order();
-                        s.cursor = last.and_then(|v| s.shown.iter().position(|n| *n == v));
-                        s.anchor = s.cursor;
-                        if let Some(pos) = s.cursor {
+                        s.keep_row_positions(|s| {
+                            s.shown.sort_unstable();
+                            s.order();
+                        });
+                        if let Some(pos) = s.focus_only.or(s.cursor) {
                             s.scroll
                                 .scroll_to_item(pos / s.columns(), ScrollStrategy::Nearest);
                         }
@@ -1405,6 +1404,7 @@ impl Render for Browser {
                         .on_click(cx.listener(|s, _, w, cx| {
                             cx.emit(PaneEvent::Activate);
                             if !s.ops.modal() && s.marquee.is_none() {
+                                s.user_selection(cx);
                                 s.clear_selection(w, cx);
                                 s.focus.focus(w, cx);
                                 cx.notify();

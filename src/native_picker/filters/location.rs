@@ -148,7 +148,7 @@ impl Browser {
             self.search.query.scope = scope;
             self.search.query.offset = 0;
             self.session.reveal.clear();
-            self.restore_offset = None;
+            self.restore_position = None;
             self.next_selection.clear();
             self.reload(w, cx);
         }
@@ -184,7 +184,7 @@ impl Browser {
                 source: "search".into(),
                 filter: term,
                 selection: vec![],
-                offset: Point::default(),
+                position: Default::default(),
             },
             false,
             w,

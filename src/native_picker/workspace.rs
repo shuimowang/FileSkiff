@@ -127,11 +127,12 @@ impl Workspace {
                     }
                 }
                 tasks::Event::Completed {
+                    id,
                     outputs,
                     message,
                     warn,
                 } => {
-                    s.invalidate(Some(outputs), w, cx);
+                    s.invalidate(Some(outputs), Some(*id), w, cx);
                     let active = s.current();
                     active.update(cx, |b, cx| b.notify_operation(message.clone(), *warn, cx));
                 }
@@ -266,6 +267,7 @@ impl Workspace {
             let mut s = Browser::new(session, initial, w, cx);
             s.index = shared;
             s.ops.center = Some(self.center.clone());
+            s.user_selection(cx);
             s
         });
         let changed = cx.observe_in(&view, w, |workspace, pane, w, cx| {
@@ -347,8 +349,8 @@ impl Workspace {
                         workspace.preview.update(cx, |i, cx| i.reread(path, cx));
                     }
                 }
-                PaneEvent::Refresh => workspace.invalidate(None, w, cx),
-                PaneEvent::Reveal(paths) => workspace.invalidate(Some(paths), w, cx),
+                PaneEvent::Refresh => workspace.invalidate(None, None, w, cx),
+                PaneEvent::Reveal(paths) => workspace.invalidate(Some(paths), None, w, cx),
                 PaneEvent::Activate => workspace.focus_pane(pane.entity_id(), w, cx),
             }
         });
@@ -511,7 +513,13 @@ impl Workspace {
             });
         }
     }
-    fn invalidate(&mut self, changes: Option<&[String]>, w: &mut Window, cx: &mut Context<Self>) {
+    fn invalidate(
+        &mut self,
+        changes: Option<&[String]>,
+        job: Option<usize>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         for pane in self
             .tabs
             .iter()
@@ -542,9 +550,7 @@ impl Workspace {
                             })
                             .cloned()
                             .collect::<Vec<_>>();
-                        if !moved.is_empty() {
-                            s.next_selection = moved;
-                        }
+                        s.next_selection.offer(job, moved);
                     }
                     s.refresh_preserving(w, cx);
                 });
@@ -695,6 +701,7 @@ impl Workspace {
                     v.visible = visible;
                     v.ops.dismiss_menu();
                     if !visible {
+                        v.user_selection(cx);
                         v.sizes.suspend();
                         v.cancel_marquee(false);
                         v.tiles.begin_frame();
@@ -1840,13 +1847,20 @@ impl Render for Workspace {
                     .child(self.navigation(RAIL_WIDTH, p, cx)),
             );
         }
-        if let Some(overlay) = active.update(cx, |b, cx| {
-            b.journal_overlay(w, cx)
-                .or_else(|| b.bulk_overlay(w, cx))
-                .or_else(|| b.archive_overlay(w, cx))
-                .or_else(|| b.bin_overlay(cx))
-                .or_else(|| b.ops_overlay(w, cx))
-        }) {
+        // Deferred pane notifications would paint over the task center or
+        // settings. The task center reports each result itself.
+        if !self.task_panel
+            && self.settings.is_none()
+            && self.viewer.is_none()
+            && self.services.is_none()
+            && let Some(overlay) = active.update(cx, |b, cx| {
+                b.journal_overlay(w, cx)
+                    .or_else(|| b.bulk_overlay(w, cx))
+                    .or_else(|| b.archive_overlay(w, cx))
+                    .or_else(|| b.bin_overlay(cx))
+                    .or_else(|| b.ops_overlay(w, cx))
+            })
+        {
             root = root.child(overlay);
         }
         let mut root = active.update(cx, |b, cx| b.with_modals(root, p, cx));

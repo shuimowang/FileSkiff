@@ -162,7 +162,7 @@ impl Browser {
         cx.stop_propagation();
         cx.emit(PaneEvent::Activate);
         self.focus.focus(w, cx);
-        self.next_selection.clear();
+        self.user_selection(cx);
         self.marquee = Some(Band {
             start: (x, y),
             point: pt,

@@ -933,6 +933,7 @@ impl Browser {
         }
         self.ops.notice = None;
         self.focus.focus(w, cx);
+        self.user_selection(cx);
         if let Some(pos) = row {
             let Some(id) = self.shown.get(pos).copied() else {
                 return;

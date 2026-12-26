@@ -137,16 +137,14 @@ impl Browser {
         self.focus.focus(w, cx);
     }
     pub(super) fn unfilter_preserving_selection(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.user_selection(cx);
         // Programmatic set_value is silent. Rebuild the visible list and keep
         // the same row identities even when the old filter returned one hit.
-        let current = self.cursor.and_then(|i| self.shown.get(i)).copied();
         let selected = std::mem::take(&mut self.selected);
-        self.refilter(w, cx);
+        self.keep_row_positions(|s| s.refilter(w, cx));
         if !self.busy {
             self.selected = selected;
-            self.cursor = current.and_then(|id| self.shown.iter().position(|i| *i == id));
-            self.anchor = self.cursor;
-            if let Some(pos) = self.cursor {
+            if let Some(pos) = self.focus_only.or(self.cursor) {
                 self.scroll
                     .scroll_to_item_strict(pos / self.columns(), ScrollStrategy::Nearest);
             }
@@ -220,6 +218,7 @@ impl Browser {
             _ => return false,
         };
         if multiple && m.control && !m.shift {
+            self.user_selection(cx);
             self.jump.clear();
             self.focus_only = Some(at);
             self.scroll

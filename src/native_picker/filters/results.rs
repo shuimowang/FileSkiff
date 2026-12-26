@@ -59,7 +59,7 @@ impl Browser {
                 return;
             }
             self.session.reveal.clear();
-            self.restore_offset = None;
+            self.restore_position = None;
         }
         self.search.query.offset = 0;
         self.reload(w, cx);
@@ -204,7 +204,7 @@ impl Browser {
                 });
                 s.refilter(w, cx);
                 let reveal = std::mem::take(&mut s.session.reveal);
-                let restore = s.restore_offset.take();
+                let restore = s.restore_position.take();
                 s.restore_selection(reveal, restore);
                 if !s.typed && !s.selected.is_empty() {
                     s.sync_picker_name(w, cx);
@@ -337,7 +337,7 @@ impl Browser {
                             let current = s.visit(cx);
                             s.rows = rows;
                             s.refilter(w, cx);
-                            s.restore_selection(current.selection, Some(current.offset));
+                            s.restore_selection(current.selection, Some(current.position));
                             if !s.typed && !s.selected.is_empty() {
                                 s.sync_picker_name(w, cx);
                             }

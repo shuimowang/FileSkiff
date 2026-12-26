@@ -44,6 +44,7 @@ pub(super) enum Event {
     Attention,
     Close,
     Completed {
+        id: usize,
         outputs: Vec<String>,
         message: String,
         warn: bool,
@@ -346,6 +347,9 @@ impl Center {
     pub(super) fn busy(&self) -> bool {
         self.running.is_some() || !self.waiting.is_empty()
     }
+    pub(super) fn latest_job(&self) -> usize {
+        self.serial
+    }
     fn unseen_failures(&self) -> usize {
         self.history
             .iter()
@@ -523,6 +527,7 @@ impl Center {
         // A session history entry only needs a few paths for locating the
         // result. Never retain the closure, password or full source list.
         let locate = outputs.iter().take(32).cloned().collect();
+        let id = r.job.info.id;
         outputs.truncate(2048);
         self.remember(Receipt {
             info: r.job.info,
@@ -537,6 +542,7 @@ impl Center {
             (message, warn)
         };
         cx.emit(Event::Completed {
+            id,
             outputs,
             message,
             warn,

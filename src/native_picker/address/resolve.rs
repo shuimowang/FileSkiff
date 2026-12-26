@@ -443,7 +443,7 @@ impl Browser {
                                 search: Default::default(),
                                 filter: String::new(),
                                 selection: reveal,
-                                offset: Default::default(),
+                                position: Default::default(),
                             },
                             false,
                             Some(rows),

@@ -448,15 +448,10 @@ impl Browser {
                             return true;
                         }
                         b.sizes.order_pending = false;
-                        let selected = b.cursor.and_then(|n| b.shown.get(n)).copied();
-                        let anchor = b.anchor.and_then(|n| b.shown.get(n)).copied();
-                        let focus = b.focus_only.and_then(|n| b.shown.get(n)).copied();
-                        let dirs = b.shown.partition_point(|i| b.rows[*i].dir);
-                        b.sizes.order(&mut b.shown[..dirs], &b.rows, b.reverse);
-                        let locate = |i| b.shown.iter().position(|idx| *idx == i);
-                        b.cursor = selected.and_then(locate);
-                        b.anchor = anchor.and_then(locate);
-                        b.focus_only = focus.and_then(locate);
+                        b.keep_row_positions(|s| {
+                            let dirs = s.shown.partition_point(|i| s.rows[*i].dir);
+                            s.sizes.order(&mut s.shown[..dirs], &s.rows, s.reverse);
+                        });
                         cx.notify();
                         false
                     })

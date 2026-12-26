@@ -603,7 +603,7 @@ impl Workspace {
                             filter: String::new(),
                             search: Default::default(),
                             selection: target.selection.clone(),
-                            offset: Point::default(),
+                            position: Default::default(),
                         },
                         false,
                         w,

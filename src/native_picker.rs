@@ -27,6 +27,7 @@ mod ops;
 mod placement;
 mod quick_view;
 mod row_metrics;
+mod selection;
 mod services;
 mod settings;
 mod shelf_panel;
@@ -477,7 +478,7 @@ struct Visit {
     source: String,
     filter: String,
     selection: Vec<String>,
-    offset: Point<Pixels>,
+    position: selection::Position,
 }
 
 enum PaneEvent {
@@ -519,10 +520,10 @@ struct Browser {
     tiles: tiles::Tiles,
     tile_edge: usize,
     pane_width: f32,
-    restore_offset: Option<Point<Pixels>>,
+    restore_position: Option<selection::Position>,
     refresh_ticket: Option<u64>,
     picker_watch: Option<watch::DirectoryWatch>,
-    next_selection: Vec<String>,
+    next_selection: selection::Pending,
     address_width: f32,
     visible: bool,
     deferred: bool,
@@ -648,6 +649,7 @@ impl Browser {
             window,
             |this, field, event: &InputEvent, w, cx| match event {
                 InputEvent::Change => {
+                    this.user_selection(cx);
                     if this.source == "search" {
                         this.query_edited(w, cx);
                     } else if this.source == "bin" {
@@ -697,10 +699,10 @@ impl Browser {
             tile_edge: 0,
             tiles: tiles::Tiles::new(),
             pane_width: 800.,
-            restore_offset: None,
+            restore_position: None,
             refresh_ticket: None,
             picker_watch: None,
-            next_selection: vec![],
+            next_selection: selection::Pending::default(),
             address_width: 540.,
             visible: !deferred,
             deferred,
@@ -922,15 +924,15 @@ impl Browser {
         };
         self.refilter(w, cx);
         let reveal = std::mem::take(&mut self.session.reveal);
-        let offset = self.restore_offset.take();
-        self.restore_selection(reveal, offset);
+        let position = self.restore_position.take();
+        self.restore_selection(reveal, position);
         if !self.typed && !self.selected.is_empty() {
             self.sync_picker_name(w, cx);
         }
         cx.notify();
     }
 
-    fn restore_selection(&mut self, reveal: Vec<String>, offset: Option<Point<Pixels>>) {
+    fn restore_selection(&mut self, reveal: Vec<String>, position: Option<selection::Position>) {
         if !reveal.is_empty() {
             let lookup = reveal.len() > 8;
             let keys: std::collections::HashSet<_> = if lookup {
@@ -955,12 +957,13 @@ impl Browser {
             }
             self.anchor = self.cursor;
         }
-        if let Some(offset) = offset {
+        if let Some(position) = position {
+            position.apply(self);
             // A viewport often ends on a partial row, especially at non-integer
             // scaling. Keep the real scroll offset and let layout clamp it.
             let mut scroll = self.scroll.0.borrow_mut();
             scroll.deferred_scroll_to_item = None;
-            scroll.base_handle.set_offset(offset);
+            scroll.base_handle.set_offset(position.offset);
         } else if let Some(pos) = self.cursor {
             self.scroll
                 .scroll_to_item(pos / self.columns(), ScrollStrategy::Nearest);
@@ -1057,12 +1060,8 @@ impl Browser {
             source: self.source.clone(),
             search: self.search.snapshot(cx),
             filter: self.filter.read(cx).value().to_string(),
-            selection: self
-                .selected
-                .iter()
-                .filter_map(|idx| self.rows.get(*idx).map(|r| r.path.clone()))
-                .collect(),
-            offset: self.scroll.0.borrow().base_handle.offset(),
+            selection: self.operation_paths(),
+            position: selection::Position::capture(self),
         }
     }
     fn ready_for_refresh(&self) -> bool {
@@ -1095,7 +1094,7 @@ impl Browser {
         }
         if !self.source.is_empty() {
             let previous = self.visit(cx);
-            self.restore_offset = Some(previous.offset);
+            self.restore_position = Some(previous.position);
             self.session.reveal = previous.selection;
             self.reload(w, cx);
             return;
@@ -1107,7 +1106,8 @@ impl Browser {
         let hidden = self.session.show_hidden;
         let protected = self.session.options.protected && hidden;
         let task = Arc::downgrade(&self.listing_owner);
-        let visible_selection = self.visit(cx).selection;
+        self.next_selection.begin();
+        let visible_selection = self.operation_paths();
         let picker = self.session.picker.clone();
         let work = cx.background_executor().spawn(async move {
             data::list_files(
@@ -1133,16 +1133,18 @@ impl Browser {
                 match fresh {
                     Ok(rows) => {
                         pane.error.clear();
-                        let reveal = std::mem::take(&mut pane.next_selection);
+                        let reveal = pane.next_selection.finish();
                         let changed = pane.rows != rows || !reveal.is_empty();
                         pane.reset_listing_sizes(changed);
                         if changed {
-                            let before = pane.visit(cx);
+                            let before = reveal.is_empty().then(|| {
+                                (pane.operation_paths(), selection::Position::capture(pane))
+                            });
                             pane.generation = pane.generation.wrapping_add(1);
                             pane.rows = rows;
                             pane.refilter(w, cx);
-                            if reveal.is_empty() {
-                                pane.restore_selection(before.selection, Some(before.offset));
+                            if let Some((selected, position)) = before {
+                                pane.restore_selection(selected, Some(position));
                             } else {
                                 pane.restore_selection(reveal, None);
                             }
@@ -1151,7 +1153,11 @@ impl Browser {
                             }
                         }
                     }
-                    Err(e) => pane.error = e,
+                    Err(e) => {
+                        // Never replay a failed reveal during an unrelated later change.
+                        let _ = pane.next_selection.finish();
+                        pane.error = e;
+                    }
                 }
                 cx.notify();
             });
@@ -1201,8 +1207,8 @@ impl Browser {
         self.source = v.source;
         self.search.restore(v.search, w, cx);
         self.session.reveal = v.selection;
-        self.restore_offset = restore.then_some(v.offset);
-        self.next_selection.clear();
+        self.restore_position = restore.then_some(v.position);
+        self.user_selection(cx);
         self.location.update(cx, |f, cx| f.set_value(v.path, w, cx));
         self.filter.update(cx, |f, cx| {
             f.set_placeholder(Self::filter_title(&self.source), w, cx);
@@ -1228,7 +1234,7 @@ impl Browser {
         cx: &mut Context<Self>,
     ) {
         self.address.clear();
-        self.next_selection.clear();
+        self.user_selection(cx);
         self.focus_only = None;
         self.jump.clear();
         let Some(&i) = self.shown.get(pos) else {
@@ -1548,7 +1554,7 @@ impl Browser {
             self.search.restore(Default::default(), w, cx);
         }
         self.source = kind.into();
-        self.next_selection.clear();
+        self.user_selection(cx);
         self.session.reveal.clear();
         self.filter.update(cx, |f, cx| {
             f.set_placeholder(Self::filter_title(kind), w, cx);
@@ -1803,6 +1809,7 @@ impl Browser {
             } else if !self.source.is_empty() {
                 self.history(true, w, cx);
             } else {
+                self.user_selection(cx);
                 self.clear_selection(w, cx);
                 cx.notify();
             }

@@ -73,8 +73,8 @@ impl Browser {
                 }
                 b.refilter(w, cx);
                 let reveal = std::mem::take(&mut b.session.reveal);
-                let offset = b.restore_offset.take();
-                b.restore_selection(reveal, offset);
+                let position = b.restore_position.take();
+                b.restore_selection(reveal, position);
                 cx.notify();
             });
         })
