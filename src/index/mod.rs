@@ -88,6 +88,9 @@ struct Filters {
     // persisted index roots (which may be subdirectories or UNC paths).
     drives: Vec<String>,
     extensions: Vec<String>,
+    // Dotted suffixes from file choosers, e.g. ".tar.gz". Apply these
+    // before counting and paging, never to just the first result batch.
+    file_suffixes: Vec<String>,
     min_bytes: Option<u64>,
     max_bytes: Option<u64>,
     modified_from: Option<i64>,
@@ -114,6 +117,15 @@ impl Filters {
                 |drive| !matches!(drive.as_bytes(), [letter, b':'] if letter.is_ascii_alphabetic()),
             )
             || filters.extensions.len() > 256
+            || filters.file_suffixes.len() > 256
+            || filters.file_suffixes.iter().any(|item| {
+                !valid(item)
+                    || !item.starts_with('.')
+                    || item[1..]
+                        .split('.')
+                        .any(|part| part.is_empty() || part != part.trim())
+                    || item.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|', ';'])
+            })
             || filters.exclude_words.len() > 32
             || filters.extensions.iter().any(|ext| {
                 !valid(ext)
@@ -134,6 +146,9 @@ impl Filters {
         filters.drives.dedup();
         for ext in &mut filters.extensions {
             *ext = ordinal_upper(ext);
+        }
+        for suffix in &mut filters.file_suffixes {
+            *suffix = suffix.to_lowercase();
         }
         Ok(filters)
     }

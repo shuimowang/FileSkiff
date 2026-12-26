@@ -809,9 +809,6 @@ impl Browser {
         });
     }
     fn reload(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        self.load_page(w, cx, 0);
-    }
-    fn load_page(&mut self, w: &mut Window, cx: &mut Context<Self>, attempt: u8) {
         self.deferred = false;
         if let Some(watch) = self.picker_watch.as_mut() {
             watch.set(if self.source.is_empty() {
@@ -828,12 +825,10 @@ impl Browser {
         self.dirty = false;
         self.busy = true;
         self.error.clear();
-        if attempt == 0 {
-            self.clear_selection(w, cx);
-        }
+        self.clear_selection(w, cx);
         self.shown.clear();
         self.search.cancel_request();
-        if self.session.mode == Mode::Browse && self.source == "search" {
+        if self.source == "search" {
             self.load_index_page(w, cx, ticket);
             return;
         }
@@ -856,113 +851,23 @@ impl Browser {
             self.session.show_hidden,
         );
         let protected = self.session.options.protected && hidden;
-        let term = self.filter.read(cx).value().trim().to_owned();
-        let location = self.search.query.search_scope();
-        let index = self.index.clone();
         let reveal = self.session.reveal.clone();
         cx.notify();
         cx.spawn_in(w, async move |this, cx| {
-            if source == "search" && !term.is_empty() {
-                cx.background_executor()
-                    .timer(Duration::from_millis(145))
-                    .await;
-                if !this
-                    .read_with(cx, |s, _| s.generation == ticket)
-                    .unwrap_or(false)
-                {
-                    return;
-                }
-            }
-            let building = Arc::new(std::sync::atomic::AtomicBool::new(false));
-            let progress = building.clone();
-            let summary = Arc::new(OnceLock::<filters::Page>::new());
-            let info = summary.clone();
             let result = cx
-                .background_executor()
-                .spawn(async move {
+                .background_spawn(async move {
                     if source.is_empty() {
-                        return data::list_files(
-                            &path,
-                            picker.as_deref(),
-                            hidden,
-                            protected,
-                            &reveal,
-                        );
-                    }
-                    if source != "search" {
-                        return data::sources(&source, &storage, &roots, picker.as_deref());
-                    }
-                    let mut query = if term.is_empty() {
-                        return Ok(Vec::new());
+                        data::list_files(&path, picker.as_deref(), hidden, protected, &reveal)
                     } else {
-                        json!({"query":term,"limit":500,"showHidden":hidden})
-                    };
-                    let index = index.get_or_init(|| {
-                        crate::index::IndexService::new(
-                            crate::index_database(&roots),
-                            roots.iter().map(PathBuf::from).collect(),
-                            crate::get_profile(),
-                        )
-                    });
-                    let cfg = picker.as_ref().map(|p| p.config()).unwrap_or_default();
-                    if cfg["mode"] == "folder" {
-                        query["filters"] = json!({"kind":"folder"});
-                    } else if let Some(filter) = cfg["filter"].as_str().filter(|f| *f != "*.*") {
-                        let extensions: Vec<_> = filter
-                            .split(';')
-                            .filter_map(|s| s.rsplit('.').next())
-                            .collect();
-                        query["filters"] = json!({"kind":"file","extensions":extensions});
+                        data::sources(&source, &storage, &roots, picker.as_deref())
                     }
-                    location.apply(&mut query, &path);
-                    query["showProtected"] = json!(protected);
-                    let results = index.request(&query)?;
-                    let _ = info.set(filters::Page::read(&results));
-                    progress.store(
-                        results["building"] == true,
-                        std::sync::atomic::Ordering::Relaxed,
-                    );
-                    if let Some(err) = results["error"].as_str() {
-                        return Err(err.to_owned());
-                    }
-                    Ok(results["items"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .filter_map(Row::from_index)
-                        .filter(|r| {
-                            if cfg["mode"] == "folder" {
-                                r.dir
-                            } else {
-                                r.dir || picker.as_ref().is_none_or(|p| p.matches(&r.name))
-                            }
-                        })
-                        .collect())
                 })
                 .await;
-            if building.load(std::sync::atomic::Ordering::Relaxed)
-                && attempt < 12
-                && result.as_ref().is_ok_and(|list| list.is_empty())
-            {
-                cx.background_executor()
-                    .timer(Duration::from_millis(650))
-                    .await;
-                let _ = this.update_in(cx, |s, w, cx| {
-                    if ticket == s.generation {
-                        s.load_page(w, cx, attempt + 1);
-                    }
-                });
-                return;
-            }
             let _ = this.update_in(cx, |s, w, cx| {
                 if ticket != s.generation {
                     return;
                 }
                 s.busy = false;
-                if s.source == "search" {
-                    s.search.page = summary.get().cloned().unwrap_or_default();
-                    s.follow_picker_coverage(w, cx);
-                }
                 s.rows = match result {
                     Ok(list) => list,
                     Err(message) => {
@@ -974,6 +879,9 @@ impl Browser {
                 let reveal = std::mem::take(&mut s.session.reveal);
                 let offset = s.restore_offset.take();
                 s.restore_selection(reveal, offset);
+                if !s.typed && !s.selected.is_empty() {
+                    s.sync_picker_name(w, cx);
+                }
                 cx.notify();
             });
         })
@@ -1069,7 +977,7 @@ impl Browser {
                 return;
             }
         }
-        if self.source == "search" && self.session.mode == Mode::Browse {
+        if self.source == "search" {
             return;
         }
         let rows = &self.rows;
@@ -1739,8 +1647,7 @@ impl Browser {
             cx.stop_propagation();
             return;
         }
-        if self.session.mode == Mode::Browse && self.source == "search" && self.search_key(e, w, cx)
-        {
+        if self.source == "search" && self.search_key(e, w, cx) {
             cx.stop_propagation();
             return;
         }

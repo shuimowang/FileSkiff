@@ -234,6 +234,31 @@ pub(crate) struct Store {
 }
 
 impl Store {
+    fn from_connection(db: Connection) -> Result<Self> {
+        use rusqlite::functions::FunctionFlags;
+        // SQLite's built-in NOCASE folds ASCII only. Share the exact matcher
+        // used for local directories and cache the bound patterns per query.
+        db.create_scalar_function(
+            "fileskiff_suffix",
+            2,
+            FunctionFlags::SQLITE_UTF8
+                | FunctionFlags::SQLITE_DETERMINISTIC
+                | FunctionFlags::SQLITE_DIRECTONLY,
+            |context| {
+                let suffixes = context.get_or_create_aux(1, |group| {
+                    group
+                        .as_str()
+                        .map(|all| all.split('|').map(str::to_owned).collect::<Vec<_>>())
+                })?;
+                Ok(context
+                    .get_raw(0)
+                    .as_str()
+                    .is_ok_and(|name| crate::picker::suffix_matches(name, &suffixes)))
+            },
+        )
+        .map_err(db_error)?;
+        Ok(Self { connection: db })
+    }
     pub(crate) fn open(path: &Path) -> Result<Self> {
         if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
             std::fs::create_dir_all(parent).map_err(|e| {
@@ -293,7 +318,7 @@ impl Store {
             transaction.commit().map_err(db_error)?;
         }
         coverage::install(&mut db)?;
-        Ok(Self { connection: db })
+        Self::from_connection(db)
     }
 
     pub(crate) fn reader(path: &Path) -> Result<Self> {
@@ -311,7 +336,7 @@ impl Store {
             "PRAGMA query_only=ON; PRAGMA temp_store=MEMORY; PRAGMA cache_size=-8000;",
         )
         .map_err(db_error)?;
-        Ok(Self { connection: db })
+        Self::from_connection(db)
     }
 
     pub(crate) fn progress(&self) -> Result<(u64, u64)> {
@@ -1409,6 +1434,7 @@ impl SearchPlan {
             || !request.show_protected
             || terms.folder.is_some()
             || !terms.extensions.is_empty()
+            || !options.file_suffixes.is_empty()
             || terms.size.is_some()
             || options.modified_from.is_some()
             || options.modified_before.is_some()
@@ -1464,6 +1490,10 @@ impl SearchPlan {
                     .into_iter()
                     .map(rusqlite::types::Value::Text),
             );
+        }
+        if !options.file_suffixes.is_empty() {
+            filters.push("i.folder=0 AND fileskiff_suffix(i.name,?)".into());
+            arguments.push(options.file_suffixes.join("|").into());
         }
         if let Some(folder) = terms.folder {
             filters.push(format!("{prefix}i.folder=?"));
@@ -1561,7 +1591,7 @@ mod tests {
         let connection = Connection::open_in_memory().unwrap();
         connection.execute_batch("PRAGMA foreign_keys=ON;").unwrap();
         connection.execute_batch(SCHEMA).unwrap();
-        let mut db = Store { connection };
+        let mut db = Store::from_connection(connection).unwrap();
         db.enable_pinyin().unwrap();
         db
     }
@@ -2131,6 +2161,46 @@ mod tests {
     }
 
     #[test]
+    fn picker_suffixes_restrict_the_result_before_offset_limit_and_count() {
+        let mut names = (0..1310)
+            .map(|i| format!("report{i:04}.gz"))
+            .collect::<Vec<_>>();
+        names.extend(
+            [
+                "report9999.TaR.gZ",
+                "report9998.zip",
+                "report9997.EXTRA.É",
+                "report9996.tar.gz.txt",
+            ]
+            .map(str::to_owned),
+        );
+        let db = demo_store(&names);
+        let select = |pattern: &str, offset: usize| {
+            let args = ["--pick-file", "--filter", pattern].map(str::to_owned);
+            let p = crate::picker::parse(&args).unwrap().unwrap();
+            let mut query = json!({"query":"report","filters":{"drives":["D:"]},"order":"name","offset":offset,"includeCount":true});
+            p.restrict_index(&mut query);
+            let request: Request = serde_json::from_value(query).unwrap();
+            db.search_request(&request, 1).unwrap()
+        };
+        let one = select("*.tar.gz", 0);
+        assert_eq!(one.count, Some(1));
+        assert_eq!(one.items[0].name, "report9999.TaR.gZ");
+        assert!(!one.has_more);
+        let first = select("*.zip;*.tar.gz", 0);
+        assert_eq!(first.count, Some(2));
+        assert!(first.has_more);
+        assert_eq!(first.items[0].name, "report9998.zip");
+        let second = select("*.zip;*.tar.gz", 1);
+        assert!(!second.has_more);
+        assert_eq!(second.items[0].name, one.items[0].name);
+        assert_eq!(select("*.extra.é", 0).items[0].name, "report9997.EXTRA.É");
+        assert_eq!(select("*.gz", 0).count, Some(1311));
+        // Cached statements must not keep suffixes from a previous call.
+        assert_eq!(select("*.sql.gz", 0).count, Some(0));
+    }
+
+    #[test]
     fn invalid_filters_are_rejected_instead_of_widening_the_search() {
         for invalid in [
             Value::Null,
@@ -2152,6 +2222,14 @@ mod tests {
             json!({"extensions":["x/y"]}),
             json!({"extensions":[true]}),
             json!({"extensions":vec!["a";257]}),
+            json!({"fileSuffixes":["gz"]}),
+            json!({"fileSuffixes":[".tar."]}),
+            json!({"fileSuffixes":[".tar..gz"]}),
+            json!({"fileSuffixes":[".tar|.zip"]}),
+            json!({"fileSuffixes":[".tar*"]}),
+            json!({"fileSuffixes":[".x;y"]}),
+            json!({"fileSuffixes":[".tar/gz"]}),
+            json!({"fileSuffixes":vec![".t";257]}),
             json!({"minBytes":-1}),
             json!({"maxBytes":1.5}),
             json!({"modifiedBefore":"2"}),

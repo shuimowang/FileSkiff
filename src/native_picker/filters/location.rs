@@ -133,10 +133,6 @@ impl Query {
             _ => None,
         }
     }
-
-    pub(in super::super) fn search_scope(&self) -> Scope {
-        self.scope.clone()
-    }
 }
 
 impl Browser {
@@ -389,6 +385,40 @@ impl Browser {
             Scope::Folder,
         );
         let drives = self.drive_choices(roots, p, cx);
+        let page = &self.search.page;
+        let offset = self.search.query.offset;
+        let live = page.active && !self.busy;
+        let paged = live && (offset > 0 || page.more);
+        let step = |next: bool| {
+            let (id, glyph, label, key, enabled) = if next {
+                (
+                    "picker-next",
+                    "\u{e76c}",
+                    t("下一页", "Next page"),
+                    "Alt+PageDown",
+                    page.more,
+                )
+            } else {
+                (
+                    "picker-prev",
+                    "\u{e76b}",
+                    t("上一页", "Previous page"),
+                    "Alt+PageUp",
+                    offset > 0,
+                )
+            };
+            icon_button(id, glyph, p)
+                .role(Role::Button)
+                .aria_label(label)
+                .tooltip(hint(label, key))
+                .when(!enabled, |b| b.opacity(0.35))
+                .when(enabled, |b| {
+                    b.on_click(cx.listener(move |s, _, w, cx| {
+                        cx.stop_propagation();
+                        s.filter_click(9, usize::from(next), w, cx);
+                    }))
+                })
+        };
         div()
             .flex()
             .flex_none()
@@ -414,6 +444,50 @@ impl Browser {
                     .child(folder)
                     .when_some(drives, |d, v| d.child(v)),
             )
+            .when(live && page.suggested, |d| {
+                d.child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(p.active)
+                        .child(if page.limited {
+                            t("部分模糊结果", "Partial fuzzy results")
+                        } else {
+                            t("模糊搜索结果", "Approximate matches")
+                        }),
+                )
+            })
+            .when(paged, |d| d.child(step(false)))
+            .when(live && !self.rows.is_empty(), |d| {
+                let number = offset / super::LIMIT + 1;
+                let total = page.count.map_or_else(|| "…".into(), |n| n.to_string());
+                let label = if !paged {
+                    super::super::view::item_count(self.rows.len())
+                } else if self.pane_width < 620. {
+                    page.count.map_or_else(
+                        || number.to_string(),
+                        |n| format!("{number}/{}", n.div_ceil(super::LIMIT as u64).max(1)),
+                    )
+                } else {
+                    format!("{}–{} / {total}", offset + 1, offset + self.rows.len())
+                };
+                d.child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(p.dim)
+                        .px_1()
+                        .child(label),
+                )
+            })
+            .when(paged, |d| d.child(step(true)))
+            .when(live && self.selected.len() == 1, |d| {
+                d.child(
+                    icon_button("picker-location", "\u{e8da}", p)
+                        .role(Role::Button)
+                        .aria_label(t("打开所在位置", "Open file location"))
+                        .tooltip(hint(t("打开所在位置", "Open file location"), "Ctrl+Enter"))
+                        .on_click(cx.listener(|s, _, w, cx| s.locate_result(w, cx))),
+                )
+            })
             .when_some(
                 self.coverage_badge(p, self.pane_width < 650., cx),
                 |d, badge| d.child(badge),

@@ -4,7 +4,7 @@ use gpui::{prelude::*, *};
 use gpui_component::tooltip::Tooltip;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{path::Path, time::Duration};
+use std::path::Path;
 
 #[derive(Default, Deserialize, PartialEq)]
 #[serde(default)]
@@ -269,7 +269,7 @@ impl Browser {
         }
     }
 
-    fn retry_skipped(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+    fn retry_skipped(&mut self, _w: &mut Window, cx: &mut Context<Self>) {
         let scope = &self.search.query.scope;
         if self.source != "search"
             || self.retry_blocked().is_some()
@@ -284,75 +284,10 @@ impl Browser {
         match index.request(&retry_request(scope, &self.session.path)) {
             Ok(state) => {
                 self.search.page.update_diagnostics(Page::read(&state));
-                self.follow_picker_coverage(w, cx);
             }
             Err(err) => self.error = err,
         }
         cx.notify();
-    }
-
-    // Browse mode already has a version-aware poll in results.rs. A picker
-    // needs a short-lived observer only while its existing writer is busy.
-    pub(in super::super) fn follow_picker_coverage(&self, w: &mut Window, cx: &mut Context<Self>) {
-        if self.session.mode == super::super::Mode::Browse
-            || !self.search.page.building
-            || self.source != "search"
-            || self.index.get().is_none()
-        {
-            return;
-        }
-        let ticket = self.generation;
-        let mut status = json!({"action":"status"});
-        self.search
-            .query
-            .scope
-            .apply(&mut status, &self.session.path);
-        cx.spawn_in(w, async move |this, cx| {
-            loop {
-                cx.background_executor()
-                    .timer(Duration::from_millis(760))
-                    .await;
-                let keep = this
-                    .update_in(cx, |s, w, cx| {
-                        if s.generation != ticket || s.source != "search" || !s.search.page.building
-                        {
-                            return false;
-                        }
-                        if !s.ready_for_refresh() {
-                            return true;
-                        }
-                        let Some(index) = s.index.get() else {
-                            return false;
-                        };
-                        let state = match index.request(&status) {
-                            Ok(value) => Page::read(&value),
-                            Err(err) => {
-                                s.search.page.building = false;
-                                s.error = err;
-                                cx.notify();
-                                return false;
-                            }
-                        };
-                        let page = &mut s.search.page;
-                        if !state.building
-                            && (state.version != page.version
-                                || state.count_indexed != page.count_indexed)
-                        {
-                            s.refresh_preserving(w, cx);
-                            return false;
-                        }
-                        if page.update_diagnostics(state) {
-                            cx.notify();
-                        }
-                        page.building
-                    })
-                    .unwrap_or(false);
-                if !keep {
-                    break;
-                }
-            }
-        })
-        .detach();
     }
 
     pub(in super::super) fn coverage_badge(

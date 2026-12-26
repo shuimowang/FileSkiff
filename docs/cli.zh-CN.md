@@ -230,6 +230,7 @@ $reply.help
 
 ```powershell
 fileskiff --pick-file --filter "*.zip;*.7z" --source downloads --json
+fileskiff --pick-file --filter "*.tar.gz" --source search --json
 fileskiff --pick-file --initial-dir . --name "交付清单.xlsx" --filter "*.xlsx" --json
 fileskiff --pick-file --multiple --source shelf --json
 fileskiff --pick-folder --initial-dir "C:\Windows" --json
@@ -246,6 +247,8 @@ fileskiff --save-file --name "项目资料" --filter "*.zip" --json
 | `--close-on-stdin-eof` | 应用可在启动选择器时重定向标准输入，并保持管道写端打开。关闭该写端会结束正在等待的选择，不会提交文件。 |
 | `--source NAME` | 指定起始视图。可选 `shelf` 暂存、`search` 搜索、`recent` 最近、`favorites` 常用位置、`tabs` 已打开的目录、`downloads` 下载。 |
 | `--index-root DIR` | 可重复指定，限定索引范围并使用对应的配置范围。用户仍可浏览其他目录。 |
+
+在选择器的全盘搜索中，原程序要求的文件类型会先参与索引查询，再统计和分页。比如 `*.tar.gz` 会匹配文件名的完整后缀，不会把普通 `.gz` 文件算入总数。每页最多显示 500 项。使用结果区的箭头或 Alt+PageUp、Alt+PageDown 切换页面。Ctrl+Enter 在选择器中打开所在目录并选中目标，便于核对同名文件。模糊结果有单独标记，仍需手动确认。
 
 对于主动集成，先通过 `--capabilities --json` 的 `options` 检查 `close-on-stdin-eof`。它是可选的生命周期通知，只监测调用进程持有的输入管道是否关闭，不接受选中文件等指令。调用方需要持续持有管道的写端，不应使用会自动关闭标准输入的等待封装。没有重定向管道会收到退出码 2。连接中断时，独立选择器以退出码 8 返回 `{"ok":false,"cancelled":false,"error":"caller_closed","paths":[]}` 及说明信息。用户主动取消仍为退出码 1。Windows 原窗口协作模式失去原窗口后不再提交或取消原应用的选择。
 

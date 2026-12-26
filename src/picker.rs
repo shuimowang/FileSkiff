@@ -263,35 +263,64 @@ impl Picker {
         if self.mode == Mode::Folder {
             return false;
         }
-        if self.suffixes.is_empty() {
-            return true;
-        }
-        // Most filters are ASCII even with non-ASCII filenames. Avoid
-        // allocating and folding the entire path on every directory scan.
-        if self.suffixes.iter().any(|s| {
-            s.is_ascii()
-                && name
-                    .get(name.len().saturating_sub(s.len())..)
-                    .is_some_and(|tail| tail.eq_ignore_ascii_case(s))
-        }) {
-            return true;
-        }
-        if name.is_ascii() {
-            return false;
-        }
-        // Non-ASCII case mapping can even produce ASCII (e.g. Kelvin sign).
-        // A dot is always an extension boundary and survives case folding.
-        let Some(dot) = name.find('.') else {
-            return false;
-        };
-        let tail = &name[dot..];
-        if tail.is_ascii() {
-            return false;
-        }
-        let folded = tail.to_lowercase();
-        self.suffixes.iter().any(|s| folded.ends_with(s))
+        suffix_matches(name, &self.suffixes)
     }
+    pub(crate) fn restrict_index(&self, q: &mut Value) {
+        let filters = &mut q["filters"];
+        if self.mode == Mode::Folder {
+            filters["kind"] = "folder".into();
+            return;
+        }
+        if self.suffixes.is_empty() {
+            return;
+        }
+        filters["kind"] = "file".into();
+        if self
+            .suffixes
+            .iter()
+            .any(|s| s[1..].contains('.') || !s.is_ascii())
+        {
+            // Use exact compound and Unicode suffixes. Let the extension
+            // index reject obvious mismatches on ordinary ASCII filters.
+            filters["fileSuffixes"] = json!(self.suffixes);
+        } else {
+            filters["extensions"] =
+                json!(self.suffixes.iter().map(|s| &s[1..]).collect::<Vec<_>>());
+        }
+    }
+}
 
+pub(crate) fn suffix_matches(name: &str, suffixes: &[String]) -> bool {
+    if suffixes.is_empty() {
+        return true;
+    }
+    // Most filters are ASCII even with non-ASCII filenames. Avoid
+    // allocating and folding the entire path on every directory scan.
+    if suffixes.iter().any(|s| {
+        s.is_ascii()
+            && name
+                .get(name.len().saturating_sub(s.len())..)
+                .is_some_and(|tail| tail.eq_ignore_ascii_case(s))
+    }) {
+        return true;
+    }
+    if name.is_ascii() {
+        return false;
+    }
+    // Non-ASCII case mapping can even produce ASCII (e.g. Kelvin sign).
+    // A dot is always an extension boundary and survives case folding.
+    let Some(dot) = name.find('.') else {
+        return false;
+    };
+    let tail = &name[dot..];
+    if tail.is_ascii() {
+        return false;
+    }
+    let folded = tail.to_lowercase();
+    suffixes.iter().any(|s| folded.ends_with(s))
+}
+
+impl Picker {
     fn validate_type(&self, path: &Path) -> Result<()> {
         if !path
             .file_name()

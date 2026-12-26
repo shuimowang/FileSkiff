@@ -1,6 +1,6 @@
 [package]
 name = "fileskiff"
-version = "2.0.0-preview.113"
+version = "2.0.0-preview.114"
 edition = "2024"
 description = "FileSkiff, a dual-pane Windows file manager with local search and file previews"
 license = "GPL-3.0-only"
@@ -27,7 +27,7 @@ notify = "8.2"
 pinyin = { version = "=0.10.0", default-features = false, features = ["plain"] }
 png = "0.18"
 quick-xml = "0.41"
-rusqlite = { version = "0.37", features = ["bundled", "hooks"] }
+rusqlite = { version = "0.37", features = ["bundled", "hooks", "functions"] }
 semver = "1.0"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

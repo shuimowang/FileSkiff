@@ -1,5 +1,5 @@
-//! Asynchronous search for the workspace. Pickers retain their own validation
-//! and smaller single-page request. Each pane owns its cancellation signal.
+//! Shared, cancellable index queries for the workspace and modal picker.
+//! Picker constraints travel with every page, count and live refresh.
 use super::super::{Mode, Row};
 use super::{Browser, LIMIT, Page};
 use crate::i18n::t;
@@ -15,6 +15,15 @@ use std::{
 };
 
 type Catalog = Arc<OnceLock<crate::index::IndexService>>;
+fn search_rows(data: &Value, picker: Option<&crate::picker::Picker>) -> Vec<Row> {
+    data["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Row::from_index)
+        .filter(|row| row.dir || picker.is_none_or(|p| p.matches(&row.name)))
+        .collect()
+}
 fn run(
     index: &Catalog,
     roots: &[String],
@@ -38,8 +47,8 @@ fn run(
 impl Browser {
     pub(in super::super) fn query_edited(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if self.session.mode == Mode::Browse {
-            // set_value() on history restore sends the same Change notifications
-            // as typing. Do not discard the restored page or pending selection.
+            // Do not discard a restored page or pending selection on a
+            // duplicate notification, including after IME composition.
             let term = self.filter.read(cx).value().trim().to_owned();
             if self
                 .search
@@ -90,6 +99,20 @@ impl Browser {
             }
         };
         let active = query.get("query").is_some();
+        let picker = self.session.picker.clone();
+        if let Some(p) = picker.as_ref() {
+            // Opening the picker on Search does not need an index worker
+            // until there is something to look up.
+            if !active {
+                self.busy = false;
+                self.search.page = Page::default();
+                self.search.last = None;
+                self.rows.clear();
+                cx.notify();
+                return;
+            }
+            p.restrict_index(&mut query);
+        }
         let offset = filters.offset;
         self.search.last = Some((text, filters));
         self.search.page.active = active;
@@ -151,12 +174,7 @@ impl Browser {
             let rows = result.map(|v| {
                 page = Page::read(&v);
                 page.active = active;
-                v["items"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(Row::from_index)
-                    .collect::<Vec<_>>()
+                search_rows(&v, picker.as_deref())
             });
             let need_count = active
                 && rows
@@ -188,6 +206,9 @@ impl Browser {
                 let reveal = std::mem::take(&mut s.session.reveal);
                 let restore = s.restore_offset.take();
                 s.restore_selection(reveal, restore);
+                if !s.typed && !s.selected.is_empty() {
+                    s.sync_picker_name(w, cx);
+                }
                 s.select_search_head(w, cx);
                 cx.notify();
             });
@@ -288,12 +309,7 @@ impl Browser {
                 }
                 let mut page = Page::read(&data);
                 page.active = active;
-                let rows = data["items"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(Row::from_index)
-                    .collect::<Vec<_>>();
+                let rows = search_rows(&data, picker.as_deref());
                 let elapsed = refresh_start.elapsed().as_millis();
                 let done = this
                     .update_in(cx, |s, w, cx| {
@@ -322,6 +338,9 @@ impl Browser {
                             s.rows = rows;
                             s.refilter(w, cx);
                             s.restore_selection(current.selection, Some(current.offset));
+                            if !s.typed && !s.selected.is_empty() {
+                                s.sync_picker_name(w, cx);
+                            }
                             s.search.started_ms = elapsed;
                         }
                         s.search.page = page;
@@ -383,14 +402,14 @@ impl Browser {
                 && self.filter.read(cx).focus_handle(cx).is_focused(w)
             {
                 self.search.select_first = true;
-                self.search.locate_first = Some(m.shift);
+                self.search.locate_first = Some(m.shift && self.session.mode == Mode::Browse);
                 return true;
             }
             if self.cursor.is_none() && !self.shown.is_empty() {
                 self.select(0, false, false, w, cx);
             }
             if self.selected.len() == 1 && !self.busy && !e.is_held {
-                if m.shift {
+                if m.shift && self.session.mode == Mode::Browse {
                     self.locate_new_tab(cx)
                 } else {
                     self.locate_result(w, cx)

@@ -620,7 +620,7 @@ impl Browser {
             if sort != Sort::Name && width == 0. {
                 continue;
             }
-            let search = self.source == "search" && self.session.mode == Mode::Browse;
+            let search = self.source == "search";
             let (active, descending) = if search {
                 self.search
                     .query
