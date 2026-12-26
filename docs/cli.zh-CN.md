@@ -225,6 +225,7 @@ $reply.help
 
 ```powershell
 fileskiff --pick-file --filter "*.zip;*.7z" --source downloads --json
+fileskiff --pick-file --initial-dir . --name "交付清单.xlsx" --filter "*.xlsx" --json
 fileskiff --pick-file --multiple --source shelf --json
 fileskiff --pick-folder --initial-dir "C:\Windows" --json
 fileskiff --save-file --name "项目资料" --filter "*.zip" --json
@@ -232,7 +233,7 @@ fileskiff --save-file --name "项目资料" --filter "*.zip" --json
 
 | 参数 | 作用 |
 | --- | --- |
-| `--pick-file` | 选择一个已有文件。加 `--multiple` 可多选，重复路径只返回一次。可以从暂存清单中选取不同目录的文件。 |
+| `--pick-file` | 选择已有文件。`--name` 预填可编辑的文件名，不自动提交。使用 `--multiple` 可多选，重复路径只返回一次。可从暂存清单选取不同目录的文件。 |
 | `--pick-folder` | 选择一个已有文件夹，或直接确认当前目录。 |
 | `--save-file` | 选择保存位置和文件名。加 `--name "项目资料.zip"` 可预填文件名，目录用 `--initial-dir` 指定。 |
 | `--filter "*.png;*.jpg"` | 用于选文件和另存。按分号分隔扩展名模式，支持 `*.tar.gz`，忽略大小写。省略参数或单独用 `*.*` 可接受所有文件。请在命令行中给整个模式加引号。 |

@@ -511,6 +511,7 @@ struct Browser {
     pane_width: f32,
     restore_offset: Option<Point<Pixels>>,
     refresh_ticket: Option<u64>,
+    picker_watch: Option<watch::DirectoryWatch>,
     next_selection: Vec<String>,
     address_width: f32,
     visible: bool,
@@ -593,6 +594,13 @@ impl Browser {
             |this, _, event: &InputEvent, w, cx| match event {
                 InputEvent::Change => {
                     this.typed = true;
+                    if this.source.is_empty() {
+                        // A name edited by the user supersedes a previously
+                        // clicked row. A live refresh must not reselect it.
+                        this.selected.clear();
+                        this.anchor = None;
+                        this.cursor = None;
+                    }
                     this.error.clear();
                     this.overwrite = None;
                     cx.notify();
@@ -655,6 +663,7 @@ impl Browser {
             pane_width: 800.,
             restore_offset: None,
             refresh_ticket: None,
+            picker_watch: None,
             next_selection: vec![],
             address_width: 540.,
             visible: true,
@@ -691,6 +700,20 @@ impl Browser {
             index: Arc::new(OnceLock::new()),
         };
         if app.session.mode != Mode::Browse {
+            app.picker_watch = Some(watch::DirectoryWatch::for_view(
+                window,
+                cx,
+                Self::picker_changes,
+            ));
+            // A notification can arrive during enumeration, a selection
+            // drag or confirmation. Resume from the next state change, with
+            // no idle timer. The main workspace already does this for panes.
+            cx.observe_in(&cx.entity(), window, |s, _, w, cx| {
+                if s.dirty && s.ready_for_refresh() && s.source.is_empty() {
+                    s.refresh_preserving(w, cx);
+                }
+            })
+            .detach();
             let (storage, roots) = (app.session.storage.clone(), app.session.roots.clone());
             let places = cx
                 .background_executor()
@@ -712,6 +735,20 @@ impl Browser {
             app.focus.focus(window, cx);
         }
         app.reload(window, cx);
+        if app.session.mode == Mode::File
+            && let Some(name) = app.session.config["name"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+        {
+            // The first reload clears the field. Seed it once, so navigating
+            // or editing never reintroduces a stale name from the host.
+            app.typed = true;
+            app.name
+                .update(cx, |f, cx| f.set_value(name.to_owned(), window, cx));
+            if app.source != "search" {
+                app.focus_input(&app.name, window, cx);
+            }
+        }
         app
     }
     fn columns(&self) -> usize {
@@ -748,6 +785,13 @@ impl Browser {
         self.load_page(w, cx, 0);
     }
     fn load_page(&mut self, w: &mut Window, cx: &mut Context<Self>, attempt: u8) {
+        if let Some(watch) = self.picker_watch.as_mut() {
+            watch.set(if self.source.is_empty() {
+                vec![self.session.path.clone()]
+            } else {
+                Vec::new()
+            });
+        }
         self.reset_listing_sizes(true);
         self.cancel_marquee(false);
         let ticket = self.generation.wrapping_add(1);
@@ -951,7 +995,7 @@ impl Browser {
         self.cursor = None;
         self.anchor = None;
         self.overwrite = None;
-        if self.session.mode != Mode::Save {
+        if matches!(self.session.mode, Mode::File | Mode::Folder) {
             self.typed = false;
             self.name.update(cx, |f, cx| f.set_value("", w, cx));
         }
@@ -1031,6 +1075,7 @@ impl Browser {
             && !self.reading
             && !self.busy
             && self.refresh_ticket.is_none()
+            && self.overwrite.is_none()
             && !self.creating
             && !self.ops.modal()
             && !self.ops.active()
@@ -1067,8 +1112,15 @@ impl Browser {
         let hidden = self.session.show_hidden;
         let protected = self.session.options.protected && hidden;
         let visible_selection = self.visit(cx).selection;
+        let picker = self.session.picker.clone();
         let work = cx.background_executor().spawn(async move {
-            data::list_files(&path, None, hidden, protected, &visible_selection)
+            data::list_files(
+                &path,
+                picker.as_deref(),
+                hidden,
+                protected,
+                &visible_selection,
+            )
         });
         cx.spawn_in(w, async move |this, cx| {
             let fresh = work.await;
@@ -1096,6 +1148,9 @@ impl Browser {
                                 pane.restore_selection(before.selection, Some(before.offset));
                             } else {
                                 pane.restore_selection(reveal, None);
+                            }
+                            if !pane.typed && !pane.selected.is_empty() {
+                                pane.sync_picker_name(w, cx);
                             }
                         }
                     }
@@ -1202,7 +1257,15 @@ impl Browser {
         self.overwrite = None;
         self.focus.focus(w, cx);
         self.typed = false;
-        let r = self.at().unwrap_or(&self.rows[i]);
+        self.sync_picker_name(w, cx);
+        cx.notify();
+    }
+    fn sync_picker_name(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        // The file manager doesn't render the modal picker's input. Building
+        // a quoted list of names on each selection there only allocates.
+        if self.session.mode == Mode::Browse {
+            return;
+        }
         let text = if self.selected.len() > 128 {
             format!("{} {}", self.selected.len(), t("项", "items"))
         } else if self.selected.len() > 1 {
@@ -1211,18 +1274,19 @@ impl Browser {
                 .map(|i| format!("\"{}\"", self.rows[*i].name))
                 .collect::<Vec<_>>()
                 .join(" ")
-        } else if self.selected.is_empty() {
-            String::new()
-        } else if r.dir && self.session.mode != Mode::Folder {
-            if self.session.mode == Mode::Save {
-                return cx.notify();
+        } else if let Some(row) = self.at().filter(|_| !self.selected.is_empty()) {
+            if row.dir && self.session.mode != Mode::Folder {
+                if self.session.mode == Mode::Save {
+                    return;
+                }
+                String::new()
+            } else {
+                row.name.clone()
             }
-            String::new()
         } else {
-            r.name.clone()
+            String::new()
         };
         self.name.update(cx, |f, cx| f.set_value(text, w, cx));
-        cx.notify();
     }
     fn ask_folder(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if !self.source.is_empty() || self.saving || self.creating {
@@ -1671,11 +1735,7 @@ impl Browser {
         } else if m.control && key == "f" {
             self.browse_source("search", w, cx);
         } else if (m.control && key == "r") || key == "f5" {
-            if self.session.mode == Mode::Browse {
-                self.manual_refresh(w, cx);
-            } else {
-                self.reload(w, cx);
-            }
+            self.manual_refresh(w, cx);
         } else if m.alt && key == "left" {
             self.history(true, w, cx);
         } else if m.alt && key == "right" {

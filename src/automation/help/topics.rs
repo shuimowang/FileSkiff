@@ -194,6 +194,7 @@ pub(super) fn groups() -> Vec<Group> {
                     ),
                     aliases: &[],
                     pairs: &[
+                        "--name",
                         "--multiple",
                         "--filter",
                         "--close-on-stdin-eof",
@@ -203,7 +204,7 @@ pub(super) fn groups() -> Vec<Group> {
                         "--json",
                         "--no-dialog",
                     ],
-                    conflicts: &["--pick-folder", "--save-file", "--name", "--select"],
+                    conflicts: &["--pick-folder", "--save-file", "--select"],
                     examples: &[
                         "fileskiff --pick-file --filter \"*.zip;*.7z\" --json",
                         "fileskiff --pick-file --multiple --source shelf --json",
@@ -326,11 +327,12 @@ pub(super) fn groups() -> Vec<Group> {
                 Topic {
                     name: "name",
                     args: t("<文件名>", "<filename>"),
-                    summary: t("预填另存为文件名", "Suggest a file name when saving"),
+                    summary: t("预填打开或保存的文件名", "Suggest a file name when opening or saving"),
                     aliases: &[],
-                    pairs: &["--save-file", "--filter", "--initial-dir"],
-                    conflicts: &["--pick-file", "--pick-folder"],
+                    pairs: &["--pick-file", "--save-file", "--filter", "--initial-dir"],
+                    conflicts: &["--pick-folder"],
                     examples: &[
+                        "fileskiff --pick-file --name \"Report.zip\" --initial-dir . --json",
                         "fileskiff --save-file --name \"Report.zip\" --initial-dir . --json",
                     ],
                     result: t(

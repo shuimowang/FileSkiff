@@ -254,10 +254,12 @@ mod tests {
     use tempfile::TempDir;
 
     struct Scene {
-        root: TempDir,
         store: PathBuf,
         dir: Directory,
         inputs: Vec<Input>,
+        // Windows cannot remove the output folder while dir.anchor is live.
+        // Fields drop in declaration order, so release that handle first.
+        root: TempDir,
     }
 
     impl Scene {

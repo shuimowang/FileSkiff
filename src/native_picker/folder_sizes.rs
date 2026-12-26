@@ -212,6 +212,16 @@ impl Browser {
             .then(|| self.sizes.reading(index))
     }
     pub(super) fn manual_refresh(&mut self, w: &mut gpui::Window, cx: &mut Context<Self>) {
+        if self.session.mode != Mode::Browse {
+            // Keep the picker's file name, scroll position and type filter.
+            if !self.source.is_empty() {
+                self.reload(w, cx);
+            } else {
+                self.invalidate_content(None, cx);
+                self.refresh_preserving(w, cx);
+            }
+            return;
+        }
         // Carry the refresh across re-enumeration. Clearing it immediately
         // would lose F5 when a second item also changed in this directory.
         self.sizes.manual_refresh = self.measure_folders();

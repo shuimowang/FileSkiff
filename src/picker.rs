@@ -194,8 +194,8 @@ pub(crate) fn parse(args: &[String]) -> Result<Option<Arc<Picker>>> {
     if mode == Mode::Folder && seen.contains("--filter") {
         return Err("--filter cannot be used with --pick-folder.".into());
     }
-    if mode != Mode::Save && !name.is_empty() {
-        return Err("--name requires --save-file.".into());
+    if mode == Mode::Folder && !name.is_empty() {
+        return Err("--name requires --pick-file or --save-file.".into());
     }
     // Start the lifetime guard before parsing directory arguments: even
     // metadata on a disconnected share can block until Windows times out.
@@ -554,7 +554,8 @@ mod tests {
             &["--pick-file", "--save-file"][..],
             &["--pick-folder", "--multiple"],
             &["--save-file", "--multiple"],
-            &["--pick-file", "--name", "notepad.exe"],
+            &["--pick-folder", "--name", "notepad.exe"],
+            &["--pick-file", "--name", r"..\surprise.txt"],
             &["--save-file", "--name", "--help"],
             &["--save-file", "--index-root", "--help"],
             &["--save-file", "--name", r"..\escape.txt"],
@@ -573,6 +574,10 @@ mod tests {
         ] {
             assert!(parsed(bad).is_err(), "{bad:?}");
         }
+        let picker = parsed(&["--pick-file", "--name", "report 1.zip", "--filter", "*.zip"])
+            .unwrap()
+            .unwrap();
+        assert_eq!(picker.config()["name"], "report 1.zip");
     }
 
     #[test]

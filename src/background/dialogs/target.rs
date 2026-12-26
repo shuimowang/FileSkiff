@@ -46,6 +46,68 @@ pub(super) struct Snapshot {
     filter_caption: Option<String>,
 }
 
+pub(super) struct PickOptions<'a> {
+    pub folder: &'a str,
+    pub name: Option<&'a str>,
+    pub filter: Option<&'a str>,
+}
+
+impl Snapshot {
+    // Keep a virtual location, an unsupported mask, or a quoted group of
+    // files in the original dialog. None of them means "use the Desktop".
+    pub(super) fn pick_options(&self) -> Option<PickOptions<'_>> {
+        let folder = self.folder.as_deref()?;
+        if folder.encode_utf16().count() > 16384
+            || !Path::new(folder).is_absolute()
+            || folder.as_bytes().get(1) != Some(&b':')
+        {
+            return None;
+        }
+        if let Some(caption) = self.filter_caption.as_deref()
+            && self.filter.is_none()
+            && !unrestricted(caption)
+        {
+            return None;
+        }
+        let name = if self.target.kind == Kind::Folder || self.text.is_empty() {
+            None
+        } else {
+            Some(proposed_name(folder, &self.text)?)
+        };
+        Some(PickOptions {
+            folder,
+            name,
+            filter: self.filter.as_deref(),
+        })
+    }
+}
+
+fn proposed_name<'a>(folder: &str, text: &'a str) -> Option<&'a str> {
+    let text = if let Some(quoted) = text.strip_prefix('"') {
+        quoted.strip_suffix('"')?
+    } else {
+        text
+    };
+    if text.ends_with(['/', '\\', '.']) {
+        return None;
+    }
+    let path = Path::new(text);
+    let name = if path.is_absolute() {
+        let parent = path.parent()?;
+        if crate::files::path_key(parent) != crate::files::path_key(Path::new(folder)) {
+            return None;
+        }
+        path.file_name()?.to_str()?
+    } else {
+        text
+    };
+    if name.trim() != name {
+        return None;
+    }
+    crate::files::child_path(Path::new(folder), name).ok()?;
+    Some(name)
+}
+
 // Controls on Windows 10/11, including the DirectUI save dialog layout.
 const FILENAME: i32 = 1148;
 const FILETYPE: i32 = 1136;
@@ -78,6 +140,13 @@ fn msg(h: HWND, m: u32, w: usize, l: isize) -> Option<usize> {
     (ok != 0).then_some(r)
 }
 fn text(h: HWND) -> Option<String> {
+    let mut short = [0u16; 512];
+    let n = msg(h, WM_GETTEXT, short.len(), short.as_mut_ptr() as isize)?;
+    if n < short.len() - 1 {
+        return String::from_utf16(&short[..n]).ok();
+    }
+    // The first result may have been truncated. Read the complete value
+    // before comparing snapshots, including a possible UTF-16 surrogate pair.
     let mut buf = vec![0u16; 32768];
     let len = msg(h, WM_GETTEXT, buf.len(), buf.as_mut_ptr() as isize)?;
     if len >= buf.len() - 1 {
@@ -162,13 +231,29 @@ fn candidate(h: HWND) -> bool {
 // The button and input arrangement is shared by classic Open and Save As.
 // Treat an unrecognised action as native-only rather than guessing that it
 // will just read an existing file.
+fn action_caption(caption: &str) -> String {
+    // A translated button often ends with an accelerator such as (&O).
+    // Strip only a single-letter suffix. "Open and delete" is not Open.
+    let plain = caption.replace('&', "").to_lowercase();
+    let trimmed = plain.trim().trim_end_matches(['…', '.']).trim_end();
+    if let Some(inner) = trimmed.strip_suffix([')', '）'])
+        && let Some((label, key)) = inner.rsplit_once(['(', '（'])
+        && key.len() == 1
+        && key.as_bytes()[0].is_ascii_alphanumeric()
+    {
+        return label.trim_end().to_owned();
+    }
+    trimmed.to_owned()
+}
 fn classic_kind(caption: &str) -> Option<Kind> {
-    let caption = caption.replace('&', "").to_lowercase();
-    let title = caption.trim_start();
-    let any = |prefixes: &[&str]| prefixes.iter().any(|p| title.starts_with(p));
+    let normalized = action_caption(caption);
+    let any = |names: &[&str]| names.contains(&normalized.as_str());
     if any(&[
         "保存",
         "另存",
+        "另存为",
+        "另存為",
+        "另存新檔",
         "儲存",
         "存储",
         "存檔",
@@ -181,6 +266,7 @@ fn classic_kind(caption: &str) -> Option<Kind> {
         "別名で保存",
         "書き出し",
         "save",
+        "save as",
         "export",
         "enregistrer",
         "speichern",
@@ -189,8 +275,12 @@ fn classic_kind(caption: &str) -> Option<Kind> {
         Some(Kind::Save)
     } else if any(&[
         "打开",
-        "開啟",
         "開く",
+        "打开文件",
+        "開啟檔案",
+        "选择文件",
+        "選擇檔案",
+        "開啟",
         "開き",
         "选择",
         "選擇",
@@ -205,8 +295,14 @@ fn classic_kind(caption: &str) -> Option<Kind> {
         "업로드",
         "가져오기",
         "open",
+        "open file",
+        "open files",
         "select",
+        "select file",
+        "select files",
         "choose",
+        "choose file",
+        "choose files",
         "attach",
         "upload",
         "import",
@@ -218,6 +314,35 @@ fn classic_kind(caption: &str) -> Option<Kind> {
     } else {
         None
     }
+}
+
+fn folder_action(caption: &str) -> bool {
+    matches!(
+        action_caption(caption).as_str(),
+        "选择文件夹"
+            | "选择文件夹位置"
+            | "选取文件夹"
+            | "选择目录"
+            | "選擇資料夾"
+            | "選取資料夾"
+            | "選擇目錄"
+            | "选择"
+            | "選擇"
+            | "确定"
+            | "確定"
+            | "ok"
+            | "select folder"
+            | "choose folder"
+            | "select"
+            | "choose"
+            | "フォルダーの選択"
+            | "フォルダーを選択"
+            | "フォルダの選択"
+            | "폴더 선택"
+            | "sélectionner un dossier"
+            | "ordner auswählen"
+            | "seleccionar carpeta"
+    )
 }
 
 // Localized breadcrumb prefixes and punctuation must not leak into the
@@ -263,6 +388,9 @@ impl Target {
         let (kind, input, filter) = if let Some(field) = unique(&values, |w| {
             id(w) == FOLDER && class(w) == "Edit" && parent(w) == h
         }) {
+            if !folder_action(&text(ok)?) {
+                return None;
+            }
             (Kind::Folder, field, null_mut())
         } else if let Some(field) = unique(&values, |w| {
             id(w) == FILENAME
@@ -292,6 +420,9 @@ impl Target {
                     && unsafe { GetWindowLongW(w, GWL_STYLE) } & 3 == 3
             })
             .unwrap_or(null_mut());
+            if classic_kind(&text(ok)?) != Some(Kind::Save) {
+                return None;
+            }
             (Kind::Save, field, filter)
         };
         let style = unsafe { GetWindowLongW(input, GWL_STYLE) };
@@ -475,9 +606,30 @@ impl Target {
         Some(())
     }
 }
+fn filter_tokens(name: &str) -> impl Iterator<Item = &str> {
+    name.split(|c: char| c.is_whitespace() || "(),;|（）,，；".contains(c))
+}
+
+fn unrestricted(caption: &str) -> bool {
+    let mut masks = filter_tokens(caption).filter(|s| s.contains(['*', '?']));
+    match masks.next() {
+        Some("*" | "*.*") => masks.next().is_none(),
+        None => matches!(
+            caption.trim().to_lowercase().as_str(),
+            "all files"
+                | "all types"
+                | "所有文件"
+                | "全部文件"
+                | "所有檔案"
+                | "すべてのファイル"
+                | "모든 파일"
+        ),
+        _ => false,
+    }
+}
 fn parse_filter(name: &str) -> Option<String> {
     let mut found = vec![];
-    for suffix in name.split(|c: char| c.is_whitespace() || "(),;|（）,，；".contains(c)) {
+    for suffix in filter_tokens(name) {
         if suffix == "*.*" || suffix == "*" {
             return None;
         }
@@ -492,6 +644,9 @@ fn parse_filter(name: &str) -> Option<String> {
             let pattern = suffix.to_lowercase();
             if !found.contains(&pattern) {
                 found.push(pattern);
+                if found.len() > 32 {
+                    return None;
+                }
             }
         } else if suffix.contains(['*', '?']) {
             // A subset of a wildcard expression can reject valid files or
@@ -506,7 +661,7 @@ fn parse_filter(name: &str) -> Option<String> {
     {
         found.push("*.zip".into());
     }
-    (!found.is_empty() && found.len() <= 32).then(|| found.join(";"))
+    (!found.is_empty()).then(|| found.join(";"))
 }
 #[cfg(test)]
 mod tests {
@@ -525,9 +680,22 @@ mod tests {
         for caption in ["&Open", "選擇(&O)", "開く", "열기", "上传", "导入"] {
             assert_eq!(classic_kind(caption), Some(Kind::Open));
         }
-        for caption in ["", "确定", "Continue", "Remove"] {
+        for caption in [
+            "",
+            "确定",
+            "Continue",
+            "Remove",
+            "Open & delete",
+            "Save to account",
+            "打开并提交",
+            "SaveAndRun",
+        ] {
             assert_eq!(classic_kind(caption), None);
         }
+        assert!(folder_action("选择文件夹(&F)"));
+        assert!(folder_action("Select &Folder"));
+        assert!(!folder_action("Select and remove"));
+        assert!(!folder_action("导入并覆盖"));
     }
     #[test]
     fn localized_breadcrumbs_keep_physical_paths() {
@@ -544,6 +712,46 @@ mod tests {
             Some(r"\\server\share\file")
         );
         assert!(folder_from_caption("地址: 此电脑").is_none());
+    }
+    #[test]
+    fn proposed_names_never_change_the_destination_or_discard_a_group() {
+        let dir = r"C:\测试";
+        for name in [
+            "report 01.pdf",
+            r#""report 01.pdf""#,
+            r"C:\测试\report 01.pdf",
+        ] {
+            assert_eq!(proposed_name(dir, name), Some("report 01.pdf"));
+        }
+        for raw in [
+            "",
+            " report.txt",
+            "CON.txt",
+            "../file",
+            "*.txt",
+            r#""a.txt" "b.txt""#,
+            r"D:\other\file",
+            r"C:relative",
+            r"C:\测试\..",
+        ] {
+            assert_eq!(proposed_name(dir, raw), None);
+        }
+    }
+    #[test]
+    fn unrecognized_file_filters_are_not_equivalent_to_all_files() {
+        for label in ["*.*", "All files (*)", "所有文件（*.*）", "모든 파일"] {
+            assert!(unrestricted(label));
+        }
+        for label in [
+            "",
+            "JPEG image",
+            "Data (Report*.txt)",
+            "混合格式 (*.csv;*.x?)",
+            "files (*.*;*.txt)",
+        ] {
+            assert!(!unrestricted(label));
+            assert!(parse_filter(label).is_none());
+        }
     }
     #[test]
     fn conservative_filter_extraction() {

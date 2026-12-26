@@ -1704,7 +1704,7 @@
   "Limit files by extension": "확장자로 파일 형식 제한",
   "Separate extension patterns with semicolons. Matching ignores case. Saving without an extension adds the first one. *.* allows all files.": "확장자 패턴을 세미콜론으로 구분하세요. 대소문자는 구분하지 않습니다. 저장할 때 확장자를 생략하면 첫 번째 확장자가 붙습니다. *.*은 모든 파일을 허용합니다.",
   "<filename>": "<파일 이름>",
-  "Suggest a file name when saving": "저장할 기본 파일 이름 지정",
+  "Suggest a file name when opening or saving": "열거나 저장할 파일 이름 미리 입력",
   "Provide a name only. Use --initial-dir for the folder. The user may edit the name.": "파일 이름만 지정하세요. 폴더는 --initial-dir로 지정합니다. 사용자가 이름을 바꿀 수 있습니다.",
   "<source>": "<출처>",
   "Choose the initial picker view": "선택기의 첫 화면 지정",

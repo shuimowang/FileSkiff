@@ -378,35 +378,20 @@ pub(crate) fn return_picker_focus() {
 }
 
 fn picker(before: &Snapshot, roots: &[String], id: usize, owner: Weak<Lease>) -> Option<Choice> {
+    let options = before.pick_options()?;
     let mut cmd = Command::new(env::current_exe().ok()?);
     cmd.arg(match before.target.kind {
         Kind::Save => "--save-file",
         Kind::Open => "--pick-file",
         Kind::Folder => "--pick-folder",
     });
-    if before.target.kind == Kind::Save {
-        if let Some(leaf) = Path::new(&before.text).file_name().and_then(|s| s.to_str())
-            && !leaf.is_empty()
-            && !leaf.contains(['*', '?', '"', '\r', '\n', ':'])
-        {
-            cmd.arg(format!("--name={leaf}"));
-        }
+    if let Some(name) = options.name {
+        cmd.arg(format!("--name={name}"));
     }
-    if let Some(filter) = before.filter.as_ref() {
+    if let Some(filter) = options.filter {
         cmd.arg("--filter").arg(filter);
     }
-    if let Some(folder) = before.folder.as_ref() {
-        // A missing/unsupported directory must never turn a Save As
-        // request into a save in the user's default folder. The picker
-        // validates the directory on its own worker with a live lease.
-        if folder.len() > 16384
-            || !Path::new(folder).is_absolute()
-            || folder.as_bytes().get(1) != Some(&b':')
-        {
-            return None;
-        }
-        cmd.arg("--initial-dir").arg(folder);
-    }
+    cmd.arg("--initial-dir").arg(options.folder);
     if id == 101 {
         cmd.arg("--source").arg("tabs");
     }
@@ -512,6 +497,7 @@ fn start(target: Target, config: &Config, roots: &[String], id: usize) -> Option
 }
 
 fn launch_picker(before: Snapshot, roots: &[String], id: usize) -> Option<Pending> {
+    before.pick_options()?;
     let (tx, reply) = mpsc::channel();
     let listener = unsafe { GetCurrentThreadId() };
     let lifetime = Arc::new(OnceLock::new());

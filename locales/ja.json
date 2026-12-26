@@ -1704,7 +1704,7 @@
   "Limit files by extension": "拡張子で種類を絞り込む",
   "Separate extension patterns with semicolons. Matching ignores case. Saving without an extension adds the first one. *.* allows all files.": "拡張子のパターンをセミコロンで区切ります。大文字と小文字は区別しません。保存時に拡張子を省くと最初の拡張子が付きます。*.* で全ファイルを許可します。",
   "<filename>": "<ファイル名>",
-  "Suggest a file name when saving": "保存時のファイル名を指定",
+  "Suggest a file name when opening or saving": "開くときや保存するときのファイル名を指定",
   "Provide a name only. Use --initial-dir for the folder. The user may edit the name.": "ファイル名のみを指定します。フォルダーは --initial-dir で指定します。名前は後から変更できます。",
   "<source>": "<表示先>",
   "Choose the initial picker view": "選択画面の最初の表示を指定",

@@ -193,6 +193,22 @@ impl DirectoryWatch {
 }
 
 impl super::Browser {
+    pub(super) fn picker_changes(
+        &mut self,
+        changes: &Batch,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.source.is_empty() {
+            return;
+        }
+        let key = crate::files::path_key(std::path::Path::new(&self.session.path));
+        if let Some(group) = changes.get(&key) {
+            self.invalidate_content(Some(group), cx);
+            self.refresh_preserving(w, cx);
+        }
+    }
+
     pub(super) fn invalidate_content(&mut self, changed: Option<&Changes>, cx: &mut Context<Self>) {
         let directory = crate::files::path_key(std::path::Path::new(&self.session.path));
         self.tiles.invalidate(

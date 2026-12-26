@@ -1704,7 +1704,7 @@
   "Limit files by extension": "依副檔名限制檔案類型",
   "Separate extension patterns with semicolons. Matching ignores case. Saving without an extension adds the first one. *.* allows all files.": "以分號分隔 *.副檔名，忽略大小寫。另存時若省略副檔名，會補上第一項。*.* 允許所有檔案。",
   "<filename>": "<檔名>",
-  "Suggest a file name when saving": "預填另存新檔的檔名",
+  "Suggest a file name when opening or saving": "預填開啟或儲存的檔名",
   "Provide a name only. Use --initial-dir for the folder. The user may edit the name.": "僅提供檔名。用 --initial-dir 設定目錄，使用者仍可修改檔名。",
   "<source>": "<來源>",
   "Choose the initial picker view": "指定選擇器最先顯示的內容",

@@ -334,11 +334,7 @@ impl Browser {
                     true,
                 )
                 .on_click(cx.listener(|s, _, w, cx| {
-                    if s.session.mode == Mode::Browse {
-                        s.manual_refresh(w, cx);
-                    } else {
-                        s.reload(w, cx);
-                    }
+                    s.manual_refresh(w, cx);
                 })),
             )
             .when(mode != Mode::Browse && self.source.is_empty(), |d| {

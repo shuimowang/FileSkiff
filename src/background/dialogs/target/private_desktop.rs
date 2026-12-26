@@ -43,6 +43,9 @@ unsafe extern "system" {
 fn e2e() -> bool {
     std::env::var("FILESKIFF_SHELL_TEST_E2E").as_deref() == Ok("1")
 }
+fn scenario(what: &str) -> bool {
+    std::env::var("FILESKIFF_TEST_CASE").as_deref() == Ok(what)
+}
 
 struct Case {
     kind: Kind,
@@ -141,7 +144,25 @@ fn test_tick(case: &mut Case) {
         test_pid: Some(pid),
         language: "en",
     };
-    let Some(target) = Target::probe(current, &cfg) else {
+    let detected = Target::probe(current, &cfg);
+    if scenario("custom") {
+        let ok = unsafe { GetDlgItem(current, IDOK) };
+        if case.ticks > 3
+            && is_dialog(current)
+            && text(ok).as_deref() == Some("Open and publish")
+            && detected.is_none()
+        {
+            eprintln!("Native {:?}: custom action retained", case.kind);
+            case.step = 3;
+            unsafe {
+                PostMessageW(current, WM_CLOSE, 0, 0);
+            }
+        } else {
+            case.failure = "unexpected recognition of a custom action".into();
+        }
+        return;
+    }
+    let Some(target) = detected else {
         case.failure = format!("failed detection {}", class(current));
         return;
     };
@@ -153,15 +174,48 @@ fn test_tick(case: &mut Case) {
         case.failure = "snapshot failed".into();
         return;
     };
+    if scenario("pattern") || scenario("virtual") {
+        let pattern = snapshot
+            .filter_caption
+            .as_deref()
+            .is_some_and(|v| v.contains("report?.zip"));
+        if case.ticks > 3
+            && snapshot.pick_options().is_none()
+            && (scenario("pattern") && pattern && snapshot.folder.is_some()
+                || scenario("virtual")
+                    && snapshot.folder.is_none()
+                    && snapshot.address_caption.is_some())
+        {
+            eprintln!(
+                "Native {:?}: kept unsupported {} in original window",
+                case.kind,
+                if pattern { "filter" } else { "location" }
+            );
+            case.step = 3;
+            unsafe {
+                PostMessageW(current, WM_CLOSE, 0, 0);
+            }
+        } else {
+            case.failure = format!(
+                "unexpected host filter/location {:?} {:?}",
+                snapshot.filter_caption, snapshot.address_caption
+            );
+        }
+        return;
+    }
     if case.kind != Kind::Folder && snapshot.filter.as_deref() != Some("*.zip") {
         case.failure = format!("filter {:?}", snapshot.filter);
         return;
     }
-    let chosen = format!("{}\\01 picked 中文.zip", case.root);
+    let chosen = if scenario("live") && e2e() {
+        format!("{}\\00 new 中文.zip", case.root)
+    } else {
+        format!("{}\\01 picked 中文.zip", case.root)
+    };
     let saved = format!("{}\\delivery.zip", case.root);
     let expected = if case.kind == Kind::Folder {
         case.root.as_str()
-    } else if case.kind == Kind::Save {
+    } else if case.kind == Kind::Save || scenario("prefill") {
         &saved
     } else {
         &chosen
@@ -183,7 +237,7 @@ fn test_tick(case: &mut Case) {
             case.ticks = 99;
             return;
         }
-        if target.navigate(&case.root).is_none() {
+        if !scenario("prefill") && target.navigate(&case.root).is_none() {
             case.failure = "address edit failed".into();
             return;
         }
@@ -195,7 +249,7 @@ fn test_tick(case: &mut Case) {
             case.failure = "waiting for navigation".into();
             return;
         }
-        if case.kind == Kind::Save && snapshot.text != "delivery.zip" {
+        if (case.kind == Kind::Save || scenario("prefill")) && snapshot.text != "delivery.zip" {
             case.failure = "save name changed".into();
             return;
         }
@@ -338,18 +392,37 @@ fn case(kind: Kind, root: &Path) {
             }
             dialog
                 .SetFileTypes(&[COMDLG_FILTERSPEC {
-                    pszName: w!("ZIP (*.zip)"),
-                    pszSpec: w!("*.zip"),
+                    pszName: if scenario("pattern") {
+                        w!("Files (report?.zip)")
+                    } else {
+                        w!("ZIP (*.zip)")
+                    },
+                    pszSpec: if scenario("pattern") {
+                        w!("report?.zip")
+                    } else {
+                        w!("*.zip")
+                    },
                 }])
                 .unwrap();
-            dialog.SetFileName(w!("delivery.zip")).unwrap();
+            if kind == Kind::Save || scenario("prefill") {
+                dialog.SetFileName(w!("delivery.zip")).unwrap();
+            }
+        }
+        if scenario("custom") {
+            dialog.SetOkButtonLabel(w!("Open and publish")).unwrap();
         }
         let overwrite = std::env::var_os("FILESKIFF_TEST_OVERWRITE").is_some();
         if overwrite {
             flags |= FOS_OVERWRITEPROMPT;
         }
         dialog.SetOptions(flags).unwrap();
-        let dir = wide(&root.parent().unwrap().to_string_lossy());
+        let dir = if scenario("virtual") {
+            wide("::{20D04FE0-3AEA-1069-A2D8-08002B30309D}")
+        } else if scenario("prefill") {
+            wide(&root.to_string_lossy())
+        } else {
+            wide(&root.parent().unwrap().to_string_lossy())
+        };
         let item: IShellItem =
             SHCreateItemFromParsingName(PCWSTR(dir.as_ptr()), None::<&IBindCtx>).unwrap();
         dialog.SetFolder(&item).unwrap();
@@ -463,18 +536,27 @@ fn three_shell_dialogs() {
         (Kind::Save, "cancel"),
         (Kind::Folder, "cancel"),
         (Kind::Save, "overwrite"),
+        (Kind::Open, "prefill"),
+        (Kind::Open, "custom"),
+        (Kind::Save, "custom"),
+        (Kind::Folder, "custom"),
+        (Kind::Open, "pattern"),
+        (Kind::Save, "pattern"),
+        (Kind::Save, "virtual"),
+        (Kind::Open, "live"),
     ] {
         let mut command = std::process::Command::new(std::env::current_exe().unwrap());
         command
             .args(["three_shell_dialogs", "--ignored", "--nocapture"])
             .env("FILESKIFF_SHELL_TEST_KIND", format!("{kind:?}"))
+            .env("FILESKIFF_TEST_CASE", mode)
             .env("FILESKIFF_SHELL_TEST_ROOT", &root);
         command
             .env_remove("FILESKIFF_TEST_CANCEL")
             .env_remove("FILESKIFF_TEST_OVERWRITE")
             .env_remove("FILESKIFF_DIALOG_ORIGIN")
             .env_remove("FILESKIFF_DIALOG_DIRECT");
-        if mode == "cancel" {
+        if matches!(mode, "cancel" | "pattern" | "custom" | "virtual") {
             command.env("FILESKIFF_TEST_CANCEL", "1");
         }
         if mode == "overwrite" {
@@ -575,8 +657,27 @@ fn drive_gpui(process: windows_sys::Win32::Foundation::HANDLE, kind: Kind, cance
     }
     // Directory contents arrive asynchronously. Let the new window process
     // its initial frame before selecting the first matching ZIP.
-    if kind == Kind::Open {
+    if scenario("prefill") {
         std::thread::sleep(Duration::from_millis(250));
+        if !key(0x74, 0x3f) {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(150));
+    } else if kind == Kind::Open {
+        std::thread::sleep(Duration::from_millis(250));
+        if scenario("live") {
+            let Some(folder) = std::env::var_os("FILESKIFF_SHELL_TEST_ROOT") else {
+                return false;
+            };
+            let folder = Path::new(&folder);
+            for file in ["00 a.txt", "00 new 中文.zip"] {
+                if std::fs::File::create_new(folder.join(file)).is_err() {
+                    return false;
+                }
+            }
+            // Only the ZIP should appear, even after a watcher refresh.
+            std::thread::sleep(Duration::from_millis(950));
+        }
         if !key(0x28, 0x150) {
             return false;
         }
@@ -611,17 +712,16 @@ fn call_picker(case: &Case, expected: &str, before: &Snapshot, cancel: bool) -> 
     let input = std::fs::File::open("NUL").ok()?;
     let error = std::fs::File::create("NUL").ok()?;
     let mut desktop = wide(&format!("FileSkiff.DialogQA.{}", std::process::id()));
-    let filter = before
+    let options = before.pick_options()?;
+    let filter = options
         .filter
-        .as_deref()
         .map(|f| format!(" --filter \"{f}\""))
         .unwrap_or_default();
-    let name = if case.kind == Kind::Save {
-        format!(" --name \"{}\"", before.text)
-    } else {
-        String::new()
-    };
-    let folder = before.folder.as_ref()?;
+    let name = options
+        .name
+        .map(|s| format!(" --name \"{s}\""))
+        .unwrap_or_default();
+    let folder = options.folder;
     let mut args = wide(&format!(
         "\"{}\" {mode} --initial-dir \"{folder}\" --index-root \"{folder}\"{filter}{name} --json --no-dialog",
         exe.display()
