@@ -813,7 +813,7 @@ impl Browser {
                         let idx = s.shown[i];
                         let row = &s.rows[idx];
                         let selected = s.selected.contains(&idx);
-                        let icon = s.icons.icon(&row.path, row.dir, cx);
+                        let icon = s.icons.row(row, icons::SIDE, cx);
                         let multi = !s.source.is_empty() && s.source != "downloads";
                         let label = div()
                             .flex_1()
@@ -1042,11 +1042,11 @@ impl Browser {
                             let idx = s.shown[i];
                             let row = &s.rows[idx];
                             let image = if compact {
-                                s.icons.sized(&row.path, row.dir, edge, cx)
+                                s.icons.row(row, edge, cx)
                             } else {
-                                s.tiles.preview(row, edge, cx).unwrap_or_else(|| {
-                                    s.icons.sized(&row.path, row.dir, edge.min(64.), cx)
-                                })
+                                s.tiles
+                                    .preview(row, edge, cx)
+                                    .unwrap_or_else(|| s.icons.row(row, edge.min(64.), cx))
                             };
                             let selected = s.selected.contains(&idx);
                             let title = display_name(row, s.session.options.extensions);

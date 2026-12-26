@@ -139,7 +139,7 @@ impl ThumbnailService {
     }
 }
 
-fn resident(attributes: u32) -> bool {
+pub(crate) fn resident(attributes: u32) -> bool {
     use windows_sys::Win32::Storage::FileSystem::{
         FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS, FILE_ATTRIBUTE_RECALL_ON_OPEN,
     };

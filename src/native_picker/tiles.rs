@@ -29,7 +29,14 @@ impl Key {
         if row.dir {
             return None;
         }
-        if !crate::thumbnails::supports_name(Path::new(&row.name)) {
+        // Icon files have a dedicated frame reader. Do not overwrite a new
+        // frame with a potentially stale thumbnail from the Shell cache.
+        let path = Path::new(&row.name);
+        if path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("ico"))
+            || !crate::thumbnails::supports_name(path)
+        {
             return None;
         }
         Some(Self {

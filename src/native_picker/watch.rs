@@ -211,19 +211,20 @@ impl super::Browser {
 
     pub(super) fn invalidate_content(&mut self, changed: Option<&Changes>, cx: &mut Context<Self>) {
         let directory = crate::files::path_key(std::path::Path::new(&self.session.path));
-        self.tiles.invalidate(
-            |path| {
-                if let Some(changes) = changed
-                    && !changes.affects(path)
-                {
-                    return false;
-                }
-                std::path::Path::new(path)
+        let affects = |path: &str| {
+            if let Some(changes) = changed
+                && !changes.affects(path)
+            {
+                return false;
+            }
+            changed.is_none() && !self.source.is_empty()
+                || std::path::Path::new(path)
                     .parent()
                     .is_some_and(|p| crate::files::path_key(p) == directory)
-            },
-            cx,
-        );
+        };
+        crate::previews::invalidate_icons(&affects, changed.is_none());
+        self.icons.invalidate(&affects, changed.is_none());
+        self.tiles.invalidate(affects, cx);
         if self.selected.len() == 1
             && let Some(item) = self.at()
             && changed.is_none_or(|c| c.affects(&item.path))

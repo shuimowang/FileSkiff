@@ -467,8 +467,17 @@ fn external(note: &str) -> Value {
     json!({"kind":"external","note":note})
 }
 
+static ICONS: OnceLock<Mutex<icon_cache::Icons>> = OnceLock::new();
+
+pub(crate) fn invalidate_icons(changed: &impl Fn(&str) -> bool, all_types: bool) {
+    if let Some(cache) = ICONS.get()
+        && let Ok(mut state) = cache.lock()
+    {
+        state.invalidate(changed, all_types);
+    }
+}
+
 pub fn icons(args: &Value) -> Result<Value, String> {
-    static ICONS: OnceLock<Mutex<icon_cache::Icons>> = OnceLock::new();
     let entries = args["entries"]
         .as_array()
         .ok_or(t("缺少图标项目。", "Missing icon entries."))?;
@@ -498,19 +507,23 @@ pub fn icons(args: &Value) -> Result<Value, String> {
             format!("ext:{extension}")
         };
         let key = if tile { format!("tile:{key}") } else { key };
-        let version = if tile {
-            entry["iconStamp"]
-                .as_str()
-                .filter(|v| v.len() <= 96)
-                .unwrap_or_default()
-        } else {
-            ""
-        };
-        let cached = if tile && args["fresh"] == true {
-            None
-        } else {
-            cache.lock().ok().and_then(|mut g| g.get(&key, version))
-        };
+        let version = entry["iconStamp"]
+            .as_str()
+            .filter(|v| v.len() <= 96)
+            .unwrap_or_default();
+        let fresh = args["fresh"] == true || entry["fresh"] == true;
+        let (stamp, cached) = cache
+            .lock()
+            .ok()
+            .map(|mut state| {
+                let value = if fresh {
+                    None
+                } else {
+                    state.get(&key, version)
+                };
+                (state.revision, value)
+            })
+            .unwrap_or_default();
         let image = cached.or_else(|| {
             if tile && args["preload"] == true && !icon_cache::local_drive(Path::new(path)) {
                 return None;
@@ -523,12 +536,19 @@ pub fn icons(args: &Value) -> Result<Value, String> {
             } else {
                 &generic
             };
-            let image = apartment
-                .as_ref()
-                .filter(|_| tile)
-                .and_then(|com| com.tile_icon(Path::new(path)))
+            let image = (!folder && extension == "ico")
+                .then(|| read_icon_file(Path::new(path), tile))
+                .flatten()
+                .or_else(|| {
+                    apartment
+                        .as_ref()
+                        .filter(|_| tile)
+                        .and_then(|com| com.tile_icon(Path::new(path)))
+                })
                 .or_else(|| render_icon(source, folder, exact))?;
-            if let Ok(mut guard) = cache.lock() {
+            if let Ok(mut guard) = cache.lock()
+                && guard.revision == stamp
+            {
                 guard.put(key, version, &image);
             }
             Some(image)
@@ -605,6 +625,48 @@ unsafe extern "system" {
         flags: u32,
     ) -> i32;
 }
+// SHGetFileInfo can keep returning the old system-image-list entry for a
+// rewritten .ico, even after a manual refresh. Ask Windows for a private,
+// size-specific frame only for small resident files on fixed drives.
+fn read_icon_file(path: &Path, tile: bool) -> Option<String> {
+    use windows_sys::Win32::{
+        Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT,
+        UI::WindowsAndMessaging::{IMAGE_ICON, LR_LOADFROMFILE, LoadImageW},
+    };
+    if !icon_cache::local_drive(path) {
+        return None;
+    }
+    let meta = fs::symlink_metadata(path).ok()?;
+    if !meta.is_file()
+        || !(22..=4 * 1024 * 1024).contains(&meta.len())
+        || !crate::thumbnails::resident(meta.file_attributes())
+        || meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+    {
+        return None;
+    }
+    let wide: Vec<_> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    let side = if tile { 128 } else { 24 };
+    // Without LR_SHARED the returned HICON belongs to render_owned_icon.
+    let icon = unsafe {
+        LoadImageW(
+            std::ptr::null_mut(),
+            wide.as_ptr(),
+            IMAGE_ICON,
+            side,
+            side,
+            LR_LOADFROMFILE,
+        )
+    };
+    if icon.is_null() {
+        return None;
+    }
+    if tile {
+        render_owned_icon::<128>(icon as isize)
+    } else {
+        render_owned_icon::<24>(icon as isize)
+    }
+}
+
 fn render_icon(path: &str, folder: bool, exact: bool) -> Option<String> {
     let wide: Vec<u16> = OsStr::new(path).encode_wide().chain(Some(0)).collect();
     let mut info: ShellFileInfo = unsafe { std::mem::zeroed() };

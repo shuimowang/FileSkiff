@@ -9,6 +9,7 @@ const MAX_ENTRIES: usize = 800;
 const MAX_BYTES: usize = 16 * 1024 * 1024;
 #[derive(Default)]
 pub(super) struct Icons {
+    pub(super) revision: u64,
     records: HashMap<String, Record>,
     bytes: usize,
     clock: u64,
@@ -19,6 +20,21 @@ struct Record {
     last: u64,
 }
 impl Icons {
+    pub(super) fn invalidate(&mut self, changed: &impl Fn(&str) -> bool, all_types: bool) {
+        self.revision = self.revision.wrapping_add(1);
+        self.records.retain(|raw, record| {
+            let key = raw.strip_prefix("tile:").unwrap_or(raw);
+            let discard = if key.starts_with("ext:") || key == "directory" {
+                all_types
+            } else {
+                changed(key)
+            };
+            if discard {
+                self.bytes -= record.uri.len();
+            }
+            !discard
+        });
+    }
     pub(super) fn get(&mut self, key: &str, version: &str) -> Option<String> {
         let value = self.records.get_mut(key)?;
         if value.version != version {
@@ -80,6 +96,22 @@ pub(super) fn local_drive(path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{Icons, MAX_ENTRIES, Path, local_drive};
+    #[test]
+    fn change_removes_both_sizes_but_not_other_files_or_shared_types() {
+        let mut cache = Icons::default();
+        for key in ["a", "tile:a", "b", "ext:txt", "tile:ext:txt"] {
+            cache.put(key.into(), "", "icon");
+        }
+        let first = cache.revision;
+        cache.invalidate(&|path| path == "a", false);
+        assert_ne!(cache.revision, first);
+        assert_eq!(cache.bytes, 12);
+        assert!(cache.get("a", "").is_none() && cache.get("tile:a", "").is_none());
+        cache.invalidate(&|_| false, true);
+        assert_eq!(cache.bytes, 4);
+        assert_eq!(cache.get("b", "").as_deref(), Some("icon"));
+    }
+
     #[test]
     fn churn_retains_recent_icons_and_rejects_changed_shortcuts() {
         let mut c = Icons::default();
