@@ -206,14 +206,16 @@ impl Target {
             // Apply the physical bounds a second time only if Windows resized us.
             let mut located = false;
             for _ in 0..2 {
+                // Pre-position our still hidden window in the normal band.
+                // Otherwise the first visible frame can be behind the host.
                 if SetWindowPos(
                     child,
-                    std::ptr::null_mut(),
+                    HWND_TOP,
                     r.left,
                     r.top,
                     r.right - r.left,
                     r.bottom - r.top,
-                    SWP_NOACTIVATE | SWP_NOZORDER,
+                    SWP_NOACTIVATE | SWP_NOOWNERZORDER,
                 ) == 0
                 {
                     return false;

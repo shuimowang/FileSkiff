@@ -1372,6 +1372,8 @@
   "Name and location": "名前と場所",
   "No items to compare in these folders.": "比較できる項目がありません。",
   "No matching items": "一致する項目はありません",
+  "No subfolders. You can select the current folder.": "サブフォルダーはありません。現在のフォルダーを選択できます。",
+  "Copy text or image": "テキストまたは画像をコピー",
   "Not verified": "内容未確認",
   "Only missing items can be selected. Change the policy below to include different files.": "不足分だけ選択できます。同名の異なるファイルを含めるには、下の処理方法を変更してください。",
   "Originals stay in place. New copies get a number.": "元のファイルを残し、新しいコピーに番号を付けます。",

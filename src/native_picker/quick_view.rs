@@ -253,7 +253,7 @@ impl Render for Viewer {
                     .tooltip(view::hint(self.row.name.clone(), "")),
             )
             .child(
-                tool("path", "\u{e8c8}", t("复制路径", "Copy path"), "", p)
+                tool("path", "\u{e71b}", t("复制路径", "Copy path"), "", p)
                     .on_click(cx.listener(|s, _, _, cx| s.copy(cx))),
             )
             .child(

@@ -280,7 +280,7 @@ impl Render for Peek {
             .child(
                 tool(
                     "copy",
-                    if self.copied { "\u{e73e}" } else { "\u{e8c8}" },
+                    if self.copied { "\u{e73e}" } else { "\u{e71b}" },
                     t("复制路径", "Copy path"),
                     "",
                     p,

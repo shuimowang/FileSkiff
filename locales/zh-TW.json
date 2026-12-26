@@ -1372,6 +1372,8 @@
   "Name and location": "名稱和位置",
   "No items to compare in these folders.": "這兩個資料夾中沒有可比較的項目。",
   "No matching items": "沒有符合條件的項目",
+  "No subfolders. You can select the current folder.": "沒有子資料夾。可直接選取目前的資料夾。",
+  "Copy text or image": "複製文字或圖片",
   "Not verified": "未核對內容",
   "Only missing items can be selected. Change the policy below to include different files.": "目前僅新增缺少的項目。若要選取不同的同名檔案，請變更下方的處理方式。",
   "Originals stay in place. New copies get a number.": "保留原始檔案，同名副本自動編號。",

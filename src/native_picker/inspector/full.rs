@@ -1,12 +1,15 @@
 //! A bounded native viewer with opt-in text editing. Image transformations operate only on
 //! rasterized worker output. No original file handles or executable HTML.
 use super::*;
+mod output;
+use crate::native_picker::folder_dialog;
 use crate::native_picker::keys::{self, Scope};
 use gpui_component::{
     input::{Input, InputEvent, InputState},
     scroll::Scrollbar,
     tooltip::Tooltip,
 };
+use output::Output;
 use std::borrow::Cow;
 
 pub(super) struct Reader {
@@ -25,6 +28,9 @@ pub(super) struct Reader {
     current: usize,
     query_rev: u64,
     pending: bool,
+    output: Option<Output>,
+    folder_lease: Option<Arc<folder_dialog::Lease>>,
+    saved_path: Option<String>,
     pub(super) widest: usize,
 }
 impl Default for Reader {
@@ -45,6 +51,9 @@ impl Default for Reader {
             current: 0,
             query_rev: 0,
             pending: false,
+            output: None,
+            folder_lease: None,
+            saved_path: None,
             widest: 0,
         }
     }
@@ -196,6 +205,7 @@ impl Inspector {
             }
             reader.turns = 0;
             reader.wanted_turns = 0;
+            self.copied = false;
             reader.pending = false;
             reader.revision = reader.revision.wrapping_add(1);
         } else {
@@ -215,6 +225,7 @@ impl Inspector {
         if let Some(reader) = self.full.as_mut()
             && self.page.image.is_some()
         {
+            self.copied = false;
             reader.wanted_turns = (reader.wanted_turns + step) % 4;
             self.apply_rotation(cx);
         }
@@ -440,10 +451,15 @@ impl Inspector {
             match scope {
                 Scope::Main => slot == "Space",
                 Scope::Media => self.has_media(),
-                Scope::Image => self.page.image.is_some() && !self.has_media(),
+                Scope::Image => {
+                    self.page.image.is_some()
+                        && !self.has_media()
+                        && (slot != "Ctrl+Shift+S" || self.can_output_image())
+                }
                 Scope::Preview => match slot {
                     "Ctrl+S" => false,
-                    "Ctrl+F" | "Ctrl+C" => !self.page.lines.is_empty(),
+                    "Ctrl+F" => !self.page.lines.is_empty(),
+                    "Ctrl+C" => !self.page.lines.is_empty() || self.can_output_image(),
                     "Ctrl+E" => self.editable(),
                     "F3" | "Shift+F3" => query.is_some(),
                     "PageUp" | "PageDown" => self.page.total > 1 || !self.page.lines.is_empty(),
@@ -497,6 +513,20 @@ impl Inspector {
             }
         } else if key == "c" && ctrl && !self.page.lines.is_empty() {
             self.copy_text(cx);
+        } else if key == "c" && ctrl && self.can_output_image() {
+            if !e.is_held {
+                self.output_image(Output::Copy, cx);
+            }
+        } else if key == "s"
+            && m.control
+            && m.shift
+            && !m.platform
+            && !m.alt
+            && self.can_output_image()
+        {
+            if !e.is_held {
+                self.output_image(Output::Save, cx);
+            }
         } else if plain {
             match key {
                 "pagedown" => self.page_by(true, cx),
@@ -523,7 +553,7 @@ fn tool(
     p: Palette,
 ) -> Stateful<Div> {
     let scope = match id {
-        "zoom-out" | "zoom-in" | "rotate" | "fit" => Scope::Image,
+        "zoom-out" | "zoom-in" | "rotate" | "fit" | "save-picture" => Scope::Image,
         _ => Scope::Preview,
     };
     icon_button(id, icon, p).tooltip(crate::native_picker::view::hint_in(scope, title, key))
@@ -585,6 +615,34 @@ impl Inspector {
                         p,
                     )
                     .on_click(cx.listener(|s, _, _, cx| s.zoom(0., cx))),
+                );
+        }
+        if self.can_output_image() {
+            let busy = state.pending || self.copying;
+            bar = bar
+                .child(div().w(px(1.)).h(px(16.)).mx_1().bg(p.edge))
+                .child(
+                    tool(
+                        "copy-picture",
+                        if self.copied { "\u{e73e}" } else { "\u{e8c8}" },
+                        t("复制图片", "Copy image"),
+                        "Ctrl+C",
+                        p,
+                    )
+                    .when(self.copied, |d| d.text_color(p.active))
+                    .when(busy, |d| d.opacity(0.45))
+                    .on_click(cx.listener(|s, _, _, cx| s.output_image(Output::Copy, cx))),
+                )
+                .child(
+                    tool(
+                        "save-picture",
+                        "\u{e792}",
+                        t("另存 PNG 副本", "Save PNG copy"),
+                        "Ctrl+Shift+S",
+                        p,
+                    )
+                    .when(busy, |d| d.opacity(0.45))
+                    .on_click(cx.listener(|s, _, _, cx| s.output_image(Output::Save, cx))),
                 );
         }
         if self.page.partial {
@@ -929,6 +987,50 @@ impl Inspector {
             || self.editable()
         {
             panel = panel.child(self.controls(p, cx));
+            if let Some(action) = state.output {
+                panel = panel.child(
+                    div()
+                        .px_3()
+                        .py_1()
+                        .text_size(px(12.))
+                        .text_color(p.dim)
+                        .child(if action == Output::Save {
+                            t("正在保存…", "Saving…")
+                        } else {
+                            t("正在复制…", "Copying…")
+                        }),
+                );
+            } else if let Some(saved) = state.saved_path.clone() {
+                panel = panel.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .px_3()
+                        .py_1()
+                        .text_size(px(12.))
+                        .text_color(p.active)
+                        .child(t("已保存", "Saved"))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_color(p.ink)
+                                .child(saved.clone()),
+                        )
+                        .child(
+                            icon_button("copy-export-path", "\u{e71b}", p)
+                                .tooltip(crate::native_picker::view::hint(
+                                    t("复制路径", "Copy path"),
+                                    "",
+                                ))
+                                .on_click(move |_, _, cx| {
+                                    cx.write_to_clipboard(ClipboardItem::new_string(saved.clone()))
+                                }),
+                        ),
+                );
+            }
             if let Some(error) = &self.copy_error {
                 panel = panel.child(
                     div()
@@ -1062,6 +1164,36 @@ mod tests {
         assert!(Page::summarize_for(&req, true).edit_token.is_none());
     }
 
+    #[test]
+    fn image_actions_need_the_exact_version_of_the_local_image() {
+        let stamp = "2a".repeat(32);
+        let mut input =
+            serde_json::json!({"kind":"image","pictureStamp":stamp,"width":300,"height":200});
+        assert!(
+            super::Page::summarize_for(&input, false)
+                .picture_stamp
+                .is_none()
+        );
+        assert_eq!(
+            super::Page::summarize_for(&input, true)
+                .picture_stamp
+                .as_deref(),
+            Some(stamp.as_str())
+        );
+        input["kind"] = "pdf".into();
+        assert!(
+            super::Page::summarize_for(&input, true)
+                .picture_stamp
+                .is_none()
+        );
+        input["kind"] = "image".into();
+        input["pictureStamp"] = "incomplete".into();
+        assert!(
+            super::Page::summarize_for(&input, true)
+                .picture_stamp
+                .is_none()
+        );
+    }
     #[test]
     fn full_text_preserves_original_line_endings_for_copy() {
         let text = "第一行\r\nsecond\tcolumn\r\n".repeat(300);

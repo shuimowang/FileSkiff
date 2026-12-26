@@ -410,7 +410,7 @@ fn bindings() -> Vec<Binding> {
     add(
         Scope::Preview,
         review,
-        t("复制文本", "Copy text"),
+        t("复制文本或图片", "Copy text or image"),
         &["Ctrl+C"],
     );
     add(
@@ -421,6 +421,12 @@ fn bindings() -> Vec<Binding> {
     );
     add(Scope::Preview, review, t("保存", "Save"), &["Ctrl+S"]);
     add(Scope::Image, review, t("放大", "Zoom in"), &["+"]);
+    add(
+        Scope::Image,
+        review,
+        t("另存 PNG 副本", "Save PNG copy"),
+        &["Ctrl+Shift+S"],
+    );
     add(Scope::Image, review, t("缩小", "Zoom out"), &["−"]);
     add(
         Scope::Image,

@@ -32,6 +32,7 @@ impl EventEmitter<OpenFull> for Inspector {}
 
 pub(super) struct Inspector {
     dark: bool,
+    roots: Vec<String>,
     full: Option<full::Reader>,
     editor: Option<editor::Draft>,
     copying: bool,
@@ -56,6 +57,7 @@ pub(super) struct Inspector {
 #[derive(Default)]
 struct Page {
     image: Option<Arc<RenderImage>>,
+    picture_stamp: Option<String>,
     badge: String,
     lines: Vec<Line>,
     partial: bool,
@@ -249,6 +251,12 @@ impl Page {
                 }
             }
             Some("image") => {
+                if expanded {
+                    page.picture_stamp = v["pictureStamp"]
+                        .as_str()
+                        .filter(|v| v.len() == 64 && v.bytes().all(|b| b.is_ascii_hexdigit()))
+                        .map(str::to_owned);
+                }
                 if let (Some(w), Some(h)) = (v["width"].as_u64(), v["height"].as_u64()) {
                     page.badge = format!("{w} × {h}");
                 }
@@ -387,9 +395,10 @@ impl Drop for Inspector {
 }
 
 impl Inspector {
-    pub(super) fn new(dark: bool, _roots: Vec<String>, _: &mut Context<Self>) -> Self {
+    pub(super) fn new(dark: bool, roots: Vec<String>, _: &mut Context<Self>) -> Self {
         Self {
             dark,
+            roots,
             full: None,
             editor: None,
             copying: false,

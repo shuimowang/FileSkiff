@@ -18,40 +18,7 @@ pub(super) enum CommandId {
     OpenHere,
 }
 
-fn choose_folder(path: &str, roots: &[String]) -> Result<Option<String>, String> {
-    let mut cmd = Command::new(std::env::current_exe().map_err(|e| e.to_string())?);
-    cmd.args(["--pick-folder", "--json", "--no-dialog"]);
-    if !path.is_empty() && Path::new(path).is_dir() {
-        cmd.args(["--initial-dir", path]);
-    }
-    for root in roots {
-        cmd.args(["--index-root", root]);
-    }
-    let output = cmd
-        .env_remove("FILESKIFF_DIALOG_ORIGIN")
-        .env_remove("FILESKIFF_DIALOG_DIRECT")
-        .env_remove("FILESKIFF_DIALOG_RETURN")
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .map_err(|e| e.to_string())?;
-    let receipt: Value = serde_json::from_slice(&output.stdout).map_err(|e| e.to_string())?;
-    if output.status.code() == Some(1) && receipt["cancelled"] == true {
-        return Ok(None);
-    }
-    if output.status.success()
-        && receipt["ok"] == true
-        && let Some(path) = receipt["paths"][0].as_str()
-        && data::in_scope(path, roots)
-        && Path::new(path).is_dir()
-    {
-        return Ok(Some(path.to_owned()));
-    }
-    Err(receipt["message"]
-        .as_str()
-        .unwrap_or(t("请选择有效的文件夹。", "Choose an existing folder."))
-        .to_string())
-}
+use crate::native_picker::folder_dialog::choose as choose_folder;
 
 impl Board {
     pub(super) fn select_path(

@@ -9,6 +9,7 @@ pub(crate) mod desktop_prompt;
 mod drag_out;
 mod favorites;
 mod filters;
+mod folder_dialog;
 pub(crate) mod folder_sizes;
 mod history_menu;
 mod icons;

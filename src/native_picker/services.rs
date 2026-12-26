@@ -169,26 +169,7 @@ fn input(field: &Entity<InputState>, name: &'static str, p: Palette) -> Div {
         .child(input_field(Input::new(field), p))
 }
 fn pick_folder(storage: &Session, hint: &str) -> Result<Value, String> {
-    let mut cmd = Command::new(std::env::current_exe().map_err(|e| e.to_string())?);
-    cmd.args(["--pick-folder", "--json", "--no-dialog"]);
-    if Path::new(hint).is_dir() {
-        cmd.args(["--initial-dir", hint]);
-    }
-    for root in &storage.roots {
-        cmd.args(["--index-root", root]);
-    }
-    let output = cmd
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|e| e.to_string())?;
-    let data: Value = serde_json::from_slice(&output.stdout).map_err(|e| e.to_string())?;
-    if data["cancelled"] == true {
-        return Ok(Value::Null);
-    }
-    if data["ok"] != true {
-        return Err(string(&data, "message").to_owned());
-    }
-    Ok(data["paths"][0].clone())
+    folder_dialog::choose(hint, &storage.roots).map(|p| p.map_or(Value::Null, Value::String))
 }
 impl Panel {
     pub(super) fn request_monitor_editor(&mut self) {

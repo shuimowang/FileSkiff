@@ -771,6 +771,14 @@ impl Browser {
                 self.search_empty_label()
             } else if self.source == "search" && self.filter.read(cx).value().is_empty() {
                 t("搜索文件名", "Search file names")
+            } else if self.source.is_empty()
+                && self.session.mode == Mode::Folder
+                && self.filter.read(cx).value().is_empty()
+            {
+                t(
+                    "没有子文件夹。可直接选择当前文件夹。",
+                    "No subfolders. You can select the current folder.",
+                )
             } else {
                 t("没有符合条件的项目", "No matching items")
             };

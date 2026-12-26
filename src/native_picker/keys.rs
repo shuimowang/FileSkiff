@@ -102,7 +102,11 @@ const SLOTS: &[(Scope, &str, &[&str])] = &[
         ],
     ),
     (Media, "media", &["K", "M", "J", "L", "[", "]", "R"]),
-    (Image, "image", &["+", "−", "R", "Shift+R", "0"]),
+    (
+        Image,
+        "image",
+        &["+", "−", "R", "Shift+R", "0", "Ctrl+Shift+S"],
+    ),
     (Bin, "bin", &["Ctrl+C", "Delete", "Backspace"]),
     (Shelf, "shelf", &["Delete"]),
     (Picker, "picker", &["Alt+N", "F12"]),
@@ -380,23 +384,24 @@ impl Keymap {
         // older profile already uses one of them, keep the user's binding
         // and leave just the new command unassigned. Explicit conflicts
         // still go through the validation below.
-        for original in [
-            "Ctrl+Shift+Enter",
-            "Ctrl+Space",
-            "Ctrl+K",
-            "Alt+S",
-            "Alt+↓",
-            "Ctrl+Shift+S",
+        for (scope, original) in [
+            (Main, "Ctrl+Shift+Enter"),
+            (Main, "Ctrl+Space"),
+            (Main, "Ctrl+K"),
+            (Main, "Alt+S"),
+            (Main, "Alt+↓"),
+            (Main, "Ctrl+Shift+S"),
+            (Image, "Ctrl+Shift+S"),
         ] {
-            if !obj.contains_key(&storage_key(Main, original))
+            if !obj.contains_key(&storage_key(scope, original))
                 && edits.iter().any(|c| {
-                    overlaps((Main, original), (c.scope, c.original))
+                    overlaps((scope, original), (c.scope, c.original))
                         && c.bound.iter().any(|v| v == original)
                 })
                 && let Some(command) = parse(original)
             {
                 edits.push(Change {
-                    scope: Main,
+                    scope,
                     original,
                     bound: vec![],
                     command,
@@ -769,6 +774,19 @@ mod tests {
         assert_eq!(press(&saved, Main, "Ctrl+K").as_deref(), Some("Ctrl+T"));
     }
 
+    #[test]
+    fn image_export_preserves_existing_custom_shortcuts_and_main_actions() {
+        let map = Keymap::read(&serde_json::json!({"image:R":"Ctrl+Shift+S","main:Ctrl+T":"F1"}));
+        assert_eq!(map.label(Image, "Ctrl+Shift+S"), "");
+        assert_eq!(press(&map, Image, "Ctrl+Shift+S").as_deref(), Some("R"));
+        assert_eq!(press(&map, Main, "F1").as_deref(), Some("Ctrl+T"));
+        assert_eq!(
+            press(&map, Main, "Ctrl+Shift+S").as_deref(),
+            Some("Ctrl+Shift+S")
+        );
+        let saved = Keymap::read(&map.value());
+        assert_eq!(press(&saved, Image, "Ctrl+Shift+S").as_deref(), Some("R"));
+    }
     #[test]
     fn every_slot_is_round_trippable_and_independently_remappable() {
         let original = Keymap::default();

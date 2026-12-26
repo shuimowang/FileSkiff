@@ -366,6 +366,18 @@ pub(crate) fn stop_player() {
 }
 
 fn execute(work: Work, payload: Vec<u8>, stop: &dyn Fn() -> bool) -> Result<Value, String> {
+    execute_with_picture_sink(work, payload, stop, crate::files::copy_picture)
+}
+
+// Decoding and packaging belong to the worker boundary. Only the last step
+// publishes formats to the Windows clipboard; tests can verify every byte in
+// memory without taking ownership of the user's clipboard.
+fn execute_with_picture_sink(
+    work: Work,
+    payload: Vec<u8>,
+    stop: &dyn Fn() -> bool,
+    publish: impl FnOnce(Vec<u8>, Vec<u8>, u32, &dyn Fn() -> bool) -> Result<(), String>,
+) -> Result<Value, String> {
     let player = matches!(work, Work::Player { .. });
     let copy_sequence = matches!(
         work,
@@ -454,7 +466,7 @@ fn execute(work: Work, payload: Vec<u8>, stop: &dyn Fn() -> bool) -> Result<Valu
                         if stop() {
                             return Err(cancelled());
                         }
-                        crate::files::copy_picture(png, dib, sequence, stop)?;
+                        publish(png, dib, sequence, stop)?;
                         return Ok(Value::Null);
                     }
                     edit.verify_output(&bytes)?;
@@ -712,6 +724,70 @@ mod tests {
                 assert!(pdf_work("pdf_text", &invalid).is_err());
             }
         }
+    }
+
+    #[test]
+    #[ignore = "requires a compiled FileSkiff FILESKIFF_COMMAND_TEST_EXE"]
+    fn real_image_worker_delivers_rotated_png_and_dib_to_memory_only() {
+        let exe = std::env::var_os("FILESKIFF_COMMAND_TEST_EXE").unwrap();
+        assert!(Path::new(&exe).is_file());
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("源文件 01.png");
+        let rows = [
+            [255u8, 0, 0, 255],
+            [0, 255, 0, 255],
+            [0, 0, 255, 255],
+            [32, 64, 96, 128],
+            [0, 0, 0, 0],
+            [64, 32, 16, 255],
+        ];
+        let bytes = super::super::picture::encode(&rows.concat(), 3, 2).unwrap();
+        std::fs::write(&source, &bytes).unwrap();
+        let copy = || Work::Picture {
+            path: source.to_str().unwrap().to_owned(),
+            stamp: super::super::picture::fingerprint(&bytes),
+            page: 0,
+            turns: 1,
+            flip: false,
+            raw_pixels: true,
+            edit: Default::default(),
+            destination: None,
+        };
+        let mut got = None;
+        execute_with_picture_sink(copy(), vec![], &|| false, |png, dib, _, stop| {
+            assert!(!stop());
+            got = Some((png, dib));
+            Ok(())
+        })
+        .unwrap();
+        let (png, dib) = got.unwrap();
+        let expected = [rows[3], rows[0], rows[4], rows[1], rows[5], rows[2]].concat();
+        let mut reader = png::Decoder::new(std::io::Cursor::new(&png))
+            .read_info()
+            .unwrap();
+        let mut rgba = vec![0; expected.len()];
+        let header = reader.next_frame(&mut rgba).unwrap();
+        assert_eq!((header.width, header.height), (2, 3));
+        assert_eq!(&rgba, &expected);
+        assert_eq!(dib.len(), 124 + rgba.len());
+        assert_eq!(&dib[4..8], &2i32.to_le_bytes());
+        assert_eq!(&dib[8..12], &(-3i32).to_le_bytes());
+        for ([r, g, b, a], bgra) in expected
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(dib[124..].as_chunks::<4>().0)
+        {
+            assert_eq!(bgra, &[*b, *g, *r, *a]);
+        }
+        assert_eq!(std::fs::read(&source).unwrap(), bytes);
+        std::fs::write(&source, b"changed").unwrap();
+        assert!(
+            execute_with_picture_sink(copy(), vec![], &|| false, |_, _, _, _| panic!(
+                "stale image delivered"
+            ))
+            .is_err()
+        );
     }
 
     #[test]
