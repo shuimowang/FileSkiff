@@ -302,8 +302,38 @@ impl Inspector {
         .detach();
         cx.notify();
     }
-    fn page_by(&mut self, next: bool, cx: &mut Context<Self>) {
+    pub(super) fn reset_pdf_frame(&mut self, cx: &mut Context<Self>) {
+        if let Some(r) = &mut self.full {
+            r.revision = r.revision.wrapping_add(1);
+            r.pending = false;
+            r.turns = 0;
+            r.wanted_turns = 0;
+            if let Some(old) = r.rotated.take() {
+                cx.drop_image(old, None);
+            }
+            r.reset_frame();
+        }
+    }
+    pub(super) fn set_pdf_matches(&mut self, positions: Vec<usize>, cx: &mut Context<Self>) {
+        let Some(r) = self.full.as_mut().filter(|v| v.query.is_some()) else {
+            return;
+        };
+        r.current = 0;
+        r.matches = positions;
+        if let Some(&page) = r.matches.first() {
+            self.pdf_page(page, cx)
+        }
+    }
+    pub(super) fn page_by(&mut self, next: bool, cx: &mut Context<Self>) {
         if self.loading {
+            return;
+        }
+        if self.page.pdf_stamp.is_some() {
+            let i = self.pdf.pending.unwrap_or(self.page.current);
+            let next = if next { i + 1 } else { i.saturating_sub(1) };
+            if i != next && next < self.page.total {
+                self.pdf_page(next, cx);
+            }
             return;
         }
         if self.page.total > 1 {
@@ -328,6 +358,10 @@ impl Inspector {
         }
     }
     fn copy_text(&mut self, cx: &mut Context<Self>) {
+        if self.page.pdf_stamp.is_some() {
+            self.copy_pdf_page(cx);
+            return;
+        }
         if self.member.is_none() && self.page.copy_source {
             self.copy_source(cx);
             return;
@@ -345,6 +379,15 @@ impl Inspector {
         reader.current = 0;
         reader.matches.clear();
         reader.query_rev = reader.query_rev.wrapping_add(1);
+        if self.page.pdf_stamp.is_some() {
+            let text = reader
+                .query
+                .as_ref()
+                .map(|f| f.read(cx).value().trim().to_owned())
+                .unwrap_or_default();
+            self.find_pdf(text, cx);
+            return;
+        }
         let token = reader.query_rev;
         let epoch = self.epoch.load(Ordering::Relaxed);
         let rows = self.page.search_rows.clone();
@@ -393,7 +436,7 @@ impl Inspector {
         .detach();
     }
     fn open_find(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if self.page.lines.is_empty() {
+        if self.page.lines.is_empty() && self.page.pdf_stamp.is_none() {
             return;
         }
         let reader = self.full.as_mut().unwrap();
@@ -414,7 +457,8 @@ impl Inspector {
         });
         cx.notify();
     }
-    fn close_find(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn close_find(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.clear_pdf_search();
         let reader = self.full.as_mut().unwrap();
         if let Some(old) = reader.restore.take() {
             old.focus(w, cx);
@@ -434,6 +478,12 @@ impl Inspector {
             } else {
                 (reader.current + 1) % n
             };
+            if self.page.pdf_stamp.is_some() {
+                let target = reader.matches[reader.current];
+                self.pdf_page(target, cx);
+                cx.notify();
+                return;
+            }
             reader
                 .lines
                 .scroll_to_item(reader.matches[reader.current], ScrollStrategy::Center);
@@ -455,6 +505,12 @@ impl Inspector {
             if editing {
                 return scope == Scope::Preview && slot == "Ctrl+S";
             }
+            if scope == Scope::Preview && slot == "Ctrl+G" {
+                return self.page.pdf_stamp.is_some() && self.page.total > 1;
+            }
+            if self.pdf.jump.is_some() {
+                return false;
+            }
             if typing {
                 return scope == Scope::Preview && matches!(slot, "Ctrl+F" | "F3" | "Shift+F3");
             }
@@ -468,8 +524,12 @@ impl Inspector {
                 }
                 Scope::Preview => match slot {
                     "Ctrl+S" => false,
-                    "Ctrl+F" => !self.page.lines.is_empty(),
-                    "Ctrl+C" => !self.page.lines.is_empty() || self.can_output_image(),
+                    "Ctrl+F" => !self.page.lines.is_empty() || self.page.pdf_stamp.is_some(),
+                    "Ctrl+C" => {
+                        !self.page.lines.is_empty()
+                            || self.can_output_image()
+                            || self.page.pdf_stamp.is_some()
+                    }
                     "Ctrl+E" => self.editable(),
                     "F3" | "Shift+F3" => query.is_some(),
                     "PageUp" | "PageDown" => self.page.total > 1 || !self.page.lines.is_empty(),
@@ -504,7 +564,18 @@ impl Inspector {
         let m = e.keystroke.modifiers;
         let ctrl = m.control && !m.shift && !m.alt && !m.platform;
         let plain = !m.control && !m.alt && !m.platform;
-        if key == "f" && ctrl && !self.page.lines.is_empty() {
+        if key == "g" && ctrl && self.page.pdf_stamp.is_some() && self.page.total > 1 {
+            self.start_jump(w, cx);
+        } else if self.pdf.jump.is_some() {
+            if key == "escape" {
+                self.end_jump(w, cx);
+                cx.stop_propagation();
+            }
+            return true;
+        } else if key == "f"
+            && ctrl
+            && (!self.page.lines.is_empty() || self.page.pdf_stamp.is_some())
+        {
             self.open_find(w, cx);
         } else if reader.query.is_some() && key == "escape" {
             self.close_find(w, cx);
@@ -521,8 +592,13 @@ impl Inspector {
                 self.close_find(w, cx);
                 self.edit_text(w, cx);
             }
-        } else if key == "c" && ctrl && !self.page.lines.is_empty() {
-            self.copy_text(cx);
+        } else if key == "c"
+            && ctrl
+            && (!self.page.lines.is_empty() || self.page.pdf_stamp.is_some())
+        {
+            if !e.is_held {
+                self.copy_text(cx);
+            }
         } else if key == "c" && ctrl && self.can_output_image() {
             if !e.is_held {
                 self.output_image(Output::Copy, cx);
@@ -572,7 +648,8 @@ impl Inspector {
     fn controls(&self, p: Palette, cx: &Context<Self>) -> Div {
         let state = self.full.as_ref().unwrap();
         let image = self.page.image.is_some();
-        let has_text = !self.page.lines.is_empty();
+        let pdf = self.page.pdf_stamp.is_some();
+        let has_text = !self.page.lines.is_empty() || pdf;
         let mut bar = div()
             .flex()
             .items_center()
@@ -667,17 +744,41 @@ impl Inspector {
         if has_text {
             bar = bar
                 .child(
-                    tool("find", "\u{e721}", t("查找", "Find"), "Ctrl+F", p)
-                        .on_click(cx.listener(|s, _, w, cx| s.open_find(w, cx))),
+                    tool(
+                        "find",
+                        "\u{e721}",
+                        if pdf {
+                            t("在 PDF 中查找", "Find in PDF")
+                        } else {
+                            t("查找", "Find")
+                        },
+                        "Ctrl+F",
+                        p,
+                    )
+                    .on_click(cx.listener(|s, _, w, cx| s.open_find(w, cx))),
                 )
                 .child(
                     tool(
                         "copy-text",
-                        if self.copied { "\u{e73e}" } else { "\u{e8c8}" },
-                        t("复制文本", "Copy text"),
+                        if self.copying {
+                            "\u{e823}"
+                        } else if self.copied {
+                            "\u{e73e}"
+                        } else {
+                            "\u{e8c8}"
+                        },
+                        if pdf {
+                            t("复制本页文字", "Copy page text")
+                        } else {
+                            t("复制文本", "Copy text")
+                        },
                         "Ctrl+C",
                         p,
                     )
+                    .when(self.copied, |d| d.text_color(p.active))
+                    .when(self.copying || self.pdf.pending.is_some(), |d| {
+                        d.opacity(0.5)
+                    })
                     .on_click(cx.listener(|s, _, _, cx| s.copy_text(cx))),
                 );
         }
@@ -997,6 +1098,16 @@ impl Inspector {
             || self.editable()
         {
             panel = panel.child(self.controls(p, cx));
+            if self.pdf.jump_invalid {
+                panel = panel.child(
+                    div()
+                        .px_3()
+                        .py_1()
+                        .text_color(p.danger)
+                        .text_size(px(12.))
+                        .child(t("PDF 页码超出范围。", "PDF page out of range.")),
+                );
+            }
             if let Some(action) = state.output {
                 panel = panel.child(
                     div()
@@ -1124,6 +1235,11 @@ impl Inspector {
                         .on_click(cx.listener(|s, _, w, cx| s.close_find(w, cx))),
                     ),
             );
+        }
+        if state.query.is_some()
+            && let Some(summary) = self.pdf_context(state.current, p)
+        {
+            panel = panel.child(summary);
         }
         if self.page.image.is_none() && self.page.lines.is_empty() {
             return panel.child(self.metadata(p));

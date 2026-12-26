@@ -272,7 +272,15 @@ impl Inspector {
         self.copy_error = None;
         self.copied = false;
         let ticket = self.epoch.load(Ordering::Relaxed);
-        let op = cx.background_spawn(async move { previews::copy_text(&path) });
+        let version = self.epoch.clone();
+        let sequence = crate::files::clipboard_sequence();
+        let op = cx.background_spawn(async move {
+            previews::copy_text(&path, || {
+                version.load(Ordering::Relaxed) == ticket
+                    && sequence != 0
+                    && crate::files::clipboard_sequence() == sequence
+            })
+        });
         cx.spawn(async move |this, cx| {
             let result = op.await;
             let _ = this.update(cx, |s, cx| {

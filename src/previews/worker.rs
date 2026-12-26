@@ -89,7 +89,7 @@ enum Work {
     },
 }
 
-pub(super) fn failed() -> String {
+pub(crate) fn failed() -> String {
     t(
         "预览未能完成，请重试或用默认程序打开。",
         "Preview failed. Retry or open the file in its default app.",

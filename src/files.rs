@@ -917,6 +917,10 @@ pub fn recycle(paths: &[String], retry: Option<&[String]>) -> Result<serde_json:
 }
 
 pub fn copy_text(text: &str) -> Result<(), String> {
+    copy_text_if(text, || true)
+}
+
+pub(crate) fn copy_text_if(text: &str, valid: impl Fn() -> bool) -> Result<(), String> {
     if text.contains('\0') {
         return Err(t(
             "剪贴板文本含有无效字符。",
@@ -925,7 +929,7 @@ pub fn copy_text(text: &str) -> Result<(), String> {
         .to_owned());
     }
     let bytes: Vec<u8> = wide(text).into_iter().flat_map(u16::to_le_bytes).collect();
-    Clipboard::write(&[(13, bytes)])
+    Clipboard::write_if(&[(13, bytes)], valid)
 }
 
 pub(crate) fn clipboard_sequence() -> u32 {
@@ -1091,8 +1095,8 @@ impl Clipboard {
         let _clipboard = Self::open()?;
         if !valid() {
             return Err(t(
-                "剪贴板内容已变化，请重新复制图片。",
-                "The clipboard changed. Copy the image again.",
+                "剪贴板内容已变化，请重新复制。",
+                "The clipboard changed. Copy again.",
             )
             .into());
         }

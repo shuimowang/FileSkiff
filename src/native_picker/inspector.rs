@@ -4,6 +4,7 @@ mod editor;
 mod full;
 mod links;
 mod member;
+mod pdf;
 use super::media::{self, Player};
 use member::MemberSource;
 
@@ -37,6 +38,7 @@ pub(super) struct LinkLocation {
 impl EventEmitter<LinkLocation> for Inspector {}
 
 pub(super) struct Inspector {
+    pdf: pdf::Document,
     dark: bool,
     roots: Vec<String>,
     full: Option<full::Reader>,
@@ -62,6 +64,7 @@ pub(super) struct Inspector {
 
 #[derive(Default)]
 struct Page {
+    pdf_stamp: Option<String>,
     link: Vec<links::LinkProperty>,
     locating: Option<usize>,
     link_copied: Option<usize>,
@@ -222,6 +225,17 @@ impl Page {
             ..Self::default()
         };
         match v["kind"].as_str() {
+            Some("pdf") => {
+                page.badge = "PDF".into();
+                page.pdf_stamp = v["pdfStamp"]
+                    .as_str()
+                    .filter(|v| {
+                        v.len() == 64
+                            && v.bytes()
+                                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+                    })
+                    .map(str::to_owned);
+            }
             Some("text" | "web") => {
                 let raw = v["text"].as_str().unwrap_or_default();
                 page.badge = v["encoding"].as_str().unwrap_or_default().to_string();
@@ -363,10 +377,17 @@ impl Page {
         stop: &dyn Fn() -> bool,
     ) -> Result<Self, String> {
         let (command, args) = if let Some(stamp) = stamp {
-            (
-                "sheet_page",
-                json!({"path":row.path,"sheet":index,"start":0,"stamp":stamp}),
-            )
+            if row.name.to_ascii_lowercase().ends_with(".pdf") {
+                (
+                    "pdf_page",
+                    json!({"path":row.path,"page":index,"stamp":stamp,"edge":if expanded {1750} else {760}}),
+                )
+            } else {
+                (
+                    "sheet_page",
+                    json!({"path":row.path,"sheet":index,"start":0,"stamp":stamp}),
+                )
+            }
         } else {
             (
                 "preview",
@@ -424,6 +445,7 @@ impl Drop for Inspector {
 impl Inspector {
     pub(super) fn new(dark: bool, roots: Vec<String>, _: &mut Context<Self>) -> Self {
         Self {
+            pdf: Default::default(),
             dark,
             roots,
             full: None,
@@ -581,6 +603,7 @@ impl Inspector {
         }
     }
     fn fetch(&mut self, index: usize, stamp: Option<String>, cx: &mut Context<Self>) {
+        self.pdf = Default::default();
         let epoch = self.epoch.clone();
         let ticket = epoch.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
         self.reset_full(cx);
@@ -874,7 +897,7 @@ impl Inspector {
     }
 
     fn page_buttons(&self, p: Palette, cx: &Context<Self>) -> Div {
-        let n = self.page.current;
+        let n = self.pdf.pending.unwrap_or(self.page.current);
         let total = self.page.total;
         let mut nav = div()
             .flex()
@@ -902,12 +925,12 @@ impl Inspector {
                         ))
                         .when(n == 0, |d| d.opacity(0.35))
                         .on_click(cx.listener(|s, _, _, cx| {
-                            if !s.loading && s.page.current > 0 {
-                                s.fetch(s.page.current - 1, s.page.sheet_stamp.clone(), cx);
+                            if s.page.total > 1 {
+                                s.page_by(false, cx)
                             }
                         })),
                 )
-                .child(format!("{} / {}", n + 1, total))
+                .child(self.page_number(n, total, p, cx))
                 .child(
                     icon_button("next-page", "\u{e76c}", p)
                         .tooltip(crate::native_picker::view::hint_in(
@@ -917,8 +940,8 @@ impl Inspector {
                         ))
                         .when(n + 1 >= total, |d| d.opacity(0.35))
                         .on_click(cx.listener(|s, _, _, cx| {
-                            if !s.loading && s.page.current + 1 < s.page.total {
-                                s.fetch(s.page.current + 1, s.page.sheet_stamp.clone(), cx);
+                            if s.page.total > 1 {
+                                s.page_by(true, cx)
                             }
                         })),
                 );

@@ -201,7 +201,7 @@ fn editable_file(path: &Path) -> bool {
     is_text(path, &ext)
 }
 
-pub fn copy_text(path: &str) -> Result<(), String> {
+pub fn copy_text(path: &str, valid: impl Fn() -> bool) -> Result<(), String> {
     let path = Path::new(path);
     if !editable_file(path) {
         return Err(t(
@@ -222,7 +222,7 @@ pub fn copy_text(path: &str) -> Result<(), String> {
     if looks_binary(&decoded.text) {
         return Err(t("检测到二进制内容。", "This file contains binary data.").into());
     }
-    crate::files::copy_text(&decoded.text)
+    crate::files::copy_text_if(&decoded.text, valid)
 }
 
 // Only accept a freshly created staging file here, never the user's handle.

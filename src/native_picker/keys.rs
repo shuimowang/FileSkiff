@@ -98,7 +98,7 @@ const SLOTS: &[(Scope, &str, &[&str])] = &[
         "preview",
         &[
             "←", "→", "↑", "↓", "Home", "End", "F11", "PageUp", "PageDown", "Ctrl+F", "F3",
-            "Shift+F3", "Ctrl+C", "Ctrl+E", "Ctrl+S",
+            "Shift+F3", "Ctrl+C", "Ctrl+E", "Ctrl+S", "Ctrl+G",
         ],
     ),
     (Media, "media", &["K", "M", "J", "L", "[", "]", "R"]),
@@ -395,6 +395,7 @@ impl Keymap {
             (Main, "Alt+↓"),
             (Main, "Ctrl+Shift+S"),
             (Image, "Ctrl+Shift+S"),
+            (Preview, "Ctrl+G"),
         ] {
             if !obj.contains_key(&storage_key(scope, original))
                 && edits.iter().any(|c| {

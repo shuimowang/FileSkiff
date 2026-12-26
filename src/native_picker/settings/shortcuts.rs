@@ -392,6 +392,12 @@ fn bindings() -> Vec<Binding> {
     add(
         Scope::Preview,
         review,
+        t("跳转到页", "Go to page"),
+        &["Ctrl+G"],
+    );
+    add(
+        Scope::Preview,
+        review,
         t("查找文本", "Find in text"),
         &["Ctrl+F"],
     );
