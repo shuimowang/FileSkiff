@@ -4,7 +4,7 @@ use crate::i18n::t;
 use gpui::{Bounds, DisplayId, Pixels, Window, point, px, size};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows_sys::Win32::{
-    Foundation::{HWND, RECT},
+    Foundation::{HWND, POINT, RECT},
     Graphics::{
         Dwm::{DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute},
         Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow},
@@ -14,9 +14,10 @@ use windows_sys::Win32::{
         HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI},
         Input::KeyboardAndMouse::{SetActiveWindow, SetFocus},
         WindowsAndMessaging::{
-            GWL_EXSTYLE, GetForegroundWindow, GetWindowLongW, GetWindowRect,
-            GetWindowThreadProcessId, IsWindowVisible, SW_SHOW, SWP_NOACTIVATE, SWP_NOZORDER,
-            SetForegroundWindow, SetWindowPos, ShowWindow, WS_EX_TOPMOST,
+            GA_ROOT, GWL_EXSTYLE, GetAncestor, GetForegroundWindow, GetWindowLongW, GetWindowRect,
+            GetWindowThreadProcessId, HWND_TOP, IsWindowVisible, SW_SHOW, SWP_NOACTIVATE,
+            SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow,
+            SetWindowPos, ShowWindow, WS_EX_TOPMOST, WindowFromPoint,
         },
     },
 };
@@ -45,6 +46,49 @@ pub(super) struct Target {
     pub display: DisplayId,
     frame: RECT,
     scale: f32,
+}
+
+// Foreground input and stacking order are independent. In particular after
+// detaching thread input the keyboard can be in FileSkiff while the native
+// dialog still covers the picker. Raise only our own active, non-topmost
+// window once. The original stays untouched and remains the fallback.
+fn reveal_picker(child: HWND, host: HWND) -> bool {
+    unsafe {
+        if child.is_null()
+            || host.is_null()
+            || child == host
+            || GetForegroundWindow() != child
+            || GetWindowThreadProcessId(child, std::ptr::null_mut()) != GetCurrentThreadId()
+            || IsWindowVisible(child) == 0
+            || IsWindowVisible(host) == 0
+            || GetWindowLongW(host, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST != 0
+            || SetWindowPos(
+                child,
+                HWND_TOP,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+            ) == 0
+        {
+            return false;
+        }
+        let mut common = RECT::default();
+        let (mut picker, mut original) = (RECT::default(), RECT::default());
+        if GetWindowRect(host, &mut original) == 0
+            || GetWindowRect(child, &mut picker) == 0
+            || windows_sys::Win32::Graphics::Gdi::IntersectRect(&mut common, &picker, &original)
+                == 0
+        {
+            return false;
+        }
+        let point = POINT {
+            x: common.left.midpoint(common.right),
+            y: common.top.midpoint(common.bottom),
+        };
+        GetAncestor(WindowFromPoint(point), GA_ROOT) != host && GetForegroundWindow() == child
+    }
 }
 
 // Work in physical coordinates until handing the initial bounds to GPUI.
@@ -252,8 +296,7 @@ impl Target {
             {
                 return false;
             }
-            GetForegroundWindow() == child
-                && IsWindowVisible(child) != 0
+            reveal_picker(child, host)
                 && crate::background::remember_picker_pair(child as isize, self.host)
         }
     }

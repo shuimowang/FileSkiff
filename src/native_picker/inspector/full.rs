@@ -15,6 +15,7 @@ pub(super) struct Reader {
     grip: Option<Point<Pixels>>,
     viewport: std::rc::Rc<std::cell::Cell<Bounds<Pixels>>>,
     turns: u8,
+    wanted_turns: u8,
     revision: u64,
     pub(super) rotated: Option<Arc<RenderImage>>,
     query: Option<Entity<InputState>>,
@@ -34,6 +35,7 @@ impl Default for Reader {
             grip: None,
             viewport: Default::default(),
             turns: 0,
+            wanted_turns: 0,
             revision: 0,
             rotated: None,
             query: None,
@@ -112,41 +114,44 @@ impl Page {
 }
 
 fn rotate_pixels(src: &[u8], w: usize, h: usize, turns: u8) -> Option<(Vec<u8>, usize, usize)> {
-    if w == 0 || h == 0 || w.max(h) > 2400 || w * h * 4 != src.len() {
+    if w == 0 || h == 0 || w.max(h) > 2400 || w * h * 4 != src.len() || !(1..=3).contains(&turns) {
         return None;
     }
+    // RenderImage and the GPUI atlas both use BGRA. A rotation is a
+    // permutation of complete pixels; don't encode/decode a PNG to do it.
     let mut out = vec![0; src.len()];
-    for y in 0..h {
+    let (pixels, _) = src.as_chunks::<4>();
+    let (dest, _) = out.as_chunks_mut::<4>();
+    if turns == 2 {
+        for (to, from) in dest.iter_mut().zip(pixels.iter().rev()) {
+            *to = *from;
+        }
+        return Some((out, w, h));
+    }
+    // Traverse short strips to keep the transpose inside the CPU cache.
+    for top in (0..h).step_by(32) {
+        let bottom = h.min(top + 32);
         for x in 0..w {
-            let from = (y * w + x) * 4;
-            let to = match turns {
-                1 => x * h + (h - 1 - y),
-                2 => (h - 1 - y) * w + (w - 1 - x),
-                3 => (w - 1 - x) * h + y,
-                _ => return None,
-            } * 4;
-            let [b, g, r, a] = src[from..from + 4] else {
-                unreachable!()
-            };
-            out[to..to + 4].copy_from_slice(&[r, g, b, a]);
+            let line = if turns == 1 { x } else { w - 1 - x };
+            let row = &mut dest[line * h..(line + 1) * h];
+            for y in top..bottom {
+                row[if turns == 1 { h - 1 - y } else { y }] = pixels[y * w + x];
+            }
         }
     }
-    Some(if turns == 2 { (out, w, h) } else { (out, h, w) })
+    Some((out, h, w))
 }
 
-fn rotate(source: &RenderImage, turns: u8, renderer: SvgRenderer) -> Option<Arc<RenderImage>> {
+fn rotate(source: &RenderImage, turns: u8) -> Option<Arc<RenderImage>> {
     let size = source.size(0);
-    let (rgba, w, h) = rotate_pixels(
+    let (bgra, w, h) = rotate_pixels(
         source.as_bytes(0)?,
         size.width.0 as usize,
         size.height.0 as usize,
         turns,
     )?;
-    let output = crate::previews::encode_rgba_png(&rgba, w as u32, h as u32).ok()?;
-    drop(rgba);
-    Image::from_bytes(ImageFormat::Png, output)
-        .to_image_data(renderer)
-        .ok()
+    let bitmap = image::RgbaImage::from_raw(w as u32, h as u32, bgra)?;
+    Some(Arc::new(RenderImage::new([image::Frame::new(bitmap)])))
 }
 
 impl Inspector {
@@ -190,6 +195,7 @@ impl Inspector {
                 cx.drop_image(rotated, None);
             }
             reader.turns = 0;
+            reader.wanted_turns = 0;
             reader.pending = false;
             reader.revision = reader.revision.wrapping_add(1);
         } else {
@@ -206,16 +212,27 @@ impl Inspector {
         cx.notify();
     }
     fn rotate(&mut self, step: u8, cx: &mut Context<Self>) {
+        if let Some(reader) = self.full.as_mut()
+            && self.page.image.is_some()
+        {
+            reader.wanted_turns = (reader.wanted_turns + step) % 4;
+            self.apply_rotation(cx);
+        }
+    }
+
+    // Keep at most one raster job active. A second press still counts,
+    // even when it arrives while the first job is in progress.
+    fn apply_rotation(&mut self, cx: &mut Context<Self>) {
         let Some(reader) = &mut self.full else {
             return;
         };
         let Some(image) = self.page.image.clone() else {
             return;
         };
-        if reader.pending {
+        if reader.pending || reader.turns == reader.wanted_turns {
             return;
         }
-        let turns = (reader.turns + step) % 4;
+        let turns = reader.wanted_turns;
         if turns == 0 {
             if let Some(old) = reader.rotated.take() {
                 cx.drop_image(old, None);
@@ -229,8 +246,7 @@ impl Inspector {
         reader.revision = reader.revision.wrapping_add(1);
         let token = reader.revision;
         let epoch = self.epoch.load(Ordering::Relaxed);
-        let renderer = cx.svg_renderer();
-        let task = cx.background_spawn(async move { rotate(&image, turns, renderer) });
+        let task = cx.background_spawn(async move { rotate(&image, turns) });
         cx.spawn(async move |this, cx| {
             let rotated = task.await;
             let _ = this.update(cx, |s, cx| {
@@ -241,6 +257,14 @@ impl Inspector {
                     return;
                 }
                 reader.pending = false;
+                if reader.wanted_turns != turns {
+                    // An intermediate frame would briefly show a direction the
+                    // user already skipped. Start at most one follow-up job.
+                    drop(rotated);
+                    s.apply_rotation(cx);
+                    cx.notify();
+                    return;
+                }
                 if let Some(image) = rotated {
                     if let Some(old) = reader.rotated.replace(image) {
                         cx.drop_image(old, None);
@@ -248,6 +272,7 @@ impl Inspector {
                     reader.turns = turns;
                     reader.reset_frame();
                 } else {
+                    reader.wanted_turns = reader.turns;
                     s.error = Some(t("无法显示预览", "Preview could not be displayed").to_owned());
                 }
                 cx.notify();
@@ -548,12 +573,18 @@ impl Inspector {
                         "R",
                         p,
                     )
-                    .when(state.pending, |d| d.opacity(0.4))
+                    .when(state.pending, |d| d.text_color(p.active))
                     .on_click(cx.listener(|s, _, _, cx| s.rotate(1, cx))),
                 )
                 .child(
-                    tool("fit", "\u{e9a6}", t("适应窗口", "Fit to window"), "0", p)
-                        .on_click(cx.listener(|s, _, _, cx| s.zoom(0., cx))),
+                    tool(
+                        "fit",
+                        "\u{e9a6}",
+                        t("重置缩放和旋转", "Reset zoom and rotation"),
+                        "0",
+                        p,
+                    )
+                    .on_click(cx.listener(|s, _, _, cx| s.zoom(0., cx))),
                 );
         }
         if self.page.partial {
@@ -1006,7 +1037,12 @@ mod tests {
         ];
         let (result, w, h) = rotate_pixels(&src, 3, 2, 1).unwrap();
         assert_eq!((w, h), (2, 3));
-        assert_eq!(&result[0..8], &[15, 14, 13, 16, 3, 2, 1, 4]);
+        assert_eq!(&result[0..8], &[13, 14, 15, 16, 1, 2, 3, 4]);
+        assert_eq!(rotate_pixels(&result, w, h, 3).unwrap().0, src);
+        let (twice, w2, h2) = rotate_pixels(&result, w, h, 1).unwrap();
+        assert_eq!((w2, h2), (3, 2));
+        assert_eq!(rotate_pixels(&src, 3, 2, 2).unwrap().0, twice);
+        assert_eq!(rotate_pixels(&twice, w2, h2, 2).unwrap().0, src);
         assert_eq!(&src[..4], &[1, 2, 3, 4]);
         assert!(rotate_pixels(&src, 3, 3, 1).is_none());
         assert!(rotate_pixels(&[], 60000, 60000, 2).is_none());
