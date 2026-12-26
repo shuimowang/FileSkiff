@@ -496,6 +496,14 @@ impl Browser {
                     return;
                 }
                 b.archives.job = None;
+                if kind == TaskKind::List
+                    && result.is_ok()
+                    && let Some(archive) = b.archives.draft.as_ref().filter(|d| d.listing.browsing)
+                    && let Some(path) = archive.paths.first()
+                {
+                    b.record_visit(path, false, cx);
+                    b.dirty |= b.source == "recent";
+                }
                 let Some(d) = b.archives.draft.as_mut() else {
                     return;
                 };

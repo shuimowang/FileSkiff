@@ -171,6 +171,31 @@ pub(crate) fn request(storage: &Path, args: &Value) -> Result<Value, String> {
             history.enabled = value;
             changed
         }
+        "forget" => {
+            // Clear the references the user reviewed. A new visit from
+            // another window (even at the same path) must survive.
+            let items = args["items"]
+                .as_array()
+                .filter(|v| !v.is_empty() && v.len() <= LIMIT)
+                .ok_or_else(invalid)?;
+            let mut wanted = std::collections::HashMap::with_capacity(items.len());
+            for item in items {
+                let path = item["path"]
+                    .as_str()
+                    .filter(|s| valid(s))
+                    .ok_or_else(invalid)?;
+                let time = item["time"]
+                    .as_i64()
+                    .filter(|t| *t >= 0)
+                    .ok_or_else(invalid)?;
+                wanted.insert(files::path_key(Path::new(path)), time);
+            }
+            let before = history.items.len();
+            history.items.retain(|item| {
+                wanted.get(&files::path_key(Path::new(&item.path))) != Some(&item.time)
+            });
+            before != history.items.len()
+        }
         "record" | "remove" => {
             let name = args["path"]
                 .as_str()
@@ -242,6 +267,30 @@ mod tests {
         assert!(list["items"][0]["time"].as_i64().unwrap() > 0);
         assert!(entries(two.path())["items"].as_array().unwrap().is_empty());
         assert!(owns(&File::open(root.join(FILE_NAME)).unwrap()));
+    }
+
+    #[test]
+    fn forget_only_removes_reviewed_references_and_cannot_delete_real_items() {
+        let dir = tempfile::tempdir().unwrap();
+        let original = dir.path().join("未改动.txt");
+        fs::write(&original, "original").unwrap();
+        let root = dir.path();
+        add(root, original.to_str().unwrap(), false);
+        add(root, r"F:\others", true);
+        let mut old = entries(root)["items"].clone();
+        let previous = old[0]["time"].as_i64().unwrap();
+        old[0]["time"] = json!(previous - 1);
+        add(root, r"E:\new", true);
+        let snapshot = entries(root);
+        let mut bad = old.clone();
+        bad[0]["path"] = json!("invalid");
+        assert!(request(root, &json!({"action":"forget","items":bad})).is_err());
+        assert_eq!(entries(root), snapshot);
+        let after = request(root, &json!({"action":"forget","items":old})).unwrap();
+        assert_eq!(after["items"].as_array().unwrap().len(), 2);
+        assert_eq!(after["items"][0]["path"], r"E:\new");
+        assert_eq!(after["items"][1]["path"], r"F:\others");
+        assert_eq!(fs::read_to_string(&original).unwrap(), "original");
     }
 
     #[test]

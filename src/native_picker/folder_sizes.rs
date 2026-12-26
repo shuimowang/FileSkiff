@@ -247,6 +247,9 @@ impl Browser {
         }
     }
     pub(super) fn selection_size(&self) -> String {
+        if self.source == "recent" {
+            return String::new();
+        }
         let mut sum = 0u64;
         let mut known = true;
         let mut pending = false;

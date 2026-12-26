@@ -26,6 +26,7 @@ pub(crate) mod media;
 mod ops;
 mod placement;
 mod quick_view;
+mod recent_items;
 mod row_metrics;
 mod selection;
 mod services;
@@ -514,6 +515,7 @@ struct Browser {
     journal: journal::State,
     search: filters::Search,
     bin: trash::State,
+    recent: recent_items::State,
     marquee: Option<marquee::Band>,
     ops: ops::State,
     favorites: favorites::State,
@@ -687,6 +689,7 @@ impl Browser {
             archives: archives::State::new(window, cx),
             search: filters::Search::new(window, cx),
             bin: trash::State::new(&session),
+            recent: Default::default(),
             marquee: None,
             favorites: favorites::State::new(
                 &session.storage,
@@ -854,6 +857,11 @@ impl Browser {
         }
         self.shown.clear();
         self.search.cancel_request();
+        if self.source == "recent" {
+            self.read_recent(ticket, w, cx);
+            return;
+        }
+        self.recent.leave();
         if self.source == "search" {
             self.load_index_page(w, cx, ticket);
             return;
@@ -918,6 +926,12 @@ impl Browser {
         cx: &mut Context<Self>,
     ) {
         self.busy = false;
+        if std::mem::take(&mut self.recent.record_new_tab)
+            && result.is_ok()
+            && self.source.is_empty()
+        {
+            self.record_visit(&self.session.path, true, cx);
+        }
         self.rows = match result {
             Ok(list) => list,
             Err(message) => {
@@ -998,8 +1012,16 @@ impl Browser {
     fn filter_title(source: &str) -> &'static str {
         match source {
             "" => t("筛选当前目录", "Filter this folder"),
+            "recent" => t("搜索名称或路径", "Search names or paths"),
             "search" => t("搜索文件名", "Search file names"),
             _ => t("筛选", "Filter"),
+        }
+    }
+    pub(super) fn virtual_location(&self) -> Option<(&'static str, &'static str)> {
+        match self.source.as_str() {
+            "recent" => Some((t("最近", "Recent"), "\u{e81c}")),
+            "bin" => Some((t("回收站", "Recycle Bin"), "\u{e74d}")),
+            _ => None,
         }
     }
     fn refilter(&mut self, w: &mut Window, cx: &mut Context<Self>) {
@@ -1010,6 +1032,13 @@ impl Browser {
             return;
         }
         let value = self.filter.read(cx).value();
+        if self.source == "recent" {
+            self.recent
+                .arrange(&self.rows, &mut self.shown, value.as_ref());
+            self.scroll.scroll_to_item(0, ScrollStrategy::Top);
+            cx.notify();
+            return;
+        }
         // Search and virtual sources can append rows within one generation.
         let generation = self.source.is_empty().then_some(self.generation);
         let narrowed = self.name_filter.apply(
@@ -1218,6 +1247,13 @@ impl Browser {
     ) {
         self.history_menu = None;
         self.leave_name_parent();
+        self.recent.record_new_tab = false;
+        if ready.is_some()
+            && v.source.is_empty()
+            && (!self.source.is_empty() || self.session.path != v.path)
+        {
+            self.record_visit(&v.path, true, cx);
+        }
         self.session.path = v.path.clone();
         self.source = v.source;
         self.search.restore(v.search, w, cx);
@@ -1551,7 +1587,12 @@ impl Browser {
                         }
                     }
                     Ok(Opened::Recycled) => cx.emit(PaneEvent::Refresh),
-                    Ok(Opened::Launched) => {}
+                    Ok(Opened::Launched) => {
+                        s.record_visit(&path, false, cx);
+                        if s.source == "recent" {
+                            s.refresh_preserving(w, cx);
+                        }
+                    }
                     Err(error) => s.notify_operation(error, true, cx),
                 }
             });
@@ -1581,6 +1622,7 @@ impl Browser {
         }
         if self.source != kind {
             self.remember(cx);
+            self.recent.record_new_tab = false;
             self.leave_name_parent();
             self.search.restore(Default::default(), w, cx);
         }
@@ -1736,6 +1778,12 @@ impl Browser {
         let key = e.keystroke.key.as_str();
         let m = e.keystroke.modifiers;
         let edit = !self.focus.is_focused(w);
+        if self.source == "recent" && self.recent.confirming && key == "escape" {
+            self.recent.confirming = false;
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
         if key == "f12" && self.session.recipient.is_some() && !self.saving {
             picker::return_native();
         }

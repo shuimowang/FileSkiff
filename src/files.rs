@@ -279,7 +279,7 @@ pub(crate) fn timestamp_millis(time: SystemTime) -> Option<i64> {
     }
 }
 
-fn natural(a: &str, b: &str) -> Ordering {
+pub(crate) fn natural(a: &str, b: &str) -> Ordering {
     let mut a = a.as_bytes();
     let mut b = b.as_bytes();
     while let (Some(x), Some(y)) = (a.first(), b.first()) {

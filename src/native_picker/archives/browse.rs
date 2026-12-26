@@ -34,7 +34,7 @@ pub(super) struct Listing {
     pub(super) searching: bool,
     pub(super) unlock_only: bool,
     anchor: Option<usize>,
-    browsing: bool,
+    pub(super) browsing: bool,
     revision: u64,
 }
 fn visible(rows: &[Member], directory: &str, term: &str) -> Vec<usize> {

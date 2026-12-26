@@ -308,37 +308,46 @@ pub(super) fn sources(
             } else {
                 recent::request(storage, &json!({"action":"list"}))?
             };
-            Ok(result["items"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|item| {
-                    if item["issue"].as_str().is_some_and(|s| !s.is_empty()) {
-                        return None;
-                    }
-                    let path = item["path"].as_str()?;
-                    let dir = item["isDir"].as_bool()?;
-                    let name = label(path);
-                    if !in_scope(path, roots) || !accepts(picker, dir, name) {
-                        return None;
-                    }
-                    Some(Row {
-                        name: name.to_owned(),
-                        path: path.to_owned(),
-                        dir,
-                        bytes: item["size"].as_u64().unwrap_or_default(),
-                        modified: ModifiedTime::from_ms(item["modified"].as_i64()),
-                        shelf: if on_shelf {
-                            Some((item["id"].as_u64()?, result["revision"].as_u64()?))
-                        } else {
-                            None
-                        },
-                    })
-                })
-                .collect())
+            Ok(reference_rows(&result, on_shelf, roots, picker))
         }
         _ => Err(t("请求格式无效。", "Invalid request.").into()),
     }
+}
+
+pub(super) fn reference_rows(
+    result: &Value,
+    on_shelf: bool,
+    roots: &[String],
+    picker: Option<&Picker>,
+) -> Vec<Row> {
+    result["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|item| {
+            if item["issue"].as_str().is_some_and(|s| !s.is_empty()) {
+                return None;
+            }
+            let path = item["path"].as_str()?;
+            let dir = item["isDir"].as_bool()?;
+            let name = label(path);
+            if !in_scope(path, roots) || !accepts(picker, dir, name) {
+                return None;
+            }
+            Some(Row {
+                name: name.to_owned(),
+                path: path.to_owned(),
+                dir,
+                bytes: item["size"].as_u64().unwrap_or_default(),
+                modified: ModifiedTime::from_ms(item["modified"].as_i64()),
+                shelf: if on_shelf {
+                    Some((item["id"].as_u64()?, result["revision"].as_u64()?))
+                } else {
+                    None
+                },
+            })
+        })
+        .collect()
 }
 
 #[cfg(test)]

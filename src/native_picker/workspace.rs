@@ -672,11 +672,9 @@ impl Workspace {
     }
     fn sync_title(&mut self, w: &mut Window, cx: &App) {
         let b = self.tab().current().view.read(cx);
-        let path = if b.source == "bin" {
-            t("回收站", "Recycle Bin")
-        } else {
-            &b.session.path
-        };
+        let path = b
+            .virtual_location()
+            .map_or(b.session.path.as_str(), |(name, _)| name);
         if path == self.title_path {
             return;
         }
@@ -768,6 +766,11 @@ impl Workspace {
         s.preview = false;
         s.path = path;
         self.push(s, None, w, cx);
+        if let Some(tab) = self.tabs.last() {
+            tab.left
+                .view
+                .update(cx, |b, _| b.recent.record_new_tab = true);
+        }
         self.activate(self.tabs.len() - 1, false, w, cx);
     }
     fn close_tab(&mut self, i: usize, w: &mut Window, cx: &mut Context<Self>) {
@@ -1384,8 +1387,8 @@ impl Workspace {
                     .child(
                         glyph(if tab.split {
                             "\u{e89f}"
-                        } else if part.source == "bin" {
-                            "\u{e74d}"
+                        } else if let Some((_, icon)) = part.virtual_location() {
+                            icon
                         } else if part.source == "search" {
                             "\u{e721}"
                         } else {
@@ -1657,11 +1660,10 @@ impl Workspace {
     ) -> Stateful<Div> {
         let id = view.entity_id();
         let active = self.current().entity_id() == id;
-        let path = if view.read(cx).source == "bin" {
-            t("回收站", "Recycle Bin").to_owned()
-        } else {
-            view.read(cx).session.path.clone()
-        };
+        let (path, icon) = view.read(cx).virtual_location().map_or_else(
+            || (view.read(cx).session.path.clone(), "\u{e8b7}"),
+            |(name, icon)| (name.to_owned(), icon),
+        );
         let parent = Path::new(&path)
             .parent()
             .map(|p| label(&p.to_string_lossy()));
@@ -1704,7 +1706,7 @@ impl Workspace {
                         .border_color(p.edge)
                         .text_size(px(12.))
                         .text_color(if active { p.active } else { p.dim })
-                        .child(glyph("\u{e8b7}").text_size(px(13.)))
+                        .child(glyph(icon).text_size(px(13.)))
                         .when_some(parent.filter(|_| sizing > 282.), |d, s| {
                             d.child(
                                 div()

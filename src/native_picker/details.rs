@@ -7,6 +7,20 @@ struct DetailColumns {
     size: f32,
 }
 impl DetailColumns {
+    fn for_view(width: f32, browse: bool, recent: bool) -> Self {
+        let mut cols = Self::new(width, browse);
+        if recent {
+            cols.size = 0.;
+            cols.modified = if width >= 435. {
+                148.
+            } else if width >= 310. {
+                96.
+            } else {
+                0.
+            };
+        }
+        cols
+    }
     fn new(width: f32, browse: bool) -> Self {
         let (modified, kind, size) = if !browse {
             (164., 0., 95.)

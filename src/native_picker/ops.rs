@@ -31,6 +31,7 @@ enum Op {
     Reload,
     Shelf,
     Unshelve,
+    ForgetVisit,
 }
 use Op::*;
 
@@ -72,6 +73,11 @@ impl Op {
             Reload => (t("刷新", "Refresh"), "\u{e72c}", "F5"),
             Shelf => (t("加入暂存", "Add to shelf"), "\u{e7b8}", "Alt+S"),
             Unshelve => (t("从暂存移除", "Remove from shelf"), "\u{e738}", "Del"),
+            ForgetVisit => (
+                t("从最近访问中移除", "Remove from recent items"),
+                "\u{e738}",
+                "Del",
+            ),
         }
     }
 }
@@ -272,7 +278,9 @@ impl Browser {
             Reload => true,
             NewFolder | Paste => folder && !self.busy,
             Open | Preview | Locate => single,
-            Cut | Recycle | Shelf => n > 0 && !shelf,
+            Cut | Shelf => n > 0 && !shelf,
+            Recycle => n > 0 && !shelf && self.source != "recent",
+            ForgetVisit => self.source == "recent" && self.recent.ready() && !self.busy && n > 0,
             Unshelve => n > 0 && shelf,
             Copy => n > 0,
             Rename => {
@@ -716,6 +724,7 @@ impl Browser {
             }
             Paste => self.queue_paste(cx),
             Recycle => self.recycle_native(paths, None, cx),
+            ForgetVisit => self.forget_recent(false, w, cx),
             Shelf => self.add_to_shelf(paths, cx),
             Unshelve => {
                 let mut ticket = self.shelf_request();
@@ -864,13 +873,7 @@ impl Browser {
                 Locate
             }
             (false, false, false, "f2") => Rename,
-            (false, false, false, "delete") => {
-                if self.source == "shelf" {
-                    Unshelve
-                } else {
-                    Recycle
-                }
-            }
+            (false, false, false, "delete") => self.remove_op(),
             (false, false, true, "enter") => Properties,
             (false, true, false, "f10") | (false, false, false, "menu" | "contextmenu") => {
                 if !e.is_held {
@@ -954,9 +957,28 @@ impl Browser {
             ]
         } else {
             &[
-                Open, NewTab, SearchHere, Locate, Preview, Favorite, Unfavorite, Monitor, Cut,
-                Copy, CopyPath, Shelf, SendFiles, Rename, Dissolve, Pack, Extract, Recycle,
-                Unshelve, Terminal, Properties,
+                Open,
+                NewTab,
+                SearchHere,
+                Locate,
+                Preview,
+                Favorite,
+                Unfavorite,
+                Monitor,
+                Cut,
+                Copy,
+                CopyPath,
+                Shelf,
+                SendFiles,
+                Rename,
+                Dissolve,
+                Pack,
+                Extract,
+                Recycle,
+                Unshelve,
+                ForgetVisit,
+                Terminal,
+                Properties,
             ]
         };
         let pinned = if self.can_perform(Favorite) {
@@ -988,6 +1010,13 @@ impl Browser {
         }
         cx.notify();
     }
+    fn remove_op(&self) -> Op {
+        match self.source.as_str() {
+            "shelf" => Unshelve,
+            "recent" => ForgetVisit,
+            _ => Recycle,
+        }
+    }
     pub(super) fn ops_toolbar(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = Palette::new(self.session.dark);
         let mut tools = div().flex().items_center().gap_1().flex_shrink_0();
@@ -997,14 +1026,7 @@ impl Browser {
             ("copy", Copy),
             ("paste", Paste),
             ("rename", Rename),
-            (
-                "recycle",
-                if self.source == "shelf" {
-                    Unshelve
-                } else {
-                    Recycle
-                },
-            ),
+            ("recycle", self.remove_op()),
             ("terminal", Terminal),
         ] {
             let (title, icon, key) = op.details();

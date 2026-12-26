@@ -358,12 +358,12 @@ impl Browser {
                         .flex_1()
                         .min_w_0()
                         .when(mode == Mode::Browse, |d| {
-                            if self.source == "bin"
+                            if let Some((name, icon)) = self.virtual_location()
                                 && !self.location.read(cx).focus_handle(cx).is_focused(w)
                             {
                                 d.child(
                                     div()
-                                        .id("bin-location")
+                                        .id("virtual-location")
                                         .flex()
                                         .items_center()
                                         .gap_2()
@@ -374,8 +374,8 @@ impl Browser {
                                         .border_color(p.edge)
                                         .rounded_md()
                                         .text_size(px(13.))
-                                        .child(glyph("\u{e74d}").text_color(p.active))
-                                        .child(t("回收站", "Recycle Bin"))
+                                        .child(glyph(icon).text_color(p.active))
+                                        .child(name)
                                         .on_click(cx.listener(|s, _, w, cx| {
                                             s.focus_input(&s.location, w, cx)
                                         })),
@@ -586,7 +586,8 @@ impl Browser {
     }
     fn heading(&self, p: Palette, cx: &mut Context<Self>) -> Div {
         let browse = self.session.mode == Mode::Browse;
-        let cols = DetailColumns::new(self.pane_width, browse);
+        let recent = self.source == "recent";
+        let cols = DetailColumns::for_view(self.pane_width, browse, recent);
         let mut header = div()
             .h(px(if browse { 30. } else { 35. }))
             .flex()
@@ -604,7 +605,9 @@ impl Browser {
             (Sort::Name, t("名称", "Name"), 0.),
             (
                 Sort::Time,
-                if browse {
+                if recent {
+                    t("访问时间", "Last opened")
+                } else if browse {
                     t("修改日期", "Date modified")
                 } else {
                     t("修改时间", "Modified")
@@ -621,7 +624,9 @@ impl Browser {
                 continue;
             }
             let search = self.source == "search";
-            let (active, descending) = if search {
+            let (active, descending) = if recent {
+                (self.recent.order.0 == sort, self.recent.order.1)
+            } else if search {
                 self.search
                     .query
                     .order
@@ -668,6 +673,22 @@ impl Browser {
                     })
                     .on_click(cx.listener(move |s, _, w, cx| {
                         cx.stop_propagation();
+                        if recent {
+                            s.recent.order = (
+                                sort,
+                                if active {
+                                    !descending
+                                } else {
+                                    sort == Sort::Time
+                                },
+                            );
+                            s.keep_row_positions(|s| {
+                                let value = s.filter.read(cx).value();
+                                s.recent.arrange(&s.rows, &mut s.shown, value.as_ref());
+                            });
+                            cx.notify();
+                            return;
+                        }
                         if search {
                             s.search.query.order = Some((
                                 sort,
@@ -729,10 +750,11 @@ impl Browser {
             if self.rows.is_empty() && !self.busy && self.error.is_empty() {
                 return body.child(self.shelf_empty(p));
             }
+        } else if self.source == "recent" {
+            body = body.child(self.recent_bar(p, cx));
         } else if !self.source.is_empty() {
             let title = match self.source.as_str() {
                 "tabs" => t("标签页", "Folder tabs"),
-                "recent" => t("最近", "Recent"),
                 "shelf" => t("暂存", "Shelf"),
                 "downloads" => t("下载", "Downloads"),
                 _ => t("常用位置", "Favorites"),
@@ -762,6 +784,8 @@ impl Browser {
                 t("加载中…", "Loading…")
             } else if !self.error.is_empty() {
                 ""
+            } else if self.source == "recent" && self.rows.is_empty() {
+                t("还没有最近访问的项目", "No recent items")
             } else if let Some(message) = location_warning {
                 message
             } else if self.source == "search"
@@ -778,6 +802,12 @@ impl Browser {
                     "没有子文件夹。可直接选择当前文件夹。",
                     "No subfolders. You can select the current folder.",
                 )
+            } else if self.session.mode == Mode::Browse
+                && self.source.is_empty()
+                && self.rows.is_empty()
+                && self.filter.read(cx).value().is_empty()
+            {
+                t("此文件夹为空。", "This folder is empty.")
             } else {
                 t("没有符合条件的项目", "No matching items")
             };
@@ -802,7 +832,8 @@ impl Browser {
             self.shown.len(),
             cx.processor(move |s, range: std::ops::Range<usize>, window, cx| {
                 let browse = s.session.mode == Mode::Browse;
-                let cols = DetailColumns::new(s.pane_width, browse);
+                let recent = s.source == "recent";
+                let cols = DetailColumns::for_view(s.pane_width, browse, recent);
                 let height = s.detail_row_height();
                 s.size_viewport(
                     if cols.size > 0. { range.clone() } else { 0..0 },
@@ -855,7 +886,9 @@ impl Browser {
                                         .child(place),
                                 )
                             });
-                        let size = if row.dir {
+                        let size = if recent {
+                            String::new()
+                        } else if row.dir {
                             s.folder_reading(idx)
                                 .map(folder_sizes::Reading::label)
                                 .unwrap_or_default()
@@ -912,7 +945,11 @@ impl Browser {
                                             d.font_family("Segoe UI").text_size(px(12.))
                                         })
                                         .text_color(p.dim)
-                                        .child(cols.timestamp(row.modified)),
+                                        .child(cols.timestamp(if recent {
+                                            s.recent.timestamp(row)
+                                        } else {
+                                            row.modified
+                                        })),
                                 )
                             })
                             .when(cols.kind > 0., |d| {
