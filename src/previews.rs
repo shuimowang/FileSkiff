@@ -12,6 +12,7 @@ pub(crate) fn linked_directory(path: &std::path::Path) -> Option<String> {
     let target = native::target_path(target)?;
     std::path::Path::new(&target).is_dir().then_some(target)
 }
+pub(crate) mod export;
 mod office;
 mod ooxml;
 mod pdf_find;

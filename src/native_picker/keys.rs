@@ -112,6 +112,7 @@ const SLOTS: &[(Scope, &str, &[&str])] = &[
             "Ctrl+C",
             "Ctrl+E",
             "Ctrl+S",
+            "Ctrl+Shift+S",
             "Ctrl+G",
             "Alt+PageUp",
             "Alt+PageDown",
@@ -171,7 +172,9 @@ fn overlaps((a, key): (Scope, &str), (b, other): (Scope, &str)) -> bool {
         (Main, Shelf) => key != "Delete",
         (Main, Media) | (Media, Bin | Shelf) | (Bin | Shelf, Media) => true,
         (Main, Image | Preview) => key == "Space",
-        (Preview, Image | Media) | (Image | Media, Preview) => true,
+        // Text editing and image/media controls are never active together.
+        (Preview, Image | Media) => !matches!(key, "Ctrl+S" | "Ctrl+Shift+S"),
+        (Image | Media, Preview) => !matches!(other, "Ctrl+S" | "Ctrl+Shift+S"),
         _ => false,
     }
 }
@@ -412,6 +415,7 @@ impl Keymap {
             (Main, "Ctrl+Shift+S"),
             (Image, "Ctrl+Shift+S"),
             (Preview, "Ctrl+G"),
+            (Preview, "Ctrl+Shift+S"),
             (Preview, "Alt+PageUp"),
             (Preview, "Alt+PageDown"),
         ] {
@@ -808,6 +812,25 @@ mod tests {
         );
         let saved = Keymap::read(&map.value());
         assert_eq!(press(&saved, Image, "Ctrl+Shift+S").as_deref(), Some("R"));
+    }
+    #[test]
+    fn draft_copy_is_limited_to_the_editor_and_preserves_other_bindings() {
+        let map = Keymap::read(
+            &serde_json::json!({"preview:Ctrl+Shift+S":"F8","image:Ctrl+Shift+S":"F9"}),
+        );
+        assert_eq!(press(&map, Preview, "F8").as_deref(), Some("Ctrl+Shift+S"));
+        assert_eq!(press(&map, Image, "F9").as_deref(), Some("Ctrl+Shift+S"));
+        assert_eq!(
+            press(&map, Main, "Ctrl+Shift+S").as_deref(),
+            Some("Ctrl+Shift+S")
+        );
+        assert!(map.edit(Preview, "Ctrl+S", Some("F8")).is_err());
+        let old = Keymap::read(&serde_json::json!({"preview:Ctrl+F":"Ctrl+Shift+S"}));
+        assert_eq!(old.label(Preview, "Ctrl+Shift+S"), "");
+        assert_eq!(
+            press(&old, Preview, "Ctrl+Shift+S").as_deref(),
+            Some("Ctrl+F")
+        );
     }
     #[test]
     fn new_worksheet_shortcuts_do_not_replace_existing_actions() {

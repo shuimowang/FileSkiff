@@ -438,6 +438,12 @@ fn bindings() -> Vec<Binding> {
         &["Ctrl+E"],
     );
     add(Scope::Preview, review, t("保存", "Save"), &["Ctrl+S"]);
+    add(
+        Scope::Preview,
+        review,
+        t("另存 TXT 副本", "Save TXT copy"),
+        &["Ctrl+Shift+S"],
+    );
     add(Scope::Image, review, t("放大", "Zoom in"), &["+"]);
     add(
         Scope::Image,

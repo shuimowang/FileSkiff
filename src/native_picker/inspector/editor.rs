@@ -1,8 +1,9 @@
 //! A local text draft lives in the full viewer. Saving revalidates the original
 //! file through the existing revision-aware writer; archive members stay read-only.
 use super::*;
+use crate::native_picker::folder_dialog;
 use crate::native_picker::keys::{self, Scope};
-use gpui_component::input::{Textarea, TextareaState};
+use gpui_component::input::{InputEvent, Textarea, TextareaState};
 
 pub(super) struct Draft {
     input: Entity<TextareaState>,
@@ -11,6 +12,18 @@ pub(super) struct Draft {
     confirm: bool,
     saving: bool,
     error: Option<String>,
+    exported: Option<(SharedString, String)>,
+    destination: Option<Arc<folder_dialog::Lease>>,
+}
+impl Draft {
+    fn preserved(&self, cx: &App) -> bool {
+        let current = self.input.read(cx).value();
+        current == self.baseline
+            || self
+                .exported
+                .as_ref()
+                .is_some_and(|(text, _)| *text == current)
+    }
 }
 
 impl Inspector {
@@ -25,7 +38,7 @@ impl Inspector {
         if draft.saving {
             return true;
         }
-        if draft.input.read(cx).value() == draft.baseline {
+        if draft.preserved(cx) {
             self.editor = None;
             return false;
         }
@@ -51,12 +64,24 @@ impl Inspector {
         let text = raw.replace("\r\n", "\n").replace('\r', "\n");
         let input = cx.new(|cx| TextareaState::new(w, cx).default_value(text));
         let baseline = input.read(cx).value();
+        cx.subscribe(&input, |s, input, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change)
+                && s.editor
+                    .as_ref()
+                    .is_some_and(|d| d.exported.is_some() && d.input == input)
+            {
+                cx.notify();
+            }
+        })
+        .detach();
         self.editor = Some(Draft {
             input: input.clone(),
             previous: w.focused(cx),
             baseline,
             confirm: false,
             saving: false,
+            exported: None,
+            destination: None,
             error: None,
         });
         input.update(cx, |i, cx| i.focus(w, cx));
@@ -75,13 +100,68 @@ impl Inspector {
         if d.saving {
             return;
         }
-        if d.input.read(cx).value() == d.baseline {
+        if d.preserved(cx) {
+            let refresh = d.exported.is_some() || d.error.is_some();
             self.leave_editor(w, cx);
+            if refresh {
+                self.meta = None;
+                self.fetch(0, None, cx);
+            }
         } else {
             d.confirm = !d.confirm;
             d.input.update(cx, |i, cx| i.focus(w, cx));
             cx.notify()
         }
+    }
+    fn copy_draft(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(path) = self.row.as_ref().map(|r| r.path.clone()) else {
+            return;
+        };
+        let Some(d) = &mut self.editor else { return };
+        if d.saving || self.member.is_some() {
+            return;
+        }
+        let text = d.input.read(cx).value();
+        let content = text.clone();
+        let roots = self.roots.clone();
+        let lease = Arc::new(folder_dialog::Lease::new());
+        let weak = Arc::downgrade(&lease);
+        d.destination = Some(lease);
+        d.saving = true;
+        cx.notify();
+        let task = cx.background_spawn(async move {
+            let initial = Path::new(&path)
+                .parent()
+                .and_then(Path::to_str)
+                .unwrap_or("");
+            let Some(folder) = folder_dialog::choose_for(initial, &roots, weak.clone())? else {
+                return Ok(None);
+            };
+            let Some(_active) = weak.upgrade() else {
+                return Ok(None);
+            };
+            previews::export::draft(&path, &folder, &content).map(Some)
+        });
+        cx.spawn_in(w, async move |this, cx| {
+            let result = task.await;
+            let _ = this.update_in(cx, |s, w, cx| {
+                let Some(d) = s.editor.as_mut() else { return };
+                d.saving = false;
+                d.destination = None;
+                match result {
+                    Ok(None) => {}
+                    Err(message) => d.error = Some(message),
+                    Ok(Some(path)) => {
+                        d.confirm = false;
+                        d.error = None;
+                        d.exported = Some((text, path.to_string_lossy().into_owned()));
+                    }
+                }
+                d.input.update(cx, |input, cx| input.focus(w, cx));
+                cx.notify();
+            });
+        })
+        .detach();
     }
     fn save_draft(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if !self.editable() {
@@ -95,7 +175,7 @@ impl Inspector {
         }
         let text = draft.input.read(cx).value();
         if text == draft.baseline {
-            self.leave_editor(w, cx);
+            self.cancel_edit(w, cx);
             return;
         }
         let Some(token) = self.page.edit_token.clone() else {
@@ -120,7 +200,7 @@ impl Inspector {
                         // Never clear any input that wasn't part of the submitted text.
                         if d.input.read(cx).value()!=text {
                             d.baseline=text;
-                            d.error=Some(t("保存期间内容已改变。请先复制新内容，再重新打开文件。","Text changed while saving. Copy the new text before reopening.").into());
+                            d.error=Some(t("保存期间又输入了新内容。可另存 TXT 副本保留最新草稿。","Text changed while saving. Save a TXT copy to keep the latest edits.").into());
                             cx.notify();
                             return;
                         }
@@ -138,11 +218,14 @@ impl Inspector {
         match e.keystroke.key.as_str() {
             "s" if e.keystroke.modifiers.control
                 && !e.keystroke.modifiers.alt
-                && !e.keystroke.modifiers.shift
                 && !e.keystroke.modifiers.platform =>
             {
                 if !e.is_held {
-                    self.save_draft(w, cx)
+                    if e.keystroke.modifiers.shift {
+                        self.copy_draft(w, cx)
+                    } else {
+                        self.save_draft(w, cx)
+                    }
                 }
                 cx.stop_propagation()
             }
@@ -157,6 +240,23 @@ impl Inspector {
     }
     pub(super) fn editor_view(&self, p: Palette, cx: &Context<Self>) -> Div {
         let d = self.editor.as_ref().unwrap();
+        let exported = d
+            .exported
+            .as_ref()
+            .is_some_and(|(text, _)| d.input.read(cx).value() == *text);
+        let cancel = if d.confirm {
+            t("继续编辑", "Keep editing")
+        } else if exported {
+            t("完成", "Done")
+        } else {
+            t("取消", "Cancel")
+        };
+        let offer_copy = d.error.is_some() || (d.exported.is_some() && !exported);
+        let save = if d.exported.is_some() {
+            t("保存原文件", "Save original")
+        } else {
+            t("保存", "Save")
+        };
         let mut bar = div()
             .flex()
             .items_center()
@@ -189,47 +289,49 @@ impl Inspector {
                 );
         } else {
             let save_key = keys::label(cx, Scope::Preview, "Ctrl+S");
-            bar = bar.child(
-                div()
-                    .flex_1()
-                    .text_color(p.dim)
-                    .child(if save_key.is_empty() {
-                        self.page.badge.clone()
-                    } else {
-                        format!("{}   ·   {save_key}", self.page.badge)
-                    }),
-            );
+            bar = bar.child(div().flex_1().min_w_0().truncate().text_color(p.dim).child(
+                if save_key.is_empty() {
+                    self.page.badge.clone()
+                } else {
+                    format!("{}   ·   {save_key}", self.page.badge)
+                },
+            ));
         }
         if d.saving {
-            bar = bar.child(t("正在保存…", "Saving…"));
+            bar = bar.child(if d.destination.is_some() {
+                t("正在另存副本…", "Saving a copy…")
+            } else {
+                t("正在保存…", "Saving…")
+            });
         } else {
             bar = bar
                 .child(
-                    action(
-                        "cancel-text",
-                        if d.confirm {
-                            t("继续编辑", "Keep editing")
-                        } else {
-                            t("取消", "Cancel")
-                        },
-                        p,
-                        false,
-                    )
-                    .tooltip(crate::native_picker::view::fixed_hint(
-                        if d.confirm {
-                            t("继续编辑", "Keep editing")
-                        } else {
-                            t("取消", "Cancel")
-                        },
-                        "Esc",
-                    ))
-                    .on_click(cx.listener(|s, _, w, cx| s.cancel_edit(w, cx))),
+                    action("cancel-text", cancel, p, false)
+                        .tooltip(crate::native_picker::view::fixed_hint(cancel, "Esc"))
+                        .on_click(cx.listener(|s, _, w, cx| s.cancel_edit(w, cx))),
                 )
                 .child(
-                    action("save-text", t("保存", "Save"), p, true)
+                    action(
+                        "save-text-copy",
+                        t("另存 TXT 副本", "Save TXT copy"),
+                        p,
+                        offer_copy,
+                    )
+                    .tooltip(crate::native_picker::view::hint_in(
+                        Scope::Preview,
+                        t(
+                            "选择文件夹，另存 UTF-8 文本，重名时自动编号。",
+                            "Choose a folder to save a UTF-8 copy. Existing names get a number.",
+                        ),
+                        "Ctrl+Shift+S",
+                    ))
+                    .on_click(cx.listener(|s, _, w, cx| s.copy_draft(w, cx))),
+                )
+                .child(
+                    action("save-text", save, p, !offer_copy && !exported)
                         .tooltip(crate::native_picker::view::hint_in(
                             Scope::Preview,
-                            t("保存", "Save"),
+                            save,
                             "Ctrl+S",
                         ))
                         .on_click(cx.listener(|s, _, w, cx| s.save_draft(w, cx))),
@@ -240,6 +342,40 @@ impl Inspector {
             .flex()
             .flex_col()
             .child(bar)
+            .when_some(d.exported.as_ref(), |el, (_, path)| {
+                let label = if exported {
+                    t("副本已保存", "Copy saved")
+                } else {
+                    t("副本不含后续修改", "The copy excludes later edits")
+                };
+                el.child(
+                    div()
+                        .id("draft-copy-path")
+                        .flex_none()
+                        .px_3()
+                        .py_2()
+                        .w_full()
+                        .min_w_0()
+                        .flex()
+                        .gap_2()
+                        .text_size(px(12.))
+                        .child(
+                            div()
+                                .flex_none()
+                                .text_color(if exported { p.active } else { p.warning })
+                                .child(label),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_color(p.dim)
+                                .child(path.clone()),
+                        )
+                        .tooltip(crate::native_picker::view::hint(path.clone(), "")),
+                )
+            })
             .when_some(d.error.clone(), |el, err| {
                 el.child(
                     div()

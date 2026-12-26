@@ -166,8 +166,8 @@ fn looks_binary(text: &str) -> bool {
 
 fn changed() -> String {
     t(
-        "文件已变化，重新打开预览再编辑。",
-        "This file has changed. Reopen the preview before editing.",
+        "原文件已变化或无法验证。可另存 TXT 副本保留草稿。",
+        "The original changed or could not be verified. Save a TXT copy to keep your draft.",
     )
     .into()
 }
@@ -275,6 +275,14 @@ fn stage(parent: &Path, bytes: &[u8]) -> std::io::Result<tempfile::NamedTempFile
     Ok(writer)
 }
 
+fn locked() -> String {
+    t(
+        "原文件正被占用。请稍后重试，或另存 TXT 副本。",
+        "The original is in use. Try again later or save a TXT copy.",
+    )
+    .into()
+}
+
 pub fn save_text(name: &str, expected: &str, value: &str) -> Result<(), String> {
     let path = Path::new(name);
     if !path.is_absolute()
@@ -301,6 +309,20 @@ pub fn save_text(name: &str, expected: &str, value: &str) -> Result<(), String> 
         .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
         .open(path)
         .map_err(|e| {
+            use windows_sys::Win32::Foundation::{ERROR_LOCK_VIOLATION, ERROR_SHARING_VIOLATION};
+            if matches!(
+                e.raw_os_error().map(|n| n as u32),
+                Some(ERROR_LOCK_VIOLATION | ERROR_SHARING_VIOLATION)
+            ) {
+                return locked();
+            }
+            if e.kind() == std::io::ErrorKind::NotFound {
+                return t(
+                    "原文件已移动或删除。可另存 TXT 副本保留草稿。",
+                    "The original was moved or deleted. Save a TXT copy to keep your draft.",
+                )
+                .into();
+            }
             crate::i18n::fmt!(
                 "无法锁定原文件：{e}",
                 "Could not lock the original file: {e}"; e
@@ -308,7 +330,10 @@ pub fn save_text(name: &str, expected: &str, value: &str) -> Result<(), String> 
         })?;
     // Both saves could otherwise pass the digest check before either one
     // publishes. Never wait behind a different editor or another window.
-    file.try_lock().map_err(|_| changed())?;
+    file.try_lock().map_err(|err| match err {
+        std::fs::TryLockError::WouldBlock => locked(),
+        std::fs::TryLockError::Error(_) => changed(),
+    })?;
     let original = read_prefix(&file, EDIT_CAP)?;
     if original.len() as u64 > EDIT_CAP
         || revision(path, &file, &original).as_deref() != Some(expected)

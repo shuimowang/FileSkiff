@@ -4,7 +4,7 @@ use crate::i18n::t;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use std::{fs::File, io::Write, path::Path};
+use std::{fs::File, path::Path};
 
 pub(super) const MAX_PIXELS: u64 = 16_000_000;
 pub(super) const MAX_SIDE: u32 = 16384;
@@ -477,38 +477,8 @@ pub(crate) fn encode(pixels: &[u8], w: u32, h: u32) -> Result<Vec<u8>, String> {
 }
 
 pub(super) fn publish(source: &str, folder: &str, bytes: &[u8]) -> Result<Value, String> {
-    let dir = Path::new(folder);
-    let stem = Path::new(source)
-        .file_stem()
-        .and_then(|x| x.to_str())
-        .ok_or_else(super::worker::failed)?;
-    if !dir.is_absolute() || !dir.is_dir() || !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-        return Err(super::worker::failed());
-    }
-    let name: String = stem.chars().take(90).collect();
-    let mut staged = tempfile::Builder::new()
-        .prefix(".fileskiff-image-")
-        .suffix(".tmp")
-        .tempfile_in(dir)
-        .map_err(|e| e.to_string())?;
-    staged
-        .write_all(bytes)
-        .and_then(|_| staged.as_file().sync_all())
-        .map_err(|e| e.to_string())?;
-    for n in 1..=9999 {
-        let leaf = if n == 1 {
-            format!("{name} - FileSkiff.png")
-        } else {
-            format!("{name} - FileSkiff ({n}).png")
-        };
-        let target = crate::files::child_path(dir, &leaf)?;
-        match staged.persist_noclobber(&target) {
-            Ok(_) => return Ok(serde_json::json!({"path":target})),
-            Err(e) if e.error.kind() == std::io::ErrorKind::AlreadyExists => staged = e.file,
-            Err(e) => return Err(e.error.to_string()),
-        }
-    }
-    Err(super::worker::failed())
+    let target = super::export::png(source, folder, bytes)?;
+    Ok(serde_json::json!({"path":target}))
 }
 
 #[cfg(test)]

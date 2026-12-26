@@ -533,7 +533,7 @@ impl Inspector {
         let editing = self.editing();
         keys::route(e, cx, |scope, slot| {
             if editing {
-                return scope == Scope::Preview && slot == "Ctrl+S";
+                return scope == Scope::Preview && matches!(slot, "Ctrl+S" | "Ctrl+Shift+S");
             }
             if scope == Scope::Preview && slot == "Ctrl+G" {
                 return self.page.grid.is_some() || (self.page.paged() && self.page.total > 1);
@@ -553,7 +553,7 @@ impl Inspector {
                         && (slot != "Ctrl+Shift+S" || self.can_output_image())
                 }
                 Scope::Preview => match slot {
-                    "Ctrl+S" => false,
+                    "Ctrl+S" | "Ctrl+Shift+S" => false,
                     "Ctrl+F" => {
                         !self.page.lines.is_empty()
                             || self.page.pdf_stamp.is_some()
