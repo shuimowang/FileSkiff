@@ -231,8 +231,8 @@ impl Popup {
         }
     }
     fn group(&mut self, label: &str, symbol: &'static str, menu: Option<Popup>) {
-        if let Some(mut menu) = menu {
-            if unsafe {
+        if let Some(mut menu) = menu
+            && unsafe {
                 AppendMenuW(
                     self.handle,
                     MF_POPUP,
@@ -240,12 +240,11 @@ impl Popup {
                     wide(label).as_ptr(),
                 )
             } != 0
-            {
-                // DestroyMenu on the parent now owns this submenu.
-                menu.handle = null_mut();
-                self.mark_last(symbol);
-                self.symbols.append(&mut menu.symbols);
-            }
+        {
+            // DestroyMenu on the parent now owns this submenu.
+            menu.handle = null_mut();
+            self.mark_last(symbol);
+            self.symbols.append(&mut menu.symbols);
         }
     }
     fn decorate(&mut self, edge: i32, color: u32) {

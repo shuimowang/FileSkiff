@@ -188,10 +188,11 @@ mod tests {
     #[test]
     fn hit_positions_account_for_tabs_and_wrapped_matches() {
         let s = "行\t笔记 🧭";
-        let matches = [3..10];
-        let (row, styles) = super::expand(s, 0..7, &matches, 0);
+        let hit = 3..10;
+        let matches = std::slice::from_ref(&hit);
+        let (row, styles) = super::expand(s, 0..7, matches, 0);
         assert_eq!(&row[styles[0].0.clone()], "    笔");
-        let (row, styles) = super::expand(s, 7..s.len(), &matches, 0);
+        let (row, styles) = super::expand(s, 7..s.len(), matches, 0);
         assert_eq!(&row[styles[0].0.clone()], "记");
     }
 }

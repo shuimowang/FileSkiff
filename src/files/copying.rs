@@ -221,7 +221,8 @@ fn same_streams(a: &File, b: &File) -> bool {
             let record = unsafe { &*start.add(offset).cast::<FILE_STREAM_INFO>() };
             let bytes = record.StreamNameLength as usize;
             let name = offset + std::mem::offset_of!(FILE_STREAM_INFO, StreamName);
-            if bytes == 0 || bytes % 2 != 0 || bytes > len - name || record.StreamSize < 0 {
+            if bytes == 0 || !bytes.is_multiple_of(2) || bytes > len - name || record.StreamSize < 0
+            {
                 return None;
             }
             let units =
@@ -232,7 +233,7 @@ fn same_streams(a: &File, b: &File) -> bool {
                 entries.sort_unstable();
                 return Some(entries);
             }
-            if next % 8 != 0 || next > len - offset || offset + next < name + bytes {
+            if !next.is_multiple_of(8) || next > len - offset || offset + next < name + bytes {
                 return None;
             }
             offset += next;
@@ -357,10 +358,9 @@ impl Copy<'_> {
         if let Tracking::Batch(task) = self.tracking
             && total > 0
             && total as u64 > self.length
+            && let Some(control) = &task.control
         {
-            if let Some(control) = &task.control {
-                control.add_stream_bytes(total as u64 - self.length);
-            }
+            control.add_stream_bytes(total as u64 - self.length);
         }
         Ok(stage)
     }

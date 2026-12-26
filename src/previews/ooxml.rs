@@ -233,7 +233,7 @@ fn dimensions(path: &str, bytes: &[u8]) -> Option<(u32, u32)> {
             return None;
         }
         let segment = rest.get(..len)?;
-        if matches!(marker, 0xc0 | 0xc1 | 0xc2) {
+        if matches!(marker, 0xc0..=0xc2) {
             return Some((
                 u16::from_be_bytes(segment.get(5..7)?.try_into().ok()?).into(),
                 u16::from_be_bytes(segment.get(3..5)?.try_into().ok()?).into(),

@@ -58,7 +58,7 @@ impl Reporter {
             .map(|value| {
                 value
                     .as_u64()
-                    .filter(|&n| n <= (1u64 << 53) - 1)
+                    .filter(|&n| n < (1u64 << 53))
                     .ok_or_else(invalid)
             })
             .transpose()?;

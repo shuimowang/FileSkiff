@@ -376,14 +376,14 @@ fn basename(path: &Path) -> &str {
 }
 
 fn stamp_matches(args: &Value, key: &str) -> Result<()> {
-    if let Some(expected) = args["archiveStamp"].as_str() {
-        if expected != key {
-            return Err(t(
-                "压缩包已有变化，请重新打开。",
-                "The archive has changed. Reopen it.",
-            )
-            .into());
-        }
+    if let Some(expected) = args["archiveStamp"].as_str()
+        && expected != key
+    {
+        return Err(t(
+            "压缩包已有变化，请重新打开。",
+            "The archive has changed. Reopen it.",
+        )
+        .into());
     }
     Ok(())
 }
@@ -603,19 +603,20 @@ fn run_request(
         _ => return Err(t("不支持此压缩包操作。", "Unsupported archive operation.").into()),
     };
     let mut saved = saved;
-    if remember && verified {
-        if let Some(secret) = supplied {
-            match vault.save(&key, secret) {
-                Ok(()) => saved = true,
-                Err(_) => {
-                    warning = Some(
-                        t(
-                            "无法保存本机密码记录。",
-                            "Could not save the password on this device.",
-                        )
-                        .to_string(),
+    if remember
+        && verified
+        && let Some(secret) = supplied
+    {
+        match vault.save(&key, secret) {
+            Ok(()) => saved = true,
+            Err(_) => {
+                warning = Some(
+                    t(
+                        "无法保存本机密码记录。",
+                        "Could not save the password on this device.",
                     )
-                }
+                    .to_string(),
+                )
             }
         }
     }

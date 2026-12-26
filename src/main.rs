@@ -143,7 +143,9 @@ fn import_favorites(locations: &[Place], scopes: &[String]) -> Vec<Value> {
                 .and_then(|bytes| {
                     String::from_utf16(
                         &bytes
-                            .chunks_exact(2)
+                            .as_chunks::<2>()
+                            .0
+                            .iter()
                             .map(|c| u16::from_le_bytes([c[0], c[1]]))
                             .collect::<Vec<_>>(),
                     )

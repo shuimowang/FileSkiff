@@ -428,6 +428,54 @@ fn known_folder(id: &Guid) -> Option<String> {
     path
 }
 
+// UI labels are deliberately separate from locations(). Indexing, help
+// and launch resolution should never wait on volume metadata.
+pub(crate) fn drive_label(entry: &Place) -> String {
+    let fallback = || entry.name.clone();
+    let [letter, b':', b'\\'] = *entry.path.as_bytes() else {
+        return fallback();
+    };
+    if !letter.is_ascii_alphabetic()
+        || !entry.fixed
+        || !matches!(entry.kind, "drive" | "systemDrive")
+    {
+        return fallback();
+    }
+    let root = [letter as u16, b':' as u16, b'\\' as u16, 0];
+    let mut name = [0u16; 261];
+    // Check again in case a drive letter was reassigned after enumeration.
+    let success = unsafe {
+        GetDriveTypeW(root.as_ptr()) == 3
+            && windows_sys::Win32::Storage::FileSystem::GetVolumeInformationW(
+                root.as_ptr(),
+                name.as_mut_ptr(),
+                name.len() as u32,
+                ptr::null_mut(),
+                ptr::null_mut(),
+                ptr::null_mut(),
+                ptr::null_mut(),
+                0,
+            ) != 0
+    };
+    if !success {
+        return fallback();
+    }
+    let end = name.iter().position(|&c| c == 0).unwrap_or_default();
+    volume_caption(&name[..end], letter).unwrap_or_else(fallback)
+}
+fn volume_caption(raw: &[u16], letter: u8) -> Option<String> {
+    let s = String::from_utf16(raw).ok()?;
+    let s = s.trim();
+    if s.is_empty()
+        || s.chars().any(|ch| {
+            ch.is_control() || matches!(ch,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}')
+        })
+    {
+        return None;
+    }
+    Some(format!("{s} ({}:)", letter as char))
+}
+
 pub fn drive_space(path: &str) -> Result<DriveSpace, String> {
     let root = absolute(path)?;
     let mut available = 0;
@@ -1902,4 +1950,36 @@ unsafe extern "system" {
     fn GetClipboardData(format: u32) -> Ptr;
     fn SetClipboardData(format: u32, handle: Ptr) -> Ptr;
     fn GetClipboardSequenceNumber() -> u32;
+}
+
+#[cfg(test)]
+mod drive_tests {
+    use super::{Place, drive_label, volume_caption};
+    #[test]
+    fn keep_the_letter_and_reject_non_displayable_volume_labels() {
+        assert_eq!(
+            volume_caption(&"  创作 🧭  ".encode_utf16().collect::<Vec<_>>(), b'R').as_deref(),
+            Some("创作 🧭 (R:)")
+        );
+        assert_eq!(volume_caption(&[0xd800], b'X'), None);
+        for label in ["", "   ", "abc\u{202e}def", "a\nb"] {
+            assert_eq!(
+                volume_caption(&label.encode_utf16().collect::<Vec<_>>(), b'X'),
+                None
+            );
+        }
+        for (path, fixed) in [
+            (r"\\offline.invalid\share\", true),
+            (r"X:\not-a-root", true),
+            (r"C:\", false),
+        ] {
+            let d = Place {
+                name: "fallback".into(),
+                path: path.into(),
+                kind: "drive",
+                fixed,
+            };
+            assert_eq!(drive_label(&d), "fallback");
+        }
+    }
 }

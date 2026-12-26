@@ -156,7 +156,7 @@ impl Service {
             let n = text.encode_utf16().count() + 1;
             let a = buf.as_ptr() as usize;
             let b = ptr as usize;
-            if b < a || b % 2 != 0 || b.saturating_add(n * 2) > a + size_of_val(&buf) {
+            if b < a || !b.is_multiple_of(2) || b.saturating_add(n * 2) > a + size_of_val(&buf) {
                 return false;
             }
             unsafe { std::slice::from_raw_parts(ptr, n) }

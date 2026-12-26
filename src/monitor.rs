@@ -168,11 +168,11 @@ impl Monitor {
     }
 
     pub fn shutdown(&self) {
-        if let Ok(mut worker) = self.worker.lock() {
-            if let Some(worker) = worker.take() {
-                let _ = self.send.send(Command::Stop);
-                let _ = worker.join();
-            }
+        if let Ok(mut worker) = self.worker.lock()
+            && let Some(worker) = worker.take()
+        {
+            let _ = self.send.send(Command::Stop);
+            let _ = worker.join();
         }
     }
 }
@@ -341,10 +341,10 @@ impl Slot {
                 }
             }
             EventKind::Modify(ModifyKind::Name(RenameMode::From)) => {
-                if let Some(from) = paths.next() {
-                    if let Some((previous, _)) = self.rename_from.replace((from, now)) {
-                        results.push(Change::new(ChangeType::Deleted, previous, None));
-                    }
+                if let Some(from) = paths.next()
+                    && let Some((previous, _)) = self.rename_from.replace((from, now))
+                {
+                    results.push(Change::new(ChangeType::Deleted, previous, None));
                 }
             }
             EventKind::Modify(ModifyKind::Name(RenameMode::To)) => {

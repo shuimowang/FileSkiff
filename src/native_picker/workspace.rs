@@ -1666,6 +1666,7 @@ impl Workspace {
         );
         let parent = Path::new(&path)
             .parent()
+            .filter(|p| !p.as_os_str().is_empty())
             .map(|p| label(&p.to_string_lossy()));
         let leaf = label(&path);
         if (view.read(cx).pane_width - sizing).abs() > 0.5 {

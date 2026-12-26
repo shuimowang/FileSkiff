@@ -109,7 +109,7 @@ fn save_png(
     let mut stream = writer.stream_writer()?;
     let mut row = vec![0; w * 4];
     for src in pixels.chunks_exact(w) {
-        for (&p, dst) in src.iter().zip(row.chunks_exact_mut(4)) {
+        for (&p, dst) in src.iter().zip(row.as_chunks_mut::<4>().0) {
             let [a, r, g, b] = p.to_be_bytes();
             let restore = |v: u8| {
                 if a == 0 {
@@ -745,7 +745,7 @@ mod tests {
     #[test]
     fn fine_text_edges_are_neutral_over_clear_hit_map() {
         let mut mask = [0xff00ff00; 24];
-        for row in mask.chunks_exact_mut(8) {
+        for row in mask.as_chunks_mut::<8>().0 {
             row[..3].fill(0);
         }
         mask[0] = 0xffffffff;

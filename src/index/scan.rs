@@ -224,27 +224,28 @@ fn read_page<const IDS: bool>(
         }
         for (out, pair) in wide_name
             .iter_mut()
-            .zip(record[name_offset..name_offset + length].chunks_exact(2))
+            .zip(record[name_offset..name_offset + length].as_chunks::<2>().0)
         {
-            *out = u16::from_le_bytes([pair[0], pair[1]]);
+            *out = u16::from_le_bytes(*pair);
         }
-        if let Ok(name) = String::from_utf16(&wide_name[..length / 2]) {
-            if name != "." && name != ".." {
-                let child = path.join(&name);
-                if !excluded(&child) {
-                    if let Some(item) = entry(
-                        &child,
-                        name,
-                        u32_at(record, 56),
-                        u64_at(record, 40),
-                        u64_at(record, 24),
-                    ) {
-                        if IDS && item.attributes & (DIRECTORY | REPARSE) == DIRECTORY {
-                            children.push((child, u64_at(record, BOTH_ID)));
-                        }
-                        entries.push(item);
-                    }
+        if let Ok(name) = String::from_utf16(&wide_name[..length / 2])
+            && name != "."
+            && name != ".."
+        {
+            let child = path.join(&name);
+            if !excluded(&child)
+                && let Some(item) = entry(
+                    &child,
+                    name,
+                    u32_at(record, 56),
+                    u64_at(record, 40),
+                    u64_at(record, 24),
+                )
+            {
+                if IDS && item.attributes & (DIRECTORY | REPARSE) == DIRECTORY {
+                    children.push((child, u64_at(record, BOTH_ID)));
                 }
+                entries.push(item);
             }
         }
         if next == 0 {

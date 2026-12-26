@@ -388,23 +388,23 @@ fn plan(request: &Request) -> Plan {
     let mut sources = BTreeMap::new();
     let mut destinations = BTreeMap::new();
     for index in 0..rows.len() {
-        if let Some(source) = &rows[index].source {
-            if let Some(previous) = sources.insert(PathKey::of(&source.path), index) {
-                rows[previous].reject(t("源项目重复。", "Duplicate source item."));
-                rows[index].reject(t("源项目重复。", "Duplicate source item."));
-            }
+        if let Some(source) = &rows[index].source
+            && let Some(previous) = sources.insert(PathKey::of(&source.path), index)
+        {
+            rows[previous].reject(t("源项目重复。", "Duplicate source item."));
+            rows[index].reject(t("源项目重复。", "Duplicate source item."));
         }
-        if let Some(destination) = &rows[index].destination {
-            if let Some(previous) = destinations.insert(PathKey::of(destination), index) {
-                rows[previous].reject(t(
-                    "多个项目将使用相同名称。",
-                    "Multiple items would have the same name.",
-                ));
-                rows[index].reject(t(
-                    "多个项目将使用相同名称。",
-                    "Multiple items would have the same name.",
-                ));
-            }
+        if let Some(destination) = &rows[index].destination
+            && let Some(previous) = destinations.insert(PathKey::of(destination), index)
+        {
+            rows[previous].reject(t(
+                "多个项目将使用相同名称。",
+                "Multiple items would have the same name.",
+            ));
+            rows[index].reject(t(
+                "多个项目将使用相同名称。",
+                "Multiple items would have the same name.",
+            ));
         }
     }
     for index in 0..rows.len() {
@@ -412,21 +412,19 @@ fn plan(request: &Request) -> Plan {
             .source
             .as_ref()
             .and_then(|source| source.path.parent())
-        {
-            if let Some(ancestor) = parent
+            && let Some(ancestor) = parent
                 .ancestors()
                 .filter_map(|p| sources.get(&PathKey::of(p)).copied())
                 .find(|&other| rows[other].changed)
-            {
-                rows[index].reject(t(
-                    "所在文件夹也在本次更名中，请分开处理。",
-                    "The parent folder is also selected. Rename it separately.",
-                ));
-                rows[ancestor].reject(t(
-                    "所选项目包含此文件夹内的项目，请分开处理。",
-                    "Items inside this folder are also selected. Rename them separately.",
-                ));
-            }
+        {
+            rows[index].reject(t(
+                "所在文件夹也在本次更名中，请分开处理。",
+                "The parent folder is also selected. Rename it separately.",
+            ));
+            rows[ancestor].reject(t(
+                "所选项目包含此文件夹内的项目，请分开处理。",
+                "Items inside this folder are also selected. Rename them separately.",
+            ));
         }
     }
     for index in 0..rows.len() {

@@ -911,15 +911,15 @@ fn put_directory(
             .optional()
         })
         .map_err(db_error)?;
-    if let Some((id, old_path, old_gen, old_sig)) = &existing {
-        if old_sig.as_deref() == Some(signature.as_slice()) {
-            if old_path != &path || old_gen != &generation {
-                db.prepare_cached("UPDATE dirs SET path=?, generation=? WHERE id=?")
-                    .and_then(|mut s| s.execute(params![path, generation, id]))
-                    .map_err(db_error)?;
-            }
-            return Ok(old_path != &path);
+    if let Some((id, old_path, old_gen, old_sig)) = &existing
+        && old_sig.as_deref() == Some(signature.as_slice())
+    {
+        if old_path != &path || old_gen != &generation {
+            db.prepare_cached("UPDATE dirs SET path=?, generation=? WHERE id=?")
+                .and_then(|mut s| s.execute(params![path, generation, id]))
+                .map_err(db_error)?;
         }
+        return Ok(old_path != &path);
     }
     let mut previous = HashMap::new();
     let (dir, mut changed) = match existing {

@@ -24,10 +24,11 @@ const MAX_PEERS: usize = 32;
 fn interfaces() -> Vec<Ifv4Addr> {
     let mut local = Vec::new();
     for interface in if_addrs::get_if_addrs().unwrap_or_default() {
-        if let IfAddr::V4(addr) = interface.addr {
-            if addr.ip.is_private() && !local.iter().any(|a: &Ifv4Addr| a.ip == addr.ip) {
-                local.push(addr);
-            }
+        if let IfAddr::V4(addr) = interface.addr
+            && addr.ip.is_private()
+            && !local.iter().any(|a: &Ifv4Addr| a.ip == addr.ip)
+        {
+            local.push(addr);
         }
     }
     local

@@ -279,14 +279,14 @@ impl IndexService {
         let worker = thread::Builder::new()
             .name("qingyu-native-index".into())
             .spawn(move || start.run());
-        if let Err(error) = &worker {
-            if let Ok(mut state) = shared.state.lock() {
-                state.building = false;
-                state.error = Some(crate::i18n::fmt!(
-                    "无法启动本机索引：{error}",
-                    "Could not start the local index: {error}"; error
-                ));
-            }
+        if let Err(error) = &worker
+            && let Ok(mut state) = shared.state.lock()
+        {
+            state.building = false;
+            state.error = Some(crate::i18n::fmt!(
+                "无法启动本机索引：{error}",
+                "Could not start the local index: {error}"; error
+            ));
         }
         Self {
             database,
@@ -531,10 +531,10 @@ impl Drop for IndexService {
         self.request_stop();
         // Filesystem calls may block on offline devices. Do not wait on the UI
         // thread; SQLite commits and checkpoints define the restart boundary.
-        if let Some(worker) = self.worker.take() {
-            if worker.is_finished() {
-                let _ = worker.join();
-            }
+        if let Some(worker) = self.worker.take()
+            && worker.is_finished()
+        {
+            let _ = worker.join();
         }
     }
 }
@@ -1133,29 +1133,27 @@ impl Worker {
     ) -> Result<Option<Walk>, String> {
         let volume = Journal::open(root);
         let start = volume.as_ref().and_then(Journal::checkpoint);
-        if !force {
-            if let (Some(volume), Some(end)) = (&volume, &start) {
-                let saved = db
-                    .checkpoint(root)?
-                    .and_then(|value| serde_json::from_str::<Checkpoint>(&value).ok());
-                if let Some(prior) = saved {
-                    if let Some(plan) = volume.plan(&prior, end, &self.shared.stopped) {
-                        let prior = Coverage::read(db, root);
-                        let legacy = prior.is_none();
-                        *coverage = prior.unwrap_or_else(Coverage::new_scan);
-                        if self.apply_journal(db, root, plan, coverage).is_ok()
-                            && (!legacy || self.check_gaps(db, root, coverage).is_ok())
-                            && volume.checkpoint().is_some_and(|check| {
-                                check.journal_id == end.journal_id && check.next_usn >= end.next_usn
-                            })
-                        {
-                            let token = serde_json::to_string(end).map_err(|e| e.to_string())?;
-                            coverage.save(db, root)?;
-                            db.set_checkpoint(root, Some(&token))?;
-                            self.progress(db);
-                            return Ok(None);
-                        }
-                    }
+        if !force && let (Some(volume), Some(end)) = (&volume, &start) {
+            let saved = db
+                .checkpoint(root)?
+                .and_then(|value| serde_json::from_str::<Checkpoint>(&value).ok());
+            if let Some(prior) = saved
+                && let Some(plan) = volume.plan(&prior, end, &self.shared.stopped)
+            {
+                let prior = Coverage::read(db, root);
+                let legacy = prior.is_none();
+                *coverage = prior.unwrap_or_else(Coverage::new_scan);
+                if self.apply_journal(db, root, plan, coverage).is_ok()
+                    && (!legacy || self.check_gaps(db, root, coverage).is_ok())
+                    && volume.checkpoint().is_some_and(|check| {
+                        check.journal_id == end.journal_id && check.next_usn >= end.next_usn
+                    })
+                {
+                    let token = serde_json::to_string(end).map_err(|e| e.to_string())?;
+                    coverage.save(db, root)?;
+                    db.set_checkpoint(root, Some(&token))?;
+                    self.progress(db);
+                    return Ok(None);
                 }
             }
         }
@@ -1541,10 +1539,9 @@ impl Worker {
                 };
                 if entry.as_ref().is_none_or(|e| {
                     e.attributes & (scan::DIRECTORY | scan::REPARSE) != scan::DIRECTORY
-                }) {
-                    if entry.is_none() || entry.as_ref().is_some_and(|e| e.is_dir) {
-                        coverage.forget_tree(path);
-                    }
+                }) && (entry.is_none() || entry.as_ref().is_some_and(|e| e.is_dir))
+                {
+                    coverage.forget_tree(path);
                 }
                 if !relist && entry.is_none() && !db.contains_item(root, path)? {
                     relist = true;
@@ -1565,31 +1562,26 @@ impl Worker {
             }
             if relist {
                 changes.truncate(before);
-                match self.changed_directory(db, root, &parent, coverage)? {
-                    Some(entries) => {
-                        // A locked file must not make us walk every unrelated
-                        // or access-restricted sibling on a system drive.
-                        for entry in &entries {
-                            if entry.attributes & (scan::DIRECTORY | scan::REPARSE)
-                                != scan::DIRECTORY
-                            {
-                                continue;
-                            }
-                            let path = Path::new(&entry.path);
-                            if (new_parent || names.contains(&path_key(path)))
-                                && (case_change
-                                    || paths.get(path).is_some_and(|bits| *bits != 0)
-                                    || !db.contains_directory(root, path)?)
-                            {
-                                subtrees.insert(path.to_owned());
-                            }
+                if let Some(entries) = self.changed_directory(db, root, &parent, coverage)? {
+                    // A locked file must not make us walk every unrelated
+                    // or access-restricted sibling on a system drive.
+                    for entry in &entries {
+                        if entry.attributes & (scan::DIRECTORY | scan::REPARSE) != scan::DIRECTORY {
+                            continue;
                         }
-                        snapshots.push(DirSnapshot {
-                            dir: parent,
-                            entries,
-                        });
+                        let path = Path::new(&entry.path);
+                        if (new_parent || names.contains(&path_key(path)))
+                            && (case_change
+                                || paths.get(path).is_some_and(|bits| *bits != 0)
+                                || !db.contains_directory(root, path)?)
+                        {
+                            subtrees.insert(path.to_owned());
+                        }
                     }
-                    None => {}
+                    snapshots.push(DirSnapshot {
+                        dir: parent,
+                        entries,
+                    });
                 }
             }
         }

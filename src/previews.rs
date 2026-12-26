@@ -764,9 +764,11 @@ fn render_owned_icon<const SIDE: i32>(handle: isize) -> Option<String> {
         DestroyIcon(handle);
         result
     }?;
-    let alpha = color.chunks_exact(4).any(|p| p[3] != 0);
+    let alpha = color.as_chunks::<4>().0.iter().any(|p| p[3] != 0);
     let rgba: Vec<u8> = color
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .flat_map(|p| {
             let a = if alpha {
                 p[3]

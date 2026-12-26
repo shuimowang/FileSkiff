@@ -1,10 +1,40 @@
 // All tabs share one asynchronous volume probe. Don't touch removable
 // drives or network shares just to render a capacity bar.
-#[derive(Default, Clone)]
+#[derive(Clone, PartialEq)]
+struct Drive {
+    name: SharedString,
+    path: String,
+    usage: Option<Space>,
+}
+
+// Store display precision, not raw bytes. Small writes that don't change
+// the text or the bar don't need a redraw in every open pane.
+#[derive(Clone, PartialEq)]
+struct Space {
+    available: SharedString,
+    total: SharedString,
+    used_per_mille: u16,
+}
+impl Space {
+    fn from_volume(space: files::DriveSpace) -> Option<Self> {
+        let files::DriveSpace { available, total } = space;
+        if total == 0 {
+            return None;
+        }
+        Some(Self {
+            available: bytes(available.min(total)).into(),
+            total: bytes(total).into(),
+            used_per_mille: ((u128::from(total.saturating_sub(available)) * 1000
+                + u128::from(total) / 2)
+                / u128::from(total)) as u16,
+        })
+    }
+}
+#[derive(Default, PartialEq)]
 struct Places {
     fixed: Vec<String>,
     quick: Vec<(String, String)>,
-    drives: Vec<(String, String, Option<(u64, u64)>)>,
+    drives: Vec<Drive>,
 }
 struct PlacesCache(Entity<Places>);
 impl Global for PlacesCache {}
@@ -32,9 +62,17 @@ fn known_locations(cx: &mut App) -> Entity<Places> {
                                 .fixed
                                 .then(|| files::drive_space(&entry.path).ok())
                                 .flatten()
-                                .filter(|v| v.total > 0)
-                                .map(|v| (v.available, v.total));
-                            view.drives.push((entry.name, entry.path, info));
+                                .and_then(Space::from_volume);
+                            let name = if info.is_some() {
+                                files::drive_label(&entry)
+                            } else {
+                                entry.name
+                            };
+                            view.drives.push(Drive {
+                                name: name.into(),
+                                path: entry.path,
+                                usage: info,
+                            });
                         }
                     }
                     view
@@ -42,8 +80,10 @@ fn known_locations(cx: &mut App) -> Entity<Places> {
                 .await;
             if dest
                 .update(cx, |v, cx| {
-                    *v = result;
-                    cx.notify();
+                    if *v != result {
+                        *v = result;
+                        cx.notify();
+                    }
                 })
                 .is_err()
             {
@@ -208,7 +248,15 @@ impl Browser {
                         .child(t("可用空间", "Free space")),
                 ),
         );
-        for (i, (label, path, usage)) in drives.into_iter().enumerate() {
+        for (
+            i,
+            Drive {
+                name: label,
+                path,
+                usage,
+            },
+        ) in drives.into_iter().enumerate()
+        {
             let selected = self.source.is_empty() && self.session.path.eq_ignore_ascii_case(&path);
             let icon = self.icons.icon(&path, true, cx);
             let mut line = div().flex().gap_1().items_center().child(icon).child(
@@ -217,7 +265,8 @@ impl Browser {
                     .min_w_0()
                     .truncate()
                     .text_size(px(12.))
-                    .child(label),
+                    .text_ellipsis_middle()
+                    .child(label.clone()),
             );
             let mut row = div()
                 .id(("volume", i))
@@ -232,8 +281,13 @@ impl Browser {
                 .cursor_pointer()
                 .when(selected, |d| d.bg(p.soft))
                 .hover(move |v| v.bg(if selected { p.soft } else { p.over }));
-            if let Some((available, total)) = usage {
-                let fraction = (1. - (available as f64 / total as f64)).clamp(0., 1.) as f32;
+            if let Some(Space {
+                available,
+                total,
+                used_per_mille,
+            }) = usage
+            {
+                let fraction = f32::from(used_per_mille) / 1000.;
                 let tint = if fraction > 0.9 {
                     p.danger
                 } else if fraction > 0.8 {
@@ -242,17 +296,10 @@ impl Browser {
                     p.active
                 };
                 let hint = format!(
-                    "{}  {} / {}",
-                    t("可用空间", "Free space"),
-                    bytes(available),
-                    bytes(total)
+                    "{label}  ·  {}  {available} / {total}",
+                    t("可用空间", "Free space")
                 );
-                line = line.child(
-                    div()
-                        .text_size(px(11.))
-                        .text_color(p.dim)
-                        .child(bytes(available)),
-                );
+                line = line.child(div().text_size(px(11.)).text_color(p.dim).child(available));
                 row =
                     row.tooltip(move |w, cx| Tooltip::new(hint.clone()).build(w, cx))
                         .child(line)

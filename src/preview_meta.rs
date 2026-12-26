@@ -108,7 +108,7 @@ pub(crate) fn details(args: &Value) -> Result<Value, String> {
     Ok(json!({
         "created":meta.created().ok().and_then(timestamp_millis),
         "modified":meta.modified().ok().and_then(timestamp_millis),
-        "size":(!directory).then(|| meta.len()),
+        "size":(!directory).then_some(meta.len()),
         "typeName":type_name(path, directory),
         "isDir":directory,
         "attributes":attrs,

@@ -1,7 +1,6 @@
 use super::*;
 include!("navigation.rs");
 include!("hover_card.rs");
-include!("details.rs");
 // ASCII-only folding leaves byte offsets into the original UTF-8 file
 // name valid. Highlight actual literals, never a guessed pinyin alignment.
 fn literal_hits(name: &str, term: &str) -> Vec<std::ops::Range<usize>> {
@@ -1618,5 +1617,58 @@ impl Browser {
         } else {
             content
         }
+    }
+}
+
+include!("details.rs");
+
+#[cfg(test)]
+mod drive_tests {
+    use super::{Space, files};
+
+    #[test]
+    fn keep_volume_redraws_at_display_precision() {
+        let space = |available, total| Space::from_volume(files::DriveSpace { available, total });
+        let gb = 1024u64.pow(3);
+        assert!(space(0, 0).is_none());
+        assert!(space(gb, 2 * gb) == space(gb + 40, 2 * gb));
+        assert!(space(gb, 2 * gb) != space(gb, 4 * gb));
+        assert_eq!(space(0, u64::MAX).unwrap().used_per_mille, 1000);
+        assert_eq!(space(u64::MAX, 500).unwrap().used_per_mille, 0);
+        assert_eq!(space(2, 3).unwrap().used_per_mille, 333);
+    }
+
+    #[test]
+    #[ignore = "Reads only the fixed drives of this PC for a local release check"]
+    fn fixed_volume_labels_agree_with_windows() {
+        let labels: serde_json::Value = serde_json::from_str(
+            &std::env::var("FILESKIFF_TEST_VOLUME_LABELS")
+                .expect("supply a local JSON map of fixed drive roots to labels"),
+        )
+        .unwrap();
+        let mut read = 0;
+        let mut labelled = 0;
+        for entry in files::locations().into_iter().filter(|place| place.fixed) {
+            let Ok(space) = files::drive_space(&entry.path) else {
+                continue;
+            };
+            assert!(space.available <= space.total);
+            let name = files::drive_label(&entry);
+            let letter = entry.path.trim_end_matches('\\');
+            assert!(name.ends_with(&format!("({letter})")));
+            let label = labels[&entry.path]
+                .as_str()
+                .expect("independent drive read")
+                .trim();
+            if !label.is_empty() {
+                assert!(name == format!("{label} ({letter})"));
+                labelled += 1;
+            } else {
+                assert!(name == entry.name);
+            }
+            read += 1;
+        }
+        assert!(read > 0);
+        println!("fixed drive checks {read}, named {labelled}");
     }
 }

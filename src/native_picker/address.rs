@@ -24,7 +24,7 @@ fn parts(path: &Path, measure: impl Fn(&str) -> f32) -> Vec<Part<'_>> {
     for dir in path.ancestors().filter(|p| !p.as_os_str().is_empty()) {
         let label = dir
             .file_name()
-            .unwrap_or_else(|| dir.as_os_str())
+            .unwrap_or(dir.as_os_str())
             .to_str()
             .unwrap_or_default();
         // Keep the ancestor as a Path so UNC, extended and drive roots stay

@@ -78,10 +78,7 @@ fn valid_path(value: &str) -> bool {
                 && !share.is_empty()
                 && host != "."
                 && host != ".."
-                && share != ".." =>
-        {
-            ()
-        }
+                && share != ".." => {}
         _ => return false,
     }
     parts.all(|part| match part {

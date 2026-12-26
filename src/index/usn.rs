@@ -673,16 +673,16 @@ fn parse_record(buffer: &[u8]) -> Option<(Record, usize)> {
         return None;
     }
     let length = u32_at(buffer, 0) as usize;
-    if length < 60 || length > buffer.len() || length % 8 != 0 || u16_at(buffer, 4) != 2 {
+    if length < 60 || length > buffer.len() || !length.is_multiple_of(8) || u16_at(buffer, 4) != 2 {
         return None;
     }
     let name_bytes = u16_at(buffer, 56) as usize;
     let name_offset = u16_at(buffer, 58) as usize;
     // Unprivileged USN requests can omit names entirely. Use the parent file ID instead.
     if name_bytes != 0
-        && (name_bytes % 2 != 0
+        && (!name_bytes.is_multiple_of(2)
             || name_offset < 60
-            || name_offset % 2 != 0
+            || !name_offset.is_multiple_of(2)
             || name_offset + name_bytes > length)
     {
         return None;
@@ -960,7 +960,7 @@ fn token_context() -> Option<(String, bool)> {
     let bytes = privileges.bytes();
     let count = u32_at(bytes.get(..4)?, 0) as usize;
     let records = bytes.get(4..4usize.checked_add(count.checked_mul(12)?)?)?;
-    let mut records: Vec<&[u8]> = records.chunks_exact(12).collect();
+    let mut records = records.as_chunks::<12>().0.to_vec();
     records.sort_unstable();
     for item in records {
         digest.update(item);

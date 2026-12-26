@@ -427,13 +427,13 @@ impl Scene {
             return;
         }
         if let Reply::Bin = reply {
-            if let Some(img) = data["image"].as_str().and_then(Bitmap::decode) {
-                if self.bin["count"] != data["count"] || !self.icons.images.contains_key(BIN) {
-                    self.bin["count"] = data["count"].clone();
-                    self.icons.images.insert(BIN.into(), img);
-                    self.tiles.remove(BIN);
-                    self.redraw = true;
-                }
+            if let Some(img) = data["image"].as_str().and_then(Bitmap::decode)
+                && (self.bin["count"] != data["count"] || !self.icons.images.contains_key(BIN))
+            {
+                self.bin["count"] = data["count"].clone();
+                self.icons.images.insert(BIN.into(), img);
+                self.tiles.remove(BIN);
+                self.redraw = true;
             }
             return;
         }
@@ -542,12 +542,12 @@ impl Scene {
                 self.send(json!({"op":"binStatus"}), Reply::Bin);
             }
         }
-        if self.tab_wait.as_ref().is_some_and(|(at, _)| now >= *at) {
-            if let Some((_, Hit::Tab(w, g))) = self.tab_wait.take() {
-                let previous = self.active(&w).to_owned();
-                self.visited.entry(w.clone()).or_insert(previous);
-                self.switch(&w, &g, false);
-            }
+        if self.tab_wait.as_ref().is_some_and(|(at, _)| now >= *at)
+            && let Some((_, Hit::Tab(w, g))) = self.tab_wait.take()
+        {
+            let previous = self.active(&w).to_owned();
+            self.visited.entry(w.clone()).or_insert(previous);
+            self.switch(&w, &g, false);
         }
     }
 }
@@ -733,7 +733,7 @@ pub(super) fn run(
         .build(&event_loop)
         .map_err(|e| e.to_string())?;
     let registration = crate::module_status::register(
-        window.hwnd() as isize,
+        window.hwnd(),
         &storage,
         crate::module_status::Role::Desktop,
     );

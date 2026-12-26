@@ -82,9 +82,9 @@ fn desktop_key(key: usize, flags: usize) -> bool {
 }
 fn modifiers() -> usize {
     unsafe {
-        usize::from(GetKeyState(VK_CONTROL as i32) < 0) * CTRL
-            | usize::from(GetKeyState(VK_SHIFT as i32) < 0) * SHIFT
-            | usize::from(GetKeyState(VK_MENU as i32) < 0) * ALT
+        (usize::from(GetKeyState(VK_CONTROL as i32) < 0) * CTRL)
+            | (usize::from(GetKeyState(VK_SHIFT as i32) < 0) * SHIFT)
+            | (usize::from(GetKeyState(VK_MENU as i32) < 0) * ALT)
     }
 }
 unsafe extern "system" fn receive(h: HWND, msg: u32, key: WPARAM, point: LPARAM) -> LRESULT {
@@ -409,8 +409,7 @@ impl Canvas {
             if show
                 && (IsWindowVisible(self.input) == 0
                     || GetWindow(self.content, GW_HWNDNEXT) != self.input)
-            {
-                if SetWindowPos(
+                && SetWindowPos(
                     self.input,
                     self.content,
                     0,
@@ -419,9 +418,8 @@ impl Canvas {
                     0,
                     SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOOWNERZORDER,
                 ) == 0
-                {
-                    return Err(unavailable());
-                }
+            {
+                return Err(unavailable());
             }
             Ok(())
         }

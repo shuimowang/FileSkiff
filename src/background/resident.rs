@@ -402,7 +402,7 @@ fn menu(window: HWND) {
             3 => {
                 PostMessageW(window, SHOW_MONITOR, 0, 0);
             }
-            5 | 6 | 7 => {
+            5..=7 => {
                 HOST.with(|slot| {
                     if let Ok(mut host) = slot.try_borrow_mut()
                         && let Some(host) = host.as_mut()

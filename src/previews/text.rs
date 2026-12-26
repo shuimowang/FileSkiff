@@ -73,12 +73,11 @@ pub fn preview(ext: &str, input: &[u8], cap: u64, source: Option<(&Path, &File)>
 fn decode(input: &[u8], truncated: bool) -> Decoded {
     if input.starts_with(&[0xff, 0xfe, 0, 0]) || input.starts_with(&[0, 0, 0xfe, 0xff]) {
         let little = input[0] != 0;
-        let mut chars = (&input[4..]).chunks_exact(4);
+        let (chars, tail) = input[4..].as_chunks::<4>();
         let mut ok = true;
         let text = chars
-            .by_ref()
-            .map(|p| {
-                let unit: [u8; 4] = p.try_into().expect("four bytes");
+            .iter()
+            .map(|&unit| {
                 let value = if little {
                     u32::from_le_bytes(unit)
                 } else {
@@ -94,7 +93,7 @@ fn decode(input: &[u8], truncated: bool) -> Decoded {
             text,
             codec: Codec::Utf32(little),
             bom_len: 4,
-            valid: ok && (truncated || chars.remainder().is_empty()),
+            valid: ok && (truncated || tail.is_empty()),
         };
     }
     if let Some((encoding, bom_len)) = Encoding::for_bom(input) {
@@ -127,18 +126,17 @@ fn decode(input: &[u8], truncated: bool) -> Decoded {
             valid: true,
         };
     }
-    if truncated {
-        if let Err(error) = std::str::from_utf8(input) {
-            if error.error_len().is_none() {
-                let text = String::from_utf8_lossy(&input[..error.valid_up_to()]).into_owned();
-                return Decoded {
-                    text,
-                    codec: Codec::Standard(UTF_8),
-                    bom_len: 0,
-                    valid: true,
-                };
-            }
-        }
+    if truncated
+        && let Err(error) = std::str::from_utf8(input)
+        && error.error_len().is_none()
+    {
+        let text = String::from_utf8_lossy(&input[..error.valid_up_to()]).into_owned();
+        return Decoded {
+            text,
+            codec: Codec::Standard(UTF_8),
+            bom_len: 0,
+            valid: true,
+        };
     }
     let (text, errors) = GB18030.decode_without_bom_handling(input);
     Decoded {

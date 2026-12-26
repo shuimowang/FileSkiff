@@ -379,7 +379,7 @@ impl Menu<'_> {
                 &mut size,
             )
         };
-        if result != ERROR_SUCCESS || kind != REG_SZ || size < 4 || size % 2 != 0 {
+        if result != ERROR_SUCCESS || kind != REG_SZ || size < 4 || !size.is_multiple_of(2) {
             return Ok(Entry::Conflict);
         }
         let Some(label) = String::from_utf16(&label[..size as usize / 2 - 1])

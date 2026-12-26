@@ -338,18 +338,16 @@ impl Scene {
                     if let Some(Hit::Tab(dest, b)) = hit
                         && &dest == w
                         && g != &b
+                        && let Some(ids) = self.spec_mut(w).and_then(|s| s["ids"].as_array_mut())
+                        && let (Some(a), Some(i)) = (
+                            ids.iter().position(|v| v == g),
+                            ids.iter().position(|v| v == &b),
+                        )
                     {
-                        if let Some(ids) = self.spec_mut(w).and_then(|s| s["ids"].as_array_mut())
-                            && let (Some(a), Some(i)) = (
-                                ids.iter().position(|v| v == g),
-                                ids.iter().position(|v| v == &b),
-                            )
-                        {
-                            let tab = ids.remove(a);
-                            ids.insert(i, tab);
-                            self.invalidate(w);
-                            self.save();
-                        }
+                        let tab = ids.remove(a);
+                        ids.insert(i, tab);
+                        self.invalidate(w);
+                        self.save();
                     }
                 }
                 _ => {}

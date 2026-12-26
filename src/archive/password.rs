@@ -73,26 +73,27 @@ unsafe extern "system" {
 pub(super) fn key(file: &File, path: &Path) -> Result<String> {
     let identity = file_info::<FileId>(file, 18);
     let times = file_info::<FileTimes>(file, 0);
-    if let (Some(identity), Some(times)) = (identity, times) {
-        if (identity.low != 0 || identity.high != 0) && times.changed != 0 {
-            let root = path
-                .ancestors()
-                .filter(|p| !p.as_os_str().is_empty())
-                .last()
-                .map(|path| path.to_string_lossy().to_uppercase())
-                .unwrap_or_default();
-            let stamp = format!(
-                "file-v1|{root}|{:016X}|{:016X}{:016X}|{}|{}|{}|{}",
-                identity.volume,
-                identity.high,
-                identity.low,
-                times.created,
-                times.written,
-                times.changed,
-                file.metadata().map_err(display)?.len()
-            );
-            return Ok(format!("{:X}", Sha256::digest(stamp.as_bytes())));
-        }
+    if let (Some(identity), Some(times)) = (identity, times)
+        && (identity.low != 0 || identity.high != 0)
+        && times.changed != 0
+    {
+        let root = path
+            .ancestors()
+            .filter(|p| !p.as_os_str().is_empty())
+            .last()
+            .map(|path| path.to_string_lossy().to_uppercase())
+            .unwrap_or_default();
+        let stamp = format!(
+            "file-v1|{root}|{:016X}|{:016X}{:016X}|{}|{}|{}|{}",
+            identity.volume,
+            identity.high,
+            identity.low,
+            times.created,
+            times.written,
+            times.changed,
+            file.metadata().map_err(display)?.len()
+        );
+        return Ok(format!("{:X}", Sha256::digest(stamp.as_bytes())));
     }
     let mut file = file;
     file.seek(SeekFrom::Start(0)).map_err(display)?;
@@ -186,7 +187,9 @@ impl Vault {
             .into());
         }
         let units = bytes
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|pair| u16::from_le_bytes([pair[0], pair[1]]));
         let mut password = Secret(String::new());
         for ch in char::decode_utf16(units) {

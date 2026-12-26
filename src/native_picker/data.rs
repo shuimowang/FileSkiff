@@ -243,7 +243,7 @@ pub(super) fn sidebar(storage: &Path, roots: &[String]) -> Vec<(String, String)>
     }
     for place in places {
         if matches!(place.kind, "drive" | "systemDrive") {
-            add(place.name, place.path);
+            add(files::drive_label(&place), place.path);
         }
     }
     rows

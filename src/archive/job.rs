@@ -104,10 +104,10 @@ impl Job {
 
 impl Drop for Job {
     fn drop(&mut self) {
-        if let Some((id, _)) = &self.tracked {
-            if let Ok(mut jobs) = JOBS.lock() {
-                jobs.remove(id);
-            }
+        if let Some((id, _)) = &self.tracked
+            && let Ok(mut jobs) = JOBS.lock()
+        {
+            jobs.remove(id);
         }
     }
 }

@@ -270,7 +270,7 @@ impl Apartment {
             height,
             mut bgra,
         } = extract(path, 128, SIIGBF_ICONONLY).ok()?;
-        for p in bgra.chunks_exact_mut(4) {
+        for p in bgra.as_chunks_mut::<4>().0 {
             p.swap(0, 2);
         }
         let png = crate::previews::encode_rgba_png(&bgra, width, height).ok()?;
@@ -384,8 +384,8 @@ fn read_pixels(bitmap: Bitmap, side: i32, flags: SIIGBF) -> Result<Thumbnail, St
     })
 }
 fn normalize_bgra(pixels: &mut [u8], has_alpha: bool) -> bool {
-    let alpha = has_alpha && pixels.chunks_exact(4).any(|p| p[3] != 0);
-    for pixel in pixels.chunks_exact_mut(4) {
+    let alpha = has_alpha && pixels.as_chunks::<4>().0.iter().any(|p| p[3] != 0);
+    for pixel in pixels.as_chunks_mut::<4>().0 {
         if !alpha {
             pixel[3] = 255;
         } else if pixel[3] > 0 && pixel[3] < 255 {

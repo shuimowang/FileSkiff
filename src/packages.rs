@@ -380,7 +380,7 @@ fn query_string(path: &str, value: &str) -> io::Result<String> {
         )
     } {
         ERROR_FILE_NOT_FOUND => Ok(String::new()),
-        ERROR_SUCCESS if matches!(kind, REG_SZ | REG_EXPAND_SZ) && size % 2 == 0 => {
+        ERROR_SUCCESS if matches!(kind, REG_SZ | REG_EXPAND_SZ) && size.is_multiple_of(2) => {
             String::from_utf16(&buffer[..size as usize / 2]).map_err(|_| denied())
         }
         _ => Err(denied()),

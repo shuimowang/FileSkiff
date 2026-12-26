@@ -228,9 +228,9 @@ impl Frame {
         let next = field(0) as usize;
         let len = field(offset_of!(FILE_DIRECTORY_INFORMATION, FileNameLength)) as usize;
         if len == 0
-            || len % 2 != 0
+            || !len.is_multiple_of(2)
             || len > record.len() - NAME
-            || (next != 0 && (next % 8 != 0 || next < NAME + len || next >= record.len()))
+            || (next != 0 && (!next.is_multiple_of(8) || next < NAME + len || next >= record.len()))
         {
             return Err(());
         }

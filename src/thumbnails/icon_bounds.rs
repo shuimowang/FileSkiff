@@ -22,7 +22,7 @@ pub(super) fn fit(pixels: &mut Vec<u8>, width: i32, height: i32) -> (i32, i32) {
     let (mut left, mut top, mut right, mut bottom) = (side, side, 0, 0);
     let mut solids = 0;
     for (y, row) in pixels.chunks_exact(side * 4).enumerate() {
-        for (x, rgba) in row.chunks_exact(4).enumerate() {
+        for (x, rgba) in row.as_chunks::<4>().0.iter().enumerate() {
             let alpha = rgba[3];
             if alpha == 0 {
                 continue;
@@ -126,7 +126,12 @@ mod tests {
         });
         assert_eq!(fit(&mut pixels, 128, 128), (60, 60));
         assert_eq!(
-            pixels.chunks_exact(4).filter(|p| p[3] != 0).count(),
+            pixels
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .filter(|p| p[3] != 0)
+                .count(),
             60 * 30
         );
         assert_eq!(pixels[(15 * 60) * 4 + 3], 3);

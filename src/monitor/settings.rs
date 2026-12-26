@@ -136,7 +136,9 @@ fn decode_path(encoded: &str) -> Result<PathBuf, String> {
             .into());
         }
         let units: Vec<_> = raw
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|c| u16::from_le_bytes([c[0], c[1]]))
             .collect();
         return normalize(Path::new(&OsString::from_wide(&units)));
@@ -181,10 +183,11 @@ pub(super) fn read(path: &Path) -> Result<Vec<Rule>, String> {
                         );
                     }
                     root_seen = true;
-                } else if depth == 1 && tag.name().as_ref() == b"folder" {
-                    if let Some(rule) = read_rule(&tag)? {
-                        rules.push(rule);
-                    }
+                } else if depth == 1
+                    && tag.name().as_ref() == b"folder"
+                    && let Some(rule) = read_rule(&tag)?
+                {
+                    rules.push(rule);
                 }
                 depth += 1;
             }

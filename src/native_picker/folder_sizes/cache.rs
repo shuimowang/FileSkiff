@@ -74,7 +74,7 @@ fn parse(file: &File) -> Option<Entries> {
         return None;
     }
     let mut entries = HashMap::with_capacity(rows.len() / RECORD);
-    for row in rows.chunks_exact(RECORD) {
+    for row in rows.as_chunks::<RECORD>().0 {
         let id: Key = row[..32].try_into().ok()?;
         let entry = Entry {
             stamp: u64::from_le_bytes(row[32..40].try_into().ok()?),

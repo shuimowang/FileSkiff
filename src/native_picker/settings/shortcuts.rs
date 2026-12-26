@@ -1051,7 +1051,8 @@ impl Shortcuts {
                     }),
             );
         }
-        let entry = div()
+
+        div()
             .id(("shortcut-row", row))
             .flex()
             .flex_col()
@@ -1081,8 +1082,7 @@ impl Shortcuts {
             })
             .when(active.is_some(), |d| {
                 d.on_mouse_down_out(cx.listener(|s, _, _, cx| s.cancel_edit(cx)))
-            });
-        entry
+            })
     }
 
     fn icon(

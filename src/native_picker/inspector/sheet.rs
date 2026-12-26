@@ -23,7 +23,7 @@ impl Cell {
             return None;
         }
         let mut col = 0;
-        for c in raw[..pos].iter().copied() {
+        for c in raw[..pos].iter() {
             if !c.is_ascii_alphabetic() {
                 return None;
             }

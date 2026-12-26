@@ -251,7 +251,7 @@ impl Browser {
                         (rows,v["truncated"]==true||v["skipped"].as_u64().unwrap_or(0)>0)
                     }
                 };
-                rows.sort_by(|a,b|b.deleted.cmp(&a.deleted));
+                rows.sort_by_key(|item|std::cmp::Reverse(item.deleted));
                 Ok(Reply::List(rows,partial))
             };
             let result=run().unwrap_or_else(Reply::Failed);

@@ -206,10 +206,10 @@ pub(crate) fn open_folders(roots: &[String]) -> Vec<String> {
     let mut folders = Vec::new();
     let mut keys = std::collections::HashSet::new();
     let mut push = |item: &Value| {
-        if let Some(path) = item.as_str().filter(|p| !p.is_empty()) {
-            if keys.insert(crate::files::path_key(Path::new(path))) {
-                folders.push(path.to_owned());
-            }
+        if let Some(path) = item.as_str().filter(|p| !p.is_empty())
+            && keys.insert(crate::files::path_key(Path::new(path)))
+        {
+            folders.push(path.to_owned());
         }
     };
     for w in list(roots, true) {

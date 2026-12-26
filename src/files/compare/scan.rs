@@ -443,14 +443,13 @@ impl Scan<'_> {
                 return Ok(None);
             };
             for (side, directory) in held.iter().enumerate() {
-                if let Some(pin) = directory {
-                    if self.trees[side]
+                if let Some(pin) = directory
+                    && self.trees[side]
                         .dirs
                         .insert(path_key(&relative), pin.item.id)
                         .is_some()
-                    {
-                        return Err(blocked());
-                    }
+                {
+                    return Err(blocked());
                 }
             }
             if !groups.is_empty() {

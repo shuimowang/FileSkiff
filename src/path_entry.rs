@@ -84,7 +84,7 @@ impl PathValue {
             return Err(bad_path());
         }
         check(result)?;
-        if !matches!(kind, REG_SZ | REG_EXPAND_SZ) || size % 2 != 0 {
+        if !matches!(kind, REG_SZ | REG_EXPAND_SZ) || !size.is_multiple_of(2) {
             return Err(bad_path());
         }
         buf.truncate(size as usize / 2);

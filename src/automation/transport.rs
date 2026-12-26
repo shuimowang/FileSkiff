@@ -104,35 +104,6 @@ fn valid(req: &Incoming) -> bool {
         && (!req.split || req.targets.len() == 2)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn desktop_recycle_bin_has_one_unselected_backing_folder() {
-        let legacy = json!({
-            "token": "0123456789abcdef0123456789abcdef", "requestId": "open",
-            "targets": [Target { folder:r"C:\Desktop".into(), ..Default::default() }],
-            "roots": [], "newTab": false, "split": false,
-            "background": false, "maximized": true, "wait": false
-        });
-        let mut req: Incoming = serde_json::from_value(legacy).unwrap();
-        assert!(valid(&req) && !req.recycle_bin);
-        req.recycle_bin = true;
-        assert!(valid(&req));
-        assert_eq!(serde_json::to_value(&req).unwrap()["recycleBin"], true);
-        req.background = true;
-        assert!(!valid(&req));
-        req.background = false;
-        req.targets[0]
-            .selection
-            .push(r"C:\Desktop\sample.txt".into());
-        assert!(!valid(&req));
-        req.targets.clear();
-        assert!(!valid(&req));
-    }
-}
-
 fn frame(token: &str, mut result: Value) -> Value {
     result["token"] = json!(token);
     result
@@ -532,4 +503,33 @@ fn spawn_host(exe: &Path, budget: &Budget) -> Result<(u32, io::PipeWriter, io::P
         started?;
     }
     Ok((proc.dwProcessId, input, output))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn desktop_recycle_bin_has_one_unselected_backing_folder() {
+        let legacy = json!({
+            "token": "0123456789abcdef0123456789abcdef", "requestId": "open",
+            "targets": [Target { folder:r"C:\Desktop".into(), ..Default::default() }],
+            "roots": [], "newTab": false, "split": false,
+            "background": false, "maximized": true, "wait": false
+        });
+        let mut req: Incoming = serde_json::from_value(legacy).unwrap();
+        assert!(valid(&req) && !req.recycle_bin);
+        req.recycle_bin = true;
+        assert!(valid(&req));
+        assert_eq!(serde_json::to_value(&req).unwrap()["recycleBin"], true);
+        req.background = true;
+        assert!(!valid(&req));
+        req.background = false;
+        req.targets[0]
+            .selection
+            .push(r"C:\Desktop\sample.txt".into());
+        assert!(!valid(&req));
+        req.targets.clear();
+        assert!(!valid(&req));
+    }
 }

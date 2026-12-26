@@ -121,10 +121,7 @@ fn links(pkg: &mut Package<'_>, path: &str) -> Result<Links> {
                     if target.starts_with("ppt/media/")
                         && target.rsplit_once('.').is_some_and(|(_, ext)| {
                             matches!(ext.to_ascii_lowercase().as_str(), "png" | "jpeg" | "jpg")
-                        }) =>
-                {
-                    ()
-                }
+                        }) => {}
                 _ => return None,
             }
             Some((kind.to_owned(), target))

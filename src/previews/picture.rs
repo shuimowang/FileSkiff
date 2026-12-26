@@ -39,7 +39,13 @@ fn tiff_orientation(bytes: &[u8]) -> Option<u16> {
     };
     let offset = long(bytes.get(4..)?)? as usize;
     let dir = bytes.get(offset..)?;
-    for field in dir.get(2..)?.chunks_exact(12).take(short(dir)? as usize) {
+    for field in dir
+        .get(2..)?
+        .as_chunks::<12>()
+        .0
+        .iter()
+        .take(short(dir)? as usize)
+    {
         if short(field) == Some(0x112)
             && short(&field[2..]) == Some(3)
             && long(&field[4..]) == Some(1)
@@ -111,7 +117,7 @@ pub(super) fn transform(
     let (ow, oh) = if angle % 2 == 1 { (h, w) } else { (w, h) };
     let mut out = vec![0u8; pixels.len()];
     for (y, row) in pixels.chunks_exact(4 * w).enumerate() {
-        for (x, pixel) in row.chunks_exact(4).enumerate() {
+        for (x, pixel) in row.as_chunks::<4>().0.iter().enumerate() {
             let (mut u, v) = match angle {
                 1 => (h - 1 - y, x),
                 2 => (w - 1 - x, h - 1 - y),
@@ -454,7 +460,7 @@ pub(super) fn clipboard_formats(
     header[52..56].copy_from_slice(&0xFF000000u32.to_le_bytes());
     header[56..60].copy_from_slice(&0x73524742u32.to_le_bytes()); // LCS_sRGB
     header[108..112].copy_from_slice(&4u32.to_le_bytes()); // LCS_GM_IMAGES
-    for pixel in bgra.chunks_exact_mut(4) {
+    for pixel in bgra.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
     }
     Ok((png, rgba))
@@ -488,8 +494,8 @@ mod tests {
         (1u8..=6).flat_map(|n| [n, 0, 0, 0x80]).collect()
     }
     fn values(r: (Vec<u8>, u32, u32)) -> Vec<u8> {
-        assert!(r.0.chunks_exact(4).all(|px| px[3] == 0x80));
-        r.0.chunks_exact(4).map(|p| p[0]).collect()
+        assert!(r.0.as_chunks::<4>().0.iter().all(|px| px[3] == 0x80));
+        r.0.as_chunks::<4>().0.iter().map(|p| p[0]).collect()
     }
     #[test]
     fn all_turns_preserve_alpha_and_coordinates() {
@@ -656,7 +662,12 @@ mod tests {
         assert_eq!((field(0), field(4), field(8) as i32), (124, w, -3));
         assert_eq!((field(12), field(16), field(20)), ((32 << 16) + 1, 3, 24));
         assert_eq!(field(52), 0xff000000);
-        for (rgb, bgr) in expected.chunks_exact(4).zip(dib[124..].chunks_exact(4)) {
+        for (rgb, &bgr) in expected
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(dib[124..].as_chunks::<4>().0)
+        {
             assert_eq!(bgr, [rgb[2], rgb[1], rgb[0], rgb[3]]);
         }
         assert!(oriented_pixels(src, &stamp, 0, 4, false).is_err());

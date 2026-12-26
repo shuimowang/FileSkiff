@@ -4,7 +4,7 @@ use super::Rect;
 use crate::desktop_canvas::native::{Bitmap, Painter};
 use serde_json::Value;
 
-fn caption<'a>(title: &'a str, fits: impl Fn(&str) -> bool) -> (&'a str, &'a str) {
+fn caption(title: &str, fits: impl Fn(&str) -> bool) -> (&str, &str) {
     let mut split = 0;
     for (pos, ch) in title.char_indices() {
         let end = pos + ch.len_utf8();

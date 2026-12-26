@@ -157,7 +157,7 @@ unsafe fn pack(mapped: &D3D11_MAPPED_SUBRESOURCE, width: u32, height: u32) -> Re
             unsafe { std::slice::from_raw_parts(mapped.pData.cast::<u8>().add(y * pitch), row) };
         let start = pixels.len();
         pixels.extend_from_slice(line);
-        for pixel in pixels[start..].chunks_exact_mut(4) {
+        for pixel in pixels[start..].as_chunks_mut::<4>().0 {
             pixel[3] = 255;
         }
     }

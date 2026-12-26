@@ -183,7 +183,7 @@ fn valid_offer(files: &[FileInfo]) -> Result<u64> {
         }
         total = total
             .checked_add(file.size)
-            .filter(|&n| n <= (1u64 << 53) - 1)
+            .filter(|&n| n < (1u64 << 53))
             .ok_or_else(protocol_error)?;
     }
     Ok(total)
@@ -383,7 +383,7 @@ impl Server {
         };
         let random = getrandom::u32()
             .map_err(|_| t("无法生成接收码。", "Cannot generate a receive code."))?;
-        let code = format!("{:06}", u64::from(random) * 1_000_000 >> 32);
+        let code = format!("{:06}", (u64::from(random) * 1_000_000) >> 32);
         Ok(Self {
             code,
             folder,

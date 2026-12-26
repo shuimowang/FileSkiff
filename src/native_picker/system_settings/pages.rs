@@ -106,12 +106,11 @@ impl SystemSettings {
         id: &'static str,
         title: &'static str,
         on: bool,
-        allowed: bool,
-        change: Change,
+        change: Option<Change>,
         p: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let enabled = allowed && self.can_edit();
+        let enabled = change.is_some() && self.can_edit();
         Switch::new(id)
             .checked(on)
             .disabled(!enabled)
@@ -119,7 +118,7 @@ impl SystemSettings {
             .accessibility_label(title)
             .on_change(cx.listener(move |s, value: &bool, _, cx| {
                 if enabled && *value != on {
-                    s.run(Some(change.clone()), cx);
+                    s.run(change.clone(), cx);
                 }
             }))
     }
@@ -153,8 +152,7 @@ impl SystemSettings {
             key,
             title,
             checked,
-            enabled,
-            Change::Background(payload),
+            enabled.then(|| Change::Background(payload)),
             p,
             cx,
         )
@@ -303,8 +301,7 @@ impl SystemSettings {
                     "desktop-visible",
                     visible,
                     !hide && layout.is_object(),
-                    can_edit,
-                    patch("hidden", json!(!hide)),
+                    can_edit.then(|| patch("hidden", json!(!hide))),
                     p,
                     cx,
                 ),
@@ -319,8 +316,7 @@ impl SystemSettings {
                     "desktop-double",
                     double,
                     dbl,
-                    can_edit,
-                    patch("hideOnDoubleClick", json!(!dbl)),
+                    can_edit.then(|| patch("hideOnDoubleClick", json!(!dbl))),
                     p,
                     cx,
                 ),
@@ -430,8 +426,7 @@ impl SystemSettings {
                 if path { "user-path" } else { "shell-menu" },
                 title,
                 enabled,
-                allowed,
-                change(!enabled),
+                allowed.then(|| change(!enabled)),
                 p,
                 cx,
             )
@@ -847,8 +842,7 @@ impl SystemSettings {
                 "direct-open",
                 title,
                 enabled,
-                writable,
-                edit(!enabled),
+                writable.then(|| edit(!enabled)),
                 p,
                 cx,
             )
@@ -924,8 +918,7 @@ impl SystemSettings {
                 "admin-folders",
                 title,
                 enabled,
-                admin_folders_allowed(info, !enabled),
-                edit(!enabled),
+                admin_folders_allowed(info, !enabled).then(|| edit(!enabled)),
                 p,
                 cx,
             )
@@ -997,8 +990,7 @@ impl SystemSettings {
                 "explorerLaunch",
                 title,
                 shortcut,
-                ready,
-                Change::Background(mode.toggled().edit(bg)),
+                ready.then(|| Change::Background(mode.toggled().edit(bg))),
                 p,
                 cx,
             ),
@@ -1066,8 +1058,7 @@ impl SystemSettings {
                 "explorer-icon-only",
                 icon_title,
                 icon,
-                shortcut && ready,
-                Change::Background(mode.toggle_icon().edit(bg)),
+                (shortcut && ready).then(|| Change::Background(mode.toggle_icon().edit(bg))),
                 p,
                 cx,
             );

@@ -377,7 +377,7 @@ mod tests {
         let v = Version::parse(&format!("2.0.0-preview.{v}")).unwrap();
         let exe = root.join(format!(
             "{PREFIX}{v}-{}.exe",
-            &digest(bytes.as_bytes())[..8].to_uppercase()
+            digest(bytes.as_bytes())[..8].to_uppercase()
         ));
         if !exe.exists() {
             fs::write(&exe, bytes).unwrap()

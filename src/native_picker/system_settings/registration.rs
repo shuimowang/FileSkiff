@@ -328,15 +328,16 @@ impl SystemSettings {
             "archive-associations",
             title,
             enabled,
-            allow,
-            Choices::Formats.change(
-                info,
-                if enabled {
-                    vec![]
-                } else {
-                    self.editors.formats.clone()
-                },
-            ),
+            allow.then(|| {
+                Choices::Formats.change(
+                    info,
+                    if enabled {
+                        vec![]
+                    } else {
+                        self.editors.formats.clone()
+                    },
+                )
+            }),
             p,
             cx,
         );
