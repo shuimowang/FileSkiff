@@ -395,7 +395,7 @@ impl Browser {
                 div()
                     .w(px(self.filter_width()))
                     .id("folder-filter")
-                    .tooltip(hint(t("筛选当前目录", "Filter this folder"), "Ctrl+K"))
+                    .tooltip(hint(Self::filter_title(&self.source), "Ctrl+K"))
                     .child(field(
                         Input::new(&self.filter).cleanable(true).prefix(
                             glyph(if self.source == "search" {

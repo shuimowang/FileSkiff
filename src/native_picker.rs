@@ -19,6 +19,7 @@ mod journal;
 mod keys;
 mod mapped;
 mod marquee;
+mod name_filter;
 pub(crate) use mapped::trial as mapping_trial;
 mod appearance;
 pub(crate) mod media;
@@ -542,6 +543,7 @@ struct Browser {
     places_watch: Option<Subscription>,
     source: String,
     jump: interaction::TypeJump,
+    name_filter: name_filter::Filter,
     focus_only: Option<usize>,
     history_menu: Option<history_menu::HistoryMenu>,
     history_origin: f32,
@@ -582,9 +584,12 @@ impl Browser {
             }
         })
         .detach();
-        let filter = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(t("搜索文件名", "Search file names"))
-        });
+        let source = match session.config["source"].as_str() {
+            Some("default" | "downloads") | None => String::new(),
+            Some(s) => s.to_owned(),
+        };
+        let filter =
+            cx.new(|cx| InputState::new(window, cx).placeholder(Self::filter_title(&source)));
         cx.subscribe_in(
             &location,
             window,
@@ -628,12 +633,18 @@ impl Browser {
         cx.subscribe_in(
             &filter,
             window,
-            |this, _, event: &InputEvent, w, cx| match event {
+            |this, field, event: &InputEvent, w, cx| match event {
                 InputEvent::Change => {
                     if this.source == "search" {
                         this.query_edited(w, cx);
                     } else if this.source == "bin" {
                         this.bin_filter(cx);
+                    } else if this.session.mode == Mode::Browse
+                        && this.source.is_empty()
+                        && field.read(cx).value().is_empty()
+                        && !this.selected.is_empty()
+                    {
+                        this.unfilter_preserving_selection(w, cx);
                     } else {
                         this.refilter(w, cx);
                     }
@@ -649,12 +660,9 @@ impl Browser {
             },
         )
         .detach();
-        let source = match session.config["source"].as_str() {
-            Some("default" | "downloads") | None => String::new(),
-            Some(s) => s.to_owned(),
-        };
         let mut app = Self {
             jump: Default::default(),
+            name_filter: Default::default(),
             focus_only: None,
             history_menu: None,
             history_origin: 8.,
@@ -1020,6 +1028,13 @@ impl Browser {
             self.name.update(cx, |f, cx| f.set_value("", w, cx));
         }
     }
+    fn filter_title(source: &str) -> &'static str {
+        match source {
+            "" => t("筛选当前目录", "Filter this folder"),
+            "search" => t("搜索文件名", "Search file names"),
+            _ => t("筛选", "Filter"),
+        }
+    }
     fn refilter(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if !self.typed || !self.selected.is_empty() {
             self.clear_selection(w, cx);
@@ -1027,15 +1042,21 @@ impl Browser {
         if self.busy {
             return;
         }
-        let q = self.filter.read(cx).value().trim().to_lowercase();
-        self.shown = (0..self.rows.len())
-            .filter(|i| {
-                self.source == "search"
-                    || q.is_empty()
-                    || self.rows[*i].name.to_lowercase().contains(&q)
-            })
-            .collect();
-        self.order();
+        let value = self.filter.read(cx).value();
+        // Search and virtual sources can append rows within one generation.
+        let generation = self.source.is_empty().then_some(self.generation);
+        let narrowed = self.name_filter.apply(
+            generation,
+            &self.rows,
+            &mut self.shown,
+            if self.source == "search" { "" } else { &value },
+        );
+        if !narrowed {
+            self.order();
+        } else if self.measure_folders() {
+            self.sizes
+                .prepare(&self.shown, &self.rows, self.sort == Sort::Size);
+        }
         self.scroll.scroll_to_item(0, ScrollStrategy::Top);
         cx.notify();
     }
@@ -1056,7 +1077,11 @@ impl Browser {
         let asc = !self.reverse;
         if sort == Sort::Name {
             if !asc {
-                self.shown.reverse();
+                if self.source.is_empty() {
+                    name_filter::descending(&self.rows, &mut self.shown);
+                } else {
+                    self.shown.reverse();
+                }
             }
             return;
         }
@@ -1222,7 +1247,10 @@ impl Browser {
         self.restore_offset = restore.then_some(v.offset);
         self.next_selection.clear();
         self.location.update(cx, |f, cx| f.set_value(v.path, w, cx));
-        self.filter.update(cx, |f, cx| f.set_value(v.filter, w, cx));
+        self.filter.update(cx, |f, cx| {
+            f.set_placeholder(Self::filter_title(&self.source), w, cx);
+            f.set_value(v.filter, w, cx)
+        });
         self.focus.focus(w, cx);
         self.reload(w, cx);
     }
@@ -1527,7 +1555,10 @@ impl Browser {
         self.source = kind.into();
         self.next_selection.clear();
         self.session.reveal.clear();
-        self.filter.update(cx, |f, cx| f.set_value("", w, cx));
+        self.filter.update(cx, |f, cx| {
+            f.set_placeholder(Self::filter_title(kind), w, cx);
+            f.set_value("", w, cx)
+        });
         if kind == "search" {
             self.focus_input(&self.filter, w, cx);
         } else {

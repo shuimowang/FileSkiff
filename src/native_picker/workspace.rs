@@ -1001,7 +1001,7 @@ impl Workspace {
                 b.session.options = options.clone();
                 b.session.dark = dark;
                 b.filter.update(cx, |f, cx| {
-                    f.set_placeholder(t("搜索文件名", "Search file names"), w, cx)
+                    f.set_placeholder(Browser::filter_title(&b.source), w, cx)
                 });
                 b.folder_input.update(cx, |f, cx| {
                     f.set_placeholder(t("文件夹名称", "Folder name"), w, cx)

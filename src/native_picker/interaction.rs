@@ -128,11 +128,15 @@ impl Browser {
     }
 
     pub(super) fn clear_folder_filter(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.filter.update(cx, |f, cx| f.set_value("", w, cx));
+        self.unfilter_preserving_selection(w, cx);
+        self.focus.focus(w, cx);
+    }
+    pub(super) fn unfilter_preserving_selection(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         // Programmatic set_value is silent. Rebuild the visible list and keep
         // the same row identities even when the old filter returned one hit.
         let current = self.cursor.and_then(|i| self.shown.get(i)).copied();
         let selected = std::mem::take(&mut self.selected);
-        self.filter.update(cx, |f, cx| f.set_value("", w, cx));
         self.refilter(w, cx);
         if !self.busy {
             self.selected = selected;
@@ -143,7 +147,6 @@ impl Browser {
                     .scroll_to_item_strict(pos / self.columns(), ScrollStrategy::Nearest);
             }
         }
-        self.focus.focus(w, cx);
         cx.notify();
     }
 
