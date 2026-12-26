@@ -231,6 +231,99 @@ fn sections<'a>(
     (sections, offset.saturating_add(d.px(11)))
 }
 
+// Layout information shared by painting and keyboard/range selection. The
+// hit-test list alone contains only the viewport, not all search results.
+pub(super) struct Entry<'a> {
+    pub(super) item: &'a Value,
+    pub(super) group: &'a str,
+    pub(super) rect: Rect,
+}
+impl Entry<'_> {
+    pub(super) fn key(&self) -> &str {
+        text(self.item, "id")
+    }
+    pub(super) fn hit(&self, win: &str) -> Hit {
+        Hit::Item(win.into(), self.group.into(), self.key().into())
+    }
+}
+pub(super) struct Order<'a> {
+    pub(super) items: Vec<Entry<'a>>,
+    pub(super) viewport: i32,
+    pub(super) limit: i32,
+}
+
+struct Frame {
+    current: usize,
+    search: bool,
+    bar: i32,
+    tabs: i32,
+    area: Rect,
+}
+fn frame(groups: &[&Value], active: &str, query: &str, d: Dpi, bounds: Rect) -> Frame {
+    let current = groups
+        .iter()
+        .position(|g| text(g, "id") == active)
+        .unwrap_or(0);
+    let search = !query.trim().is_empty();
+    let bar = d.px(40);
+    let tabs = if groups.len() > 1 && !search {
+        d.px(36)
+    } else {
+        0
+    };
+    let pad = d.px(11);
+    let area = rect(
+        pad,
+        bar + tabs,
+        (bounds.w - 2 * pad).max(1),
+        (bounds.h - bar - tabs - d.px(1)).max(1),
+    );
+    Frame {
+        current,
+        search,
+        bar,
+        tabs,
+        area,
+    }
+}
+
+pub(super) fn order<'a>(
+    groups: &[&'a Value],
+    spec: &Value,
+    query: &str,
+    bounds: Rect,
+    scale: f32,
+) -> Order<'a> {
+    let d = Dpi(scale.clamp(0.5, 8.));
+    let Frame { current, area, .. } =
+        frame(groups, text(spec, "selectedGroupId"), query, d, bounds);
+    let (parts, height) = sections(spec, groups, current, query, d, area.w);
+    let mut items = Vec::with_capacity(parts.iter().map(Section::len).sum());
+    for section in &parts {
+        let grid = section.grid;
+        let group = text(section.group, "id");
+        for n in 0..section.len() {
+            let Some(item) = section.item(n) else {
+                continue;
+            };
+            if text(item, "id").is_empty() {
+                continue;
+            }
+            let top = section.offset + section.head + (n as i32 / grid.cols) * grid.pitch();
+            items.push(Entry {
+                group,
+                item,
+                rect: grid.cell(area.x, top, n as i32 % grid.cols),
+            });
+        }
+    }
+    Order {
+        items,
+        viewport: area.h,
+        limit: (height - area.h).max(0),
+    }
+}
+
 // The painter is local to the window. Only the final hit regions are
 // translated into the desktop's virtual coordinate space.
 struct Board<'a> {
@@ -343,7 +436,15 @@ impl Board<'_> {
         self.mark(frame, body);
         self.mark(rect(0, 0, w, bar), Hit::Header(self.id.to_owned()));
     }
-    fn header(&mut self, spec: &Value, groups: &[&Value], bar: i32, query: &str, locked: bool) {
+    fn header(
+        &mut self,
+        spec: &Value,
+        groups: &[&Value],
+        bar: i32,
+        query: &str,
+        locked: bool,
+        counts: (usize, usize),
+    ) {
         let d = self.d;
         let width = self.bounds.w;
         let small = width < d.px(460);
@@ -402,7 +503,30 @@ impl Board<'_> {
                 raw
             };
             let tail = d.px(24);
-            let r = rect(left + d.px(9), 0, field.w - tail - d.px(11), bar);
+            let (n, total) = counts;
+            let mut room = field.w - tail - d.px(11);
+            if !raw.is_empty() {
+                let count = if n > 0 {
+                    crate::i18n::fmt!("已选 {n} / {total} 项","{n} of {total} selected";n,total)
+                } else {
+                    let n = total;
+                    crate::i18n::fmt!("{n} 项结果","{n} results";n)
+                };
+                let badge = self.p.measure(&count, d.px(11), false) + d.px(14);
+                // Small widgets keep the input and Clear control usable.
+                if room >= d.px(75) + badge {
+                    room -= badge;
+                    self.label(
+                        rect(left + d.px(9) + room, 0, badge, bar),
+                        11,
+                        if n > 0 { MINT } else { SUB },
+                        &count,
+                        false,
+                        true,
+                    );
+                }
+            }
+            let r = rect(left + d.px(9), 0, room, bar);
             self.label(
                 r,
                 12,
@@ -876,31 +1000,32 @@ pub(super) fn render(
         visible: vec![],
         resolved: 0,
     };
-    let current = groups
-        .iter()
-        .position(|g| text(g, "id") == active)
-        .unwrap_or(0);
-    let search = !query.trim().is_empty();
-    let bar = d.px(40);
-    let tabs = if groups.len() > 1 && !search {
-        d.px(36)
-    } else {
-        0
-    };
+    let Frame {
+        current,
+        search,
+        bar,
+        tabs,
+        area,
+    } = frame(groups, active, query, d, bounds);
     let locked = spec["windowLocked"] == true;
     board.shell(spec["opacity"].as_f64().unwrap_or(0.32), bar, tabs);
-    board.header(spec, groups, bar, query, locked);
+    let (sections, height) = sections(spec, groups, current, query, d, area.w);
+    let mut counts = (0, 0);
+    if search {
+        for part in &sections {
+            counts.1 += part.len();
+            if !selected.is_empty() {
+                counts.0 += (0..part.len())
+                    .filter_map(|index| part.item(index))
+                    .filter(|item| selected.contains(text(item, "id")))
+                    .count();
+            }
+        }
+    }
+    board.header(spec, groups, bar, query, locked, counts);
     if tabs > 0 {
         board.tabs(groups, current, bar, tabs);
     }
-    let pad = d.px(11);
-    let area = rect(
-        pad,
-        bar + tabs,
-        (bounds.w - 2 * pad).max(1),
-        (bounds.h - bar - tabs - d.px(1)).max(1),
-    );
-    let (sections, height) = sections(spec, groups, current, query, d, area.w);
     let max_scroll = (height - area.h).max(0);
     let scroll = scroll.clamp(0, max_scroll);
     board.body(area, &sections, search, selected, icons, scroll);

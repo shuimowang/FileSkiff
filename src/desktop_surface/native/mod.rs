@@ -7,6 +7,7 @@ mod events;
 mod icons;
 mod layout;
 mod menu;
+mod selection;
 mod tiles;
 use super::*;
 use crate::desktop_canvas::{
@@ -89,6 +90,7 @@ impl Hit {
 #[derive(Default)]
 struct View {
     query: String,
+    surrogate: Option<u16>,
     scroll: i32,
     offsets: HashMap<String, i32>,
     bounds: Rect,
@@ -351,6 +353,17 @@ impl Scene {
             .unwrap_or(&Value::Null)
     }
     fn list_paths(&self) -> Vec<String> {
+        if let Some(order) = self.filtered_selection() {
+            let mut seen = HashSet::new();
+            return order
+                .items
+                .iter()
+                .filter(|entry| self.selected.contains(entry.key()))
+                .filter_map(|entry| entry.item["path"].as_str())
+                .filter(|path| !path.is_empty() && seen.insert(*path))
+                .map(str::to_owned)
+                .collect();
+        }
         let mut out = vec![];
         let mut seen = HashSet::new();
         for i in array(&self.data["groups"])
@@ -395,6 +408,7 @@ impl Scene {
                 .any(|v| v["id"] == *id)
         });
         self.data = state;
+        self.reconcile_selection();
         self.reindex_art();
         self.invalidate_all();
     }

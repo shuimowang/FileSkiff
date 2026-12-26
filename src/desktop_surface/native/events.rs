@@ -56,6 +56,7 @@ impl Scene {
             view.offsets.insert(old, view.scroll);
             view.scroll = view.offsets.get(key).copied().unwrap_or_default();
             view.query.clear();
+            view.surrogate = None;
         }
         self.focus = Some(Hit::Body(id.into()));
         if persist {
@@ -110,8 +111,7 @@ impl Scene {
         if self.preview || h.key().is_empty() || h.key() == BIN {
             return;
         }
-        let group = self.group(h.group());
-        let entries = array(&group["items"]);
+        let entries = self.visible_items(h.window(), h.group());
         let mut ids = vec![];
         if self.selected.len() > 1 && self.selected.contains(h.key()) {
             for (i, v) in entries.iter().enumerate() {
@@ -130,7 +130,7 @@ impl Scene {
             .iter()
             .skip(start)
             .take(512)
-            .map(|n| &entries[*n])
+            .map(|n| entries[*n])
             .collect();
         self.preview = self.send(
             json!({"op":"preview","index":pos-start,"items":items}),
@@ -153,42 +153,6 @@ impl Scene {
         if !paths.is_empty() {
             self.send(json!({"op":"recycle","paths":paths}), Reply::Files);
         }
-    }
-    fn select(&mut self, h: Hit, flags: usize) {
-        let id = h.key();
-        if id.is_empty() {
-            return;
-        }
-        let ctrl = flags & CTRL != 0;
-        let old = self
-            .anchor
-            .as_ref()
-            .filter(|a| a.group() == h.group() && a.window() == h.window());
-        if !ctrl || old.is_none() {
-            self.selected.clear();
-        }
-        if flags & SHIFT != 0
-            && let Some(from) = old
-        {
-            let keys: Vec<_> = array(&self.group(h.group())["items"])
-                .iter()
-                .map(|i| strval(i, "id").to_owned())
-                .collect();
-            if let (Some(a), Some(b)) = (
-                keys.iter().position(|k| k == from.key()),
-                keys.iter().position(|k| k == id),
-            ) {
-                self.selected
-                    .extend(keys[a.min(b)..=a.max(b)].iter().cloned());
-            }
-        } else if !ctrl || !self.selected.remove(id) {
-            self.selected.insert(id.to_owned());
-        }
-        if flags & SHIFT == 0 {
-            self.anchor = Some(h.clone());
-        }
-        self.focus = Some(h);
-        self.invalidate_all();
     }
     fn set_hover(&mut self, h: Option<Hit>) {
         if self.hover == h {
@@ -592,38 +556,36 @@ impl Scene {
             self.refresh_icons();
             return;
         }
-        if matches!(k, VK_ESCAPE | VK_RETURN | VK_BACK | VK_SPACE | VK_DELETE)
-            && let Some(view) = self.views.get_mut(&win).filter(|v| !v.query.is_empty())
-        {
+        if self.views.get(&win).is_some_and(|v| !v.query.is_empty()) {
             match k {
-                VK_ESCAPE => {
-                    view.query.clear();
-                    view.scroll = 0;
-                }
-                VK_BACK => {
-                    if view.query.len() > 1 {
-                        view.query.pop();
-                        view.scroll = 0;
+                VK_ESCAPE | VK_BACK | VK_DELETE => {
+                    use unicode_segmentation::UnicodeSegmentation;
+                    if let Some(view) = self.views.get_mut(&win) {
+                        if k == VK_ESCAPE {
+                            view.query.clear();
+                        } else if k == VK_DELETE {
+                            view.query = " ".into();
+                        } else if view.query.len() > 1
+                            && let Some((at, _)) = view.query.grapheme_indices(true).next_back()
+                        {
+                            view.query.truncate(at.max(1));
+                        }
                     }
-                }
-                VK_DELETE => {
-                    view.query = " ".into();
-                    view.scroll = 0;
+                    self.reset_query_selection(&win);
+                    return;
                 }
                 VK_RETURN => {
-                    if let Some(hit) = self
-                        .hits
-                        .iter()
-                        .find(|(_, h)| h.window() == win && !h.key().is_empty())
-                        .map(|(_, h)| h.clone())
-                    {
-                        self.select(hit, 0);
+                    self.navigate_item(&win, VK_HOME, 0);
+                    return;
+                }
+                VK_SPACE => {
+                    if let Some(item) = focus.as_ref().filter(|h| self.selected.contains(h.key())) {
+                        self.preview(item);
                     }
+                    return;
                 }
                 _ => {}
             }
-            self.invalidate(&win);
-            return;
         }
         match k {
             VK_ESCAPE => {
@@ -660,13 +622,7 @@ impl Scene {
                 false,
             ),
             VK_F if ctrl && !win.is_empty() => self.tool(&win, "search"),
-            VK_A if ctrl => {
-                self.selected = array(&self.group(&group)["items"])
-                    .iter()
-                    .map(|v| strval(v, "id").to_owned())
-                    .collect();
-                self.invalidate_all();
-            }
+            VK_A if ctrl => self.select_all(&win, &group),
             VK_DELETE if !self.selected.is_empty() => self.recycle(),
             VK_F2 if self.selected.len() == 1 => {
                 if let Some(k) = self.selected.iter().next() {
@@ -714,44 +670,8 @@ impl Scene {
                     self.switch(&win, &id, true);
                 }
             }
-            VK_HOME | VK_END | VK_UP | VK_DOWN | VK_LEFT | VK_RIGHT | VK_TAB => {
-                let cells: Vec<_> = self
-                    .hits
-                    .iter()
-                    .filter(|(_, h)| h.window() == win && !h.key().is_empty())
-                    .collect();
-                let here = cells.iter().position(|(_, h)| Some(h) == focus.as_ref());
-                let target = if k == VK_HOME || here.is_none() {
-                    cells.first().copied()
-                } else if k == VK_END {
-                    cells.last().copied()
-                } else if k == VK_TAB {
-                    let pos = here.unwrap();
-                    cells
-                        .get((pos + if shift { cells.len() - 1 } else { 1 }) % cells.len())
-                        .copied()
-                } else {
-                    let current = cells[here.unwrap()].0;
-                    cells
-                        .into_iter()
-                        .filter_map(|p| {
-                            let dx = p.0.x - current.x;
-                            let dy = p.0.y - current.y;
-                            let (d, cross) = match k {
-                                VK_LEFT => (-dx, dy),
-                                VK_RIGHT => (dx, dy),
-                                VK_DOWN => (dy, dx),
-                                _ => (-dy, dx),
-                            };
-                            (d > 0).then_some((d + cross.abs() * 4, p))
-                        })
-                        .min_by_key(|v| v.0)
-                        .map(|v| v.1)
-                };
-                if let Some((_, h)) = target {
-                    self.select(h.clone(), flags);
-                }
-            }
+            VK_HOME | VK_END | VK_UP | VK_DOWN | VK_LEFT | VK_RIGHT | VK_TAB | VK_PRIOR
+            | VK_NEXT => self.navigate_item(&win, k, flags),
             _ => {}
         }
     }
@@ -766,18 +686,14 @@ impl Scene {
         }
         if msg == WM_CHAR {
             if flags & (CTRL | ALT) == 0
-                && let Some(ch) = char::from_u32(pt as u32).filter(|ch| !ch.is_control())
+                && !self.hidden()
+                && !(pt == 32
+                    && self
+                        .focus
+                        .as_ref()
+                        .is_some_and(|h| self.selected.contains(h.key())))
             {
-                let win = self.focus.as_ref().map_or("", Hit::window).to_owned();
-                if let Some(view) = self
-                    .views
-                    .get_mut(&win)
-                    .filter(|v| !v.query.is_empty() && v.query.len() < 512)
-                {
-                    view.query.push(ch);
-                    view.scroll = 0;
-                    self.invalidate(&win);
-                }
+                self.query_unit(pt as usize);
             }
             return;
         }

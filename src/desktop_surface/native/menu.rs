@@ -737,9 +737,7 @@ impl Scene {
                     };
                     view.scroll = 0;
                 }
-                self.selected.clear();
-                self.focus = Some(Hit::Body(win.to_owned()));
-                self.invalidate(win);
+                self.reset_query_selection(win);
             }
             "up" => {
                 let active = self.active(win).to_owned();
