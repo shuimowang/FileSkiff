@@ -91,7 +91,7 @@ pub(super) fn modified(ms: Option<i64>) -> String {
 pub(super) fn local_timestamp(ms: Option<i64>, seconds: bool) -> String {
     format_time(ModifiedTime::from_ms(ms).0, seconds)
 }
-fn format_time(raw: u64, seconds: bool) -> String {
+pub(super) fn format_time(raw: u64, seconds: bool) -> String {
     if raw == 0 {
         return String::new();
     }

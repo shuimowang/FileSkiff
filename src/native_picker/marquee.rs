@@ -183,6 +183,7 @@ impl Browser {
 
     fn update_marquee(&mut self, pt: Point<Pixels>, auto: bool, cx: &mut Context<Self>) {
         let (bounds, mut off, grid) = self.geometry();
+        let files_only = self.multiple_files();
         let Some(band) = self.marquee.as_mut() else {
             return;
         };
@@ -237,12 +238,18 @@ impl Browser {
             handle.set_offset(point(px(0.), px(off)));
         }
         let end = (x, y.clamp(0., height.max(0.)) - off);
-        let hits = grid.hits(band.start, end, self.shown.len());
+        let mut hits = grid.hits(band.start, end, self.shown.len());
+        if files_only {
+            hits.retain(|&pos| !self.rows[self.shown[pos]].dir);
+        }
         let mut selected = if band.modifiers.control || band.modifiers.shift {
             band.original.clone()
         } else {
             BTreeSet::new()
         };
+        if files_only {
+            selected.retain(|id| !self.rows[*id].dir);
+        }
         for pos in hits.iter().copied() {
             let idx = self.shown[pos];
             if band.modifiers.control && band.original.contains(&idx) {
@@ -345,7 +352,11 @@ impl Browser {
                                 return;
                             };
                             cx.stop_propagation();
-                            if !band.dragging {
+                            if band.dragging && s.multiple_files() {
+                                s.typed = false;
+                                s.error.clear();
+                                s.sync_picker_name(w, cx);
+                            } else if !band.dragging {
                                 if let Some(i) = band.clicked {
                                     if band.double {
                                         s.open_item(i, w, cx);

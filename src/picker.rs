@@ -56,6 +56,7 @@ struct Existing {
     path: PathBuf,
     created: u64,
     modified: u64,
+    changed: Option<i64>,
     size: u64,
     identity: Option<[u8; 32]>,
 }
@@ -336,6 +337,15 @@ impl Picker {
         Ok(())
     }
 
+    // Share one rule between the preview line and the returned path. A
+    // dotfile such as ".txt" already matches "*.txt" despite extension() == None.
+    pub(crate) fn save_suffix(&self, path: &Path) -> Option<&str> {
+        let ext = self.suffixes.first()?;
+        let name = path.file_name()?.to_str()?;
+        (self.mode == Mode::Save && path.extension().is_none() && !self.matches(name))
+            .then_some(ext)
+    }
+
     fn save(&self, args: &Value) -> Result<Value> {
         let path = if args.get("name").is_some() || args.get("directory").is_some() {
             if args.get("paths").is_some() {
@@ -355,10 +365,7 @@ impl Picker {
             .file_name()
             .and_then(|s| s.to_str())
             .ok_or_else(single)?;
-        let path = if let Some(ext) = self.suffixes.first()
-            && path.extension().is_none()
-            && !self.matches(name)
-        {
+        let path = if let Some(ext) = self.save_suffix(&path) {
             files::child_path(parent, &format!("{name}{ext}"))?
         } else {
             path
@@ -370,8 +377,25 @@ impl Picker {
         // second request for the same, unchanged file the user just reviewed.
         let mut pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
         let previous = pending.take();
-        match fs::symlink_metadata(&path) {
-            Ok(meta)
+        use windows_sys::Win32::Storage::FileSystem::{
+            FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+        };
+        // On standalone Save, get attributes, file ID and change time from a
+        // single read-attributes handle. Never open the file for writing or
+        // hold the handle while waiting for a decision. The host application
+        // still owns overwrite confirmation for native dialogs.
+        let stat = if self.return_to_dialog {
+            fs::symlink_metadata(&path).map(|meta| (None, meta))
+        } else {
+            files::identity::open(
+                &path,
+                0,
+                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            )
+            .and_then(|file| file.metadata().map(|meta| (Some(file), meta)))
+        };
+        match stat {
+            Ok((_, meta))
                 if !meta.is_file()
                     || meta.file_attributes()
                         & windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT
@@ -386,18 +410,22 @@ impl Picker {
             // The companion only proposes a name. The original Save As dialog
             // owns final confirmation and writing. Standalone clients retain
             // the existing two-step check, including an unchanged identity.
-            Ok(_) if self.return_to_dialog => {}
-            Ok(meta) => {
+            Ok((None, _)) => {}
+            Ok((Some(file), meta)) => {
                 let now = Existing {
                     path: path.clone(),
                     created: meta.creation_time(),
                     modified: meta.last_write_time(),
+                    changed: files::identity::change_time(&file),
                     size: meta.len(),
-                    identity: files::identity::inspect(&path).map(|id| id.fingerprint()),
+                    identity: files::identity::identify(&file).map(|id| id.fingerprint()),
                 };
                 if args["overwrite"] != true || previous.as_ref() != Some(&now) {
+                    let changed = args["overwrite"] == true
+                        && previous.as_ref().is_some_and(|p| p.path == path);
+                    let question = json!({"confirmOverwrite":path,"changed":changed,"size":now.size,"modified":now.modified});
                     *pending = Some(now);
-                    return Ok(json!({"confirmOverwrite":path}));
+                    return Ok(question);
                 }
             }
             Err(e) if e.kind() == io::ErrorKind::NotFound => {}
@@ -739,6 +767,55 @@ mod tests {
             p.submit(&json!({"paths":[root.path().join("wrong.exe")]}))
                 .is_err()
         );
+    }
+
+    #[test]
+    fn save_suggestion_matches_dotfiles_and_compound_filters() {
+        let p = picker(&["--save-file", "--filter", "*.txt;*.pdf"]);
+        assert_eq!(p.save_suffix(Path::new(".txt")), None);
+        assert_eq!(p.save_suffix(Path::new(".PDF")), None);
+        assert_eq!(p.save_suffix(Path::new("notes")), Some(".txt"));
+        assert_eq!(p.save_suffix(Path::new("report.txt")), None);
+        assert_eq!(p.save_suffix(Path::new("report.exe")), None);
+        assert_eq!(
+            picker(&["--save-file", "--filter", "*.tar.gz"]).save_suffix(Path::new("base")),
+            Some(".tar.gz")
+        );
+    }
+
+    #[test]
+    fn overwrite_rechecks_edits_with_the_same_size_and_mtime() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("same.txt");
+        fs::write(&file, b"first").unwrap();
+        let p = picker(&["--save-file"]);
+        let when = file.metadata().unwrap().modified().unwrap();
+        let a = json!({"paths":[file]});
+        let b = json!({"paths":[file],"overwrite":true});
+        let start = p.submit(&a).unwrap();
+        assert_eq!(start["size"], 5);
+        assert_eq!(start["changed"], false);
+        let first = p.pending.lock().unwrap().as_ref().unwrap().changed;
+        std::thread::sleep(std::time::Duration::from_millis(24));
+        fs::write(&file, b"other").unwrap();
+        fs::File::options()
+            .write(true)
+            .open(&file)
+            .unwrap()
+            .set_modified(when)
+            .unwrap();
+        let check = fs::File::open(&file).unwrap();
+        let changed = files::identity::change_time(&check);
+        drop(check);
+        // Non-NTFS providers can return no independent change timestamp.
+        if first.is_some() && first != changed {
+            let recheck = p.submit(&b).unwrap();
+            assert_eq!(recheck["confirmOverwrite"], json!(file));
+            assert_eq!(recheck["changed"], true);
+            assert_eq!(recheck["modified"], start["modified"]);
+        }
+        assert_eq!(p.submit(&b).unwrap()["paths"], json!([file]));
+        assert_eq!(fs::read(&file).unwrap(), b"other");
     }
 
     #[test]

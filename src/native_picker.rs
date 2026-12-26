@@ -1225,6 +1225,9 @@ impl Browser {
             .and_then(|pos| self.shown.get(pos))
             .and_then(|i| self.rows.get(*i))
     }
+    fn multiple_files(&self) -> bool {
+        self.session.mode == Mode::File && self.session.config["multiple"] == true
+    }
     fn select(
         &mut self,
         pos: usize,
@@ -1257,6 +1260,9 @@ impl Browser {
             } else {
                 self.selected.insert(i);
             }
+        }
+        if self.multiple_files() && (self.selected.len() > 1 || range) {
+            self.selected.retain(|id| !self.rows[*id].dir);
         }
         self.cursor = if self.selected.contains(&i) {
             Some(pos)
@@ -1427,8 +1433,8 @@ impl Browser {
             }
         };
         let mut args = expected.clone();
-        if let Some(path) = self.overwrite.take() {
-            args = json!({"paths":[path],"overwrite":true});
+        if let Some(prompt) = self.overwrite.take() {
+            args = json!({"paths":[prompt["confirmOverwrite"]],"overwrite":true});
         }
         if args["paths"][0].as_str().is_none_or(str::is_empty) {
             self.error = t("请选择一个项目。", "Select exactly one item.").to_owned();
@@ -1460,7 +1466,7 @@ impl Browser {
                 }
                 match result {
                     Ok(v) if v["confirmOverwrite"].is_string() => {
-                        s.overwrite = Some(v["confirmOverwrite"].clone());
+                        s.overwrite = Some(v);
                         s.focus.focus(w, cx);
                     }
                     Ok(v) if v["navigate"].is_string() => {
@@ -1652,7 +1658,8 @@ impl Browser {
             let Some(event) = keys::route(e, cx, |scope, key| match scope {
                 keys::Scope::Picker => key != "F12" || self.session.recipient.is_some(),
                 keys::Scope::Main => {
-                    keys::in_picker(key) && (list || !matches!(key, "Backspace" | "Space"))
+                    keys::in_picker(key)
+                        && (list || !matches!(key, "Backspace" | "Space" | "Ctrl+A"))
                 }
                 _ => false,
             }) else {
@@ -1819,7 +1826,22 @@ impl Browser {
             && key == "a"
             && (self.session.config["multiple"] == true || self.session.mode == Mode::Browse)
         {
-            if self.shown.len() >= 2 {
+            if self.multiple_files() {
+                // Keep folders navigable without sending them to a caller
+                // that requested only files.
+                self.user_selection(cx);
+                self.clear_selection(w, cx);
+                for (pos, &id) in self.shown.iter().enumerate() {
+                    if !self.rows[id].dir {
+                        self.selected.insert(id);
+                        self.anchor.get_or_insert(pos);
+                        self.cursor = Some(pos);
+                    }
+                }
+                self.error.clear();
+                self.sync_picker_name(w, cx);
+                cx.notify();
+            } else if self.shown.len() >= 2 {
                 self.select(0, false, false, w, cx);
                 self.select(self.shown.len() - 1, false, true, w, cx);
             } else {

@@ -1271,10 +1271,12 @@ impl Browser {
         if mode == Mode::Save
             && !dir
             && !path.is_empty()
-            && Path::new(&path).extension().is_none()
-            && let Some(ext) = filter.split(';').next().and_then(|s| s.strip_prefix("*."))
+            && let Some(ext) = self
+                .session
+                .picker
+                .as_ref()
+                .and_then(|picker| picker.save_suffix(Path::new(&path)))
         {
-            path.push('.');
             path.push_str(ext);
         }
         let missing = (self.typed || mode == Mode::Save) && path.is_empty()
@@ -1287,8 +1289,13 @@ impl Browser {
             || self.session.picker.as_ref().is_none_or(|picker| {
                 picker.matches(&path) && entries.iter().skip(1).all(|p| picker.matches(p))
             });
-        if entries.len() > 1 {
-            path = format!("{} {}", entries.len(), t("项", "items"));
+        let count = if editing {
+            entries.len()
+        } else {
+            self.selected.len()
+        };
+        if count > 1 {
+            path = format!("{} {}", count, t("项", "items"));
         }
         let ready = !missing && !self.saving && !self.address.checking();
         row = row
@@ -1371,7 +1378,23 @@ impl Render for Browser {
                             .min_h_0()
                             .flex()
                             .child(self.sidebar_view(p, false, cx))
-                            .child(self.list_view(p, w, cx)),
+                            .child(if self.multiple_files() {
+                                div()
+                                    .id("picker-files")
+                                    .flex_1()
+                                    .min_w_0()
+                                    .min_h_0()
+                                    .relative()
+                                    .flex()
+                                    .capture_any_mouse_down(
+                                        cx.listener(|s, e, w, cx| s.marquee_begin(e, w, cx)),
+                                    )
+                                    .child(self.list_view(p, w, cx))
+                                    .when_some(self.marquee_layer(p, cx), |d, layer| d.child(layer))
+                                    .into_any_element()
+                            } else {
+                                self.list_view(p, w, cx).into_any_element()
+                            }),
                     )
             })
             .when(
@@ -1473,7 +1496,12 @@ impl Browser {
                     ),
             );
         }
-        if let Some(path) = &self.overwrite {
+        if let Some(prompt) = &self.overwrite {
+            let changed = prompt["changed"] == true;
+            let path = prompt["confirmOverwrite"].as_str().unwrap_or_default();
+            let size = bytes(prompt["size"].as_u64().unwrap_or(0));
+            let modified =
+                super::data::format_time(prompt["modified"].as_u64().unwrap_or_default(), true);
             content.child(
                 div()
                     .absolute()
@@ -1490,17 +1518,37 @@ impl Browser {
                             .p_5()
                             .gap_4()
                             .w(px(410.))
+                            .max_w(relative(0.96))
                             .rounded_lg()
                             .bg(p.bg)
-                            .child(t(
-                                "同名文件已存在，是否替换？",
-                                "Replace the existing file?",
-                            ))
                             .child(
                                 div()
-                                    .text_color(p.dim)
-                                    .child(path.as_str().unwrap_or_default().to_owned()),
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(if changed { p.warning } else { p.ink })
+                                    .child(if changed {
+                                        t(
+                                            "文件已更改。仍要替换吗？",
+                                            "The file changed. Replace it anyway?",
+                                        )
+                                    } else {
+                                        t(
+                                            "同名文件已存在，是否替换？",
+                                            "Replace the existing file?",
+                                        )
+                                    }),
                             )
+                            .child(
+                                div()
+                                    .id("replace-path")
+                                    .truncate()
+                                    .text_ellipsis_middle()
+                                    .child(path.to_owned())
+                                    .tooltip(fixed_hint(path.to_owned(), "")),
+                            )
+                            .child(div().text_color(p.dim).text_size(px(META)).child(format!(
+                                "{size}   ·   {}  {modified}",
+                                t("修改时间", "Modified")
+                            )))
                             .child(
                                 div()
                                     .flex()

@@ -143,6 +143,7 @@ pub(crate) fn in_picker(key: &str) -> bool {
     matches!(
         key,
         "Ctrl+L"
+            | "Ctrl+A"
             | "Ctrl+Enter"
             | "Alt+PageUp"
             | "Alt+PageDown"
