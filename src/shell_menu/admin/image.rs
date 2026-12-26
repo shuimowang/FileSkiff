@@ -48,11 +48,40 @@ pub(super) fn owner() -> Result<String> {
 }
 
 fn receipt(sid: &str, image: &[u8]) -> Vec<u8> {
-    format!(
-        "FileSkiffFolderBridge/1\n{sid}\n{:x}\n",
-        Sha256::digest(image)
-    )
-    .into_bytes()
+    encode_receipt(sid, Sha256::digest(image).into())
+}
+
+fn encode_receipt(sid: &str, digest: [u8; 32]) -> Vec<u8> {
+    let hex = digest
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<String>();
+    format!("FileSkiffFolderBridge/1\n{sid}\n{hex}\n").into_bytes()
+}
+
+// Status and COM startup do not need to retain a complete executable.
+// Hash the same locked handle whose owner, ACL, size and links were checked.
+fn check_stream(mut input: impl Read, sid: &str, proof: &[u8]) -> Result<()> {
+    let mut signature = [0u8; 2];
+    input.read_exact(&mut signature).map_err(|_| conflict())?;
+    if signature != *b"MZ" {
+        return Err(conflict());
+    }
+    let mut digest = Sha256::new();
+    digest.update(signature);
+    let mut chunk = vec![0; 128 * 1024];
+    loop {
+        match input.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => digest.update(&chunk[..n]),
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(_) => return Err(conflict()),
+        }
+    }
+    if proof != encode_receipt(sid, digest.finalize().into()) {
+        return Err(conflict());
+    }
+    Ok(())
 }
 
 // Compare the NT path of the locked, non-reparse source handle with the
@@ -200,10 +229,13 @@ impl Location {
 
 pub(super) fn validate() -> Result<bool> {
     let location = Location::open(owner()?)?;
-    let Some(guard) = location.existing()? else {
+    let Some(_guard) = location.existing()? else {
         return Ok(false);
     };
-    location.verify(&guard)?;
+    let proof = identity::read(&location.folder.join(RECEIPT), 512).map_err(|_| conflict())?;
+    let file =
+        identity::open_verified(&location.folder.join(FILE), MAX_BYTES).map_err(|_| conflict())?;
+    check_stream(file, &location.sid, &proof)?;
     Ok(true)
 }
 
@@ -245,6 +277,20 @@ pub(super) fn remove() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn bounded_status_checks_cover_every_byte_and_reject_short_reads() {
+        let mut bytes = vec![b'A'; 300_003];
+        bytes[..2].copy_from_slice(b"MZ");
+        let proof = receipt("S-1-5-21-1", &bytes);
+        assert!(check_stream(bytes.as_slice(), "S-1-5-21-1", &proof).is_ok());
+        for n in [0, 1, 2, 131_074, 300_002] {
+            assert!(check_stream(&bytes[..n], "S-1-5-21-1", &proof).is_err());
+        }
+        assert!(check_stream(bytes.as_slice(), "S-1-5-21-2", &proof).is_err());
+        bytes[250_000] ^= 1;
+        assert!(check_stream(bytes.as_slice(), "S-1-5-21-1", &proof).is_err());
+        assert!(check_stream(&b"zz"[..], "u", &receipt("u", b"zz")).is_err());
+    }
     #[test]
     fn proof_is_bound_to_protocol_owner_and_binary() {
         let expected = receipt("S-1-5-21-1", b"MZ1");

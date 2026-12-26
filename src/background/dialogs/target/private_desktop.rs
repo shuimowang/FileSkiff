@@ -40,10 +40,6 @@ unsafe extern "system" {
     fn CloseDesktop(desktop: *mut u8) -> i32;
     fn GetThreadDesktop(thread: u32) -> *mut u8;
 }
-fn gpui_test() -> bool {
-    std::env::var("FILESKIFF_SHELL_TEST_GPUI").as_deref() == Ok("1")
-}
-
 fn e2e() -> bool {
     std::env::var("FILESKIFF_SHELL_TEST_E2E").as_deref() == Ok("1")
 }
@@ -173,7 +169,12 @@ fn test_tick(case: &mut Case) {
     if case.step == 0 {
         let mut manual = AutoGate::default();
         // The manual shortcut must suppress a later auto-open on the same HWND.
+        assert_eq!(manual.poll_delay(false, false, None, true), 0);
+        assert_eq!(manual.poll_delay(false, true, None, true), 90);
+        assert_eq!(manual.poll_delay(false, true, Some(target), true), 90);
         manual.consume(target);
+        assert_eq!(manual.poll_delay(false, true, Some(target), true), 900);
+        assert_eq!(manual.poll_delay(true, false, None, true), 90);
         let now = Instant::now();
         if manual.observe(&snapshot, now)
             || manual.observe(&snapshot, now + Duration::from_millis(550))
@@ -194,14 +195,7 @@ fn test_tick(case: &mut Case) {
             case.failure = "waiting for navigation".into();
             return;
         }
-        if case.kind == Kind::Save
-            && snapshot.text
-                != if gpui_test() {
-                    "delivery.zip"
-                } else {
-                    "initial.zip"
-                }
-        {
+        if case.kind == Kind::Save && snapshot.text != "delivery.zip" {
             case.failure = "save name changed".into();
             return;
         }
@@ -348,13 +342,7 @@ fn case(kind: Kind, root: &Path) {
                     pszSpec: w!("*.zip"),
                 }])
                 .unwrap();
-            dialog
-                .SetFileName(if gpui_test() {
-                    w!("delivery.zip")
-                } else {
-                    w!("initial.zip")
-                })
-                .unwrap();
+            dialog.SetFileName(w!("delivery.zip")).unwrap();
         }
         let overwrite = std::env::var_os("FILESKIFF_TEST_OVERWRITE").is_some();
         if overwrite {
@@ -480,8 +468,7 @@ fn three_shell_dialogs() {
         command
             .args(["three_shell_dialogs", "--ignored", "--nocapture"])
             .env("FILESKIFF_SHELL_TEST_KIND", format!("{kind:?}"))
-            .env("FILESKIFF_SHELL_TEST_ROOT", &root)
-            .env_remove("FILESKIFF_SHELL_TEST_PORT");
+            .env("FILESKIFF_SHELL_TEST_ROOT", &root);
         command
             .env_remove("FILESKIFF_TEST_CANCEL")
             .env_remove("FILESKIFF_TEST_OVERWRITE")
@@ -505,28 +492,6 @@ fn three_shell_dialogs() {
                 .env("FILESKIFF_DIALOG_RETURN", "1")
                 .env("TEMP", &profile)
                 .env("TMP", &profile);
-            if gpui_test() {
-                command
-                    .env_remove("FILESKIFF_CLASSIC_PICKER")
-                    .env_remove("WEBVIEW2_USER_DATA_FOLDER")
-                    .env_remove("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS");
-            } else {
-                let port = std::net::TcpListener::bind(("127.0.0.1", 0))
-                    .unwrap()
-                    .local_addr()
-                    .unwrap()
-                    .port();
-                command
-                    .env("FILESKIFF_CLASSIC_PICKER", "1")
-                    .env("WEBVIEW2_USER_DATA_FOLDER", profile.join("WebView"))
-                    .env(
-                        "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
-                        format!(
-                            "--remote-debugging-address=127.0.0.1 --remote-debugging-port={port}"
-                        ),
-                    )
-                    .env("FILESKIFF_SHELL_TEST_PORT", port.to_string());
-            }
             timeout = 52;
         }
         let mut child = command.spawn().unwrap();
@@ -625,10 +590,7 @@ fn drive_gpui(process: windows_sys::Win32::Foundation::HANDLE, kind: Kind, cance
 // process started on an elevated/system desktop or the current user desktop
 // is never used as the UI automation target.
 fn call_picker(case: &Case, expected: &str, before: &Snapshot, cancel: bool) -> Option<String> {
-    use std::os::windows::{
-        io::{AsRawHandle, FromRawHandle, OwnedHandle},
-        process::CommandExt,
-    };
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
     use windows_sys::Win32::{
         Foundation::{HANDLE_FLAG_INHERIT, SetHandleInformation, WAIT_OBJECT_0},
         System::Threading::*,
@@ -704,42 +666,12 @@ fn call_picker(case: &Case, expected: &str, before: &Snapshot, cancel: bool) -> 
         OwnedHandle::from_raw_handle(pi.hProcess)
     };
     drop((result, input, error));
-    let mut driver = if gpui_test() {
-        None
-    } else {
-        Some(
-            std::process::Command::new("node")
-                .args([
-                    "--input-type=module",
-                    "--eval",
-                    include_str!("picker_probe.mjs"),
-                    "--",
-                ])
-                .arg(std::env::var("FILESKIFF_SHELL_TEST_PORT").ok()?)
-                .arg(&case.root)
-                .arg(expected)
-                .arg(format!("{:?}", case.kind))
-                .arg(if cancel { "cancel" } else { "accept" })
-                .creation_flags(CREATE_NO_WINDOW)
-                .spawn()
-                .ok()?,
-        )
-    };
-    let ok = (driver.is_some() || drive_gpui(process.as_raw_handle(), case.kind, cancel))
+    let ok = drive_gpui(process.as_raw_handle(), case.kind, cancel)
         && unsafe { WaitForSingleObject(process.as_raw_handle(), 18500) == WAIT_OBJECT_0 };
     if !ok {
         unsafe {
             TerminateProcess(process.as_raw_handle(), 3);
         }
-        if let Some(driver) = driver.as_mut() {
-            let _ = driver.kill();
-            let _ = driver.wait();
-        }
-        return None;
-    }
-    if let Some(mut driver) = driver
-        && !driver.wait().ok()?.success()
-    {
         return None;
     }
     let value: serde_json::Value = serde_json::from_slice(&std::fs::read(&report).ok()?).ok()?;

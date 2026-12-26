@@ -1303,7 +1303,12 @@ impl Browser {
             )
             .to_owned()
         } else if let Some(app) = &self.session.recipient {
-            crate::i18n::fmt!("交给 {app}", "Send to {app}"; app)
+            let key = keys::label(cx, keys::Scope::Picker, "F12");
+            if mode == Mode::File && !key.is_empty() {
+                crate::i18n::fmt!("交给 {app}  ·  多选请按 {key}","Send to {app}  ·  {key} for multiple files"; app,key)
+            } else {
+                crate::i18n::fmt!("交给 {app}", "Send to {app}"; app)
+            }
         } else if dialog {
             t("请在原窗口确认。", "Confirm in the original window.").to_owned()
         } else {
@@ -1320,7 +1325,7 @@ impl Browser {
                 .child(div().flex_1().truncate().child(path))
                 .child(
                     div()
-                        .max_w(px(300.))
+                        .max_w(px(390.))
                         .truncate()
                         .when(self.session.recipient.is_some(), |d| d.text_color(p.active))
                         .when(!valid_type, |d| d.text_color(p.danger))

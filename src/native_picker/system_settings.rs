@@ -361,6 +361,7 @@ pub(super) struct SystemSettings {
     message: String,
     excluded: Entity<InputState>,
     show_exclusions: bool,
+    show_compatibility: bool,
     editors: Editors,
 }
 impl SystemSettings {
@@ -399,6 +400,7 @@ impl SystemSettings {
             message: String::new(),
             excluded,
             show_exclusions: false,
+            show_compatibility: false,
             editors: Editors::default(),
         }
     }

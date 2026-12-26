@@ -117,16 +117,16 @@ pub(super) fn list_files(
 ) -> Result<Vec<Row>, String> {
     // Same directory-first natural ordering, attributes and filename checks as
     // the existing browser. Reuse DirEntry metadata instead of statting again.
-    let entries = files::list_directory(
+    let entries = files::list_matching(
         path,
         show_hidden,
         show_hidden && show_protected,
         &revealed.iter().map(String::as_str).collect::<HashSet<_>>(),
+        |dir, name, path| accepts(picker, dir, name) && !files::staging::writing(path),
     )?
     .entries;
     Ok(entries
         .into_iter()
-        .filter(|e| !files::staging::writing(&e.path) && accepts(picker, e.is_dir, &e.name))
         .map(|e| Row {
             name: e.name,
             path: e.path,
@@ -330,6 +330,70 @@ mod tests {
     fn picker(args: &[&str]) -> Arc<Picker> {
         let args = args.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         crate::picker::parse(&args).unwrap().unwrap()
+    }
+
+    // Keep the comparison in the same process, on the same directory, and
+    // use the same platform metadata API. Normal CI does not create this
+    // large fixture; timings are diagnostics, not assertions.
+    #[test]
+    #[ignore = "creates 6000 temporary files for a picker timing comparison"]
+    fn picker_filter_timing() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().to_str().unwrap();
+        for n in 0..6000 {
+            let ext = if n % 60 == 0 { "zip" } else { "txt" };
+            fs::write(dir.path().join(format!("资料 {n}.{ext}")), b"").unwrap();
+        }
+        for n in 0..20 {
+            fs::create_dir(dir.path().join(format!("Folder {n}"))).unwrap();
+        }
+        for input in [
+            vec!["--pick-folder"],
+            vec!["--pick-file", "--filter", "*.zip"],
+        ] {
+            let picker = picker(&input);
+            let list_all = || {
+                files::list_directory(path, false, false, &HashSet::new())
+                    .unwrap()
+                    .entries
+                    .into_iter()
+                    .filter(|e| accepts(Some(&picker), e.is_dir, &e.name))
+                    .map(|e| e.name)
+                    .collect::<Vec<_>>()
+            };
+            let list_filtered = || {
+                files::list_matching(path, false, false, &HashSet::new(), |dir, name, _| {
+                    accepts(Some(&picker), dir, name)
+                })
+                .unwrap()
+                .entries
+                .into_iter()
+                .map(|e| e.name)
+                .collect::<Vec<_>>()
+            };
+            let expected = list_all();
+            assert_eq!(expected, list_filtered());
+            let mut all = Vec::new();
+            let mut filtered = Vec::new();
+            for round in 0..10 {
+                for new in [round % 2 == 0, round % 2 != 0] {
+                    let start = std::time::Instant::now();
+                    let names = if new { list_filtered() } else { list_all() };
+                    let ms = start.elapsed().as_secs_f64() * 1000.;
+                    assert_eq!(names, expected);
+                    if new { filtered.push(ms) } else { all.push(ms) }
+                }
+            }
+            all.sort_by(f64::total_cmp);
+            filtered.sort_by(f64::total_cmp);
+            eprintln!(
+                "{} rows={} sort-all median={:.2}ms filter-first median={:.2}ms",
+                input[0],
+                expected.len(),
+                (all[4] + all[5]) / 2.,
+                (filtered[4] + filtered[5]) / 2.
+            );
+        }
     }
 
     #[test]

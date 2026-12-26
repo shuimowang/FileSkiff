@@ -252,7 +252,9 @@ impl Target {
             {
                 return false;
             }
-            GetForegroundWindow() == child && IsWindowVisible(child) != 0
+            GetForegroundWindow() == child
+                && IsWindowVisible(child) != 0
+                && crate::background::remember_picker_pair(child as isize, self.host)
         }
     }
 }

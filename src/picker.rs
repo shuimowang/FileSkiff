@@ -197,6 +197,15 @@ pub(crate) fn parse(args: &[String]) -> Result<Option<Arc<Picker>>> {
     if mode != Mode::Save && !name.is_empty() {
         return Err("--name requires --save-file.".into());
     }
+    // Start the lifetime guard before parsing directory arguments: even
+    // metadata on a disconnected share can block until Windows times out.
+    #[cfg(not(test))]
+    {
+        prevent_inheritance();
+        if seen.contains("--close-on-stdin-eof") {
+            watch_caller()?;
+        }
+    }
     if let Some(dir) = initial_dir {
         roots.push(format!("--open={dir}"));
     }
@@ -206,13 +215,6 @@ pub(crate) fn parse(args: &[String]) -> Result<Option<Arc<Picker>>> {
             return Err("--initial-dir requires an existing folder.".into());
         }
         directory(Path::new(&first.folder))?;
-    }
-    #[cfg(not(test))]
-    {
-        prevent_inheritance();
-        if seen.contains("--close-on-stdin-eof") {
-            watch_caller()?;
-        }
     }
     Ok(Some(Arc::new(Picker {
         mode,
@@ -264,10 +266,30 @@ impl Picker {
         if self.suffixes.is_empty() {
             return true;
         }
-        let folded = name.to_lowercase();
-        self.suffixes
-            .iter()
-            .any(|suffix| folded.ends_with(suffix.as_str()))
+        // Most filters are ASCII even with non-ASCII filenames. Avoid
+        // allocating and folding the entire path on every directory scan.
+        if self.suffixes.iter().any(|s| {
+            s.is_ascii()
+                && name
+                    .get(name.len().saturating_sub(s.len())..)
+                    .is_some_and(|tail| tail.eq_ignore_ascii_case(s))
+        }) {
+            return true;
+        }
+        if name.is_ascii() {
+            return false;
+        }
+        // Non-ASCII case mapping can even produce ASCII (e.g. Kelvin sign).
+        // A dot is always an extension boundary and survives case folding.
+        let Some(dot) = name.find('.') else {
+            return false;
+        };
+        let tail = &name[dot..];
+        if tail.is_ascii() {
+            return false;
+        }
+        let folded = tail.to_lowercase();
+        self.suffixes.iter().any(|s| folded.ends_with(s))
     }
 
     fn validate_type(&self, path: &Path) -> Result<()> {
@@ -390,49 +412,6 @@ impl Picker {
     }
 }
 
-// Use the work area of the caller's monitor, in physical pixels. Cascaded
-// default positions can otherwise put the confirmation buttons under the taskbar.
-pub(crate) fn position_window(hwnd: windows_sys::Win32::Foundation::HWND) {
-    use windows_sys::Win32::{
-        Foundation::RECT,
-        Graphics::Gdi::{
-            GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
-        },
-        UI::WindowsAndMessaging::{
-            GetForegroundWindow, GetWindowRect, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos,
-        },
-    };
-    unsafe {
-        let front = GetForegroundWindow();
-        let monitor = MonitorFromWindow(
-            if front.is_null() { hwnd } else { front },
-            MONITOR_DEFAULTTONEAREST,
-        );
-        let mut info = MONITORINFO {
-            cbSize: size_of::<MONITORINFO>() as u32,
-            ..Default::default()
-        };
-        let mut r = RECT::default();
-        if GetMonitorInfoW(monitor, &mut info) == 0 || GetWindowRect(hwnd, &mut r) == 0 {
-            return;
-        }
-        let a = info.rcWork;
-        let width = (r.right - r.left).min(a.right - a.left);
-        let height = (r.bottom - r.top).min(a.bottom - a.top);
-        if width > 0 && height > 0 {
-            SetWindowPos(
-                hwnd,
-                std::ptr::null_mut(),
-                a.left + (a.right - a.left - width) / 2,
-                a.top + (a.bottom - a.top - height) / 2,
-                width,
-                height,
-                SWP_NOACTIVATE | SWP_NOZORDER,
-            );
-        }
-    }
-}
-
 fn single() -> String {
     t("请选择一个项目。", "Select exactly one item.").into()
 }
@@ -474,7 +453,7 @@ pub(crate) fn prevent_inheritance() {
         Foundation::{HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE, SetHandleInformation},
         System::Console::{GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE},
     };
-    // WebView and preview workers must not keep the caller's pipes open.
+    // Preview workers must not keep the caller’s pipes open.
     for which in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
         let handle = unsafe { GetStdHandle(which) };
         if !handle.is_null() && handle != INVALID_HANDLE_VALUE {
@@ -486,6 +465,9 @@ pub(crate) fn prevent_inheritance() {
 }
 
 fn exit(body: Value, code: i32) -> ! {
+    if direct_dialog() {
+        crate::background::return_picker_focus();
+    }
     let mut out = io::stdout().lock();
     if writeln!(out, "{body}").and_then(|_| out.flush()).is_err() {
         std::process::exit(8);
@@ -534,6 +516,28 @@ mod tests {
 
     fn picker(args: &[&str]) -> Arc<Picker> {
         parsed(args).unwrap().unwrap()
+    }
+
+    #[test]
+    fn suffix_matching_agrees_with_unicode_lowercase_for_mixed_names() {
+        let p = picker(&["--pick-file", "--filter", "*.zip;*.TAR.GZ;*.k;*.地图;*.Å"]);
+        for name in [
+            "文档.ZiP",
+            "目录.7z",
+            "a.K",
+            "AÅ",
+            "文档地图",
+            "地图.地图",
+            "hello.å",
+            "₽.tar.GZ",
+            "ab.c.ZIP",
+            "半",
+            "x",
+            "",
+        ] {
+            let old = p.suffixes.iter().any(|s| name.to_lowercase().ends_with(s));
+            assert_eq!(p.matches(name), old, "{name}");
+        }
     }
 
     #[test]

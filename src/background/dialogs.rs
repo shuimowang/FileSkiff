@@ -138,6 +138,13 @@ impl Keys {
             }
         }
     }
+    fn handles(&self, id: usize) -> bool {
+        match id {
+            101 => self.current,
+            102 => self.picker,
+            _ => false,
+        }
+    }
 }
 impl Drop for Keys {
     fn drop(&mut self) {
@@ -181,6 +188,28 @@ impl AutoGate {
         if let Some((before, _)) = self.candidate.take() {
             // Once the user switches away, leave the original dialog manual.
             self.consume(before.target);
+        }
+    }
+
+    // A settled dialog needs only foreground notifications and its
+    // registered hotkeys. Keep the fast timer for discovery and handoff.
+    fn poll_delay(
+        &self,
+        pending: bool,
+        candidate: bool,
+        current: Option<Target>,
+        auto: bool,
+    ) -> u32 {
+        if pending {
+            return 90;
+        }
+        if !candidate {
+            return 0;
+        }
+        if current.is_none_or(|t| auto && !self.handled(t)) {
+            90
+        } else {
+            900
         }
     }
 
@@ -299,6 +328,55 @@ pub(crate) fn can_present_picker() -> bool {
         .is_some_and(|s| marker(&s) == token && s.target.active())
 }
 
+// Only the short-lived GPUI receiver holds this pair. Windows can otherwise
+// choose the taskbar (or a different app) when this top-level window exits,
+// leaving a correct result stranded outside the still-open native dialog.
+static PRESENTED: OnceLock<(isize, Target)> = OnceLock::new();
+
+pub(crate) fn remember_picker_pair(child: isize, host: isize) -> bool {
+    let front = unsafe { GetForegroundWindow() };
+    if child == 0 || front as isize != child || child == host || !crate::picker::direct_dialog() {
+        return false;
+    }
+    let mut pid = 0;
+    if unsafe { GetWindowThreadProcessId(front, &mut pid) } == 0 || pid != std::process::id() {
+        return false;
+    }
+    let config = Config::default();
+    let Some(original) = Target::probe(host as HWND, &config).and_then(|t| t.snapshot(&config))
+    else {
+        return false;
+    };
+    if env::var("FILESKIFF_DIALOG_ORIGIN").ok().as_deref() != Some(&marker(&original))
+        || unsafe { GetForegroundWindow() } != front
+    {
+        return false;
+    }
+    PRESENTED.set((child, original.target)).is_ok()
+}
+
+pub(crate) fn return_picker_focus() {
+    let Some(&(child, origin)) = PRESENTED.get() else {
+        return;
+    };
+    let h = child as HWND;
+    if unsafe { GetForegroundWindow() } != h || !origin.alive() {
+        return;
+    }
+    let config = Config::default();
+    // Check the original PID, creation time, owner and exact controls.
+    // The resident verifies the filename, folder and filter again before it
+    // can touch the native controls. This function changes only activation.
+    if Target::probe(origin.window(), &config) != Some(origin) {
+        return;
+    }
+    unsafe {
+        if GetForegroundWindow() == h && IsWindowVisible(h) != 0 && IsIconic(h) == 0 {
+            SetForegroundWindow(origin.window());
+        }
+    }
+}
+
 fn picker(before: &Snapshot, roots: &[String], id: usize, owner: Weak<Lease>) -> Option<Choice> {
     let mut cmd = Command::new(env::current_exe().ok()?);
     cmd.arg(match before.target.kind {
@@ -317,11 +395,16 @@ fn picker(before: &Snapshot, roots: &[String], id: usize, owner: Weak<Lease>) ->
     if let Some(filter) = before.filter.as_ref() {
         cmd.arg("--filter").arg(filter);
     }
-    if let Some(folder) = before.folder.as_ref()
-        && folder.as_bytes().get(1) == Some(&b':')
-        && folder.len() <= 16384
-        && Path::new(folder).is_dir()
-    {
+    if let Some(folder) = before.folder.as_ref() {
+        // A missing/unsupported directory must never turn a Save As
+        // request into a save in the user's default folder. The picker
+        // validates the directory on its own worker with a live lease.
+        if folder.len() > 16384
+            || !Path::new(folder).is_absolute()
+            || folder.as_bytes().get(1) != Some(&b':')
+        {
+            return None;
+        }
         cmd.arg("--initial-dir").arg(folder);
     }
     if id == 101 {
@@ -485,9 +568,10 @@ fn run(config: Config, roots: Vec<String>, ready: mpsc::SyncSender<u32>) {
             gate.seen = std::mem::take(&mut *previous);
             gate.seen.retain(|t| t.exists());
         }
-        let mut keys = None;
+        let mut keys: Option<Keys> = None;
         let mut pending: Option<Pending> = None;
         let mut timer = 0;
+        let mut interval = 0;
         let mut probes = 0;
         let mut message = MSG::default();
         PostThreadMessageW(tid, RESCAN, 0, 0);
@@ -495,8 +579,9 @@ fn run(config: Config, roots: Vec<String>, ready: mpsc::SyncSender<u32>) {
             while GetMessageW(&mut message, null_mut(), 0, 0) > 0 {
                 let key = message.message == WM_HOTKEY
                     && message.hwnd.is_null()
-                    && keys.is_some()
-                    && matches!(message.wParam, 101 | 102);
+                    && keys
+                        .as_ref()
+                        .is_some_and(|keys| keys.handles(message.wParam));
                 if key {
                     if pending.is_none()
                         && let Some(target) = current
@@ -556,13 +641,16 @@ fn run(config: Config, roots: Vec<String>, ready: mpsc::SyncSender<u32>) {
                         }
                     }
                 }
-                if candidate || pending.is_some() {
-                    if timer == 0 {
-                        timer = SetTimer(null_mut(), 0, 90, None);
+                let delay = gate.poll_delay(pending.is_some(), candidate, current, config.auto);
+                if delay != interval {
+                    if timer != 0 {
+                        KillTimer(null_mut(), timer);
+                        timer = 0;
                     }
-                } else if timer != 0 {
-                    KillTimer(null_mut(), timer);
-                    timer = 0;
+                    if delay > 0 {
+                        timer = SetTimer(null_mut(), 0, delay, None);
+                    }
+                    interval = if timer == 0 { 0 } else { delay };
                 }
             }
         }

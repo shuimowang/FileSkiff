@@ -163,7 +163,7 @@ impl Host {
         {
             return;
         }
-        if let Ok(child) = start(false, &self.profile.roots, None, monitor) {
+        if let Ok(child) = start(false, &self.profile.roots, monitor) {
             unsafe {
                 AllowSetForegroundWindow(child.id());
             }

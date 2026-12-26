@@ -10,8 +10,8 @@ use windows::{
         },
         UI::Shell::{
             IFolderView2, IPersistFolder2, IShellBrowser, IShellItem, IShellWindows, IWebBrowser2,
-            SHCreateItemFromIDList, SID_STopLevelBrowser, SIGDN_DESKTOPABSOLUTEPARSING,
-            SIGDN_FILESYSPATH, SVGIO_SELECTION, ShellWindows,
+            IWebBrowserApp, SHCreateItemFromIDList, SID_STopLevelBrowser,
+            SIGDN_DESKTOPABSOLUTEPARSING, SIGDN_FILESYSPATH, SVGIO_SELECTION, ShellWindows,
         },
     },
     core::{Interface, PWSTR},
@@ -66,7 +66,7 @@ pub(super) fn registered(shell: &IShellWindows) -> Option<Vec<isize>> {
             let browser = shell
                 .Item(&VARIANT::from(index))
                 .ok()?
-                .cast::<IWebBrowser2>()
+                .cast::<IWebBrowserApp>()
                 .ok()?;
             result.push(browser.HWND().ok()?.0);
         }
@@ -91,14 +91,17 @@ pub(super) fn current(shell: &IShellWindows, frame: isize) -> Option<(Snapshot, 
         let mut candidate = None;
         for index in 0..count {
             let disp = shell.Item(&VARIANT::from(index)).ok()?;
-            let browser = disp.cast::<IWebBrowser2>().ok()?;
+            // The list can also contain transient reveal views (including
+            // our own). Require Explorer's richer interface only for the
+            // candidate. Still reject unknown, duplicate or changing frames.
+            let browser = disp.cast::<IWebBrowserApp>().ok()?;
             if browser.HWND().ok()?.0 != frame {
                 continue;
             }
             if candidate.is_some() {
                 return None;
             }
-            candidate = Some(browser);
+            candidate = Some(browser.cast::<IWebBrowser2>().ok()?);
         }
         let browser = candidate?;
         if shell.Count().ok()? != count || browser.Busy().ok()?.as_bool() {

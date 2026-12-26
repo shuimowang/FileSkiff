@@ -263,8 +263,8 @@ pub(crate) fn directory(path: &Path) -> Result<File> {
     Ok(file)
 }
 
-pub(crate) fn read(path: &Path, max: u64) -> Result<Vec<u8>> {
-    let mut file = OpenOptions::new()
+pub(crate) fn open_verified(path: &Path, max: u64) -> Result<File> {
+    let file = OpenOptions::new()
         .access_mode(GENERIC_READ)
         .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
         .share_mode(FILE_SHARE_READ)
@@ -279,6 +279,11 @@ pub(crate) fn read(path: &Path, max: u64) -> Result<Vec<u8>> {
         return Err(conflict());
     }
     check_acl(&file)?;
+    Ok(file)
+}
+
+pub(crate) fn read(path: &Path, max: u64) -> Result<Vec<u8>> {
+    let mut file = open_verified(path, max)?;
     let mut bytes = Vec::new();
     file.read_to_end(&mut bytes).map_err(io_error_from)?;
     Ok(bytes)

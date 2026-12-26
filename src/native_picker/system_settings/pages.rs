@@ -30,17 +30,17 @@ impl ExplorerMode {
 
     fn toggled(self) -> Self {
         if self == Self::Off {
-            Self::ShortcutAndIcon
+            Self::ShortcutOnly
         } else {
             Self::Off
         }
     }
 
-    fn alternative(self) -> Self {
-        if self == Self::ShortcutOnly {
-            Self::ShortcutAndIcon
-        } else {
-            Self::ShortcutOnly
+    fn toggle_icon(self) -> Self {
+        match self {
+            Self::ShortcutOnly => Self::ShortcutAndIcon,
+            Self::ShortcutAndIcon => Self::ShortcutOnly,
+            Self::Off => Self::Off,
         }
     }
 
@@ -141,8 +141,9 @@ impl SystemSettings {
         let enabled = data[key].is_boolean()
             && !(key == "startup" && data["startupError"].is_string())
             && !(key == "desktop" && self.state.busy());
-        let payload = if matches!(key, "dialogAuto" | "dialogKeys") {
-            json!({"action":"dialogs",(key):!checked})
+        let payload = if matches!(key, "dialogAuto" | "dialogKeys" | "dialogs") {
+            json!({"action":"dialogs",(key):!checked,
+                "previous":{"dialogs":data["dialogs"],"dialogAuto":data["dialogAuto"],"dialogKeys":data["dialogKeys"]}})
         } else if key == "folderOpen" {
             json!({"action":key,"value":!checked,"previous":{"folderOpen":data[key]}})
         } else {
@@ -506,8 +507,8 @@ impl SystemSettings {
         let state = &self.state.background;
         let name = t("用青屿选择文件", "Choose with FileSkiff");
         let hint = t(
-            "在兼容的「打开」「另存为」和「选择文件夹」窗口中，确认一次即可把选择交给原应用。系统和应用仍会提示覆盖或请求权限。",
-            "Confirm once in FileSkiff for supported Open, Save As and folder dialogs. Windows and the original app still handle overwrite and permission prompts.",
+            "接收普通应用的「打开」「另存为」和「选择文件夹」请求。覆盖确认和权限提示仍由原应用处理。",
+            "Use FileSkiff for supported Open, Save As and folder dialogs in non-elevated apps. The original app handles overwrite and permission prompts.",
         );
         let mut group = card(p).child(row(
             name,
@@ -534,14 +535,19 @@ impl SystemSettings {
         };
         let back =
             crate::native_picker::keys::label(cx, crate::native_picker::keys::Scope::Picker, "F12");
-        let auto_hint = auto_hint.replace(
-            "F12",
-            if back.is_empty() {
-                t("未设置", "Not set")
+        let auto_hint = if back.is_empty() {
+            let switch = t(
+                "点「使用系统窗口」可切回 Windows。",
+                "Choose “Use system dialog” to switch back to Windows.",
+            );
+            if state["dialogAuto"] == true {
+                switch.to_string()
             } else {
-                &back
-            },
-        );
+                format!("Ctrl+Shift+O   {name}   ·   {switch}")
+            }
+        } else {
+            auto_hint.replace("F12", &back)
+        };
         let key_hint = if state["dialogKeys"] == true {
             format!(
                 "Ctrl+Shift+O   {}\nCtrl+G   {}",
@@ -974,69 +980,114 @@ impl SystemSettings {
     }
     fn explorer_card(&self, p: Palette, cx: &mut Context<Self>) -> Div {
         let bg = &self.state.background;
-        let folders = t(
-            "接收资源管理器窗口（兼容模式）",
-            "File Explorer handoff (compatibility mode)",
-        );
-        let folder_hint = t(
-            "仅在其他应用指定启动资源管理器时需要。可能短暂显示原生窗口，只需直接打开时可关闭此项。",
-            "For apps that start File Explorer explicitly. An Explorer window may briefly appear. Leave this off for direct opening only.",
-        );
         let mode = ExplorerMode::read(bg);
-        let shortcut_only = mode == ExplorerMode::ShortcutOnly;
-        let title = if shortcut_only {
-            t("仅用 Win+E 打开青屿", "Open FileSkiff with Win+E only")
-        } else {
+        let ready = bg["winE"].is_boolean() && bg["explorerLaunch"].is_boolean();
+        let shortcut = mode != ExplorerMode::Off;
+        let icon = mode == ExplorerMode::ShortcutAndIcon;
+        let folders = bg["folderOpen"] == true || bg["folderOpenActive"] == true;
+        let title = t("使用 Win+E 打开青屿", "Use Win+E to open FileSkiff");
+        let win_e = row(
+            title,
             t(
-                "Win+E 和资源管理器图标打开青屿",
-                "Open FileSkiff with Win+E and the File Explorer icon",
-            )
-        };
-        let hint = if shortcut_only {
-            t(
-                "按 Win+E 唤出青屿。资源管理器图标仍由 Windows 处理。",
-                "Win+E brings back FileSkiff. The File Explorer icon still works as usual.",
-            )
-        } else {
-            t(
-                "仅接管图标新开的「主页」或「此电脑」。点击任务栏上已有的窗口仍会切回该窗口。",
-                "The icon opens FileSkiff for new Home or This PC windows. Clicking an existing window on the taskbar still restores it.",
-            )
-        };
-        let alternative = if shortcut_only {
-            t("同时启用图标", "Include the icon")
-        } else {
-            t("仅启用 Win+E", "Use Win+E only")
-        };
-        let allowed = bg["winE"].is_boolean() && bg["explorerLaunch"].is_boolean();
-        let other = Change::Background(mode.alternative().edit(bg));
-        let controls = div()
-            .flex()
-            .flex_none()
-            .gap_2()
-            .items_center()
-            .when(allowed && !self.services.scoped(), |d| {
-                d.child(
-                    gpui_component::button::Button::new("explorer-alternative")
-                        .label(alternative)
-                        .outline()
-                        .disabled(!self.can_edit())
-                        .on_click(cx.listener(move |s, _, _, cx| {
-                            if s.page == Section::Integration {
-                                s.run(Some(other.clone()), cx);
-                            }
-                        })),
-                )
-            })
-            .child(self.switch(
+                "开启后，按 Win+E 即可打开青屿或唤回最近使用的窗口。",
+                "Use Win+E to open FileSkiff or bring back your most recent window.",
+            ),
+            "\u{e765}",
+            self.switch(
                 "explorerLaunch",
                 title,
-                mode != ExplorerMode::Off,
-                allowed,
+                shortcut,
+                ready,
                 Change::Background(mode.toggled().edit(bg)),
                 p,
                 cx,
-            ));
+            ),
+            p,
+        );
+        let expanded = self.show_compatibility;
+        let label = t("兼容选项", "Compatibility options");
+        let summary = match (folders, icon) {
+            (false, false) => t("已关闭", "Off"),
+            (true, false) => t("接收文件夹窗口", "Folder handoff"),
+            (false, true) => t("资源管理器图标", "Explorer icon"),
+            (true, true) => t("已开启 2 项", "2 enabled"),
+        };
+        let details = div()
+            .id("compatibility-options")
+            .role(Role::Button)
+            .aria_label(label)
+            .aria_expanded(expanded)
+            .tab_index(0)
+            .rounded_md()
+            .cursor_pointer()
+            .focus_visible(move |d| d.bg(p.soft))
+            .hover(move |d| d.bg(p.over))
+            .flex()
+            .items_center()
+            .gap(px(ROW_GAP))
+            .py(px(11.))
+            .text_size(px(13.))
+            .child(
+                glyph(if expanded { "\u{e70d}" } else { "\u{e76c}" })
+                    .text_size(px(11.))
+                    .w(px(ICON_SLOT))
+                    .text_color(p.dim),
+            )
+            .child(label)
+            .child(div().flex_1().min_w_0())
+            .child(note(summary, p).when(folders || icon, |d| d.text_color(p.active)))
+            .on_click(cx.listener(|s, _, _, cx| {
+                s.show_compatibility = !s.show_compatibility;
+                cx.notify();
+            }));
+        let mut group = card(p).child(win_e).child(separator(p)).child(details);
+        if expanded {
+            let transfer = t(
+                "接收资源管理器窗口（兼容模式）",
+                "File Explorer handoff (compatibility mode)",
+            );
+            let icon_title = t(
+                "点击资源管理器图标时打开青屿",
+                "Also handle the File Explorer icon",
+            );
+            let icon_note = if shortcut {
+                t(
+                    "仅接管图标新开的「主页」或「此电脑」。点击任务栏上已有的窗口仍会切回该窗口。",
+                    "The icon opens FileSkiff for new Home or This PC windows. Clicking an existing window on the taskbar still restores it.",
+                )
+            } else {
+                t("请先开启 Win+E。", "Enable Win+E first.")
+            };
+            let transfer_hint = t(
+                "仅当旧软件强制打开资源管理器时需要。可能短暂显示原生窗口。日常使用建议关闭。",
+                "For older apps that force File Explorer to open. An Explorer window may flash. Leave this off for everyday use.",
+            );
+            let enable_icon = self.switch(
+                "explorer-icon-only",
+                icon_title,
+                icon,
+                shortcut && ready,
+                Change::Background(mode.toggle_icon().edit(bg)),
+                p,
+                cx,
+            );
+            group = group.child(
+                div()
+                    .pl(px(ICON_SLOT + ROW_GAP))
+                    .flex()
+                    .flex_col()
+                    .flex_none()
+                    .child(row(
+                        transfer,
+                        transfer_hint,
+                        "",
+                        self.standby_switch("folderOpen", transfer, p, cx),
+                        p,
+                    ))
+                    .child(separator(p))
+                    .child(row(icon_title, icon_note, "", enable_icon, p)),
+            );
+        }
         div()
             .flex()
             .flex_col()
@@ -1063,18 +1114,7 @@ impl SystemSettings {
                         .min_w_0(),
                     ),
             )
-            .child(
-                card(p)
-                    .child(row(
-                        folders,
-                        folder_hint,
-                        "\u{e8b7}",
-                        self.standby_switch("folderOpen", folders, p, cx),
-                        p,
-                    ))
-                    .child(separator(p))
-                    .child(row(title, hint, "\u{e765}", controls, p)),
-            )
+            .child(group)
     }
     fn integration(&self, p: Palette, cx: &mut Context<Self>) -> Div {
         div()
@@ -1083,9 +1123,9 @@ impl SystemSettings {
             .gap(px(12.))
             .child(self.direct_card(p, cx))
             .child(self.explorer_card(p, cx))
+            .child(self.dialogs(p, cx))
             .child(self.shell_card(false, p, cx))
             .child(self.association_card(p, cx))
-            .child(self.dialogs(p, cx))
             .child(self.shell_card(true, p, cx))
             .child(self.examples(p, cx))
     }
@@ -1177,24 +1217,28 @@ mod explorer_tests {
             json!({"action":"explorerLaunch","value":false,"previous":bg})
         );
         assert_eq!(
-            mode.alternative().edit(&bg),
+            mode.toggle_icon().edit(&bg),
             json!({"action":"explorerLaunch","value":true,"previous":bg})
         );
     }
 
     #[test]
-    fn shortcut_and_icon_can_be_enabled_together_or_separately() {
+    fn a_shortcut_never_silently_enables_the_icon_or_directory_handoff() {
         let bg = json!({"winE": false, "explorerLaunch": false});
         let mode = ExplorerMode::read(&bg);
         assert_eq!(mode, ExplorerMode::Off);
-        assert_eq!(mode.toggled(), ExplorerMode::ShortcutAndIcon);
+        assert_eq!(mode.toggled(), ExplorerMode::ShortcutOnly);
+        assert_eq!(mode.toggle_icon(), ExplorerMode::Off);
         assert_eq!(mode.toggled().toggled(), ExplorerMode::Off);
-        for state in [mode, mode.toggled()] {
-            assert_eq!(
-                state.alternative().edit(&bg),
-                json!({"action":"winE","value":true,"previous":bg})
-            );
-        }
+        assert_eq!(
+            mode.toggled().edit(&bg),
+            json!({"action":"winE","value":true,"previous":bg})
+        );
+        assert_eq!(mode.toggled().toggle_icon(), ExplorerMode::ShortcutAndIcon);
+        assert_eq!(
+            ExplorerMode::ShortcutAndIcon.toggle_icon(),
+            ExplorerMode::ShortcutOnly
+        );
     }
 
     #[test]

@@ -62,8 +62,6 @@ pub struct Directory {
     pub path: String,
     pub parent: Option<String>,
     pub entries: Vec<Entry>,
-    #[serde(skip)]
-    pub(crate) folded_names: Vec<String>,
     pub omitted: usize,
 }
 
@@ -86,6 +84,19 @@ pub fn list_directory(
     show_hidden: bool,
     show_protected: bool,
     revealed: &HashSet<&str>,
+) -> Result<Directory, String> {
+    list_matching(path, show_hidden, show_protected, revealed, |_, _, _| true)
+}
+
+// Reject rows the picker cannot use *before* allocating display names, sort
+// keys and extensions. Directory order and hidden-file handling stay shared
+// with the desktop and the main browser.
+pub(crate) fn list_matching(
+    path: &str,
+    show_hidden: bool,
+    show_protected: bool,
+    revealed: &HashSet<&str>,
+    include: impl Fn(bool, &str, &str) -> bool,
 ) -> Result<Directory, String> {
     let path = absolute(path)?;
     let listing = fs::read_dir(path).map_err(|error| {
@@ -127,6 +138,9 @@ pub fn list_directory(
             .and_then(OsStr::to_str)
             .ok_or_else(|| t("无法读取文件名。", "Could not read the file name."))?;
         let is_dir = attributes & ATTR_DIRECTORY != 0;
+        if !include(is_dir, name, &path_text) {
+            continue;
+        }
         let extension = if is_dir {
             String::new()
         } else {
@@ -156,12 +170,12 @@ pub fn list_directory(
             .then_with(|| natural(ka, kb))
             .then_with(|| a.name.cmp(&b.name))
     });
-    let (folded_names, entries) = rows.into_iter().unzip();
+    // Lowercase keys are scratch space, not part of the returned listing.
+    let entries = rows.into_iter().map(|(_, entry)| entry).collect();
     Ok(Directory {
         path: path.to_string_lossy().into_owned(),
         parent: path.parent().and_then(Path::to_str).map(ToOwned::to_owned),
         entries,
-        folded_names,
         omitted,
     })
 }

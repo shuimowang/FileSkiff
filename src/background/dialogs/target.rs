@@ -158,6 +158,80 @@ fn candidate(h: HWND) -> bool {
     is_dialog(h)
         && unsafe { IsWindowVisible(h) != 0 && IsWindowEnabled(h) != 0 && IsIconic(h) == 0 }
 }
+
+// The button and input arrangement is shared by classic Open and Save As.
+// Treat an unrecognised action as native-only rather than guessing that it
+// will just read an existing file.
+fn classic_kind(caption: &str) -> Option<Kind> {
+    let caption = caption.replace('&', "").to_lowercase();
+    let title = caption.trim_start();
+    let any = |prefixes: &[&str]| prefixes.iter().any(|p| title.starts_with(p));
+    if any(&[
+        "保存",
+        "另存",
+        "儲存",
+        "存储",
+        "存檔",
+        "存盘",
+        "導出",
+        "导出",
+        "저장",
+        "다른 이름으로 저장",
+        "名前を付けて保存",
+        "別名で保存",
+        "書き出し",
+        "save",
+        "export",
+        "enregistrer",
+        "speichern",
+        "guardar",
+    ]) {
+        Some(Kind::Save)
+    } else if any(&[
+        "打开",
+        "開啟",
+        "開く",
+        "開き",
+        "选择",
+        "選擇",
+        "選択",
+        "上传",
+        "上傳",
+        "添付",
+        "导入",
+        "匯入",
+        "열기",
+        "선택",
+        "업로드",
+        "가져오기",
+        "open",
+        "select",
+        "choose",
+        "attach",
+        "upload",
+        "import",
+        "ouvrir",
+        "öffnen",
+        "abrir",
+    ]) {
+        Some(Kind::Open)
+    } else {
+        None
+    }
+}
+
+// Localized breadcrumb prefixes and punctuation must not leak into the
+// path. A virtual location may have no filesystem spelling at all.
+fn folder_from_caption(caption: &str) -> Option<String> {
+    let raw = caption.trim();
+    let value = if Path::new(raw).is_absolute() {
+        raw
+    } else {
+        let (_, tail) = raw.split_once([':', '：'])?;
+        tail.trim()
+    };
+    Path::new(value).is_absolute().then(|| value.to_string())
+}
 impl Target {
     pub fn window(self) -> HWND {
         self.hwnd as HWND
@@ -202,19 +276,7 @@ impl Target {
             })
             .unwrap_or(null_mut());
             // A custom save dialog can also use the classic Win32 layout.
-            let caption = text(ok)?.replace('&', "").to_lowercase();
-            let save = [
-                "保存",
-                "儲存",
-                "저장",
-                "save",
-                "enregistrer",
-                "speichern",
-                "guardar",
-            ]
-            .iter()
-            .any(|s| caption.starts_with(s));
-            (if save { Kind::Save } else { Kind::Open }, field, filter)
+            (classic_kind(&text(ok)?)?, field, filter)
         } else {
             let field = unique(&values, |w| {
                 id(w) == 1001
@@ -302,14 +364,7 @@ impl Target {
             return None;
         }
         let address_caption = self.breadcrumb().and_then(text);
-        let folder = address_caption.as_ref().and_then(|s| {
-            let value = s
-                .split_once(": ")
-                .or_else(|| s.split_once('：'))
-                .map_or(s.as_str(), |(_, v)| v)
-                .trim();
-            Path::new(value).is_absolute().then(|| value.to_owned())
-        });
+        let folder = address_caption.as_deref().and_then(folder_from_caption);
         let filter_caption = if self.filter != 0 {
             Some(text(self.filter as HWND)?)
         } else {
@@ -423,12 +478,13 @@ impl Target {
 fn parse_filter(name: &str) -> Option<String> {
     let mut found = vec![];
     for suffix in name.split(|c: char| c.is_whitespace() || "(),;|（）,，；".contains(c)) {
-        if suffix == "*.*" {
+        if suffix == "*.*" || suffix == "*" {
             return None;
         }
         if let Some(ext) = suffix.strip_prefix("*.")
             && !ext.is_empty()
             && ext.len() < 64
+            && ext.split('.').all(|p| !p.is_empty())
             && ext
                 .chars()
                 .all(|c| c.is_alphanumeric() || "_-.".contains(c))
@@ -437,6 +493,10 @@ fn parse_filter(name: &str) -> Option<String> {
             if !found.contains(&pattern) {
                 found.push(pattern);
             }
+        } else if suffix.contains(['*', '?']) {
+            // A subset of a wildcard expression can reject valid files or
+            // silently choose the wrong extension when saving.
+            return None;
         }
     }
     if found.is_empty()
@@ -451,6 +511,40 @@ fn parse_filter(name: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn ambiguous_dialog_actions_are_not_guessed() {
+        for caption in [
+            "另存为(&S)",
+            "另存新檔",
+            "名前を付けて保存",
+            " &Export",
+            "다른 이름으로 저장",
+        ] {
+            assert_eq!(classic_kind(caption), Some(Kind::Save));
+        }
+        for caption in ["&Open", "選擇(&O)", "開く", "열기", "上传", "导入"] {
+            assert_eq!(classic_kind(caption), Some(Kind::Open));
+        }
+        for caption in ["", "确定", "Continue", "Remove"] {
+            assert_eq!(classic_kind(caption), None);
+        }
+    }
+    #[test]
+    fn localized_breadcrumbs_keep_physical_paths() {
+        for v in [
+            r"C:\资料",
+            r"地址：C:\资料",
+            r"Address: C:\资料",
+            r"アドレス:　C:\资料",
+        ] {
+            assert_eq!(folder_from_caption(v).as_deref(), Some(r"C:\资料"));
+        }
+        assert_eq!(
+            folder_from_caption(r"地址: \\server\share\file").as_deref(),
+            Some(r"\\server\share\file")
+        );
+        assert!(folder_from_caption("地址: 此电脑").is_none());
+    }
     #[test]
     fn conservative_filter_extraction() {
         assert_eq!(
@@ -471,6 +565,14 @@ mod tests {
         );
         assert!(parse_filter("All files (*.*)").is_none());
         assert!(parse_filter("Plain text").is_none());
+        for caption in [
+            "Mixed (*.zip;*)",
+            "Files (*.txt;*.doc?)",
+            "Files (*.pdf;*.a..b)",
+            "File (*.png; *.web*)",
+        ] {
+            assert!(parse_filter(caption).is_none(), "{caption}");
+        }
     }
 }
 

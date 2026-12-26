@@ -2,7 +2,7 @@
 //! configured folder monitors without keeping a browser or disk index open.
 mod browse;
 mod dialogs;
-pub(crate) use dialogs::can_present_picker;
+pub(crate) use dialogs::{can_present_picker, remember_picker_pair, return_picker_focus};
 mod launch;
 pub(crate) use launch::try_open_grouped;
 pub(crate) mod login;
@@ -219,6 +219,17 @@ impl Options {
     }
     fn update_dialogs(&mut self, args: &Value) -> Result<()> {
         // Merge a partial edit only after validating it against the live settings.
+        if let Some(before) = args.get("previous")
+            && (before["dialogs"] != self.dialogs
+                || before["dialogKeys"] != self.dialog_keys
+                || before["dialogAuto"] != self.dialog_auto)
+        {
+            return Err(t(
+                "系统设置已变化，请刷新状态后重试。",
+                "System settings changed. Refresh the status and try again.",
+            )
+            .into());
+        }
         let flag = |key: &str, current| match args.get(key) {
             Some(value) => value.as_bool().ok_or_else(unavailable),
             None => Ok(current),
@@ -477,7 +488,7 @@ impl Profile {
             hwnd = null_mut();
         }
         if hwnd.is_null() {
-            let child = start(true, &self.roots, None, false)?;
+            let child = start(true, &self.roots, false)?;
             if unsafe { WaitForInputIdle(child.as_raw_handle(), 3500) } != 0 {
                 return Err(unavailable());
             }
@@ -673,19 +684,16 @@ pub(crate) fn stop_for_uninstall(exe: &Path) -> Result<()> {
     Ok(())
 }
 
-fn start(standby: bool, roots: &[String], folder: Option<&Path>, monitor: bool) -> Result<Child> {
+fn start(standby: bool, roots: &[String], monitor: bool) -> Result<Child> {
     let mut cmd = Command::new(env::current_exe().map_err(|_| unavailable())?);
     if standby {
         cmd.arg("--standby");
     } else if monitor {
         cmd.arg("--monitor-panel");
-    } else if folder.is_none() && roots.is_empty() {
+    } else if roots.is_empty() {
         // The tray is already the launching process. Avoid sending this
         // empty launch back to it. No paths follow the option terminator.
         cmd.arg("--");
-    }
-    if let Some(folder) = folder {
-        cmd.arg("--open").arg(folder);
     }
     for root in roots {
         cmd.arg("--index-root").arg(root);
@@ -695,14 +703,6 @@ fn start(standby: bool, roots: &[String], folder: Option<&Path>, monitor: bool) 
         .stderr(Stdio::null())
         .spawn()
         .map_err(|e| e.to_string())
-}
-
-pub(crate) fn new_window(path: &str, roots: &[String]) -> Result<Value> {
-    let folder = Path::new(path);
-    if !folder.is_absolute() || !folder.is_dir() {
-        return Err(t("找不到文件夹。", "Folder not found.").into());
-    }
-    start(false, roots, Some(folder), false).map(|_| Value::Null)
 }
 
 pub(crate) fn standby(args: Vec<String>) -> Result<()> {
@@ -805,6 +805,22 @@ mod tests {
                 assert_eq!(Options::from_saved(clean).unwrap(), options);
             }
         }
+    }
+
+    #[test]
+    fn stale_picker_window_cannot_overwrite_a_newer_change() {
+        let mut current = Options::default();
+        let before = json!({"dialogs":false,"dialogAuto":true,"dialogKeys":true});
+        let request = json!({"dialogs":true,"previous":before});
+        current.update_dialogs(&request).unwrap();
+        assert!(current.dialogs);
+        let unchanged = current.clone();
+        assert!(
+            current
+                .update_dialogs(&json!({"dialogAuto":false,"previous":before}))
+                .is_err()
+        );
+        assert_eq!(current, unchanged);
     }
 
     #[test]
