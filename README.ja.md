@@ -2,11 +2,19 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[FileSkiff.exe をダウンロード · Windows x64 · 27.42 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.95/FileSkiff.exe) · [2.0.0-preview.95 リリースノート](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.95) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.95/SHA256SUMS.txt)
+[FileSkiff.exe をダウンロード · Windows x64 · 27.87 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.99/FileSkiff.exe) · [2.0.0-preview.99 リリースノート](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.99) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.99/SHA256SUMS.txt)
 
 FileSkiff は Rust と GPUI で開発した Windows 向けファイルマネージャーです。**Ctrl+F** でファイルを探し、**スペースキー** で中身を確認できます。別々のフォルダーからファイルを集めるときは、**F3** で開く一時リストにドラッグしておき、保存先を決めてからまとめてコピーできます。
 
-![フォルダーのサイズと、選択した画像のプレビューやプロパティを表示した FileSkiff のメイン画面](docs/screenshots/ja-native-95.png)
+## 今回の変更 · フォルダー監視
+
+「圧縮」の右にある「監視」をクリックすると、「変更履歴」が開き、最新の変更が先頭に表示されます。イベントの種類で絞り込んだり、パスをコピーしたりできます。「場所を表示」で対象のファイルを選択できます。削除済みのファイルの場合は、監視範囲内で最も近い、現在も存在する親フォルダーを開きます。
+
+![FileSkiff のフォルダー監視画面。最近の変更、種類別の絞り込み、パスのコピーと場所を表示するボタン](docs/screenshots/ja-monitor-99.png)
+
+- **監視を始める。** 「フォルダーを追加」で記録するイベントを選び、必要に応じて「サブフォルダーを含める」を有効にします。「監視ルール」で設定の変更や一時停止ができます。履歴は直近 500 件まで保持され、タスクトレイから終了すると消えます。
+- **コピーの完了を確認する。** FileSkiff で監視中のサブフォルダーにファイルをコピーすると、一時ファイルの作成や親フォルダーの更新日時の変更はまとめて処理され、既定の通知にはコピー先のファイルだけが表示されます。フォルダー自体の変更や作成、名前の変更、削除は引き続き記録されます。
+- **通知方法を選ぶ。** 新しいルールには、ファイルのパスを受け取って通知カードを表示する [Quicker のクリップボードアクション](https://getquicker.net/Sharedaction?code=06563728-27be-49ae-27c7-08de9afcb260) の ID があらかじめ入力されています。パスを渡さずに監視するには、保存前に ID を消してください。カスタムアクションには従来どおり元のイベントを JSON で渡します。信頼できるアクションだけを指定してください。
 
 ## 使い始める
 
@@ -14,13 +22,15 @@ FileSkiff は Rust と GPUI で開発した Windows 向けファイルマネー�
 2. このプレビュー版は**未署名**です。Windows で発行元が不明と表示されることがあります。PowerShell で `Get-FileHash .\FileSkiff.exe -Algorithm SHA256` を実行し、次のハッシュ値と照合できます。
 3. 初回起動時に FileSkiff デスクトップを有効にしたり、`fileskiff` をユーザーの PATH に追加したりできます。どちらも任意です。後からサイドバー下部の「設定」または **F10** で変更できます。表示言語は既定でシステムに従い、日本語、英語、簡体字中国語、繁体字中国語、韓国語に対応しています。
 
-**FileSkiff.exe 2.0.0-preview.95 の SHA-256**
+**FileSkiff.exe 2.0.0-preview.99 の SHA-256**
 
-`51AB9BFE5D1DE3D337F99B2B16F22451DB7DD135F610A83CB6BDD45993ED722B`
+`A2A55818D9536F833F6E9300ED9781936E5726D6C31CF675991F044B0475D164`
 
-## 今回の変更 · 検索するドライブを選択
+## 検索するドライブを選択
 
 「青い港」の資料を D ドライブと E ドライブのどちらに保存したか分からないときは、**Ctrl+F** を押して「絞り込み」を開き、「ドライブ」で D と E を両方選択します。「ドキュメント」を選んで「青い港」と入力すると、下の例では 2 つのドライブから 6 件の資料が見つかります。更新日やサイズ、除外する語句でさらに絞り込めます。
+
+*上のフォルダー監視画面は preview.99 のものです。以下の画像は以前のバージョンで撮影しているため、一部のボタンや設定項目の位置が異なります。*
 
 ![D ドライブと E ドライブを同時に検索し、ファイル名と保存先を表示](docs/screenshots/ja-drives-95.png)
 
@@ -30,7 +40,15 @@ FileSkiff は Rust と GPUI で開発した Windows 向けファイルマネー�
 
 検索には既存のローカルインデックスを使います。ドライブを選んだだけでは一覧は表示されません。検索語を入力するか、条件をもう一つ選択してください。既定の索引対象はローカルの固定ドライブです。対象外のリムーバブルドライブやネットワーク上の場所は自動でスキャンしません。
 
+### インデックスの対象を確認する
+
+検索結果の上にある「スキップしたフォルダー」にポインターを合わせると、現在の検索範囲でスキップした理由とフォルダーの例が表示されます。クリックすると、それらのフォルダーだけを再確認できます。一時的に使用中の場合は自動で再試行します。
+
+**F10** で「設定 → 検索とインデックス」を開きます。標準モードでは、利用可能な論理プロセッサが 4 個以上あればローカルの固定ドライブを並列にスキャンできます。「拡張インデックス」を有効にすると、FileSkiff の Windows サービスが NTFS のマスター ファイル テーブル（MFT）を使ってスキャン順を決めます。どちらのモードも現在のユーザーの Windows アクセス権に従い、Everything は不要です。有効化と無効化には管理者の承認が必要です。無効にするとサービスは削除されます。
+
 ## ファイル一覧、画像プレビュー、外観
+
+![フォルダーのサイズと、選択した画像のプレビューやプロパティを表示した FileSkiff のメイン画面](docs/screenshots/ja-native-95.png)
 
 - **フォルダーの閲覧。** アドレスバーと絞り込み欄の文字サイズ、高さ、背景色をそろえ、日時やサイズよりもファイル名が目に入りやすい配色にしました。ライト、ダークの両テーマでグレースケールのアンチエイリアスを使い、文字の縁に色がにじむのを抑えています。
 - **画像の確認。** 右側のプレビューの境界線をドラッグすると、画像は縦横比を保ったまま拡大・縮小します。長いパスは中間を省略して表示し、ポインターを合わせると全文を確認できます。右上の「パスをコピー」で選択したファイルのパスをコピーできます。
@@ -136,7 +154,7 @@ FileSkiff は Rust と GPUI で開発した Windows 向けファイルマネー�
 ## 他のアプリとの連携
 
 - **ファイルの選択と保存**　「設定 → システム連携 → FileSkiff で選択」をオンにすると、対応する Windows のファイルダイアログで選択結果を元のアプリに直接渡します。Web ページがすぐにアップロードを開始する場合があるため、確定前に宛先を確認してください。**Esc** でキャンセル、**F12** で Windows のダイアログに戻ります。独自のダイアログや管理者権限のアプリでは動作しない場合があります。
-- **監視と転送**　右上からフォルダーの監視と LAN 転送を利用できます。Windows PC 同士で送るときは受信側で受信を開始し、一覧を確認してから承認してください。Android では [Quicker Link](https://github.com/shuimowang/QuickerLink/releases) または独自の Quicker アクションを利用できます。
+- **LAN 転送。** 右上の「LAN 内でファイルを送受信」を開きます。Windows PC 同士で送るときは受信側で受信を開始し、一覧を確認してから承認してください。Android では [Quicker Link](https://github.com/shuimowang/QuickerLink/releases) または独自の Quicker アクションを利用できます。
 - **Quicker**　任意の [FileSkiff アクション](https://getquicker.net/Sharedaction?code=8203df46-3205-4466-a393-944edd208461) から起動できます。V2 アクションの初回実行時に容量を表示し、プログラムをダウンロードして検証します。単体版の検索や PC 間転送に Quicker は不要です。
 - **プライバシー**　同じ Windows アカウントの同じログオンセッションで動くローカルアプリは、読み取り専用の照会機能でフォルダー、タブ、選択項目のパスを取得できます。ログを共有する前に個人情報の有無を確認してください。
 
@@ -162,7 +180,7 @@ fileskiff --query active --json
 Windows x64 に [Rust stable MSVC](https://rustup.rs/)、Visual Studio Build Tools の「C++ によるデスクトップ開発」ワークロードと Windows SDK をインストールし、開発者用 PowerShell で次のコマンドを実行してください。
 
 ```powershell
-git clone --branch v2.0.0-preview.95 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.99 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1

@@ -388,10 +388,29 @@ impl Profile {
         }
         let offline = crate::monitor::offline(&self.monitor_path(), args)?;
         if (editing || action == "resume") && offline["paused"] == true {
+            let deadline = Instant::now() + Duration::from_millis(3500);
             let result = self.synchronize();
-            let h = self.window();
-            if !h.is_null() && Self::owner(h) && self.message(h, MONITOR_READY)? == 1 {
-                return monitor_pipe::request(h, &json!({"action":"status"}));
+            // WaitForInputIdle can return before the standby window is registered
+            // or its monitor pipe is listening. The edit is already committed:
+            // only probe readiness, never replay the save or spawn another worker.
+            loop {
+                let h = self.window();
+                if !h.is_null() {
+                    if !Self::owner(h) {
+                        return Err(other_copy());
+                    }
+                    if self.message(h, MONITOR_READY)? == 1 {
+                        return monitor_pipe::request(h, &json!({"action":"status"}));
+                    }
+                }
+                if Instant::now() >= deadline {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(40));
+            }
+            if editing {
+                // Present the saved rule and Resume if standby is still offline.
+                return Ok(offline);
             }
             result?;
             return Err(unavailable());

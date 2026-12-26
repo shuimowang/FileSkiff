@@ -2,12 +2,12 @@ use super::*;
 
 use super::super::settings::{card, note};
 
-fn separator(p: Palette) -> Div {
+pub(super) fn separator(p: Palette) -> Div {
     div().w_full().flex_none().h(px(1.)).bg(p.divider)
 }
 const ICON_SLOT: f32 = 16.;
 const ROW_GAP: f32 = 12.;
-fn row(
+pub(super) fn row(
     title: &'static str,
     hint: &str,
     symbol: &'static str,
@@ -44,7 +44,7 @@ fn row(
 }
 
 impl SystemSettings {
-    fn switch(
+    pub(super) fn switch(
         &self,
         id: &'static str,
         title: &'static str,
@@ -763,6 +763,7 @@ impl Render for SystemSettings {
             .text_color(p.ink);
         let controls = match self.page {
             Section::General => self.general(p, cx),
+            Section::Indexing => self.indexing(p, cx),
             Section::Desktop => self.desktop(p, cx),
             Section::Integration => self.integration(p, cx),
             Section::Hidden => return base,

@@ -1,7 +1,24 @@
 use crate::i18n::t;
 mod action;
+mod activity;
 mod settings;
 mod windows;
+
+pub(crate) const CLIPBOARD_ACTION: &str = "06563728-27be-49ae-27c7-08de9afcb260";
+
+pub(crate) fn is_clipboard_action(id: &str) -> bool {
+    use sha2::{Digest, Sha256};
+    // A pre-release installation saved its local Quicker alias. Match its
+    // fingerprint so the rule still uses Notify: without distributing that
+    // machine's ID. This never chooses a target: only the saved ID is invoked.
+    const LEGACY_ALIAS: [u8; 32] = [
+        0x97, 0xc3, 0x5b, 0xce, 0x49, 0xf7, 0xcb, 0x74, 0x36, 0x21, 0x18, 0xdd, 0x3d, 0x71, 0x69,
+        0x35, 0x8b, 0xe9, 0xbd, 0xea, 0x30, 0x34, 0xfc, 0x6a, 0xab, 0x0c, 0xf5, 0x97, 0xac, 0xfc,
+        0x61, 0x3f,
+    ];
+    id.eq_ignore_ascii_case(CLIPBOARD_ACTION)
+        || (id.len() == 36 && <[u8; 32]>::from(Sha256::digest(id.as_bytes())) == LEGACY_ALIAS)
+}
 
 use notify::{
     Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher,
@@ -252,6 +269,15 @@ struct Change {
 }
 
 impl Change {
+    fn summary(&self) -> String {
+        let name = self
+            .path
+            .file_name()
+            .unwrap_or(self.path.as_os_str())
+            .to_string_lossy();
+        format!("{} · {name}", self.kind.label())
+    }
+
     fn new(kind: ChangeType, path: PathBuf, old: Option<PathBuf>) -> Self {
         Self {
             kind,
@@ -282,11 +308,13 @@ struct Slot {
     retry_after: Instant,
     reported_failure: bool,
     recent: HashMap<PathBuf, Instant>,
+    activity: activity::Activity,
     rename_from: Option<(PathBuf, Instant)>,
     live: Arc<AtomicBool>,
     action_waiting: Vec<Change>,
     action_omitted: usize,
     action_running: bool,
+    action_fallback: Option<(usize, String)>,
     action_after: Instant,
 }
 
@@ -304,11 +332,13 @@ impl Slot {
             retry_after: Instant::now(),
             reported_failure: false,
             recent: HashMap::new(),
+            activity: activity::Activity::default(),
             rename_from: None,
             live: Arc::new(AtomicBool::new(true)),
             action_waiting: Vec::new(),
             action_omitted: 0,
             action_running: false,
+            action_fallback: None,
             action_after: Instant::now(),
         }
     }
@@ -409,6 +439,11 @@ impl Slot {
             }
         }
         if self.rule.action.is_some() {
+            if self.action_waiting.is_empty() && self.rule.clipboard() {
+                // A copy often arrives as Create + Write on adjacent watcher ticks.
+                // Bound the wait from the first event, even during a continuous copy.
+                self.action_after = self.action_after.max(now + Duration::from_millis(350));
+            }
             if self.action_waiting.len() < action::MAX_PENDING {
                 self.action_waiting.push(item.clone());
             } else {
@@ -719,6 +754,7 @@ impl Worker {
         // Events already queued by a retired watcher must not run actions after reconnection.
         slot.generation += 1;
         slot.rename_from = None;
+        slot.activity = activity::Activity::default();
         slot.retry_after = now + RETRY;
         if !slot.reported_failure {
             slot.reported_failure = true;
@@ -816,7 +852,7 @@ impl Worker {
                 Ok(event) => {
                     let slot = &mut self.slots[index];
                     for change in slot.events(event, raw.at) {
-                        self.record(index, change, now);
+                        self.observe(index, change, now);
                     }
                 }
                 Err(error) => self.failed(index, now, &error.to_string()),
@@ -837,6 +873,10 @@ impl Worker {
             let change = slot.expired_rename(now);
             slot.recent.retain(|_, at| now.duration_since(*at) < DEDUP);
             if let Some(change) = change {
+                self.observe(index, change, now);
+            }
+            let slot = &mut self.slots[index];
+            for change in slot.activity.ready(now, slot.rule.recursive) {
                 self.record(index, change, now);
             }
             self.run_action(index, now);
@@ -844,20 +884,24 @@ impl Worker {
         self.notify();
     }
 
+    fn observe(&mut self, index: usize, change: Change, now: Instant) {
+        let slot = &mut self.slots[index];
+        if slot.rule.action.is_some() && !slot.rule.clipboard() {
+            self.record(index, change, now);
+        } else {
+            slot.activity.push(change, now, slot.rule.recursive);
+        }
+    }
+
     fn record(&mut self, index: usize, change: Change, now: Instant) {
         let slot = &mut self.slots[index];
         if !slot.accept(&change, now) {
             return;
         }
-        if slot.rule.notify {
+        if slot.rule.notify && !slot.rule.clipboard() {
             self.notifications.0 += 1;
             if self.notifications.0 == 1 {
-                let name = change
-                    .path
-                    .file_name()
-                    .unwrap_or(change.path.as_os_str())
-                    .to_string_lossy();
-                self.notifications.1 = format!("{} · {name}", change.kind.label());
+                self.notifications.1 = change.summary();
             }
         }
         let entry = json!({
@@ -917,6 +961,9 @@ impl Worker {
         let id = slot.id;
         let events = std::mem::take(&mut slot.action_waiting);
         let omitted = std::mem::take(&mut slot.action_omitted);
+        if slot.rule.notify && slot.rule.clipboard() {
+            slot.action_fallback = Some((events.len() + omitted, events[0].summary()));
+        }
         let alive = Arc::clone(&slot.live);
         let done = self.commands.clone();
         slot.action_running = true;
@@ -937,8 +984,15 @@ impl Worker {
         };
         slot.action_running = false;
         slot.action_after = Instant::now() + ACTION_PAUSE;
+        let fallback = slot.action_fallback.take();
         if let Err(error) = result {
             let folder = slot.rule.folder.clone();
+            if let Some((count, summary)) = fallback {
+                self.notifications.0 += count;
+                if self.notifications.0 == 1 {
+                    self.notifications.1 = summary;
+                }
+            }
             self.note(
                 Some(&folder),
                 crate::i18n::fmt!(
@@ -965,6 +1019,31 @@ impl Worker {
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn clipboard_only_falls_back_to_windows_on_failure_and_keeps_the_log() {
+        let (tx, _) = mpsc::channel();
+        let mut worker = Worker::new(PathBuf::new(), tx, 0);
+        let rule = Rule::from_request(&json!({"folder":r"D:\工作","events":15}), None).unwrap();
+        worker.slots.push(Slot::new(1, rule));
+        let file = PathBuf::from(r"D:\工作\清单.txt");
+        let now = Instant::now();
+        let change = Change::new(ChangeType::Created, file.clone(), None);
+        let summary = change.summary();
+        worker.record(0, change, now);
+        assert_eq!(worker.notifications.0, 0);
+        assert_eq!(worker.slots[0].action_waiting.len(), 1);
+        assert!(worker.slots[0].action_after > now);
+        worker.slots[0].action_fallback = Some((1, summary.clone()));
+        worker.action_done(1, Ok(()));
+        assert_eq!(worker.notifications.0, 0);
+        assert!(worker.slots[0].action_fallback.is_none());
+        worker.slots[0].action_fallback = Some((1, summary.clone()));
+        worker.action_done(1, Err("test".into()));
+        assert_eq!(worker.notifications, (1, summary));
+        assert_eq!(worker.log[0]["kind"], "Status");
+        assert_eq!(worker.log[1]["path"], file.to_string_lossy().as_ref());
+    }
 
     #[test]
     fn saving_first_rule_offline_and_resuming_does_not_open_a_second_watcher() {
@@ -1038,6 +1117,40 @@ mod tests {
             .unwrap()
             .iter()
             .any(|entry| entry["kind"] == kind && entry["path"].as_str() == path.to_str())
+    }
+
+    #[test]
+    fn recursive_monitor_publishes_the_final_copy_not_its_container() {
+        let fixture = tempfile::tempdir().unwrap();
+        let root = fixture.path().join("Downloads");
+        let folder = root.join("收件箱");
+        fs::create_dir_all(&folder).unwrap();
+        let config = fixture.path().join("rules.xml");
+        let rule = Rule::from_request(
+            &json!({
+                "folder": root, "events": 15, "enabled": true, "recursive": true,
+                "notify":false, "actionId":""
+            }),
+            None,
+        )
+        .unwrap();
+        settings::save(&config, &[rule]).unwrap();
+        let watch = Monitor::new(config, 0);
+        let wait = Duration::from_secs(6);
+        wait_for(&watch, wait, |s| s["active"] == 1);
+        let partial = folder.join(".fileskiff-0123456789abcdef0123456789abcdef.partial");
+        let file = folder.join("示例应用.lnk");
+        fs::write(&partial, b"test only").unwrap();
+        thread::sleep(PUMP * 4);
+        fs::rename(&partial, &file).unwrap();
+        wait_for(&watch, wait, |s| saw(s, "Created", &file));
+        fs::remove_file(&file).unwrap();
+        wait_for(&watch, wait, |s| saw(s, "Deleted", &file));
+        thread::sleep(PUMP * 3);
+        let log = status(&watch);
+        assert!(!saw(&log, "Changed", &folder));
+        assert!(!log["events"].to_string().contains(".partial"));
+        watch.shutdown();
     }
 
     #[test]

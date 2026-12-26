@@ -1,5 +1,6 @@
 //! Search conditions belong to one pane and travel with its navigation history.
 //! Push restrictions into the index, before counting and pagination.
+mod coverage;
 mod location;
 mod results;
 use location::Scope;
@@ -11,8 +12,10 @@ use super::{
 use crate::i18n::t;
 use gpui::{prelude::*, *};
 use gpui_component::tooltip::Tooltip;
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
+use std::sync::Arc;
 use windows_sys::Win32::{
     Foundation::{FILETIME, SYSTEMTIME},
     System::{
@@ -319,11 +322,27 @@ pub(super) struct Page {
     covered: bool,
     passive: bool,
     status: String,
+    coverage: Arc<coverage::Coverage>,
     pub(super) active: bool,
     version: u64,
     count_indexed: u64,
 }
 impl Page {
+    fn update_diagnostics(&mut self, next: Self) -> bool {
+        if self.status == next.status
+            && self.building == next.building
+            && self.passive == next.passive
+            && self.coverage == next.coverage
+        {
+            return false;
+        }
+        self.status = next.status;
+        self.building = next.building;
+        self.passive = next.passive;
+        self.coverage = next.coverage;
+        true
+    }
+
     pub(super) fn read(data: &Value) -> Self {
         Self {
             more: data["hasMore"] == true,
@@ -337,6 +356,9 @@ impl Page {
             passive: data["passive"] == true,
             covered: data["scopeCovered"] != false,
             status: data["status"].as_str().unwrap_or_default().to_owned(),
+            coverage: Arc::new(
+                coverage::Coverage::deserialize(&data["coverage"]).unwrap_or_default(),
+            ),
             version: data["version"].as_u64().unwrap_or(0),
             count_indexed: data["indexedCount"].as_u64().unwrap_or(0),
             active: true,
@@ -842,7 +864,8 @@ impl Browser {
         if live && page.suggested {
             stats = stats.child(
                 div()
-                    .flex_none()
+                    .min_w_0()
+                    .truncate()
                     .text_color(p.active)
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(if page.limited {
@@ -866,7 +889,7 @@ impl Browser {
             } else {
                 super::view::item_count(self.rows.len())
             };
-            stats = stats.child(div().flex_none().text_color(p.ink).child(label));
+            stats = stats.child(div().min_w_0().truncate().text_color(p.ink).child(label));
             if !narrow {
                 stats = stats.child(
                     div()
@@ -882,6 +905,8 @@ impl Browser {
             t("搜索中…", "Searching…").to_string()
         } else if page.preparing {
             t("正在准备拼音索引", "Preparing the pinyin index").to_string()
+        } else if let Some(reason) = page.coverage.scope_note() {
+            reason.to_owned()
         } else if !page.covered && page.active && !page.building {
             t(
                 "当前目录不在索引范围内。",
@@ -890,6 +915,11 @@ impl Browser {
             .to_string()
         } else {
             info.clone()
+        };
+        let info = if note != info && !info.is_empty() {
+            format!("{note}\n{info}")
+        } else {
+            note.clone()
         };
         stats = stats.child(
             div()
@@ -903,6 +933,12 @@ impl Browser {
                 .child(note)
                 .tooltip(move |w, cx| Tooltip::new(info.clone()).build(w, cx)),
         );
+        let compact_badge = narrow
+            || (self.pane_width < 800.
+                && (page.suggested || page.more || q.offset > 0 || !self.search.expanded));
+        if let Some(badge) = self.coverage_badge(p, compact_badge, cx) {
+            stats = stats.child(badge);
+        }
         if q.order.is_some() && !narrow {
             stats = stats.child(icon(
                 "reset-sort",

@@ -2,11 +2,19 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[下載 FileSkiff.exe · Windows x64 · 27.42 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.95/FileSkiff.exe) · [2.0.0-preview.95 版本說明](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.95) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.95/SHA256SUMS.txt)
+[下載 FileSkiff.exe · Windows x64 · 27.87 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.99/FileSkiff.exe) · [2.0.0-preview.99 版本說明](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.99) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.99/SHA256SUMS.txt)
 
 青嶼是以 Rust 和 GPUI 開發的 Windows 檔案管理器。按 **Ctrl+F** 尋找檔案，按 **空白鍵** 確認內容，再用 **F3** 開啟暫存欄。先收集散落在各資料夾的檔案，選好目的地後再一起複製。
 
-![青嶼的檔案清單與右側圖片預覽，顯示資料夾大小和檔案內容](docs/screenshots/tw-native-95.png)
+## 本次更新 · 資料夾監看
+
+按一下「壓縮」右側的「監看」，會先開啟「變更記錄」，最新的變更排在最上方。可以按事件類型篩選、複製路徑，或按「定位」選取檔案。若檔案已刪除，青嶼會在監看範圍內開啟最近一層仍存在的上層資料夾。
+
+![青嶼資料夾監看，可篩選最近的變更、複製路徑或定位檔案](docs/screenshots/tw-monitor-99.png)
+
+- **新增監看。** 按「新增資料夾」，選取要記錄的事件，視需要開啟「包含子資料夾」。在「監看規則」中可以編輯或暫停。青嶼保留本次執行期間最近 500 筆記錄，從通知區域結束程式後清除。
+- **複製檔案時只通知一次。** 例如用青嶼將檔案複製到「下載」底下的子資料夾，預設通知只顯示複製完成的檔案。青嶼會合併複製時產生的暫存檔事件與上層資料夾的時間戳記更新。單獨變更資料夾，或新增、重新命名、刪除資料夾，仍會正常記錄。
+- **選擇通知方式。** 新規則預先填入 [Quicker 剪貼簿動作](https://getquicker.net/Sharedaction?code=06563728-27be-49ae-27c7-08de9afcb260) 的 ID。安裝這個動作後，它會接收變更的檔案路徑並顯示通知卡片。如不想將路徑傳給動作，儲存前清空動作 ID 即可繼續在青嶼內監看。自訂動作仍會收到原始 JSON 事件，請只填入信任的動作 ID。
 
 ## 開始使用
 
@@ -14,13 +22,15 @@
 2. 此預覽版**尚未簽署**，Windows 可能顯示「未知的發行者」。在 PowerShell 執行 `Get-FileHash .\FileSkiff.exe -Algorithm SHA256`，即可與下方的雜湊值比對。
 3. 初次啟動時，可選擇啟用青嶼桌面，或將 `fileskiff` 加入使用者 PATH。之後可按側邊欄底部的「設定」或按 **F10** 調整。語言預設跟隨系統，支援繁體中文、簡體中文、英文、日文和韓文。
 
-**FileSkiff.exe 2.0.0-preview.95 的 SHA-256**
+**FileSkiff.exe 2.0.0-preview.99 的 SHA-256**
 
-`51AB9BFE5D1DE3D337F99B2B16F22451DB7DD135F610A83CB6BDD45993ED722B`
+`A2A55818D9536F833F6E9300ED9781936E5726D6C31CF675991F044B0475D164`
 
-## 本次更新 · 依磁碟機搜尋
+## 依磁碟機搜尋
 
 忘了「蔚藍港灣」的文件放在 D 槽還是 E 槽？按 **Ctrl+F**，展開「篩選」，在「磁碟機」這一列選取 D 和 E，再選「文件」並輸入「蔚藍港灣」。下圖列出兩個磁碟機上的 6 份文件，還能搭配修改日期、大小和排除字詞縮小範圍。
+
+*上方是 preview.99 的資料夾監看實機畫面。以下截圖來自較早的版本，部分工具列按鈕與設定項目的位置已調整。*
 
 ![同時搜尋 D 槽與 E 槽，結果顯示檔名和所在資料夾](docs/screenshots/tw-drives-95.png)
 
@@ -30,7 +40,15 @@
 
 搜尋會沿用本機索引。只選擇磁碟機時不會列出所有內容，請輸入關鍵字或再選一個條件。預設只為本機固定磁碟建立索引，未納入索引的卸除式磁碟或網路位置不會自動掃描。
 
+### 查看索引範圍
+
+將滑鼠移到搜尋結果上方的「略過的資料夾」，可查看目前範圍內略過的原因與資料夾範例。按一下即可單獨重新檢查這些資料夾。遇到暫時占用的資料夾，青嶼會自動重試。
+
+按 **F10** 開啟「設定 → 搜尋與索引」。有 4 個以上可用邏輯處理器時，標準模式可並行掃描本機固定磁碟。也可以視需要啟用「增強索引」，由青嶼的 Windows 服務讀取 NTFS 主檔案表（MFT），安排掃描順序。兩種模式都遵守目前使用者的 Windows 存取權限，無須安裝 Everything。啟用或關閉增強索引時需要系統管理員授權，關閉後會移除服務。
+
 ## 檔案清單、圖片預覽與外觀
+
+![青嶼的檔案清單與右側圖片預覽，顯示資料夾大小和檔案內容](docs/screenshots/tw-native-95.png)
 
 - **瀏覽資料夾。** 位址列與篩選框採用相同的字級、高度和底色。檔名、日期和大小的層次更清楚，淺色與深色主題都採用灰階平滑處理，減少文字邊緣的雜色。
 - **檢視圖片。** 拖曳右側預覽窗格的分隔線，圖片會隨寬度等比例縮放。長路徑保留開頭和結尾，將滑鼠指標移到上方即可查看完整路徑。按一下右上角的「複製路徑」即可複製所選檔案的路徑。
@@ -136,7 +154,7 @@
 ## 與其他應用程式整合
 
 - **開啟與另存**　「設定 → 系統整合 → 用青嶼選擇檔案」預設關閉。啟用後可在支援的 Windows 對話方塊中直接提交選擇。確認前請先核對接收方，網頁可能立即上傳檔案。按 **Esc** 取消或 **F12** 切回系統視窗。自訂對話方塊或以系統管理員身分執行的程式可能不適用。
-- **監控與互傳**　從右上角開啟資料夾監控或區域網路互傳。兩台 Windows 電腦可直接傳送檔案。接收端先啟用接收，再核對檔案清單。Android 手機可選用 [Quicker Link](https://github.com/shuimowang/QuickerLink/releases) 或自訂的 Quicker 動作。
+- **區域網路互傳。** 按一下右上角的「區域網路互傳」。兩台 Windows 電腦可直接傳送檔案。接收端先啟用接收，再核對檔案清單。Android 手機可選用 [Quicker Link](https://github.com/shuimowang/QuickerLink/releases) 或自訂的 Quicker 動作。
 - **Quicker 動作**　可透過 [青嶼動作](https://getquicker.net/Sharedaction?code=8203df46-3205-4466-a393-944edd208461) 啟動。V2 動作首次使用時會顯示檔案大小，接著下載並驗證程式。獨立版的本機搜尋和電腦間互傳均可單獨使用。
 - **隱私權**　相同 Windows 帳戶與登入工作階段中的其他本機程式可透過唯讀介面查詢目錄、分頁和選取路徑。分享記錄前請檢查是否含私人路徑。
 
@@ -162,7 +180,7 @@ fileskiff --query active --json
 請在 Windows x64 安裝 [Rust stable MSVC](https://rustup.rs/)、Visual Studio Build Tools 的「使用 C++ 的桌面開發」工作負載和 Windows SDK，然後在開發人員 PowerShell 執行以下命令。
 
 ```powershell
-git clone --branch v2.0.0-preview.95 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.99 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1

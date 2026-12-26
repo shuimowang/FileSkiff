@@ -7,13 +7,16 @@ use super::{
 };
 use crate::window_context::{ProcessElevation, client_elevation};
 use gpui_component::{Disableable, switch::Switch};
+mod indexing;
 mod pages;
+type WindowIndex = std::sync::Weak<OnceLock<crate::index::IndexService>>;
 
 #[derive(Clone, Copy, Default, PartialEq)]
 enum Section {
     #[default]
     Hidden,
     General,
+    Indexing,
     Desktop,
     Integration,
 }
@@ -21,6 +24,7 @@ impl Section {
     fn from_name(name: &str) -> Self {
         match name {
             "general" => Self::General,
+            "indexing" => Self::Indexing,
             "desktop" => Self::Desktop,
             "integration" => Self::Integration,
             _ => Self::Hidden,
@@ -32,11 +36,17 @@ impl Section {
 struct Services {
     storage: PathBuf,
     roots: Vec<String>,
+    index: WindowIndex,
     hwnd: isize,
 }
 
 #[derive(Clone)]
 enum Change {
+    Enhanced {
+        enable: bool,
+        previous: Value,
+    },
+    Recheck,
     Background(Value),
     Layout(Value),
     Shell {
@@ -49,6 +59,8 @@ enum Change {
 #[derive(Default)]
 struct Snapshot {
     background: Value,
+    enhanced: Value,
+    index: Value,
     desktop: Value,
     shell: Value,
     issues: Vec<String>,
@@ -148,6 +160,17 @@ impl Services {
                 Err(e) => result.issues.push(e),
             }
         }
+        if page == Section::Indexing {
+            match crate::enhanced::status() {
+                Ok(status) => result.enhanced = status,
+                Err(message) => result.issues.push(message),
+            }
+            match self.index_status() {
+                Ok(state) => result.index = state,
+                Err(message) => result.issues.push(message),
+            }
+            return result;
+        }
         match self.profile() {
             Err(e) => result.issues.push(e),
             Ok(host) => {
@@ -179,6 +202,8 @@ impl Services {
         // A UI snapshot cannot authorize a later write.
         system_access(client_elevation())?;
         match change {
+            Change::Enhanced { enable, previous } => self.set_enhanced(enable, &previous)?,
+            Change::Recheck => self.recheck()?,
             Change::Background(args) => {
                 let profile = self.profile()?;
                 // A standalone window may be the first launch. Only a deliberate
@@ -246,6 +271,7 @@ impl SystemSettings {
     pub(super) fn new(
         storage: PathBuf,
         roots: Vec<String>,
+        index: WindowIndex,
         dark: bool,
         w: &mut Window,
         cx: &mut Context<Self>,
@@ -264,6 +290,7 @@ impl SystemSettings {
             services: Services {
                 storage,
                 roots,
+                index,
                 hwnd: placement::hwnd(w).unwrap_or(0),
             },
             page: Section::Hidden,
@@ -298,6 +325,9 @@ impl SystemSettings {
                 cx.notify();
             }
             return;
+        }
+        if page == Section::Indexing || self.page == Section::Indexing {
+            self.state = Snapshot::default();
         }
         self.page = page;
         self.copied = None;
@@ -363,6 +393,9 @@ impl SystemSettings {
                     .unwrap_or_default();
                 s.state = state;
                 cx.notify();
+                if s.page == Section::Indexing && s.state.index["building"] == true {
+                    s.observe_index(serial, cx);
+                }
                 if s.page == Section::Desktop && s.state.busy() {
                     cx.spawn(async move |weak, cx| {
                         cx.background_executor()
@@ -518,8 +551,17 @@ mod tests {
         let s = Services {
             storage: profile.path().to_owned(),
             roots: vec!["sandbox".into()],
+            index: Default::default(),
             hwnd: 0,
         };
+        assert!(s.apply(Change::Recheck).is_err());
+        assert!(
+            s.apply(Change::Enhanced {
+                enable: true,
+                previous: json!({})
+            })
+            .is_err()
+        );
         for action in ["startup", "desktop", "winE", "dialogs", "retry"] {
             assert!(
                 s.apply(Change::Background(json!({"action":action,"value":true})))

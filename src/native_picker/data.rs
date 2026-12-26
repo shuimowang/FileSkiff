@@ -61,6 +61,10 @@ fn label(path: &str) -> &str {
 }
 
 pub(super) fn modified(ms: Option<i64>) -> String {
+    local_timestamp(ms, false)
+}
+
+pub(super) fn local_timestamp(ms: Option<i64>, seconds: bool) -> String {
     // FILETIME uses 100 ns ticks from 1601. Do not render an absent timestamp
     // as the Unix epoch or localize the filename itself.
     let Some(raw) = ms
@@ -83,10 +87,14 @@ pub(super) fn modified(ms: Option<i64>) -> String {
             return String::new();
         }
     }
-    format!(
+    let mut text = format!(
         "{:04}-{:02}-{:02} {:02}:{:02}",
         local.wYear, local.wMonth, local.wDay, local.wHour, local.wMinute
-    )
+    );
+    if seconds {
+        text.push_str(&format!(":{:02}", local.wSecond));
+    }
+    text
 }
 
 fn accepts(picker: Option<&Picker>, dir: bool, name: &str) -> bool {

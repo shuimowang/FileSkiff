@@ -78,6 +78,9 @@ pub(super) struct Panel {
     action_id: Entity<InputState>,
     phone_id: [Entity<InputState>; 2],
     rule: Value,
+    rule_origin: Page,
+    activity_filter: u64,
+    activity_scroll: UniformListScrollHandle,
     rules: Value,
     status: Value,
     routes: Value,
@@ -211,8 +214,11 @@ impl Panel {
         let comparison = compare::Comparison::new(&session.path, other, w, cx);
         let mut panel = Self {
             comparison,
+            rule_origin: Page::History,
+            activity_filter: 0,
+            activity_scroll: UniformListScrollHandle::new(),
             page: if monitor {
-                Page::Rules
+                Page::History
             } else if files.is_empty() {
                 Page::Receive
             } else {
@@ -263,7 +269,7 @@ impl Panel {
             cx,
         );
         cx.spawn_in(w, async move |this, cx| {
-            let mut next = Duration::from_millis(900);
+            let mut next = Duration::from_millis(500);
             loop {
                 cx.background_executor().timer(next).await;
                 let Ok(interval) = this.update_in(cx, |s, w, cx| {
@@ -281,7 +287,11 @@ impl Panel {
                             s.submit(Op::Lan, json!({"action":"status"}), true, w, cx)
                         }
                     }
-                    Duration::from_millis(if watch {
+                    Duration::from_millis(if s.page == Page::History {
+                        // Version-only replies when nothing changed. Follow the live
+                        // log while visible without keeping a timer on closed panels.
+                        500
+                    } else if watch {
                         1300
                     } else if s.in_progress() {
                         350
@@ -306,6 +316,23 @@ impl Panel {
         }
     }
     pub(super) fn key(&mut self, e: &KeyDownEvent, cx: &mut Context<Self>) {
+        if matches!(self.page, Page::History | Page::Rules)
+            && e.keystroke.key == "tab"
+            && e.keystroke.modifiers.control
+        {
+            if !e.is_held {
+                self.change(
+                    if self.page == Page::History {
+                        Page::Rules
+                    } else {
+                        Page::History
+                    },
+                    cx,
+                );
+            }
+            cx.stop_propagation();
+            return;
+        }
         if e.keystroke.key == "escape" {
             if self.page == Page::Compare && self.comparison_escape(e, cx) {
                 cx.stop_propagation();
@@ -317,7 +344,7 @@ impl Panel {
                 } else if self.page == Page::Edit || self.page == Page::Setup {
                     self.change(
                         if self.page == Page::Edit {
-                            Page::Rules
+                            self.rule_origin
                         } else {
                             Page::Phone
                         },
@@ -401,9 +428,13 @@ impl Panel {
                         if poll && s.rules == data {
                             return;
                         }
+                        if array(&data, "events").is_empty() {
+                            s.activity_filter = 0;
+                            s.activity_scroll = UniformListScrollHandle::new();
+                        }
                         s.rules = data;
                         if !poll && s.page == Page::Edit {
-                            s.change(Page::Rules, cx)
+                            s.change(s.rule_origin, cx)
                         }
                     }
                     Op::Lan => {
@@ -564,7 +595,7 @@ impl Render for Panel {
             .child(header);
         if !live && !matches!(self.page, Page::Edit | Page::Setup) {
             let pages: &[Page] = if monitor {
-                &[Page::Rules, Page::History]
+                &[Page::History, Page::Rules]
             } else {
                 &[Page::Send, Page::Receive, Page::Phone, Page::Compare]
             };
@@ -589,6 +620,44 @@ impl Render for Panel {
                                 s.submit(Op::Load, Value::Null, false, w, cx)
                             }
                         })),
+                );
+            }
+            if monitor && !array(&self.rules, "rules").is_empty() {
+                let active = self.rules["active"].as_u64().unwrap_or_default();
+                let total = array(&self.rules, "rules").len();
+                let status = if !string(&self.rules, "problem").is_empty() {
+                    t("不可用", "Unavailable")
+                } else if self.rules["paused"] == true
+                    || array(&self.rules, "rules")
+                        .iter()
+                        .all(|rule| rule["enabled"] != true)
+                {
+                    t("已暂停", "Paused")
+                } else if active == 0 {
+                    array(&self.rules, "rules")
+                        .iter()
+                        .find(|rule| rule["enabled"] == true)
+                        .and_then(|rule| rule["state"].as_str())
+                        .unwrap_or_else(|| t("正在连接", "Connecting"))
+                } else {
+                    t("监控中", "Monitoring")
+                };
+                tabs = tabs.child(div().flex_1()).child(
+                    line()
+                        .id("monitor-status")
+                        .tooltip(view::hint(
+                            t(
+                                "关闭窗口后继续监控，从托盘退出青屿时停止",
+                                "Monitoring continues until you quit FileSkiff from the tray",
+                            ),
+                            "",
+                        ))
+                        .child(div().size(px(7.)).rounded_full().bg(if active > 0 {
+                            p.active
+                        } else {
+                            p.subtle
+                        }))
+                        .child(note(format!("{status}  {active} / {total}"), p)),
                 );
             }
             shell = shell.child(tabs);
@@ -630,23 +699,25 @@ impl Render for Panel {
                     .min_w_0(),
             )
             .child(actions.when(self.pending && !comparing, |d| d.opacity(0.5)));
-        shell = shell
-            .child(
-                div()
-                    .relative()
-                    .flex_1()
-                    .min_h_0()
-                    .child(
-                        div()
-                            .id("service-body")
-                            .size_full()
-                            .overflow_y_scroll()
-                            .track_scroll(&self.scroll)
-                            .child(body.p_5()),
-                    )
-                    .child(Scrollbar::vertical(&self.scroll).viewport_from_layout()),
-            )
-            .child(footer);
+        let content = if self.page == Page::History {
+            // The activity list owns its scroll area. Filters stay in view.
+            body.flex_1().min_h_0().px_5().py_3()
+        } else {
+            div()
+                .relative()
+                .flex_1()
+                .min_h_0()
+                .child(
+                    div()
+                        .id("service-body")
+                        .size_full()
+                        .overflow_y_scroll()
+                        .track_scroll(&self.scroll)
+                        .child(body.p_5()),
+                )
+                .child(Scrollbar::vertical(&self.scroll).viewport_from_layout())
+        };
+        shell = shell.child(content).child(footer);
         div()
             .id("native-service")
             .absolute()

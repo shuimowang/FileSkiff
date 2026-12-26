@@ -2,11 +2,19 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[下载 FileSkiff.exe · Windows x64 · 27.42 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.95/FileSkiff.exe) · [2.0.0-preview.95 发布说明](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.95) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.95/SHA256SUMS.txt)
+[下载 FileSkiff.exe · Windows x64 · 27.87 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.99/FileSkiff.exe) · [2.0.0-preview.99 发布说明](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.99) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.99/SHA256SUMS.txt)
 
 青屿把文件搜索、预览和整理放在同一个 Windows 窗口里。按 **Ctrl+F** 找文件，按 **空格** 看内容，用 **F3** 把散落在不同目录的项目放到暂存栏，最后选好目标文件夹再一起复制。
 
-![青屿文件列表和右侧图片预览，文件夹大小与文件属性一目了然](docs/screenshots/zh-native-95.png)
+## 本次更新 · 文件夹监控
+
+点击「压缩」右侧的「监控」，首先看到「变化记录」，最新变化排在最上面。可以按新建、删除、修改或重命名筛选，直接复制路径，或点「定位」选中文件。文件已删除时，青屿会在监控范围内打开最近仍存在的上级目录。
+
+![青屿文件夹监控，按类型筛选最新变化、复制路径或定位文件](docs/screenshots/zh-monitor-99.png)
+
+- **添加监控。** 点「添加文件夹」，选择关心的事件，按需开启「包含子文件夹」。在「监控规则」里可以编辑或暂停。青屿保留本次运行期间最近 500 条记录，从托盘退出后清空。
+- **复制时只提醒一次。** 例如用青屿把文件复制到「下载」下的子文件夹，默认通知只显示复制完成的文件。青屿会合并复制时产生的临时文件事件和父目录时间戳变化。单独修改文件夹，或新建、重命名、删除文件夹，仍会正常记录。
+- **选择通知方式。** 新规则默认填入 [Quicker 剪贴板动作](https://getquicker.net/Sharedaction?code=06563728-27be-49ae-27c7-08de9afcb260) 的 ID。安装该动作后，它会接收变化的文件路径并显示通知卡片。如不想向动作传递路径，保存前清空动作 ID 即可继续在青屿内监控。自定义动作仍接收原始 JSON 事件，请只填写可信的动作 ID。
 
 ## 首次使用
 
@@ -14,13 +22,15 @@
 2. 此预览版未签名，Windows 可能提示「未知发布者」。可用 PowerShell 运行 `Get-FileHash .\FileSkiff.exe -Algorithm SHA256`，与下方校验值核对。
 3. 首次向导可选择启用青屿桌面、将 `fileskiff` 加入用户 PATH。也可以先跳过，之后点侧栏底部的「设置」或按 **F10**。语言默认跟随系统，支持简体中文、繁体中文、英语、日语和韩语。
 
-**2.0.0-preview.95 · SHA-256**
+**2.0.0-preview.99 · SHA-256**
 
-`51AB9BFE5D1DE3D337F99B2B16F22451DB7DD135F610A83CB6BDD45993ED722B`
+`A2A55818D9536F833F6E9300ED9781936E5726D6C31CF675991F044B0475D164`
 
-## 本次更新 · 按盘符搜索
+## 按盘符搜索
 
 要找「蔚蓝港湾」的项目文档，又记不清存在 D 盘还是 E 盘？按 **Ctrl+F**，展开「筛选」，在「磁盘」一行点选 D 和 E，再选「文档」，输入「蔚蓝港湾」。图中的 6 份文档来自两个盘，还可以按修改时间、大小和排除词继续缩小范围。
+
+*上方是 preview.99 的文件夹监控实机图。下方截图来自早期版本，部分工具栏按钮和设置项的位置已调整。*
 
 ![同时选中 D 盘和 E 盘，搜索结果显示文件名和所在目录](docs/screenshots/zh-drives-95.png)
 
@@ -30,7 +40,15 @@
 
 搜索沿用本机索引。仅选盘时不会列出整盘内容，需输入关键词或再选一个筛选条件。默认只索引本地固定磁盘，不会自动扫描未纳入索引的移动盘或网络位置。
 
+### 查看索引覆盖范围
+
+将鼠标移到搜索结果上方的「跳过目录」，可查看当前范围内的跳过原因和目录示例。点击即可单独复查这些目录。遇到临时占用，青屿会自动重试。
+
+按 **F10** 打开「设置 → 搜索与索引」。有 4 个及以上可用逻辑处理器时，标准模式可并行扫描本地固定磁盘。也可以按需开启「增强索引」，由青屿的 Windows 服务读取 NTFS 主文件表（MFT），安排扫描顺序。两种模式都遵守当前用户的 Windows 访问权限，无需安装 Everything。开启或关闭增强索引时需要管理员授权，关闭后会移除服务。
+
 ## 文件列表、图片预览与外观
+
+![青屿文件列表和右侧图片预览，文件夹大小与文件属性一目了然](docs/screenshots/zh-native-95.png)
 
 - **浏览目录。** 地址栏和筛选框的字号、高度和底色统一了。文件名、日期和大小分层显示，深浅主题都采用灰度抗锯齿，减少文字边缘的彩色杂边。
 - **查看图片。** 拖动右侧预览栏的分隔线，图片会随栏宽等比缩放。长路径保留开头和结尾，悬停可看完整内容。点预览栏右上角的「复制路径」即可复制所选文件的路径。
@@ -136,7 +154,7 @@
 ## 与其他应用协作
 
 - **打开和保存**　「设置 → 系统集成 → 用青屿选择文件」默认关闭。在识别出的标准文件框中，确认后会把选择直接提交给原应用。网页可能立即开始上传，请先核对接收方。**Esc** 取消，**F12** 切回系统文件框。自绘窗口和管理员窗口可能不支持。
-- **监控与互传**　右上角可管理文件夹监控规则和局域网互传。两台 Windows 电脑可直接收发，接收端先开启接收，再核对文件清单。Android 手机可选用 [Quicker Link](https://github.com/shuimowang/QuickerLink/releases)，或在「互传」中配置自定义 Quicker 收发动作。
+- **局域网互传。** 点击右上角的「局域网互传」。两台 Windows 电脑可直接收发，接收端先开启接收，再核对文件清单。Android 手机可选用 [Quicker Link](https://github.com/shuimowang/QuickerLink/releases)，或在「局域网互传」中配置自定义 Quicker 收发动作。
 - **可选的 Quicker 接入**　可通过 [青屿动作](https://getquicker.net/Sharedaction?code=8203df46-3205-4466-a393-944edd208461) 启动。V2 动作首次运行时会提示文件大小，随后下载并校验程序。独立版可单独使用，电脑间互传和本机搜索均不要求安装 Quicker。
 - **本机信息**　同一 Windows 用户和登录会话中的本机程序可以通过只读接口获取青屿窗口的目录、标签页及选区路径。分享日志前请检查是否包含私人路径。
 
@@ -162,7 +180,7 @@ fileskiff --query active --json
 在 Windows x64 安装 [Rust stable MSVC](https://rustup.rs/)、Visual Studio Build Tools 的「使用 C++ 的桌面开发」工作负载及 Windows SDK，在开发者 PowerShell 中运行以下命令。
 
 ```powershell
-git clone --branch v2.0.0-preview.95 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.99 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1

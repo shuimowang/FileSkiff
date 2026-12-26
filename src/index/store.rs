@@ -1,3 +1,4 @@
+mod coverage;
 mod smart;
 use super::{Filters, Kind, Request, ordinal_upper};
 use crate::files::Entry;
@@ -291,6 +292,7 @@ impl Store {
             }
             transaction.commit().map_err(db_error)?;
         }
+        coverage::install(&mut db)?;
         Ok(Self { connection: db })
     }
 
@@ -475,6 +477,32 @@ impl Store {
             .map_err(db_error)?
             != 0;
         finish_write(transaction, changed)
+    }
+
+    // A temporarily locked directory is still present. Carry forward its
+    // previous snapshots through this sweep, without claiming a fresh listing.
+    pub(super) fn retain_branch(&mut self, root: &Path, dir: &Path, generation: i64) -> Result<()> {
+        if generation <= 0 {
+            return Ok(());
+        }
+        let root = key_for(root)?;
+        let key = key_for(dir)?;
+        validate_scope(&root, &key)?;
+        let (prefix, limit) = subtree_bounds(&key);
+        let tx = self.connection.transaction().map_err(db_error)?;
+        current_generation(&tx, &root, generation)?;
+        // Keep both lookups on (root,key), even for a very large root.
+        tx.execute(
+            "UPDATE dirs SET generation=?1 WHERE root=?2 AND key=?3 AND generation<>?1",
+            params![generation, root, key],
+        )
+        .map_err(db_error)?;
+        tx.execute(
+            "UPDATE dirs SET generation=?1 WHERE root=?2 AND key>=?3 AND key<?4 AND generation<>?1",
+            params![generation, root, prefix, limit],
+        )
+        .map_err(db_error)?;
+        tx.commit().map_err(db_error)
     }
 
     pub(crate) fn purge_descendants(&mut self, root: &Path, dir: &Path) -> Result<bool> {
@@ -734,10 +762,17 @@ fn subtree_bounds(key: &str) -> (String, String) {
 fn delete_subtree(db: &Connection, root: &str, key: &str) -> Result<bool> {
     validate_scope(root, key)?;
     let (prefix, limit) = subtree_bounds(key);
-    db.prepare_cached("DELETE FROM dirs WHERE root=?1 AND (key=?2 OR (key>=?3 AND key<?4))")
-        .and_then(|mut s| s.execute(params![root, key, prefix, limit]))
-        .map(|count| count != 0)
-        .map_err(db_error)
+    // An OR can make SQLite scan every folder in this root for each miss.
+    // These are two narrow seeks in the caller's existing transaction.
+    let listed = db
+        .prepare_cached("DELETE FROM dirs WHERE root=?1 AND key=?2")
+        .and_then(|mut s| s.execute(params![root, key]))
+        .map_err(db_error)?;
+    let children = db
+        .prepare_cached("DELETE FROM dirs WHERE root=?1 AND key>=?2 AND key<?3")
+        .and_then(|mut s| s.execute(params![root, prefix, limit]))
+        .map_err(db_error)?;
+    Ok(listed != 0 || children != 0)
 }
 
 #[derive(PartialEq, Eq)]
@@ -1557,6 +1592,150 @@ mod tests {
         db.apply_snapshots(path, generation, &[snapshot(root, rows)])
             .unwrap();
         db.finish_scan(path, generation).unwrap();
+    }
+
+    #[test]
+    fn coverage_upgrades_old_store_and_signals_only_visible_changes() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("files.db");
+        let root = Path::new(r"C:\");
+        {
+            let old = Connection::open(&path).unwrap();
+            old.execute_batch(SCHEMA).unwrap();
+            old.pragma_update(None, "application_id", APPLICATION_ID)
+                .unwrap();
+            old.pragma_update(None, "user_version", SCHEMA_VERSION)
+                .unwrap();
+            let mut db = Store { connection: old };
+            add_volume(&mut db, r"C:\", vec![entry(r"C:\", "kept.txt", 0)]);
+            db.set_checkpoint(root, Some("journal")).unwrap();
+        }
+        let reader = Store::reader(&path).unwrap();
+        assert_eq!(reader.read_coverage(root).unwrap(), None);
+        assert_eq!(reader.coverage_stamp().unwrap(), 0);
+        let mut db = Store::open(&path).unwrap();
+        let progress = db.progress().unwrap();
+        assert_eq!(progress.0, 1);
+        assert_eq!(db.checkpoint(root).unwrap().as_deref(), Some("journal"));
+        db.write_coverage(root, "first").unwrap();
+        let first = reader.coverage_stamp().unwrap();
+        assert!(first > 0);
+        assert_eq!(
+            reader.read_coverage(root).unwrap().as_deref(),
+            Some("first")
+        );
+        db.write_coverage(root, "first").unwrap();
+        assert_eq!(reader.coverage_stamp().unwrap(), first);
+        db.write_coverage(root, "next").unwrap();
+        let next = reader.coverage_stamp().unwrap();
+        assert!(next > first);
+        assert_eq!(db.progress().unwrap(), progress);
+        drop(db);
+        let mut db = Store::open(&path).unwrap();
+        assert_eq!(db.read_coverage(root).unwrap().as_deref(), Some("next"));
+        db.begin_scan(root).unwrap();
+        assert_eq!(reader.read_coverage(root).unwrap(), None);
+        assert!(reader.coverage_stamp().unwrap() > next);
+        db.write_coverage(root, "another").unwrap();
+        let last = reader.coverage_stamp().unwrap();
+        db.drop_root(root).unwrap();
+        assert!(reader.coverage_stamp().unwrap() > last);
+        db.begin_scan(root).unwrap();
+        assert_eq!(reader.read_coverage(root).unwrap(), None);
+    }
+
+    #[test]
+    fn coverage_gaps_check_scope_unicode_reparse_and_cancellation() {
+        let mut db = catalog();
+        let scope = r"D:\demo";
+        let root = Path::new(scope);
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        let generation = db.begin_scan(root).unwrap();
+        let snapshots = [
+            snapshot(
+                scope,
+                vec![
+                    entry(scope, "文档", 16),
+                    entry(scope, "Über", 16),
+                    entry(scope, "link", 16 | REPARSE_POINT),
+                    entry(scope, "file", 0),
+                ],
+            ),
+            snapshot(r"D:\demo\文档", vec![entry(r"D:\demo\文档", "丢失", 16)]),
+            snapshot(r"D:\demo\ÜBER", vec![]),
+        ];
+        db.apply_snapshots(root, generation, &snapshots).unwrap();
+        add_volume(&mut db, r"E:\", vec![entry(r"E:\", "unrelated", 16)]);
+        assert_eq!(
+            db.missing_directories(root, &stop).unwrap(),
+            vec![PathBuf::from(r"D:\demo\文档\丢失")]
+        );
+        assert_eq!(
+            db.missing_directories(Path::new(r"E:\"), &stop).unwrap(),
+            vec![PathBuf::from(r"E:\unrelated")]
+        );
+        assert!(
+            db.missing_directories(root, &std::sync::atomic::AtomicBool::new(true))
+                .is_err()
+        );
+        db.connection
+            .execute("UPDATE items SET name='..' WHERE name='丢失'", [])
+            .unwrap();
+        assert!(db.missing_directories(root, &stop).is_err());
+        db.connection
+            .execute("UPDATE items SET name='sub' WHERE name='..'", [])
+            .unwrap();
+        db.connection
+            .execute(
+                r"UPDATE dirs SET path='D:\demo2',key='D:\DEMO2' WHERE path='D:\demo\文档'",
+                [],
+            )
+            .unwrap();
+        assert!(db.missing_directories(root, &stop).is_err());
+    }
+
+    #[test]
+    fn retain_busy_branch_scopes_the_generation_and_allows_later_refresh() {
+        let mut db = catalog();
+        let root = Path::new(r"C:\");
+        let busy = Path::new(r"C:\busy");
+        let child = Path::new(r"C:\busy\data");
+        let sibling = Path::new(r"C:\busy2");
+        let old = db.begin_scan(root).unwrap();
+        let view = || {
+            snapshot(
+                r"C:\",
+                vec![entry(r"C:\", "busy", 16), entry(r"C:\", "busy2", 16)],
+            )
+        };
+        db.apply_snapshots(
+            root,
+            old,
+            &[
+                snapshot(r"C:\busy", vec![entry(r"C:\busy", "data", 16)]),
+                snapshot(r"C:\busy\data", vec![entry(r"C:\busy\data", "a.txt", 0)]),
+                snapshot(r"C:\busy2", vec![]),
+                view(),
+            ],
+        )
+        .unwrap();
+        let generation = db.begin_scan(root).unwrap();
+        db.apply_snapshots(root, generation, &[view()]).unwrap();
+        assert!(db.retain_branch(root, busy, old).is_err());
+        assert!(
+            db.retain_branch(root, Path::new(r"D:\busy"), generation)
+                .is_err()
+        );
+        db.retain_branch(root, sibling, 0).unwrap();
+        db.retain_branch(root, busy, generation).unwrap();
+        db.finish_scan(root, generation).unwrap();
+        assert!(db.contains_directory(root, busy).unwrap());
+        assert!(db.contains_directory(root, child).unwrap());
+        assert!(!db.contains_directory(root, sibling).unwrap());
+        assert!(db.contains_item(root, &child.join("a.txt")).unwrap());
+        db.reconcile(root, &[snapshot(r"C:\busy\data", vec![])], &[])
+            .unwrap();
+        assert!(!db.contains_item(root, &child.join("a.txt")).unwrap());
     }
 
     #[test]

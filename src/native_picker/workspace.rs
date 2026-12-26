@@ -874,7 +874,7 @@ impl Workspace {
         self.drawer = false;
         let session = self.current().read(cx).session.clone();
         self.module.refresh();
-        let settings = cx.new(|cx| settings::Settings::new(&session, w, cx));
+        let settings = cx.new(|cx| settings::Settings::new(&session, &self.index, w, cx));
         cx.subscribe_in(
             &settings,
             w,
@@ -1412,19 +1412,21 @@ impl Workspace {
                 ),
             )
             .child(
-                icon_button("monitor", "\u{e9d9}", p)
-                    .role(Role::Button)
-                    .aria_label(t("文件夹监控", "Folder monitoring"))
-                    .tooltip(view::hint(t("文件夹监控", "Folder monitoring"), ""))
-                    .on_click(cx.listener(|s, _, w, cx| s.open_services(true, w, cx))),
-            )
-            .child(
                 icon_button("transfer", "\u{e968}", p)
                     .role(Role::Button)
                     .aria_label(t("局域网互传", "LAN transfer"))
                     .tooltip(view::hint(t("局域网互传", "LAN transfer"), ""))
                     .on_click(cx.listener(|s, _, w, cx| s.open_services(false, w, cx))),
             )
+    }
+    fn monitor_button(p: Palette, label: bool, cx: &mut Context<Self>) -> Stateful<Div> {
+        let title = t("文件夹监控", "Folder monitoring");
+        view::command_icon("monitor", "\u{e9d9}", p, true, false)
+            .role(Role::Button)
+            .aria_label(title)
+            .when(label, |d| d.w_auto().px_2().gap_1().child(t("监控", "Monitor")))
+            .tooltip(view::hint(title, ""))
+            .on_click(cx.listener(|s, _, w, cx| s.open_services(true, w, cx)))
     }
     fn commands(&self, p: Palette, available: f32, cx: &mut Context<Self>) -> Div {
         let pane = self.current();
@@ -1435,7 +1437,8 @@ impl Workspace {
             && !pane.read(cx).selected.is_empty();
         let compact = available < 1060. - RAIL_WIDTH;
         if pane.read(cx).source == "bin" {
-            return pane.update(cx, |b, cx| b.bin_commands(p, cx));
+            return pane.update(cx, |b, cx| b.bin_commands(p, cx))
+                .child(Self::monitor_button(p, !compact, cx));
         }
         let tools = pane.update(cx, |b, cx| b.ops_toolbar(cx));
         let mut bar = div()
@@ -1518,6 +1521,9 @@ impl Workspace {
                         }))
                     }),
             );
+            if !extract {
+                bar = bar.child(Self::monitor_button(p, action_labels, cx));
+            }
         }
         let hidden = pane.read(cx).session.show_hidden;
         bar.child(div().flex_1())

@@ -26,6 +26,12 @@ pub(super) struct Rule {
 }
 
 impl Rule {
+    pub fn clipboard(&self) -> bool {
+        self.action
+            .as_deref()
+            .is_some_and(super::is_clipboard_action)
+    }
+
     pub fn key(&self) -> String {
         encode_path(&self.folder)
     }
@@ -45,8 +51,18 @@ impl Rule {
                 "请至少勾选一种文件变化。",
                 "Select at least one type of file change.",
             ))? as u8;
-        let action = args["actionId"]
-            .as_str()
+        let notify = args["notify"].as_bool().unwrap_or(true);
+        // A cleared ID is intentional. Only an omitted ID on a new notification
+        // rule opts into the default. Never repopulate a saved blank field.
+        let action = args
+            .get("actionId")
+            .map_or_else(
+                || match previous {
+                    Some(rule) => rule.action.as_deref(),
+                    None => notify.then_some(super::CLIPBOARD_ACTION),
+                },
+                Value::as_str,
+            )
             .map(str::trim)
             .filter(|id| !id.is_empty())
             .map(|id| {
@@ -62,7 +78,7 @@ impl Rule {
             action,
             enabled: args["enabled"].as_bool().unwrap_or(true),
             recursive: args["recursive"].as_bool().unwrap_or(false),
-            notify: args["notify"].as_bool().unwrap_or(true),
+            notify,
         })
     }
 
@@ -285,4 +301,38 @@ pub(super) fn save(path: &Path, rules: &[Rule]) -> Result<(), String> {
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_notification_respects_clearing_editing_and_silent_rules() {
+        let mut args = json!({"folder":r"D:\测试","events":15});
+        let rule = Rule::from_request(&args, None).unwrap();
+        assert_eq!(
+            rule.action.as_deref(),
+            Some(crate::monitor::CLIPBOARD_ACTION)
+        );
+        assert!(rule.clipboard() && rule.notify);
+        args["actionId"] = json!("");
+        let cleared = Rule::from_request(&args, Some(&rule)).unwrap();
+        assert!(cleared.action.is_none());
+        args.as_object_mut().unwrap().remove("actionId");
+        assert!(
+            Rule::from_request(&args, Some(&cleared))
+                .unwrap()
+                .action
+                .is_none()
+        );
+        args["notify"] = json!(false);
+        assert!(Rule::from_request(&args, None).unwrap().action.is_none());
+        args["actionId"] = json!("{06563728-27BE-49AE-27C7-08DE9AFCB260}");
+        let normalized = Rule::from_request(&args, None).unwrap();
+        assert!(normalized.clipboard() && !normalized.notify);
+        args["actionId"] = json!("784c1896-def1-4c9e-8ad8-ec5e18d06784");
+        let other = Rule::from_request(&args, Some(&rule)).unwrap();
+        assert!(!other.clipboard() && other.action.is_some());
+    }
 }

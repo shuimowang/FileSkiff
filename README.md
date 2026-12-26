@@ -2,11 +2,19 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[Download FileSkiff.exe · Windows x64 · 27.42 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.95/FileSkiff.exe) · [2.0.0-preview.95 release notes](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.95) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.95/SHA256SUMS.txt)
+[Download FileSkiff.exe · Windows x64 · 27.87 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.99/FileSkiff.exe) · [2.0.0-preview.99 release notes](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.99) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.99/SHA256SUMS.txt)
 
 FileSkiff is a Windows file manager built with Rust and GPUI. Find a file with **Ctrl+F**, press **Space** to check its contents, then drag it onto the **F3** shelf. Collect files from several folders before choosing where to copy them.
 
-![FileSkiff showing folder sizes in Details view and an image with its properties in the preview pane](docs/screenshots/en-native-95.png)
+## New in this preview · Folder monitoring
+
+Click **Monitor** next to **Compress**. **Activity** opens first with the latest changes at the top. Filter by event type, copy a path, or choose **Locate** to select the item in FileSkiff. If it has been deleted, FileSkiff opens the nearest available folder within the monitored tree.
+
+![FileSkiff folder monitor showing recent changes, event filters and file locations](docs/screenshots/en-monitor-99.png)
+
+- **Watch a folder.** Choose **Add folder**, select the events you care about and turn on **Include subfolders** if needed. Use **Rules** to edit or pause a watch. FileSkiff keeps the latest 500 entries until you quit from the tray.
+- **See what actually changed.** Copying a file with FileSkiff into a watched subfolder produces one entry for the finished file. The default monitor folds the temporary copy and the parent’s timestamp update into that event. It still reports folder creation, renames, deletions and independent changes.
+- **Choose how to get notified.** New rules include the ID of the optional [Quicker Clipboard action](https://getquicker.net/Sharedaction?code=06563728-27be-49ae-27c7-08de9afcb260). Once installed, it receives the affected paths and displays a notification card. Clear the action ID before saving to keep monitoring local to FileSkiff. Only use trusted actions. Custom actions still receive the original events as JSON.
 
 ## Get started
 
@@ -14,13 +22,15 @@ FileSkiff is a Windows file manager built with Rust and GPUI. Find a file with *
 2. This preview build is **unsigned**. Windows may identify the publisher as unknown. Run `Get-FileHash .\FileSkiff.exe -Algorithm SHA256` in PowerShell and compare the result with the checksum below.
 3. The first-run wizard offers FileSkiff Desktop and a `fileskiff` command on your user PATH. Both are optional. Open Settings at the bottom of the sidebar or press **F10** to revisit them. The interface follows Windows by default and supports English, Simplified Chinese, Traditional Chinese, Japanese and Korean.
 
-**SHA-256 for FileSkiff.exe · 2.0.0-preview.95**
+**SHA-256 for FileSkiff.exe · 2.0.0-preview.99**
 
-`51AB9BFE5D1DE3D337F99B2B16F22451DB7DD135F610A83CB6BDD45993ED722B`
+`A2A55818D9536F833F6E9300ED9781936E5726D6C31CF675991F044B0475D164`
 
-## New in this preview · Search selected drives
+## Search selected drives
 
 Unsure whether your project notes are on D: or E:? Press **Ctrl+F**, expand **Filters**, select both **D:** and **E:** under **Drives**, then choose **Documents** and type “Harbor”. The example below shows six documents across the two drives. Narrow the results further by date, size or words to exclude.
+
+*The folder monitor above is from preview.99. The following screenshots show earlier builds. Some toolbar buttons and settings have moved.*
 
 ![Search results from drives D and E showing each file name and its folder](docs/screenshots/en-drives-95.png)
 
@@ -30,7 +40,15 @@ Unsure whether your project notes are on D: or E:? Press **Ctrl+F**, expand **Fi
 
 FileSkiff reuses your local index. Selecting a drive alone leaves the list empty until you enter a search term or choose another filter. By default, FileSkiff indexes local fixed drives. It won’t automatically scan removable drives or network locations outside the index.
 
+### Check what the index covers
+
+Hover over **Skipped folders** in the search results to see the reasons and examples for the current scope. Click it to recheck those folders. FileSkiff automatically retries temporary sharing conflicts.
+
+In **Settings → Search & indexing**, standard indexing can scan local fixed drives in parallel on PCs with at least four available logical processors. **Enhanced indexing** is optional. It installs a Windows service that uses the NTFS master file table (MFT) to plan scans. Both modes respect your Windows permissions. Turning the service on or off requires administrator approval, and turning it off removes the service. Neither mode requires Everything.
+
 ## File list, image previews and appearance
+
+![FileSkiff showing folder sizes in Details view and an image with its properties in the preview pane](docs/screenshots/en-native-95.png)
 
 - **Browse folders.** The address bar and filter field share the same text size, height and background. Dates and sizes are quieter so file names stand out. Both themes use grayscale antialiasing to reduce colored fringes around text.
 - **Inspect an image.** Drag the divider to resize the preview. The image scales to fit without changing its proportions. Long paths show both ends. Hover to read the full path, or choose **Copy path** at the top right to copy the selected file’s path.
@@ -136,7 +154,7 @@ Mapped folders show real files. Closing a tab removes its mapping. Renaming or d
 ## Working with other apps
 
 - **Open and Save dialogs.** Turn on **Choose with FileSkiff** under **Settings → Integration** to use FileSkiff in supported Windows dialogs. Check the receiving app before confirming. A website may begin uploading immediately. **Esc** cancels the selection and **F12** returns to the Windows dialog. Custom or elevated dialogs may not work.
-- **Monitoring and transfers.** Open folder monitoring or LAN transfers from the top right. For PC-to-PC transfers, start receiving on the destination PC and review the incoming files before accepting. Android transfers can use [Quicker Link](https://github.com/shuimowang/QuickerLink/releases) or your own Quicker actions.
+- **LAN transfers.** Choose **LAN transfer** at the top right. For PC-to-PC transfers, start receiving on the destination PC and review the incoming files before accepting. Android transfers can use [Quicker Link](https://github.com/shuimowang/QuickerLink/releases) or your own Quicker actions.
 - **Quicker.** The optional [FileSkiff action](https://getquicker.net/Sharedaction?code=8203df46-3205-4466-a393-944edd208461) shows the download size on first use in Quicker V2, then downloads and verifies the executable.
 - **Privacy.** Local apps running under the same Windows account and sign-in session can query folder paths, tabs and selections through the read-only window interface. Check for private paths before sharing logs.
 
@@ -162,7 +180,7 @@ Closing the last window leaves FileSkiff in the tray so monitoring can continue.
 On Windows x64, install [stable Rust with the MSVC toolchain](https://rustup.rs/), the Visual Studio Build Tools **Desktop development with C++** workload and the Windows SDK. Run these commands in Developer PowerShell.
 
 ```powershell
-git clone --branch v2.0.0-preview.95 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.99 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1

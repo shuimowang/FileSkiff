@@ -2,11 +2,19 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[FileSkiff.exe 다운로드 · Windows x64 · 27.42 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.95/FileSkiff.exe) · [2.0.0-preview.95 릴리스 노트](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.95) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.95/SHA256SUMS.txt)
+[FileSkiff.exe 다운로드 · Windows x64 · 27.87 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.99/FileSkiff.exe) · [2.0.0-preview.99 릴리스 노트](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.99) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.99/SHA256SUMS.txt)
 
 FileSkiff는 Rust와 GPUI로 만든 Windows 파일 관리자입니다. **Ctrl+F**로 파일을 찾고 **스페이스바**로 내용을 확인하세요. 여러 폴더에 흩어진 파일은 **F3**으로 연 임시 목록에 모아 두었다가 대상 폴더를 정한 뒤 한꺼번에 복사할 수 있습니다.
 
-![폴더 크기와 선택한 이미지의 미리 보기 및 속성이 표시된 FileSkiff 기본 창](docs/screenshots/ko-native-95.png)
+## 이번 버전의 변경 사항 · 폴더 감시
+
+**압축** 오른쪽의 **감시**를 클릭하면 **변경 기록**이 먼저 열리고 최근 변경 사항이 맨 위에 표시됩니다. 이벤트 유형별로 필터링하거나 경로를 복사할 수 있습니다. **위치 보기**를 누르면 해당 파일이 선택됩니다. 이미 삭제한 파일의 경우 감시 범위 안에서 가장 가까운 상위 폴더 중 아직 남아 있는 폴더를 엽니다.
+
+![최근 변경 기록과 유형별 필터, 경로 복사 및 위치 보기 버튼이 있는 FileSkiff 폴더 감시 화면](docs/screenshots/ko-monitor-99.png)
+
+- **감시 시작하기.** **폴더 추가**를 누르고 기록할 이벤트를 선택하세요. 필요하면 **하위 폴더 포함**을 켭니다. **감시 규칙**에서 규칙을 편집하거나 일시 중지할 수 있습니다. 최근 500건까지 보관하며, 시스템 트레이에서 FileSkiff를 종료하면 기록이 지워집니다.
+- **복사 완료 알림.** FileSkiff로 감시 중인 하위 폴더에 파일을 복사하면 임시 파일 생성과 상위 폴더의 수정 시간 변경을 하나로 처리합니다. 기본 알림에는 복사가 끝난 파일만 표시됩니다. 폴더 자체를 수정하거나 폴더를 만들고 이름을 바꾸거나 삭제한 기록은 그대로 남습니다.
+- **알림 선택하기.** 새 규칙에는 파일 경로를 받아 알림 카드를 표시하는 [Quicker 클립보드 동작](https://getquicker.net/Sharedaction?code=06563728-27be-49ae-27c7-08de9afcb260)의 ID가 미리 입력됩니다. 경로를 전달하지 않고 감시하려면 저장하기 전에 동작 ID를 지우세요. 사용자 지정 동작에는 기존과 같이 원본 이벤트를 JSON으로 전달합니다. 신뢰할 수 있는 동작만 지정하세요.
 
 ## 시작하기
 
@@ -14,13 +22,15 @@ FileSkiff는 Rust와 GPUI로 만든 Windows 파일 관리자입니다. **Ctrl+F*
 2. 이 미리 보기 버전은 **디지털 서명이 없습니다**. Windows에서 게시자를 알 수 없다는 메시지가 표시될 수 있습니다. PowerShell에서 `Get-FileHash .\FileSkiff.exe -Algorithm SHA256`을 실행하고 아래 해시와 비교하세요.
 3. 처음 시작할 때 FileSkiff 바탕 화면을 켜거나 사용자 PATH에 `fileskiff`를 추가할 수 있습니다. 두 설정 모두 나중에 사이드바 아래의 설정 또는 **F10**으로 변경할 수 있습니다. 표시 언어는 기본적으로 시스템을 따르며 한국어, 영어, 일본어, 중국어 간체와 번체를 지원합니다.
 
-**FileSkiff.exe 2.0.0-preview.95의 SHA-256**
+**FileSkiff.exe 2.0.0-preview.99의 SHA-256**
 
-`51AB9BFE5D1DE3D337F99B2B16F22451DB7DD135F610A83CB6BDD45993ED722B`
+`A2A55818D9536F833F6E9300ED9781936E5726D6C31CF675991F044B0475D164`
 
-## 이번 버전의 변경 사항 · 검색할 드라이브 선택
+## 검색할 드라이브 선택
 
 ‘푸른 항구’ 프로젝트의 문서를 D 드라이브와 E 드라이브 중 어디에 저장했는지 기억나지 않나요? **Ctrl+F**를 누르고 **필터**를 펼친 다음 **드라이브**에서 D와 E를 모두 선택하세요. **문서**를 선택하고 ‘푸른 항구’를 입력하면 아래 예시처럼 두 드라이브에서 문서 6개를 찾을 수 있습니다. 수정 날짜, 크기, 제외할 단어로 범위를 더 좁힐 수 있습니다.
+
+*위 폴더 감시 화면은 preview.99에서 촬영했습니다. 아래 스크린샷은 이전 버전에서 촬영하여 일부 도구 모음 버튼과 설정 항목의 위치가 다릅니다.*
 
 ![D 드라이브와 E 드라이브를 함께 검색한 결과에 표시된 파일 이름과 폴더 경로](docs/screenshots/ko-drives-95.png)
 
@@ -30,7 +40,15 @@ FileSkiff는 Rust와 GPUI로 만든 Windows 파일 관리자입니다. **Ctrl+F*
 
 기존 로컬 색인을 그대로 사용합니다. 드라이브만 선택하면 결과가 표시되지 않으므로 검색어를 입력하거나 조건을 하나 더 선택하세요. 기본 색인 대상은 로컬 고정 드라이브입니다. 색인에 포함되지 않은 이동식 드라이브나 네트워크 위치는 자동으로 검색하지 않습니다.
 
+### 색인 범위 확인하기
+
+검색 결과 위쪽의 **건너뛴 폴더**에 마우스 포인터를 올리면 현재 검색 범위에서 건너뛴 이유와 폴더 예시가 표시됩니다. 클릭하면 해당 폴더만 다시 확인합니다. 폴더가 일시적으로 사용 중이면 자동으로 다시 시도합니다.
+
+**F10**을 눌러 **설정 → 검색 및 인덱싱**을 엽니다. 사용 가능한 논리 프로세서가 4개 이상이면 표준 모드에서 로컬 고정 드라이브를 병렬로 스캔할 수 있습니다. **고급 인덱싱**을 켜면 FileSkiff의 Windows 서비스가 NTFS 마스터 파일 테이블(MFT)을 사용해 스캔 순서를 정합니다. 두 모드 모두 현재 사용자의 Windows 접근 권한을 따르며 Everything을 설치할 필요가 없습니다. 고급 인덱싱을 켜거나 끌 때는 관리자 승인이 필요합니다. 끄면 서비스가 제거됩니다.
+
 ## 파일 목록, 이미지 미리 보기 및 화면 설정
+
+![폴더 크기와 선택한 이미지의 미리 보기 및 속성이 표시된 FileSkiff 기본 창](docs/screenshots/ko-native-95.png)
 
 - **폴더 탐색.** 주소 표시줄과 필터 입력란의 글자 크기, 높이, 배경색을 통일했습니다. 날짜와 크기보다 파일 이름이 먼저 눈에 들어오도록 색을 조정했습니다. 밝은 테마와 어두운 테마 모두 회색조 안티앨리어싱을 적용해 글자 가장자리의 색 번짐을 줄였습니다.
 - **이미지 미리 보기.** 오른쪽 미리 보기 창의 구분선을 끌면 원래 비율을 유지한 채 이미지 크기가 바뀝니다. 긴 경로는 처음과 끝을 표시합니다. 마우스 포인터를 올리면 전체 경로를 볼 수 있고 오른쪽 위 **경로 복사**를 누르면 선택한 파일의 경로가 복사됩니다.
@@ -136,7 +154,7 @@ FileSkiff는 Rust와 GPUI로 만든 Windows 파일 관리자입니다. **Ctrl+F*
 ## 다른 프로그램과 연동
 
 - **열기 및 저장**　**설정 → 시스템 통합 → FileSkiff로 선택**은 기본적으로 꺼져 있습니다. 켜면 지원되는 Windows 대화 상자에서 선택한 항목을 원래 프로그램으로 바로 전달합니다. 웹사이트에서 즉시 업로드를 시작할 수 있으므로 확인 전에 수신 대상을 확인하세요. **Esc**로 취소하고 **F12**로 Windows 대화 상자로 돌아갑니다. 사용자 지정 대화 상자 또는 관리자 권한으로 실행되는 프로그램은 지원되지 않을 수 있습니다.
-- **모니터링 및 전송**　오른쪽 위에서 폴더 모니터링과 LAN 파일 전송을 엽니다. Windows PC끼리는 수신 측에서 먼저 수신을 시작하고 파일 목록을 확인한 후 승인합니다. Android 휴대폰에는 [Quicker Link](https://github.com/shuimowang/QuickerLink/releases) 또는 직접 설정한 Quicker 동작을 사용할 수 있습니다.
+- **LAN 전송.** 오른쪽 위의 **LAN 파일 전송**을 엽니다. Windows PC끼리는 수신 측에서 먼저 수신을 시작하고 파일 목록을 확인한 후 승인합니다. Android 휴대폰에는 [Quicker Link](https://github.com/shuimowang/QuickerLink/releases) 또는 직접 설정한 Quicker 동작을 사용할 수 있습니다.
 - **Quicker**　선택 사항인 [FileSkiff 동작](https://getquicker.net/Sharedaction?code=8203df46-3205-4466-a393-944edd208461)을 통해서도 실행할 수 있습니다. V2 동작을 처음 실행하면 파일 크기를 알린 후 프로그램을 다운로드하고 검증합니다. 독립 실행 버전의 로컬 검색과 PC 간 전송에는 Quicker가 필요 없습니다.
 - **개인 정보**　같은 Windows 계정과 로그인 세션에서 실행되는 로컬 프로그램은 읽기 전용 인터페이스로 현재 폴더, 탭, 선택한 항목의 경로를 조회할 수 있습니다. 로그를 공유하기 전에 개인 경로를 확인하세요.
 
@@ -162,7 +180,7 @@ fileskiff --query active --json
 Windows x64에 [Rust stable MSVC](https://rustup.rs/), Visual Studio Build Tools의 **C++를 사용한 데스크톱 개발** 워크로드와 Windows SDK를 설치합니다. 개발자 PowerShell에서 다음 명령을 실행하세요.
 
 ```powershell
-git clone --branch v2.0.0-preview.95 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.99 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1

@@ -1,4 +1,7 @@
 use crate::i18n::t;
+mod coverage;
+mod prefetch;
+use coverage::Coverage;
 mod phonetic;
 mod scan;
 mod store;
@@ -136,12 +139,69 @@ impl Filters {
     }
 }
 
+struct Retry {
+    scope: Option<PathBuf>,
+    drives: Vec<String>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Auto,
+    Serial,
+    Parallel,
+    Enhanced,
+}
+
+impl Mode {
+    fn effective(self, scoped: bool) -> Self {
+        match self {
+            Self::Auto if !scoped && crate::enhanced::enabled() => Self::Enhanced,
+            // Read-ahead won the real fixed-disk benchmark without a service.
+            // Separate/small test roots stay conservative, as do low-core PCs.
+            Self::Auto
+                if !scoped && std::thread::available_parallelism().is_ok_and(|n| n.get() >= 4) =>
+            {
+                Self::Parallel
+            }
+            Self::Auto => Self::Serial,
+            mode => mode,
+        }
+    }
+}
+
+#[derive(Default)]
+struct Technique {
+    parallel: bool,
+    records: u64,
+    guided: usize,
+    code: u32,
+    setup_ms: u64,
+}
+
+impl Technique {
+    fn info(&self, root: &Path, journal: bool) -> Value {
+        let method = if journal {
+            "journal"
+        } else if !self.parallel {
+            "standard"
+        } else if self.guided > 0 {
+            "mft"
+        } else {
+            "parallel"
+        };
+        json!({"drive":root.to_string_lossy().trim_end_matches('\\'),"method":method,
+            "records":self.records,"guided":self.guided,"code":self.code,"setupMs":self.setup_ms})
+    }
+}
+
 struct State {
+    enhanced: Value,
+    retry: Option<Retry>,
     count: u64,
     version: u64,
     building: bool,
     passive: bool,
-    skipped: usize,
+    coverage: coverage::Snapshot,
     journal_roots: usize,
     error: Option<String>,
 }
@@ -153,7 +213,9 @@ impl Default for State {
             version: 0,
             building: true,
             passive: false,
-            skipped: 0,
+            coverage: coverage::Snapshot::new(),
+            retry: None,
+            enhanced: Value::Null,
             journal_roots: 0,
             error: None,
         }
@@ -178,6 +240,10 @@ pub struct IndexService {
 
 impl IndexService {
     pub fn new(database: PathBuf, scopes: Vec<PathBuf>, excluded: PathBuf) -> Self {
+        Self::with_mode(database, scopes, excluded, Mode::Auto)
+    }
+
+    fn with_mode(database: PathBuf, scopes: Vec<PathBuf>, excluded: PathBuf, mode: Mode) -> Self {
         let (send, receive) = mpsc::sync_channel(1);
         let shared = Arc::new(Shared {
             request_pinyin: AtomicBool::new(false),
@@ -186,6 +252,7 @@ impl IndexService {
             state: Mutex::new(State::default()),
         });
         let start = Worker {
+            mode,
             database: database.clone(),
             private_files: private_files(&database),
             scopes: scopes.clone(),
@@ -242,16 +309,30 @@ impl IndexService {
             }
         }
         let action = request.action.as_deref().unwrap_or("search");
+        if action == "retrySkipped" {
+            if let Ok(mut state) = self.shared.state.lock()
+                && !state.building
+                && !state.passive
+            {
+                state.retry = Some(Retry {
+                    scope: request.scope.clone(),
+                    drives: request.filters.drives,
+                });
+                state.building = true;
+                let _ = self.commands.try_send(());
+            }
+            return self.status(request.scope.as_deref(), Vec::new(), false, None);
+        }
         if action == "rebuild" {
             self.shared.force.store(true, Ordering::Release);
             if let Ok(mut state) = self.shared.state.lock() {
                 state.building = true;
             }
             let _ = self.commands.try_send(());
-            return self.status(Vec::new(), false, None);
+            return self.status(request.scope.as_deref(), Vec::new(), false, None);
         }
         if action == "status" {
-            return self.status(Vec::new(), false, None);
+            return self.status(request.scope.as_deref(), Vec::new(), false, None);
         }
         if action != "search" {
             return Err(t("无法识别本机索引操作。", "Unknown local index operation.").into());
@@ -269,7 +350,12 @@ impl IndexService {
             .into());
         }
         if query.is_empty() && request.filters == Filters::default() {
-            return self.status(Vec::new(), false, request.include_count.then_some(0));
+            return self.status(
+                request.scope.as_deref(),
+                Vec::new(),
+                false,
+                request.include_count.then_some(0),
+            );
         }
         let pinyin = request.match_mode == MatchMode::Pinyin;
         if pinyin && !self.shared.request_pinyin.swap(true, Ordering::AcqRel) {
@@ -288,7 +374,12 @@ impl IndexService {
             .and_then(|_| self.shared.state.lock().ok().map(|s| s.version));
         if channel.is_none() {
             if !self.database.is_file() {
-                return self.status(Vec::new(), false, request.include_count.then_some(0));
+                return self.status(
+                    request.scope.as_deref(),
+                    Vec::new(),
+                    false,
+                    request.include_count.then_some(0),
+                );
             }
             match Store::reader(&self.database) {
                 Ok(reader) => *channel = Some(reader),
@@ -300,12 +391,18 @@ impl IndexService {
                         .map(|s| (s.building, s.passive))
                         .unwrap_or_default();
                     if building {
-                        return self.status(Vec::new(), false, request.include_count.then_some(0));
+                        return self.status(
+                            request.scope.as_deref(),
+                            Vec::new(),
+                            false,
+                            request.include_count.then_some(0),
+                        );
                     }
                     // Another process may hold the writer lease but still be
                     // creating the schema. Backoff happens off the reader lock.
                     if passive && cancelled.is_some() {
-                        let mut status = self.status(Vec::new(), false, None)?;
+                        let mut status =
+                            self.status(request.scope.as_deref(), Vec::new(), false, None)?;
                         status["readerError"] = error.into();
                         return Ok(status);
                     }
@@ -321,7 +418,12 @@ impl IndexService {
         } else {
             database.search_request(&request, limit)?
         };
-        let mut response = self.status(page.items, page.has_more, page.count)?;
+        let mut response = self.status(
+            request.scope.as_deref(),
+            page.items,
+            page.has_more,
+            page.count,
+        )?;
         if let Some(v) = observed {
             response["version"] = v.into();
         }
@@ -341,6 +443,7 @@ impl IndexService {
 
     fn status(
         &self,
+        scope: Option<&Path>,
         entries: Vec<Entry>,
         has_more: bool,
         count: Option<u64>,
@@ -370,16 +473,19 @@ impl IndexService {
         if state.passive {
             label.push_str(t(" · 由其他窗口维护", " · Updated by another window"));
         }
-        if state.skipped > 0 {
-            label.push_str(&crate::i18n::fmt!(
-                " · {} 个目录无法读取",
-                " · Unreadable folders: {}",
-                state.skipped
-            ));
-        }
         if let Some(error) = &state.error {
             label.push_str(&format!(" · {error}"));
         }
+        let (count_indexed, building, passive, version, journals, coverage) = (
+            state.count,
+            state.building,
+            state.passive,
+            state.version,
+            state.journal_roots,
+            state.coverage.clone(),
+        );
+        let enhanced = state.enhanced.clone();
+        drop(state);
         let items = entries
             .into_iter()
             .map(|entry| {
@@ -391,8 +497,9 @@ impl IndexService {
             })
             .collect::<Vec<_>>();
         Ok(
-            json!({"items":items,"hasMore":has_more,"count":count,"status":label,"version":state.version,
-            "indexedCount":state.count,"building":state.building,"passive":state.passive,"journalRoots":state.journal_roots,"error":null}),
+            json!({"items":items,"hasMore":has_more,"count":count,"status":label,"version":version,
+            "indexedCount":count_indexed,"building":building,"passive":passive,"journalRoots":journals,
+            "coverage":coverage::describe(&coverage,scope),"enhanced":enhanced,"error":null}),
         )
     }
 }
@@ -418,6 +525,7 @@ impl Drop for IndexService {
 }
 
 struct Worker {
+    mode: Mode,
     database: PathBuf,
     private_files: Vec<PathBuf>,
     scopes: Vec<PathBuf>,
@@ -514,28 +622,32 @@ fn ignored(path: &Path, excluded: &Path, private: &[PathBuf]) -> bool {
 }
 
 struct Walk {
-    start: PathBuf,
+    prefetch: Option<prefetch::Queue>,
     queue: VecDeque<PathBuf>,
     complete: bool,
     generation: i64,
     checkpoint: Option<String>,
-    skipped: usize,
 }
 
 impl Walk {
+    fn active(&self) -> bool {
+        self.prefetch
+            .as_ref()
+            .map_or_else(|| !self.queue.is_empty(), prefetch::Queue::ready_for_more)
+    }
     fn new(start: &Path, generation: i64, checkpoint: Option<String>) -> Self {
         Self {
-            start: start.into(),
+            prefetch: None,
             queue: VecDeque::from([start.to_owned()]),
             complete: true,
             generation,
             checkpoint,
-            skipped: 0,
         }
     }
 }
 
 struct Watch {
+    technique: Technique,
     attached: bool,
     retry: Instant,
     fallback: Instant,
@@ -545,7 +657,7 @@ struct Watch {
     backoff: Duration,
     scan: Option<Walk>,
     journal: bool,
-    skipped: usize,
+    coverage: Coverage,
     error: Option<String>,
 }
 
@@ -553,6 +665,7 @@ impl Watch {
     fn new(now: Instant) -> Self {
         Self {
             attached: false,
+            technique: Technique::default(),
             retry: now,
             fallback: now + FALLBACK_INTERVAL,
             pending: true,
@@ -561,7 +674,7 @@ impl Watch {
             backoff: SCAN_COOLDOWN,
             scan: None,
             journal: false,
-            skipped: 0,
+            coverage: Coverage::default(),
             error: None,
         }
     }
@@ -656,6 +769,8 @@ impl Worker {
                 return None;
             }
         };
+        let mut next_read = Instant::now();
+        let mut last_stamp = None;
         while !self.stop() {
             if handle.try_lock().is_ok() {
                 self.set_state(|s| {
@@ -670,6 +785,22 @@ impl Worker {
             });
             if let Ok(reader) = Store::reader(&self.database) {
                 self.progress(&reader);
+                if Instant::now() >= next_read {
+                    next_read = Instant::now() + WATCH_RETRY;
+                    if let Ok(stamp) = reader.coverage_stamp()
+                        && Some(stamp) != last_stamp
+                        && let Ok(roots) = reader.roots()
+                    {
+                        let coverage = roots
+                            .into_iter()
+                            .filter_map(|root| {
+                                Coverage::read(&reader, &root).map(|data| (root, data))
+                            })
+                            .collect();
+                        self.set_state(|s| s.coverage = coverage);
+                        last_stamp = Some(stamp);
+                    }
+                }
                 // Another window owns the directory watcher. Serialize any
                 // requested upgrade in SQLite, never launch a second scan.
                 if self.shared.request_pinyin.load(Ordering::Acquire)
@@ -728,6 +859,7 @@ impl Worker {
         })
         .ok();
         let mut slots = BTreeMap::<PathBuf, Watch>::new();
+        let mut mode = self.mode.effective(!self.scopes.is_empty());
         let mut next_topology = Instant::now();
         let mut first = true;
         self.progress(&db);
@@ -788,6 +920,7 @@ impl Worker {
                 self.progress(&db);
             }
             if self.shared.force.swap(false, Ordering::AcqRel) {
+                mode = self.mode.effective(!self.scopes.is_empty());
                 for slot in slots.values_mut() {
                     slot.pending = true;
                     slot.force = true;
@@ -808,6 +941,12 @@ impl Worker {
                 thread::sleep(Duration::from_millis(17));
             }
             first = false;
+            let retry = self
+                .shared
+                .state
+                .lock()
+                .ok()
+                .and_then(|mut s| s.retry.take());
             let mut building = false;
             for (root, slot) in &mut slots {
                 if self.stop() {
@@ -815,10 +954,38 @@ impl Worker {
                 }
                 if slot.scan.is_none() && slot.pending && Instant::now() >= slot.earliest {
                     slot.pending = false;
-                    slot.skipped = 0;
                     self.set_state(|s| s.building = true);
-                    match self.begin_root(&mut db, root, slot.force) {
-                        Ok(Some(pass)) => {
+                    match self.begin_root(&mut db, root, slot.force, &mut slot.coverage) {
+                        Ok(Some(mut pass)) => {
+                            slot.technique = Technique::default();
+                            if mode != Mode::Serial {
+                                let start = Instant::now();
+                                let hints = if mode == Mode::Enhanced {
+                                    match crate::enhanced::hints(root) {
+                                        Ok((table, records)) => {
+                                            slot.technique.records = records;
+                                            Some(table)
+                                        }
+                                        Err(code) => {
+                                            slot.technique.code = code;
+                                            None
+                                        }
+                                    }
+                                } else {
+                                    None
+                                };
+                                slot.technique.setup_ms = start.elapsed().as_millis() as u64;
+                                if let Ok(q) = prefetch::Queue::start(
+                                    root,
+                                    &self.excluded,
+                                    &self.private_files,
+                                    hints,
+                                ) {
+                                    slot.technique.parallel = true;
+                                    pass.prefetch = Some(q);
+                                    pass.queue.clear();
+                                }
+                            }
                             slot.scan = Some(pass);
                             slot.journal = false;
                             slot.force = false;
@@ -831,10 +998,12 @@ impl Worker {
                     }
                 }
                 if let Some(pass) = slot.scan.as_mut() {
-                    let result = self.walk_batch(&mut db, root, pass);
-                    slot.skipped = pass.skipped;
+                    let result = self.walk_batch(&mut db, root, pass, &mut slot.coverage);
+                    if let Some(q) = &pass.prefetch {
+                        slot.technique.guided = q.guided;
+                    }
                     match result {
-                        Ok(()) if !pass.queue.is_empty() => {
+                        Ok(()) if pass.active() => {
                             building = true;
                             continue;
                         }
@@ -871,13 +1040,28 @@ impl Worker {
                     slot.schedule(Instant::now());
                 }
                 if !changes.paths.is_empty() {
-                    match self.incremental(&mut db, root, changes.paths) {
+                    match self.incremental(&mut db, root, changes.paths, &mut slot.coverage) {
                         Ok(true) => {}
                         Ok(false) => slot.schedule(Instant::now()),
                         Err(e) => {
                             slot.error = Some(e);
                             slot.schedule(Instant::now());
                         }
+                    }
+                }
+                if !self.stop() && slot.error.is_none() && (!slot.pending || retry.is_some()) {
+                    // Deferred sharing conflicts only revisit the affected subtree.
+                    let folders = slot.coverage.retries(Instant::now(), retry.as_ref());
+                    for folder in folders {
+                        if self.stop() {
+                            return Ok(());
+                        }
+                        if !self.retry_branch(&mut db, root, &folder, &mut slot.coverage)? {
+                            slot.schedule(Instant::now());
+                        }
+                    }
+                    if !slot.pending {
+                        slot.coverage.save(&mut db, root)?;
                     }
                 }
             }
@@ -890,10 +1074,21 @@ impl Worker {
             }
             self.progress(&db);
             self.set_state(|s| {
-                s.building = building || spelling || self.shared.force.load(Ordering::Acquire);
+                s.building = s.retry.is_some()
+                    || building
+                    || spelling
+                    || self.shared.force.load(Ordering::Acquire);
                 s.error = slots.values().find_map(|watch| watch.error.clone());
-                s.skipped = slots.values().map(|watch| watch.skipped).sum();
+                s.coverage = slots
+                    .iter()
+                    .map(|(r, w)| (r.clone(), w.coverage.clone()))
+                    .collect();
                 s.journal_roots = slots.values().filter(|watch| watch.journal).count();
+                let volumes:Vec<_>=slots.iter().map(|(path,w)|w.technique.info(path,w.journal)).collect();
+                let active=volumes.iter().any(|v|v["method"]=="mft");
+                let parallel=active || volumes.iter().any(|v|v["method"]=="parallel");
+                s.enhanced=json!({"requested":mode==Mode::Enhanced,"active":active,"parallel":parallel,
+                    "method":if active{"mft"}else if parallel{"parallel"}else if s.journal_roots>0{"journal"}else{"standard"},"volumes":volumes});
             });
         }
         Ok(())
@@ -914,7 +1109,13 @@ impl Worker {
         }
     }
 
-    fn begin_root(&self, db: &mut Store, root: &Path, force: bool) -> Result<Option<Walk>, String> {
+    fn begin_root(
+        &self,
+        db: &mut Store,
+        root: &Path,
+        force: bool,
+        coverage: &mut Coverage,
+    ) -> Result<Option<Walk>, String> {
         let volume = Journal::open(root);
         let start = volume.as_ref().and_then(Journal::checkpoint);
         if !force {
@@ -924,12 +1125,17 @@ impl Worker {
                     .and_then(|value| serde_json::from_str::<Checkpoint>(&value).ok());
                 if let Some(prior) = saved {
                     if let Some(plan) = volume.plan(&prior, end, &self.shared.stopped) {
-                        if self.apply_journal(db, root, plan).is_ok()
+                        let prior = Coverage::read(db, root);
+                        let legacy = prior.is_none();
+                        *coverage = prior.unwrap_or_else(Coverage::new_scan);
+                        if self.apply_journal(db, root, plan, coverage).is_ok()
+                            && (!legacy || self.check_gaps(db, root, coverage).is_ok())
                             && volume.checkpoint().is_some_and(|check| {
                                 check.journal_id == end.journal_id && check.next_usn >= end.next_usn
                             })
                         {
                             let token = serde_json::to_string(end).map_err(|e| e.to_string())?;
+                            coverage.save(db, root)?;
                             db.set_checkpoint(root, Some(&token))?;
                             self.progress(db);
                             return Ok(None);
@@ -943,6 +1149,7 @@ impl Worker {
             return Ok(None);
         }
         let generation = db.begin_scan(root)?;
+        *coverage = Coverage::new_scan();
         let checkpoint = start
             .as_ref()
             .map(serde_json::to_string)
@@ -951,64 +1158,187 @@ impl Worker {
         Ok(Some(Walk::new(root, generation, checkpoint)))
     }
 
+    // Older databases contain a folder row even when enumerating that folder
+    // failed. Only inspect these gaps once, after a successful journal replay.
+    fn check_gaps(
+        &self,
+        db: &mut Store,
+        root: &Path,
+        coverage: &mut Coverage,
+    ) -> Result<(), String> {
+        for dir in db.missing_directories(root, &self.shared.stopped)? {
+            if self.stop() || !self.retry_branch(db, root, &dir, coverage)? {
+                return Err(t(
+                    "需要重新核对变化的目录。",
+                    "The changed folder needs to be rescanned.",
+                )
+                .into());
+            }
+        }
+        Ok(())
+    }
+
+    fn retry_branch(
+        &self,
+        db: &mut Store,
+        root: &Path,
+        dir: &Path,
+        coverage: &mut Coverage,
+    ) -> Result<bool, String> {
+        // Never open a path supplied by a caller. Validate even a cached issue
+        // against this root, its current parent listing and junctions.
+        if !within(dir, root)
+            || self.excluded(dir)
+            || same_path(dir, root)
+            || !dir.is_absolute()
+            || dir
+                .components()
+                .any(|p| matches!(p, std::path::Component::ParentDir))
+        {
+            return Ok(true);
+        }
+        if !db.contains_item(root, dir)? {
+            coverage.forget_tree(dir);
+            return Ok(true);
+        }
+        let Some(parent) = dir.parent() else {
+            return Ok(false);
+        };
+        if !scan::reachable(parent, root) {
+            return Ok(false);
+        }
+        self.walk(db, root, dir, coverage)
+    }
+
+    fn changed_directory(
+        &self,
+        db: &mut Store,
+        root: &Path,
+        dir: &Path,
+        coverage: &mut Coverage,
+    ) -> Result<Option<Vec<Entry>>, String> {
+        match scan::directory(dir, &|p| self.excluded(p), &self.shared.stopped) {
+            Ok(Some(entries)) => {
+                coverage.success(dir);
+                coverage.reconcile(dir, &entries);
+                Ok(Some(entries))
+            }
+            Err(e)
+                if !same_path(dir, root)
+                    && (coverage::busy(&e) || e.kind() == io::ErrorKind::PermissionDenied) =>
+            {
+                if !coverage::busy(&e) {
+                    db.purge_descendants(root, dir)?;
+                }
+                coverage.record(dir, &e);
+                Ok(None)
+            }
+            Err(e) => Err(e.to_string()),
+            Ok(None) => Err(t(
+                "需要重新核对变化的目录。",
+                "The changed folder needs to be rescanned.",
+            )
+            .into()),
+        }
+    }
+
     fn walk(
         &self,
         db: &mut Store,
         root: &Path,
         start: &Path,
-        generation: i64,
+        coverage: &mut Coverage,
     ) -> Result<bool, String> {
-        let mut pass = Walk::new(start, generation, None);
-        while !pass.queue.is_empty() && !self.stop() {
-            self.walk_batch(db, root, &mut pass)?;
+        let mut pass = Walk::new(start, 0, None);
+        while pass.active() && !self.stop() {
+            self.walk_batch(db, root, &mut pass, coverage)?;
         }
         Ok(pass.complete && !self.stop())
     }
 
     // One bounded BFS slice per root per turn. Inaccessible directories
     // count against the time budget too, even when no snapshot was built.
-    fn walk_batch(&self, db: &mut Store, root: &Path, pass: &mut Walk) -> Result<(), String> {
+    fn walk_batch(
+        &self,
+        db: &mut Store,
+        root: &Path,
+        pass: &mut Walk,
+        coverage: &mut Coverage,
+    ) -> Result<(), String> {
         let mut records = 0;
         let mut collection = Vec::new();
         let started = Instant::now();
-        while let Some(dir) = pass.queue.pop_front() {
+        let parallel = pass.prefetch.is_some();
+        while pass.active() {
             if self.stop() {
                 return Ok(());
             }
-            match scan::directory(&dir, &|p| self.excluded(p), &self.shared.stopped) {
+            let (dir, listing) = if let Some(q) = pass.prefetch.as_mut() {
+                let Some(result) = q.next(&self.shared.stopped).map_err(|e| e.to_string())? else {
+                    return Ok(());
+                };
+                result
+            } else {
+                let Some(dir) = pass.queue.pop_front() else {
+                    break;
+                };
+                let result = scan::directory(&dir, &|p| self.excluded(p), &self.shared.stopped);
+                (dir, result)
+            };
+            match listing {
                 Ok(Some(entries)) => {
-                    for entry in &entries {
-                        if entry.attributes & (scan::DIRECTORY | scan::REPARSE) == scan::DIRECTORY {
-                            pass.queue.push_back(PathBuf::from(&entry.path));
+                    if pass.generation == 0 {
+                        coverage.success(&dir);
+                        coverage.reconcile(&dir, &entries);
+                    }
+                    if !parallel {
+                        for entry in &entries {
+                            if entry.attributes & (scan::DIRECTORY | scan::REPARSE)
+                                == scan::DIRECTORY
+                            {
+                                pass.queue.push_back(PathBuf::from(&entry.path));
+                            }
                         }
                     }
                     records += entries.len();
                     collection.push(DirSnapshot { dir, entries });
                 }
                 Ok(None) => {
-                    if same_path(&dir, &pass.start) {
+                    coverage.forget_tree(&dir);
+                    if same_path(&dir, root) {
                         pass.complete = false;
+                    } else if pass.generation == 0 {
+                        db.purge_descendants(root, &dir)?;
                     }
                 }
                 Err(error) => {
                     if self.stop() {
                         return Ok(());
                     }
-                    if !matches!(
-                        error.kind(),
-                        io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied
-                    ) || same_path(&dir, &pass.start)
-                    {
+                    coverage.record(&dir, &error);
+                    if same_path(&dir, root) {
                         pass.complete = false;
-                    }
-                    if error.kind() != io::ErrorKind::NotFound {
-                        pass.skipped += 1;
+                    } else if coverage::busy(&error) {
+                        if pass.generation != 0 {
+                            db.retain_branch(root, &dir, pass.generation)?;
+                        }
+                    } else if error.kind() == io::ErrorKind::PermissionDenied {
+                        // The generation sweep removes now-inaccessible descendants.
+                        // A partial walk does not have a sweep of its own.
+                        if pass.generation == 0 {
+                            db.purge_descendants(root, &dir)?;
+                        }
+                    } else if error.kind() != io::ErrorKind::NotFound {
+                        pass.complete = false;
+                    } else if pass.generation == 0 {
+                        db.purge_descendants(root, &dir)?;
                     }
                 }
             }
 
-            if records >= BATCH_FILES
-                || collection.len() >= BATCH_DIRS
+            // Amortize SQLite/FTS commits, with the same time-slice bound.
+            if records >= BATCH_FILES * if parallel { 2 } else { 1 }
+                || collection.len() >= BATCH_DIRS * if parallel { 4 } else { 1 }
                 || started.elapsed() >= Duration::from_millis(180)
             {
                 break;
@@ -1026,6 +1356,7 @@ impl Worker {
         db: &mut Store,
         root: &Path,
         plan: usn::ReplayPlan,
+        coverage: &mut Coverage,
     ) -> Result<(), String> {
         for path in plan.reparse {
             if self.stop() {
@@ -1033,6 +1364,7 @@ impl Worker {
             }
             if within(&path, root) && !same_path(&path, root) && !self.excluded(&path) {
                 db.purge_descendants(root, &path)?;
+                coverage.forget_tree(&path);
             }
         }
         let mut snapshots = Vec::new();
@@ -1050,12 +1382,9 @@ impl Worker {
                 )
                 .into());
             }
-            let snapshot = scan::directory(&path, &|p| self.excluded(p), &self.shared.stopped)
-                .map_err(|e| e.to_string())?
-                .ok_or(t(
-                    "变化目录已不可读取。",
-                    "The changed folder can no longer be read.",
-                ))?;
+            let Some(snapshot) = self.changed_directory(db, root, &path, coverage)? else {
+                continue;
+            };
             snapshots.push(DirSnapshot {
                 dir: path,
                 entries: snapshot,
@@ -1082,8 +1411,9 @@ impl Worker {
                 )
                 .into());
             }
-            db.purge_descendants(root, &subtree)?;
-            if !self.walk(db, root, &subtree, 0)? {
+            // Parent snapshots already reconcile removed or renamed children.
+            // Keep prior listings until we have the replacement listing.
+            if !self.walk(db, root, &subtree, coverage)? {
                 return Err(t(
                     "变化子树需要完整核对。",
                     "The changed folder tree needs a full scan.",
@@ -1127,6 +1457,7 @@ impl Worker {
         db: &mut Store,
         root: &Path,
         events: BTreeMap<PathBuf, u8>,
+        coverage: &mut Coverage,
     ) -> Result<bool, String> {
         let mut complete = true;
         let mut parents = BTreeMap::<PathBuf, (BTreeMap<PathBuf, u8>, u8)>::new();
@@ -1145,6 +1476,16 @@ impl Worker {
             if self.stop() {
                 return Ok(false);
             }
+            // An event below a previously unreadable folder cannot establish
+            // that its contents are now enumerable. Recheck from that boundary.
+            if let Some(blocked) = coverage.boundary(&parent) {
+                if repaired.insert(blocked.clone())
+                    && !self.retry_branch(db, root, &blocked, coverage)?
+                {
+                    complete = false;
+                }
+                continue;
+            }
             // Transient directories often vanish before a burst is consumed.
             // Relist their nearest accessible ancestor, not the entire volume.
             if !scan::reachable(&parent, root) {
@@ -1154,14 +1495,13 @@ impl Worker {
                     .take_while(|p| within(p, root))
                     .find(|p| scan::reachable(p, root));
                 if let Some(folder) = found {
-                    if repaired.insert(folder.to_owned()) {
-                        match scan::directory(folder, &|p| self.excluded(p), &self.shared.stopped) {
-                            Ok(Some(entries)) => snapshots.push(DirSnapshot {
-                                dir: folder.to_owned(),
-                                entries,
-                            }),
-                            _ => complete = false,
-                        }
+                    if repaired.insert(folder.to_owned())
+                        && let Some(entries) = self.changed_directory(db, root, folder, coverage)?
+                    {
+                        snapshots.push(DirSnapshot {
+                            dir: folder.to_owned(),
+                            entries,
+                        });
                     }
                 } else {
                     complete = false;
@@ -1184,6 +1524,13 @@ impl Worker {
                     relist = true;
                     break;
                 };
+                if entry.as_ref().is_none_or(|e| {
+                    e.attributes & (scan::DIRECTORY | scan::REPARSE) != scan::DIRECTORY
+                }) {
+                    if entry.is_none() || entry.as_ref().is_some_and(|e| e.is_dir) {
+                        coverage.forget_tree(path);
+                    }
+                }
                 if !relist && entry.is_none() && !db.contains_item(root, path)? {
                     relist = true;
                     break;
@@ -1203,8 +1550,8 @@ impl Worker {
             }
             if relist {
                 changes.truncate(before);
-                match scan::directory(&parent, &|p| self.excluded(p), &self.shared.stopped) {
-                    Ok(Some(entries)) => {
+                match self.changed_directory(db, root, &parent, coverage)? {
+                    Some(entries) => {
                         // A locked file must not make us walk every unrelated
                         // or access-restricted sibling on a system drive.
                         for entry in &entries {
@@ -1227,7 +1574,7 @@ impl Worker {
                             entries,
                         });
                     }
-                    _ => complete = false,
+                    None => {}
                 }
             }
         }
@@ -1250,7 +1597,7 @@ impl Worker {
             if self.stop() {
                 return Ok(false);
             }
-            if !scan::reachable(&subtree, root) || !self.walk(db, root, &subtree, 0)? {
+            if !scan::reachable(&subtree, root) || !self.walk(db, root, &subtree, coverage)? {
                 complete = false;
             }
         }
@@ -1314,8 +1661,18 @@ pub fn serve(args: impl Iterator<Item = String>) -> Result<(), String> {
     let mut args = args;
     let mut roots = Vec::new();
     let mut database = None;
+    let mut mode = Mode::Auto;
     while let Some(flag) = args.next() {
         match flag.as_str() {
+            "--index-mode" if mode == Mode::Auto => {
+                mode = match args.next().as_deref() {
+                    Some("serial") => Mode::Serial,
+                    Some("standard") => Mode::Parallel,
+                    Some("parallel") => Mode::Parallel,
+                    Some("enhanced") => Mode::Enhanced,
+                    _ => return Err(t("未知索引进程参数。", "Unknown indexing argument.").into()),
+                }
+            }
             "--index-root" => {
                 let path = args
                     .next()
@@ -1355,7 +1712,7 @@ pub fn serve(args: impl Iterator<Item = String>) -> Result<(), String> {
             .collect::<Vec<_>>();
         crate::index_database(&keys)
     });
-    let service = IndexService::new(database, roots, profile);
+    let service = IndexService::with_mode(database, roots, profile, mode);
     let stdin = io::stdin();
     let stdout = io::stdout();
     let mut output = stdout.lock();

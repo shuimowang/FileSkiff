@@ -114,10 +114,11 @@ pub(super) struct Settings {
     scroll: ScrollHandle,
     choices: Choices,
 }
-fn pages() -> [(&'static str, &'static str, &'static str); 7] {
+fn pages() -> [(&'static str, &'static str, &'static str); 8] {
     [
         ("general", "\u{e713}", t("常规", "General")),
         ("files", "\u{e8b7}", t("文件与预览", "Files & preview")),
+        ("indexing", "\u{e721}", t("搜索与索引", "Search & indexing")),
         ("desktop", "\u{e7f4}", t("青屿桌面", "FileSkiff Desktop")),
         ("integration", "\u{e770}", t("系统集成", "Integration")),
         (
@@ -134,18 +135,32 @@ fn pages() -> [(&'static str, &'static str, &'static str); 7] {
     ]
 }
 impl Settings {
-    pub(super) fn new(session: &Session, w: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub(super) fn new(
+        session: &Session,
+        index: &Arc<OnceLock<crate::index::IndexService>>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let dark = session.dark;
         let storage = session.storage.clone();
         let roots = session.roots.clone();
         let focus = cx.focus_handle();
         focus.focus(w, cx);
-        let system = cx.new(|cx| SystemSettings::new(storage.clone(), roots.clone(), dark, w, cx));
+        let system = cx.new(|cx| {
+            SystemSettings::new(
+                storage.clone(),
+                roots.clone(),
+                Arc::downgrade(index),
+                dark,
+                w,
+                cx,
+            )
+        });
         // Defer an Esc pressed while a system write is finishing.
         cx.observe(&system, |s, _, cx| {
             if s.close_pending && !s.busy(cx) {
                 s.close(cx)
-            } else if matches!(s.page, "desktop" | "integration") {
+            } else if matches!(s.page, "desktop" | "integration" | "indexing") {
                 cx.notify();
             }
         })
@@ -712,7 +727,7 @@ fn sample(dark: bool, left: bool) -> Div {
 impl Render for Settings {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::new(self.dark);
-        let system_page = matches!(self.page, "desktop" | "integration");
+        let system_page = matches!(self.page, "desktop" | "integration" | "indexing");
         let compact = w.viewport_size().width < px(684.);
         let mut nav = div()
             .id("settings-rail")

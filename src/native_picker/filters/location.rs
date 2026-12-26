@@ -16,7 +16,7 @@ const LETTERS: [&str; 26] = [
 ];
 type Drives = BTreeSet<&'static str>;
 
-fn drive(path: &str) -> Option<&'static str> {
+pub(super) fn drive(path: &str) -> Option<&'static str> {
     let Component::Prefix(prefix) = Path::new(path).components().next()? else {
         return None;
     };
@@ -413,6 +413,10 @@ impl Browser {
                     .child(all)
                     .child(folder)
                     .when_some(drives, |d, v| d.child(v)),
+            )
+            .when_some(
+                self.coverage_badge(p, self.pane_width < 650., cx),
+                |d, badge| d.child(badge),
             )
             .child(
                 icon_button("close-source", "\u{e711}", p)

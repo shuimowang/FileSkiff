@@ -53,11 +53,16 @@ use std::{
 };
 
 fn spawn_window(path: &str, roots: &[String], native: bool) -> Result<(), String> {
+    spawn_target(path, roots, native, false)
+}
+
+fn spawn_target(path: &str, roots: &[String], native: bool, select: bool) -> Result<(), String> {
     let mut cmd = Command::new(std::env::current_exe().map_err(|e| e.to_string())?);
     if native {
         cmd.arg("--gpui");
     }
-    cmd.arg("--open").arg(path);
+    cmd.arg(if select { "--select" } else { "--open" })
+        .arg(path);
     for root in roots {
         cmd.arg("--index-root").arg(root);
     }
@@ -883,6 +888,7 @@ impl Browser {
                 s.busy = false;
                 if s.source == "search" {
                     s.search.page = summary.get().cloned().unwrap_or_default();
+                    s.follow_picker_coverage(w, cx);
                 }
                 s.rows = match result {
                     Ok(list) => list,

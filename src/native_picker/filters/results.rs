@@ -69,6 +69,8 @@ impl Browser {
             .as_ref()
             .is_none_or(|(old, _)| *old != text);
         let hidden = self.session.show_hidden;
+        let mut status = json!({"action":"status"});
+        filters.scope.apply(&mut status, &self.session.path);
         let mut query = match filters.request(&text, &self.session.path, hidden) {
             Ok(Some(mut v)) => {
                 v["showProtected"] = json!(hidden && self.session.options.protected);
@@ -76,7 +78,7 @@ impl Browser {
                 v["includeCount"] = false.into();
                 v
             }
-            Ok(None) => json!({"action":"status"}),
+            Ok(None) => status.clone(),
             Err(err) => {
                 self.busy = false;
                 self.search.page = Page::default();
@@ -244,7 +246,7 @@ impl Browser {
                 }
                 let Ok(state) = cx
                     .background_executor()
-                    .spawn(request(json!({"action":"status"})))
+                    .spawn(request(status.clone()))
                     .await
                 else {
                     return;
@@ -255,6 +257,14 @@ impl Browser {
                     && version == next.version
                     && indexed == next.count_indexed
                 {
+                    // A retry or a journal check may change only the omissions.
+                    // Do not rerun the user's query or disturb the selection.
+                    let _ = this.update_in(cx, |s, _, cx| {
+                        let page = &mut s.search.page;
+                        if s.generation == ticket && page.update_diagnostics(next) {
+                            cx.notify();
+                        }
+                    });
                     continue;
                 }
                 let refresh_start = Instant::now();
@@ -413,11 +423,15 @@ impl Browser {
                 "索引更新中，找到匹配项后会自动显示。",
                 "Indexing. Matches will appear automatically.",
             )
+        } else if let Some(reason) = self.search.page.coverage.scope_note() {
+            reason
         } else if !self.search.page.covered {
             t(
                 "当前目录不在索引范围内。",
                 "This folder is outside the index.",
             )
+        } else if self.search.page.coverage.skipped(&self.search.query.scope) > 0 {
+            t("已索引的项目中没有匹配项", "No matches in indexed items")
         } else {
             t("没有符合条件的项目", "No matching items")
         }

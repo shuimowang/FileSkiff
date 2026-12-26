@@ -100,6 +100,25 @@ fn build_languages() -> io::Result<()> {
 
 fn main() -> io::Result<()> {
     build_languages()?;
+    println!("cargo:rerun-if-changed=tools/index_service");
+    let helper = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("FileSkiffIndex.exe");
+    let built = Command::new(env::var_os("RUSTC").unwrap())
+        .arg("tools/index_service/main.rs")
+        .args([
+            "--crate-name",
+            "fileskiff_index",
+            "--edition=2024",
+            "--target",
+        ])
+        .arg(env::var_os("TARGET").unwrap())
+        .args(["-Copt-level=s", "-Cpanic=abort", "-Cstrip=symbols", "-o"])
+        .arg(helper)
+        .status()?;
+    if !built.success() {
+        return Err(io::Error::other(
+            "Could not build the optional index service",
+        ));
+    }
     println!("cargo:rerun-if-changed=assets/FileSkiff.ico");
     // gpui_platform links one Windows manifest (PerMonitorV2 + comctl32 v6).
     // Keep FileSkiff's own icon, string table and version resource separate.

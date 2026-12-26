@@ -769,7 +769,9 @@ impl Browser {
                 ""
             } else if let Some(message) = location_warning {
                 message
-            } else if self.source == "search" && self.session.mode == Mode::Browse {
+            } else if self.source == "search"
+                && (self.session.mode == Mode::Browse || self.search.page.active)
+            {
                 self.search_empty_label()
             } else if self.source == "search" && self.filter.read(cx).value().is_empty() {
                 t("搜索文件名", "Search file names")

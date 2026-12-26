@@ -10,6 +10,7 @@ mod desktop_data;
 mod desktop_host;
 mod desktop_look;
 mod desktop_surface;
+mod enhanced;
 mod file_manager;
 mod files;
 mod i18n;
@@ -171,6 +172,28 @@ fn main() {
     i18n::select(i18n::FOLLOW_SYSTEM);
     let mut arguments = std::env::args().skip(1);
     let command = arguments.next();
+    if command.as_deref() == Some("--index-service-status") && arguments.len() == 0 {
+        match enhanced::status() {
+            Ok(status) => println!("{}", status),
+            Err(error) => {
+                println!("{}", json!({"error":error}));
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
+    if let Some(action @ ("--fileskiff-index-install" | "--fileskiff-index-remove")) =
+        command.as_deref()
+    {
+        if arguments.next().is_some() {
+            std::process::exit(2);
+        }
+        if let Err(e) = enhanced::elevated(action == "--fileskiff-index-install") {
+            eprintln!("{e}");
+            std::process::exit(1);
+        }
+        return;
+    }
     if background::try_open_grouped() {
         return;
     }
