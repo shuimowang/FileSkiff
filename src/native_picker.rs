@@ -26,6 +26,7 @@ pub(crate) mod media;
 mod ops;
 mod placement;
 mod quick_view;
+mod row_metrics;
 mod services;
 mod settings;
 mod shelf_panel;

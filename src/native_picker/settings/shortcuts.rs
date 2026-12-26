@@ -392,8 +392,32 @@ fn bindings() -> Vec<Binding> {
     add(
         Scope::Preview,
         review,
-        t("跳转到页或单元格", "Go to page or cell"),
+        t("跳转到页、行或单元格", "Go to page, line or cell"),
         &["Ctrl+G"],
+    );
+    add(
+        Scope::Preview,
+        review,
+        t("跳到文本首行", "Go to first line"),
+        &["Ctrl+Home"],
+    );
+    add(
+        Scope::Preview,
+        review,
+        t("跳到文本末行", "Go to last line"),
+        &["Ctrl+End"],
+    );
+    add(
+        Scope::Preview,
+        review,
+        t("向上扩展选区", "Extend selection up"),
+        &["Shift+↑"],
+    );
+    add(
+        Scope::Preview,
+        review,
+        t("向下扩展选区", "Extend selection down"),
+        &["Shift+↓"],
     );
     add(
         Scope::Preview,

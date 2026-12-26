@@ -6,6 +6,7 @@ mod links;
 mod member;
 mod navigation;
 mod pdf;
+mod plain;
 mod sheet;
 use super::media::{self, Player};
 use member::MemberSource;
@@ -86,10 +87,9 @@ struct Page {
     total: usize,
     sheet_stamp: Option<String>,
     grid: Option<sheet::Grid>,
-    text: Option<String>,
+    text: Option<plain::Document>,
     copy_source: bool,
     edit_token: Option<String>,
-    numbered: bool,
     search_rows: Arc<Vec<String>>,
 }
 
@@ -247,27 +247,14 @@ impl Page {
                 let raw = v["text"].as_str().unwrap_or_default();
                 page.badge = v["encoding"].as_str().unwrap_or_default().to_string();
                 if expanded {
-                    page.numbered = true;
-                    let clipped: String = raw.chars().take(500_000).collect();
-                    page.partial |= clipped.len() != raw.len();
-                    page.lines = clipped
-                        .lines()
-                        .take(16000)
-                        .map(|line| Line::Text(limit(line, 1024), false))
-                        .collect();
-                    page.partial |= clipped.lines().nth(16000).is_some()
-                        || clipped
-                            .lines()
-                            .take(16000)
-                            .any(|s| s.chars().nth(1024).is_some());
                     page.copy_source = v["canCopy"] == true;
-                    if page.copy_source && v["truncated"] == false && clipped.len() == raw.len() {
+                    if page.copy_source && v["truncated"] == false {
                         page.edit_token = v["editToken"]
                             .as_str()
                             .filter(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
                             .map(str::to_owned);
                     }
-                    page.text = Some(clipped);
+                    page.text = Some(plain::Document::new(raw));
                     return page;
                 }
                 let excerpt = raw
@@ -390,7 +377,7 @@ impl Page {
 
     fn from_payload(v: &Value, renderer: SvgRenderer, expanded: bool) -> Result<Self, String> {
         let mut page = Self::summarize_for(v, expanded);
-        if expanded && page.grid.is_none() {
+        if expanded && page.grid.is_none() && page.text.is_none() {
             page.search_rows = Arc::new(
                 page.lines
                     .iter()
@@ -907,6 +894,9 @@ impl Inspector {
                     .flex_1()
                     .child(self.visible_badge()),
             );
+        if let Some(doc) = self.page.text.as_ref().filter(|d| d.len_lines() > 0) {
+            nav = nav.child(self.plain_locator(doc, p, cx));
+        }
         if total > 1 {
             nav = nav
                 .child(

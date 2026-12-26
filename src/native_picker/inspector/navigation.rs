@@ -19,14 +19,19 @@ fn page_index(value: &str, total: usize) -> Option<usize> {
 impl Inspector {
     pub(super) fn start_jump(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if self.full.is_none()
-            || (self.page.grid.is_none() && (!self.page.paged() || self.page.total < 2))
+            || (!self.page.text.as_ref().is_some_and(|d| d.len_lines() != 0)
+                && self.page.grid.is_none()
+                && (!self.page.paged() || self.page.total < 2))
         {
             return;
         }
         if self.jump.input.is_none() {
+            let line = self.line_number();
             self.close_find(w, cx);
             self.jump.restore = w.focused(cx);
-            let value = if self.page.grid.is_some() {
+            let value = if self.page.text.is_some() {
+                (line + 1).to_string()
+            } else if self.page.grid.is_some() {
                 self.grid.label().unwrap_or_else(|| "A1".into())
             } else {
                 (self.paging.pending.unwrap_or(self.page.current) + 1).to_string()
@@ -39,7 +44,13 @@ impl Inspector {
                 match ev {
                     InputEvent::PressEnter { .. } => {
                         let text = field.read(cx).value();
-                        if s.page.grid.is_some() {
+                        if let Some(doc) = &s.page.text {
+                            if let Some(index) = page_index(text.as_ref(), doc.len_lines()) {
+                                s.end_jump(w, cx);
+                                s.seek_line(index, cx);
+                                return;
+                            }
+                        } else if s.page.grid.is_some() {
                             if s.seek_address(text.as_ref(), cx) {
                                 s.end_jump(w, cx);
                                 return;

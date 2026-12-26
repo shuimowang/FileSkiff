@@ -26,7 +26,8 @@ pub(super) struct Reader {
     pub(super) lines: UniformListScrollHandle,
     pub(super) matches: Vec<usize>,
     pub(super) current: usize,
-    query_rev: u64,
+    pub(super) query_rev: u64,
+    pub(super) plain: plain::Selection,
     pending: bool,
     output: Option<Output>,
     folder_lease: Option<Arc<folder_dialog::Lease>>,
@@ -50,6 +51,7 @@ impl Default for Reader {
             matches: Vec::new(),
             current: 0,
             query_rev: 0,
+            plain: Default::default(),
             pending: false,
             output: None,
             folder_lease: None,
@@ -102,7 +104,7 @@ impl Line {
 
 impl Page {
     fn copy_string(&self) -> String {
-        self.text.clone().unwrap_or_else(|| {
+        self.text.as_deref().map(str::to_owned).unwrap_or_else(|| {
             self.lines
                 .iter()
                 .map(Line::as_text)
@@ -350,17 +352,23 @@ impl Inspector {
             } else if !next && i > 0 {
                 self.fetch(i - 1, self.page.sheet_stamp.clone(), cx);
             }
-        } else if !self.page.lines.is_empty() {
+        } else if self.page.has_lines() {
             let reader = self.full.as_ref().unwrap();
-            let i = ((-f32::from(reader.lines.0.borrow().base_handle.offset().y)) / 26.)
-                .floor()
-                .max(0.) as usize;
+            let length = self
+                .page
+                .text
+                .as_ref()
+                .map_or(self.page.lines.len(), |d| reader.plain.count(d));
+            let geometry =
+                crate::native_picker::row_metrics::RowMetrics::measure(&reader.lines, length, 26.);
             let target = if next {
-                (i + 16).min(self.page.lines.len() - 1)
+                (geometry.first + geometry.step).min(length - 1)
             } else {
-                i.saturating_sub(16)
+                geometry.first.saturating_sub(geometry.step)
             };
-            reader.lines.scroll_to_item(target, ScrollStrategy::Top);
+            reader
+                .lines
+                .scroll_to_item_strict(target, ScrollStrategy::Top);
             cx.notify();
         }
     }
@@ -376,11 +384,21 @@ impl Inspector {
             self.copy_pdf_page(cx);
             return;
         }
+        if let (Some(doc), Some(r)) = (&self.page.text, &self.full)
+            && let Some(content) = r.plain.selected(doc)
+        {
+            if !content.is_empty() {
+                cx.write_to_clipboard(ClipboardItem::new_string(content.to_owned()));
+                self.copied = true;
+            }
+            cx.notify();
+            return;
+        }
         if self.member.is_none() && self.page.copy_source {
             self.copy_source(cx);
             return;
         }
-        if !self.page.lines.is_empty() {
+        if self.page.has_lines() {
             cx.write_to_clipboard(ClipboardItem::new_string(self.page.copy_string()));
             self.copied = true;
             cx.notify();
@@ -393,6 +411,15 @@ impl Inspector {
         reader.current = 0;
         reader.matches.clear();
         reader.query_rev = reader.query_rev.wrapping_add(1);
+        if self.page.text.is_some() {
+            let query = reader
+                .query
+                .as_ref()
+                .map(|f| f.read(cx).value().to_string())
+                .unwrap_or_default();
+            self.search_plain(query, cx);
+            return;
+        }
         if self.page.grid.is_some() {
             let text = reader
                 .query
@@ -459,7 +486,7 @@ impl Inspector {
         .detach();
     }
     fn open_find(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if self.page.lines.is_empty() && self.page.pdf_stamp.is_none() && self.page.grid.is_none() {
+        if !self.page.has_lines() && self.page.pdf_stamp.is_none() && self.page.grid.is_none() {
             return;
         }
         let reader = self.full.as_mut().unwrap();
@@ -489,6 +516,7 @@ impl Inspector {
         }
         reader.query_rev = reader.query_rev.wrapping_add(1);
         reader.query = None;
+        reader.plain.clear_find();
         reader.matches.clear();
         reader.current = 0;
         cx.notify();
@@ -514,9 +542,17 @@ impl Inspector {
                 cx.notify();
                 return;
             }
-            reader
-                .lines
-                .scroll_to_item(reader.matches[reader.current], ScrollStrategy::Center);
+            let mark = reader.matches[reader.current];
+            if let Some(doc) = &self.page.text {
+                reader.plain.reset_selected();
+                self.copied = false;
+                reader.lines.scroll_to_item_strict(
+                    reader.plain.index_of(doc, mark),
+                    ScrollStrategy::Center,
+                );
+            } else {
+                reader.lines.scroll_to_item(mark, ScrollStrategy::Center);
+            }
             cx.notify();
         }
     }
@@ -536,7 +572,9 @@ impl Inspector {
                 return scope == Scope::Preview && matches!(slot, "Ctrl+S" | "Ctrl+Shift+S");
             }
             if scope == Scope::Preview && slot == "Ctrl+G" {
-                return self.page.grid.is_some() || (self.page.paged() && self.page.total > 1);
+                return self.page.text.as_ref().is_some_and(|d| d.len_lines() > 0)
+                    || self.page.grid.is_some()
+                    || (self.page.paged() && self.page.total > 1);
             }
             if self.jump.input.is_some() {
                 return false;
@@ -555,19 +593,22 @@ impl Inspector {
                 Scope::Preview => match slot {
                     "Ctrl+S" | "Ctrl+Shift+S" => false,
                     "Ctrl+F" => {
-                        !self.page.lines.is_empty()
+                        self.page.has_lines()
                             || self.page.pdf_stamp.is_some()
                             || self.page.grid.is_some()
                     }
+                    "Ctrl+Home" | "Ctrl+End" | "Shift+↑" | "Shift+↓" => {
+                        self.page.text.is_some()
+                    }
                     "Alt+PageDown" | "Alt+PageUp" => self.page.grid.is_some(),
                     "Ctrl+C" => {
-                        !self.page.lines.is_empty()
+                        self.page.has_lines()
                             || self.can_output_image()
                             || self.page.pdf_stamp.is_some()
                     }
                     "Ctrl+E" => self.editable(),
                     "F3" | "Shift+F3" => query.is_some(),
-                    "PageUp" | "PageDown" => self.page.total > 1 || !self.page.lines.is_empty(),
+                    "PageUp" | "PageDown" => self.page.total > 1 || self.page.has_lines(),
                     _ => true,
                 },
                 _ => false,
@@ -601,7 +642,9 @@ impl Inspector {
         let plain = !m.control && !m.alt && !m.platform;
         if key == "g"
             && ctrl
-            && (self.page.grid.is_some() || self.page.paged() && self.page.total > 1)
+            && (self.page.text.as_ref().is_some_and(|d| d.len_lines() > 0)
+                || self.page.grid.is_some()
+                || self.page.paged() && self.page.total > 1)
         {
             self.start_jump(w, cx);
         } else if self.jump.input.is_some() {
@@ -612,9 +655,7 @@ impl Inspector {
             return true;
         } else if key == "f"
             && ctrl
-            && (!self.page.lines.is_empty()
-                || self.page.pdf_stamp.is_some()
-                || self.page.grid.is_some())
+            && (self.page.has_lines() || self.page.pdf_stamp.is_some() || self.page.grid.is_some())
         {
             self.open_find(w, cx);
         } else if reader.query.is_some() && key == "escape" {
@@ -627,7 +668,15 @@ impl Inspector {
             .is_some_and(|field| field.read(cx).focus_handle(cx).is_focused(w))
         {
             return true;
-        } else if self.page.grid.is_some() && self.grid_key(key, m, cx) {
+        } else if key == "escape" && self.page.text.is_some() && reader.plain.line().is_some() {
+            self.full.as_mut().unwrap().plain.reset_selected();
+            self.copied = false;
+            cx.notify();
+            cx.stop_propagation();
+            return true;
+        } else if self.page.grid.is_some() && self.grid_key(key, m, cx)
+            || self.page.text.is_some() && self.plain_key(key, m, cx)
+        {
             cx.stop_propagation();
             return true;
         } else if key == "e" && ctrl && self.editable() {
@@ -635,10 +684,7 @@ impl Inspector {
                 self.close_find(w, cx);
                 self.edit_text(w, cx);
             }
-        } else if key == "c"
-            && ctrl
-            && (!self.page.lines.is_empty() || self.page.pdf_stamp.is_some())
-        {
+        } else if key == "c" && ctrl && (self.page.has_lines() || self.page.pdf_stamp.is_some()) {
             if !e.is_held {
                 self.copy_text(cx);
             }
@@ -693,7 +739,7 @@ impl Inspector {
         let image = self.page.image.is_some();
         let pdf = self.page.pdf_stamp.is_some();
         let sheet = self.page.grid.is_some();
-        let has_text = !self.page.lines.is_empty() || pdf || sheet;
+        let has_text = self.page.has_lines() || pdf || sheet;
         let mut bar = div()
             .flex()
             .items_center()
@@ -777,13 +823,13 @@ impl Inspector {
                 );
         }
         if self.page.partial {
-            bar = bar.child(
-                div()
-                    .flex_none()
-                    .px_2()
-                    .text_color(p.dim)
-                    .child(t("部分预览", "Partial preview")),
-            );
+            bar = bar.child(div().flex_none().px_2().text_color(p.dim).child(
+                if self.page.text.is_some() {
+                    t("仅前 1 MiB", "First 1 MiB only")
+                } else {
+                    t("部分预览", "Partial preview")
+                },
+            ));
         }
         if has_text {
             bar = bar
@@ -824,7 +870,11 @@ impl Inspector {
                         } else if sheet {
                             t("复制当前行段", "Copy current rows")
                         } else {
-                            t("复制文本", "Copy text")
+                            if self.page.text.is_some() && state.plain.line().is_some() {
+                                t("复制选中行", "Copy selected lines")
+                            } else {
+                                t("复制文本", "Copy text")
+                            }
                         },
                         "Ctrl+C",
                         p,
@@ -971,27 +1021,13 @@ impl Inspector {
                         let line = s.page.lines.get(i)?;
                         let hit = reader.matches.binary_search(&i).ok();
                         let selected = hit == Some(reader.current);
-                        let row = div()
-                            .flex()
-                            .h(px(26.))
-                            .items_center()
-                            .px_3()
-                            .gap_2()
-                            .when(hit.is_some(), |d| {
+                        let row = div().flex().h(px(26.)).items_center().px_3().gap_2().when(
+                            hit.is_some(),
+                            |d| {
                                 d.bg(if selected { p.soft } else { p.over })
                                     .text_color(p.active)
-                            })
-                            .when(s.page.numbered, |d| {
-                                d.font_family("Consolas").child(
-                                    div()
-                                        .w(px(45.))
-                                        .text_size(px(12.))
-                                        .text_color(p.dim)
-                                        .text_right()
-                                        .mr_3()
-                                        .child((i + 1).to_string()),
-                                )
-                            });
+                            },
+                        );
                         Some(match line {
                             Line::Text(text, heading) => row.child(
                                 div()
@@ -1120,7 +1156,8 @@ impl Inspector {
         body = body.child(card);
         body
     }
-    pub(super) fn render_full(&self, _w: &Window, cx: &mut Context<Self>) -> Div {
+    pub(super) fn render_full(&mut self, w: &Window, cx: &mut Context<Self>) -> Div {
+        self.reflow(w, cx);
         let p = Palette::new(self.dark);
         if let Some(player) = &self.player {
             return div().size_full().child(player.clone());
@@ -1147,7 +1184,7 @@ impl Inspector {
             return panel.child(self.editor_view(p, cx));
         }
         if self.page.image.is_some()
-            || !self.page.lines.is_empty()
+            || self.page.has_lines()
             || self.page.grid.is_some()
             || self.page.total > 1
             || self.editable()
@@ -1162,6 +1199,8 @@ impl Inspector {
                         .text_size(px(12.))
                         .child(if self.page.grid.is_some() {
                             t("单元格不可用或已隐藏。", "Cell unavailable or hidden.")
+                        } else if self.page.text.is_some() {
+                            t("行号超出范围。", "Line number out of range.")
                         } else if self.page.slide_stamp.is_some() {
                             t("幻灯片编号超出范围。", "Slide number out of range.")
                         } else {
@@ -1264,7 +1303,11 @@ impl Inspector {
                             .min_w_0()
                             .child(crate::native_picker::view::field(Input::new(input), p)),
                     )
-                    .child(format!("{position} / {count}"))
+                    .child(if state.plain.limited {
+                        format!("{position} / {count}+")
+                    } else {
+                        format!("{position} / {count}")
+                    })
                     .child(
                         tool(
                             "prev-hit",
@@ -1302,10 +1345,18 @@ impl Inspector {
         {
             panel = panel.child(summary);
         }
+        if let Some(doc) = &self.page.text
+            && doc.len_lines() != 0
+        {
+            if let Some(error) = state.plain.error.clone() {
+                panel = panel.child(div().px_3().py_1().text_color(p.danger).child(error));
+            }
+            return panel.child(self.plain_view(doc, p, cx));
+        }
         if self.page.grid.is_some() {
             return panel.child(self.grid_view(p, cx));
         }
-        if self.page.image.is_none() && self.page.lines.is_empty() {
+        if self.page.image.is_none() && !self.page.has_lines() {
             return panel.child(self.metadata(p));
         }
         panel.child(
@@ -1316,7 +1367,7 @@ impl Inspector {
                 .min_w_0()
                 .when(self.page.image.is_some(), |d| d.child(self.drawing(p, cx)))
                 .when(
-                    !self.page.lines.is_empty()
+                    self.page.has_lines()
                         && (self.page.slide_stamp.is_none()
                             || self.page.image.is_none()
                             || state.query.is_some()),
@@ -1410,8 +1461,7 @@ mod tests {
     fn full_text_preserves_original_line_endings_for_copy() {
         let text = "第一行\r\nsecond\tcolumn\r\n".repeat(300);
         let p = Page::summarize_for(&json!({"kind":"text","text":text}), true);
-        assert!(p.numbered);
-        assert_eq!(p.lines.len(), 600);
+        assert_eq!(p.text.as_ref().unwrap().len_lines(), 600);
         assert_eq!(p.copy_string(), text);
         assert!(!p.partial);
     }
