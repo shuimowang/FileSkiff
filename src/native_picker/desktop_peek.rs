@@ -115,11 +115,24 @@ pub(crate) fn run(args: Vec<String>) -> Result<(), String> {
             let peek = cx.new(|cx| {
                 let focus = cx.focus_handle();
                 focus.focus(w, cx);
+                let navigation_roots = roots.clone();
                 let content = cx.new(|cx| {
                     let mut v = Inspector::new_full(dark, roots, cx);
                     v.begin_full(rows[pos].clone(), None, options.autoplay, cx);
                     v
                 });
+                cx.subscribe(
+                    &content,
+                    move |_: &mut Peek, source, event: &inspector::LinkLocation, cx| {
+                        let path = event.target.as_deref().unwrap_or(&event.folder);
+                        if let Err(reason) =
+                            spawn_target(path, &navigation_roots, true, event.target.is_some())
+                        {
+                            source.update(cx, |i, cx| i.show_link_error(reason, cx));
+                        }
+                    },
+                )
+                .detach();
                 if options.follows_system() {
                     cx.observe_window_appearance(w, move |s: &mut Peek, w, cx| {
                         let dark = options.dark(cx);

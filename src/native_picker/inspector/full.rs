@@ -1052,6 +1052,24 @@ impl Inspector {
                 );
             }
         }
+        if !self.page.link.is_empty() && state.query.is_none() {
+            return panel.child(
+                div()
+                    .id("full-link")
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .overflow_y_scroll()
+                    .p_4()
+                    .child(
+                        div()
+                            .flex()
+                            .w_full()
+                            .justify_center()
+                            .child(self.link_view(p, cx).max_w(px(780.))),
+                    ),
+            );
+        }
         if let Some(input) = &state.query {
             let count = state.matches.len();
             let position = if count > 0 { state.current + 1 } else { 0 };

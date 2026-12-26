@@ -525,6 +525,7 @@ struct Browser {
     address_width: f32,
     visible: bool,
     deferred: bool,
+    opening: std::collections::HashSet<String>,
     reading: bool,
     detached: bool,
     dirty: bool,
@@ -691,6 +692,7 @@ impl Browser {
             address_width: 540.,
             visible: !deferred,
             deferred,
+            opening: Default::default(),
             reading: false,
             detached: false,
             dirty: false,
@@ -1360,29 +1362,7 @@ impl Browser {
                     self.browse_archive(w, cx);
                     return;
                 }
-                if files::shortcut::is_link(Path::new(&path)) {
-                    let owner = placement::hwnd(w).unwrap_or(0);
-                    let generation = self.generation;
-                    let task =
-                        cx.background_spawn(async move { files::shortcut::open(&path, owner) });
-                    cx.spawn_in(w, async move |this, cx| {
-                        let result = task.await;
-                        let _ = this.update_in(cx, |s, w, cx| match result {
-                            Ok(true) => {
-                                if s.generation == generation {
-                                    s.refresh_preserving(w, cx);
-                                }
-                                cx.emit(PaneEvent::Refresh);
-                            }
-                            Err(error) => s.notify_operation(error, true, cx),
-                            Ok(false) => {}
-                        });
-                    })
-                    .detach();
-                } else if let Err(e) = files::open(&path) {
-                    self.error = e;
-                    cx.notify();
-                }
+                self.open_file(path, w, cx);
             }
             return;
         };
@@ -1431,6 +1411,60 @@ impl Browser {
                     Err(e) => s.error = e,
                 }
                 cx.notify();
+            });
+        })
+        .detach();
+    }
+    // Shell associations can wait for another application. Do not run the
+    // handler on GPUI's foreground thread. Coalesce repeated requests for
+    // the same path only while the original launch is outstanding.
+    fn open_file(&mut self, path: String, w: &Window, cx: &mut Context<Self>) {
+        if !self.opening.insert(path.clone()) {
+            return;
+        }
+        let owner = placement::hwnd(w).unwrap_or(0);
+        let ticket = self.generation;
+        let source = path.clone();
+        enum Opened {
+            Folder(String),
+            Recycled,
+            Launched,
+        }
+        let work = cx.background_spawn(async move {
+            if files::shortcut::is_link(Path::new(&source))
+                && let Some(folder) = crate::previews::linked_directory(Path::new(&source))
+            {
+                return Ok(Opened::Folder(folder));
+            }
+            files::shortcut::open(&source, owner).map(|removed| {
+                if removed {
+                    Opened::Recycled
+                } else {
+                    Opened::Launched
+                }
+            })
+        });
+        cx.spawn_in(w, async move |this, cx| {
+            let result = work.await;
+            let _ = this.update_in(cx, |s, w, cx| {
+                s.opening.remove(&path);
+                match result {
+                    Ok(Opened::Folder(folder)) => {
+                        // A slow shortcut must not take over a newer navigation.
+                        if s.visible
+                            && s.generation == ticket
+                            && s.at().is_some_and(|r| r.path == path)
+                            && !s.reading
+                            && !s.ops.modal()
+                            && !s.creating
+                        {
+                            s.go(folder, w, cx);
+                        }
+                    }
+                    Ok(Opened::Recycled) => cx.emit(PaneEvent::Refresh),
+                    Ok(Opened::Launched) => {}
+                    Err(error) => s.notify_operation(error, true, cx),
+                }
             });
         })
         .detach();

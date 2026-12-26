@@ -2,6 +2,7 @@
 //! WIC, PDF, ZIP and Open XML. The view retains only a small display model.
 mod editor;
 mod full;
+mod links;
 mod member;
 use super::media::{self, Player};
 use member::MemberSource;
@@ -29,6 +30,11 @@ const MAX_ROWS: usize = 24;
 
 pub(super) struct OpenFull;
 impl EventEmitter<OpenFull> for Inspector {}
+pub(super) struct LinkLocation {
+    pub folder: String,
+    pub target: Option<String>,
+}
+impl EventEmitter<LinkLocation> for Inspector {}
 
 pub(super) struct Inspector {
     dark: bool,
@@ -56,6 +62,10 @@ pub(super) struct Inspector {
 
 #[derive(Default)]
 struct Page {
+    link: Vec<links::LinkProperty>,
+    locating: Option<usize>,
+    link_copied: Option<usize>,
+    link_error: Option<String>,
     image: Option<Arc<RenderImage>>,
     media_bytes: Option<Vec<u8>>,
     picture_stamp: Option<String>,
@@ -317,11 +327,25 @@ impl Page {
                 page.partial |= values(&v["entries"]).count() > max_rows;
             }
             Some("shortcut") => {
-                for item in values(&v["properties"]).take(8) {
-                    if let (Some(label), Some(s)) = (item["label"].as_str(), item["text"].as_str())
-                    {
-                        page.lines.push(Line::Text(label.to_owned(), true));
-                        page.lines.push(Line::Text(limit(s, 300), false));
+                for kind in ["target", "working", "arguments", "description"] {
+                    let Some(item) = values(&v["properties"])
+                        .take(8)
+                        .find(|entry| entry["kind"] == kind)
+                    else {
+                        continue;
+                    };
+                    if let Some(property) = links::LinkProperty::read(item) {
+                        if expanded {
+                            page.lines.push(Line::Text(
+                                item["label"].as_str().unwrap_or_default().to_owned(),
+                                true,
+                            ));
+                            page.lines.push(Line::Text(
+                                item["text"].as_str().unwrap_or_default().to_owned(),
+                                false,
+                            ));
+                        }
+                        page.link.push(property);
                     }
                 }
             }
@@ -1030,7 +1054,9 @@ impl Render for Inspector {
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
             .child(identity);
-        content = if let Some(player) = &self.player {
+        content = if !self.page.link.is_empty() {
+            content.child(self.link_view(p, cx))
+        } else if let Some(player) = &self.player {
             content.child(div().h(px(207.)).w_full().flex_none().child(player.clone()))
         } else if !row.dir
             && let Some(video) = media::kind(&row.path)

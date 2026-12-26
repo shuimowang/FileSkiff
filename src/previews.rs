@@ -9,9 +9,8 @@ pub(crate) fn linked_directory(path: &std::path::Path) -> Option<String> {
         .iter()
         .find(|p| p["kind"] == "target" && p["canLocate"] == true)?["text"]
         .as_str()?;
-    std::path::Path::new(target)
-        .is_dir()
-        .then(|| target.to_owned())
+    let target = native::target_path(target)?;
+    std::path::Path::new(&target).is_dir().then_some(target)
 }
 mod office;
 mod ooxml;

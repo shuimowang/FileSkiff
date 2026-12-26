@@ -337,7 +337,7 @@ fn add_property(fields: &mut Vec<Value>, kind: &str, key: &str, data: &[u16]) {
 
 // The Shell's raw path may use an environment variable for the drive.
 // Don't expand percent signs in literal filenames or treat arguments as paths.
-fn target_path(raw: &str) -> Option<String> {
+pub(super) fn target_path(raw: &str) -> Option<String> {
     let path = if let Some(variable) = raw.strip_prefix('%') {
         let (key, tail) = variable.split_once('%')?;
         if key.is_empty() || !tail.is_empty() && !tail.starts_with(['\\', '/']) {

@@ -97,6 +97,16 @@ impl Workspace {
             s.show_viewer(w, cx)
         })
         .detach();
+        cx.subscribe_in(
+            &preview,
+            w,
+            |s, _, event: &inspector::LinkLocation, w, cx| {
+                if s.viewer.is_none() && s.preview_open && s.settings.is_none() && !s.locked(cx) {
+                    s.new_tab_at(event.folder.clone(), event.target.clone(), w, cx);
+                }
+            },
+        )
+        .detach();
         let center = cx.new(|cx| tasks::Center::new(session.dark, cx));
         cx.observe(&center, |_, _, cx| cx.notify()).detach();
         cx.subscribe_in(&center, w, |s, _, event: &tasks::Event, w, cx| {
@@ -876,6 +886,20 @@ impl Workspace {
         }
         if let Some(viewer) = quick_view::Viewer::open(self.current(), &self.preview, w, cx) {
             self.drawer = false;
+            let detail = viewer.read(cx).inspector();
+            cx.subscribe_in(
+                &detail,
+                w,
+                |s, source, event: &inspector::LinkLocation, w, cx| {
+                    if let Some(active) = s.viewer.clone()
+                        && active.read(cx).inspector().entity_id() == source.entity_id()
+                    {
+                        active.update(cx, |v, cx| v.close(w, cx));
+                        s.new_tab_at(event.folder.clone(), event.target.clone(), w, cx);
+                    }
+                },
+            )
+            .detach();
             cx.subscribe(&viewer, |s, _, _: &quick_view::Closed, cx| {
                 s.viewer = None;
                 cx.notify()
