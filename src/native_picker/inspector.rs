@@ -40,6 +40,7 @@ pub(super) struct LinkLocation {
 impl EventEmitter<LinkLocation> for Inspector {}
 
 pub(super) struct Inspector {
+    paging: navigation::Paging,
     jump: navigation::Jump,
     pdf: pdf::Document,
     grid: sheet::State,
@@ -69,6 +70,7 @@ pub(super) struct Inspector {
 #[derive(Default)]
 struct Page {
     pdf_stamp: Option<String>,
+    slide_stamp: Option<String>,
     link: Vec<links::LinkProperty>,
     locating: Option<usize>,
     link_copied: Option<usize>,
@@ -313,7 +315,17 @@ impl Page {
                     }
                 }
             }
-            Some("word" | "slides") => page.document(v, expanded, max_rows),
+            Some("slides") => {
+                page.badge = "PowerPoint".into();
+                page.slide_stamp = v["officeStamp"]
+                    .as_str()
+                    .filter(|v| v.len() == 64 && v.bytes().all(|c| c.is_ascii_hexdigit()))
+                    .map(str::to_owned);
+                if expanded || !v["uri"].is_string() {
+                    page.document(v, expanded, max_rows);
+                }
+            }
+            Some("word") => page.document(v, expanded, max_rows),
             Some("sheet") => page.read_sheet(v, expanded),
             Some("shortcut") => {
                 for kind in ["target", "working", "arguments", "description"] {
@@ -387,8 +399,8 @@ impl Page {
             );
         }
         page.image = match v["kind"].as_str() {
-            Some("pdf" | "image") => png_preview(&v["uri"], renderer, expanded),
-            Some("word" | "slides") => values(&v["entries"])
+            Some("pdf" | "image" | "slides") => png_preview(&v["uri"], renderer, expanded),
+            Some("word") => values(&v["entries"])
                 .chain(values(&v["items"]))
                 .find(|item| item["kind"] == "image")
                 .and_then(|item| {
@@ -420,6 +432,7 @@ impl Drop for Inspector {
 impl Inspector {
     pub(super) fn new(dark: bool, roots: Vec<String>, _: &mut Context<Self>) -> Self {
         Self {
+            paging: Default::default(),
             jump: Default::default(),
             pdf: Default::default(),
             grid: Default::default(),
@@ -583,6 +596,7 @@ impl Inspector {
         self.grid = Default::default();
         self.pdf = Default::default();
         self.jump = Default::default();
+        self.paging = Default::default();
         let epoch = self.epoch.clone();
         let ticket = epoch.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
         self.reset_full(cx);
@@ -876,7 +890,7 @@ impl Inspector {
     }
 
     fn page_buttons(&self, p: Palette, cx: &Context<Self>) -> Div {
-        let n = self.pdf.pending.unwrap_or(self.page.current);
+        let n = self.paging.pending.unwrap_or(self.page.current);
         let total = self.page.total;
         let mut nav = div()
             .flex()
@@ -901,6 +915,8 @@ impl Inspector {
                             crate::native_picker::keys::Scope::Preview,
                             if self.page.sheet_stamp.is_some() {
                                 t("上一张工作表", "Previous sheet")
+                            } else if self.page.slide_stamp.is_some() {
+                                t("上一张幻灯片", "Previous slide")
                             } else {
                                 t("上一页", "Previous page")
                             },
@@ -920,6 +936,8 @@ impl Inspector {
                             crate::native_picker::keys::Scope::Preview,
                             if self.page.sheet_stamp.is_some() {
                                 t("下一张工作表", "Next sheet")
+                            } else if self.page.slide_stamp.is_some() {
+                                t("下一张幻灯片", "Next slide")
                             } else {
                                 t("下一页", "Next page")
                             },

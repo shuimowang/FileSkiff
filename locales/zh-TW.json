@@ -1,4 +1,10 @@
 {
+  "Previous slide": "上一張投影片",
+  "Next slide": "下一張投影片",
+  "Find on this slide": "在此投影片中尋找",
+  "Copy slide text": "複製投影片文字",
+  "Slide number out of range.": "投影片編號超出範圍。",
+  "The presentation changed. Reopen the preview.": "簡報已變更，請重新預覽。",
   "Copy current rows": "複製目前這批列",
   "Next sheet": "下一張工作表",
   "Previous sheet": "上一張工作表",

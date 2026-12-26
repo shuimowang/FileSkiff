@@ -22,10 +22,10 @@ use windows::{
     core::{Interface, PCWSTR},
 };
 
-struct Apartment;
+pub(super) struct Apartment;
 
 impl Apartment {
-    fn open() -> windows::core::Result<Self> {
+    pub(super) fn open() -> windows::core::Result<Self> {
         unsafe { RoInitialize(RO_INIT_MULTITHREADED)? };
         Ok(Self)
     }

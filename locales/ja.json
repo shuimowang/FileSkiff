@@ -1,4 +1,10 @@
 {
+  "Previous slide": "前のスライド",
+  "Next slide": "次のスライド",
+  "Find on this slide": "このスライドを検索",
+  "Copy slide text": "スライドのテキストをコピー",
+  "Slide number out of range.": "スライド番号が範囲外です。",
+  "The presentation changed. Reopen the preview.": "プレゼンテーションが変更されました。プレビューを開き直してください。",
   "Copy current rows": "現在の行範囲をコピー",
   "Next sheet": "次のシート",
   "Previous sheet": "前のシート",

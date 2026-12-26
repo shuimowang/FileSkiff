@@ -19,7 +19,7 @@ fn page_index(value: &str, total: usize) -> Option<usize> {
 impl Inspector {
     pub(super) fn start_jump(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if self.full.is_none()
-            || (self.page.grid.is_none() && (self.page.pdf_stamp.is_none() || self.page.total < 2))
+            || (self.page.grid.is_none() && (!self.page.paged() || self.page.total < 2))
         {
             return;
         }
@@ -29,7 +29,7 @@ impl Inspector {
             let value = if self.page.grid.is_some() {
                 self.grid.label().unwrap_or_else(|| "A1".into())
             } else {
-                (self.pdf.pending.unwrap_or(self.page.current) + 1).to_string()
+                (self.paging.pending.unwrap_or(self.page.current) + 1).to_string()
             };
             let field = cx.new(|cx| InputState::new(w, cx).default_value(value));
             cx.subscribe_in(&field, w, |s, field, ev: &InputEvent, w, cx| {
@@ -46,7 +46,7 @@ impl Inspector {
                             }
                         } else if let Some(page) = page_index(text.as_ref(), s.page.total) {
                             s.end_jump(w, cx);
-                            s.pdf_page(page, cx);
+                            s.navigate_page(page, cx);
                             return;
                         }
                         s.jump.invalid = true;
@@ -94,8 +94,8 @@ impl Inspector {
     ) -> AnyElement {
         let plain = div()
             .flex_none()
-            .when(self.pdf.pending.is_some(), |d| d.text_color(p.active));
-        if self.full.is_none() || self.page.pdf_stamp.is_none() {
+            .when(self.paging.pending.is_some(), |d| d.text_color(p.active));
+        if self.full.is_none() || !self.page.paged() {
             return plain
                 .child(format!("{} / {}", index + 1, total))
                 .into_any_element();
@@ -134,6 +134,111 @@ impl Inspector {
             ))
             .on_click(cx.listener(|s, _, w, cx| s.start_jump(w, cx)))
             .into_any_element()
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Paging {
+    pub(super) pending: Option<usize>,
+    job: Option<Arc<crate::archive::Activity>>,
+}
+impl Drop for Paging {
+    fn drop(&mut self) {
+        if let Some(job) = self.job.take() {
+            job.cancel();
+        }
+    }
+}
+impl Page {
+    pub(super) fn paged(&self) -> bool {
+        self.pdf_stamp.is_some() || self.slide_stamp.is_some()
+    }
+}
+impl Inspector {
+    pub(super) fn navigate_page(&mut self, page: usize, cx: &mut Context<Self>) {
+        let Some(row) = self.row.clone() else { return };
+        let pdf = self.page.pdf_stamp.clone();
+        let slides = self.page.slide_stamp.clone();
+        if !self.page.paged() || page >= self.page.total || (pdf.is_some() && self.member.is_some())
+        {
+            return;
+        }
+        self.paging = Paging::default();
+        self.pdf.cancel_copy();
+        self.copying = false;
+        self.copy_error = None;
+        self.copied = false;
+        if page == self.page.current {
+            cx.notify();
+            return;
+        }
+        let job = Arc::new(crate::archive::Activity::default());
+        self.paging = Paging {
+            job: Some(job.clone()),
+            pending: Some(page),
+        };
+        let expanded = self.full.is_some();
+        let renderer = cx.svg_renderer();
+        let total = self.page.total;
+        let source = self.member.clone();
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            // Collapse repeated navigation, keeping the last complete frame visible.
+            cx.background_executor()
+                .timer(Duration::from_millis(42))
+                .await;
+            if job.is_cancelled() {
+                return;
+            }
+            let task = job.clone();
+            let result = cx
+                .background_spawn(async move {
+                    let next = if let Some(src) = source {
+                        src.read(page, None, renderer, task)?
+                    } else {
+                        Page::read(&row, page, pdf.clone(), renderer, expanded, &|| {
+                            task.is_cancelled()
+                        })?
+                    };
+                    if slides.is_some() && next.slide_stamp != slides {
+                        return Err(t(
+                            "演示文稿已变化，请重新预览。",
+                            "The presentation changed. Reopen the preview.",
+                        )
+                        .into());
+                    }
+                    if next.current != page
+                        || next.total != total
+                        || next.pdf_stamp != pdf
+                        || (next.image.is_none() && (slides.is_none() || next.lines.is_empty()))
+                    {
+                        return Err(previews::worker::failed());
+                    }
+                    Ok(next)
+                })
+                .await;
+            let _ = this.update(cx, |s, cx| {
+                if job.is_cancelled() {
+                    return;
+                }
+                s.paging.pending = None;
+                s.paging.job = None;
+                match result {
+                    Err(err) if expanded => s.copy_error = Some(err),
+                    Err(err) => s.error = Some(err),
+                    Ok(next) => {
+                        if let Some(old) = s.page.image.take() {
+                            cx.drop_image(old, None);
+                        }
+                        s.page = next;
+                        s.error = None;
+                        s.reset_page_frame(cx);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 }
 

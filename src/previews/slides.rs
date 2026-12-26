@@ -9,6 +9,7 @@ use crate::i18n::t;
 use serde_json::{Value, json};
 use std::{collections::HashMap, io::Cursor};
 
+pub(super) mod paint;
 type Result<T> = std::result::Result<T, String>;
 const MAX_ITEMS: usize = 1024;
 const MAX_RUNS: usize = 8192;

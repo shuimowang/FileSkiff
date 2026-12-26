@@ -26,10 +26,8 @@ impl Drop for Job {
 
 #[derive(Default)]
 pub(super) struct Document {
-    render: Job,
     find: Job,
     copy: Job,
-    pub(super) pending: Option<usize>,
     note: Option<String>,
     hits: Vec<Hit>,
     limited: bool,
@@ -72,84 +70,17 @@ impl Hit {
     }
 }
 
-impl Inspector {
-    pub(super) fn pdf_page(&mut self, page: usize, cx: &mut Context<Self>) {
-        let Some(stamp) = self.page.pdf_stamp.clone() else {
-            return;
-        };
-        let Some(row) = self.row.clone() else { return };
-        if page >= self.page.total || self.member.is_some() {
-            return;
-        }
-        self.pdf.render.cancel();
-        self.pdf.copy.cancel();
-        self.copying = false;
-        self.copy_error = None;
-        self.copied = false;
-        if page == self.page.current {
-            self.pdf.pending = None;
-            cx.notify();
-            return;
-        }
-        self.pdf.pending = Some(page);
-        let cancel = self.pdf.render.start();
-        let expanded = self.full.is_some();
-        let renderer = cx.svg_renderer();
-        let total = self.page.total;
-        cx.notify();
-        cx.spawn(async move |this, cx| {
-            // Combine key repeats and keep the last complete page on screen.
-            cx.background_executor()
-                .timer(Duration::from_millis(42))
-                .await;
-            if cancel.load(Ordering::Acquire) {
-                return;
-            }
-            let stop = cancel.clone();
-            let result = cx
-                .background_spawn(async move {
-                    let next =
-                        Page::read(&row, page, Some(stamp.clone()), renderer, expanded, &|| {
-                            stop.load(Ordering::Acquire)
-                        })?;
-                    if next.current != page
-                        || next.total != total
-                        || next.pdf_stamp.as_ref() != Some(&stamp)
-                        || next.image.is_none()
-                    {
-                        return Err(previews::worker::failed());
-                    }
-                    Ok(next)
-                })
-                .await;
-            let _ = this.update(cx, |s, cx| {
-                if cancel.load(Ordering::Acquire) {
-                    return;
-                }
-                s.pdf.pending = None;
-                match result {
-                    Err(err) if expanded => s.copy_error = Some(err),
-                    Err(err) => s.error = Some(err),
-                    Ok(next) => {
-                        if let Some(old) = s.page.image.take() {
-                            cx.drop_image(old, None);
-                        }
-                        s.page = next;
-                        s.error = None;
-                        s.reset_pdf_frame(cx);
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
+impl Document {
+    pub(super) fn cancel_copy(&mut self) {
+        self.copy.cancel();
     }
-
+}
+impl Inspector {
     pub(super) fn copy_pdf_page(&mut self, cx: &mut Context<Self>) {
         let (Some(row), Some(stamp)) = (&self.row, &self.page.pdf_stamp) else {
             return;
         };
-        if self.member.is_some() || self.copying || self.pdf.pending.is_some() {
+        if self.member.is_some() || self.copying || self.paging.pending.is_some() {
             return;
         }
         let page = self.page.current;

@@ -211,9 +211,12 @@ fn serve_request() -> io::Result<()> {
             expanded,
             hidden,
             protected,
-        } => super::read(&path, folder, page, expanded, hidden, protected),
+        } => super::read(&path, folder, page, expanded, hidden, protected)
+            .map(|v| super::slides::paint::flatten(v, expanded)),
         Work::Assets { path, refs } => super::web_assets(&path, &refs),
-        Work::Member { name, page } => super::read_member(&name, member, page),
+        Work::Member { name, page } => {
+            super::read_member(&name, member, page).map(|v| super::slides::paint::flatten(v, true))
+        }
     };
     let mut out = io::stdout().lock();
     write_block(&mut out, &serde_json::to_vec(&result)?, RESPONSE_LIMIT)?;

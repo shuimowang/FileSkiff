@@ -1596,7 +1596,7 @@ dependencies = [
 
 [[package]]
 name = "fileskiff"
-version = "2.0.0-preview.117"
+version = "2.0.0-preview.118"
 dependencies = [
  "async-channel",
  "base64 0.22.1",
@@ -1629,6 +1629,7 @@ dependencies = [
  "tempfile",
  "windows 0.62.2",
  "windows-core 0.62.2",
+ "windows-numerics 0.3.1",
  "windows-sys 0.61.2",
  "winresource",
  "zip",

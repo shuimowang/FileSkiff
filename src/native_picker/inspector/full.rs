@@ -302,7 +302,7 @@ impl Inspector {
         .detach();
         cx.notify();
     }
-    pub(super) fn reset_pdf_frame(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn reset_page_frame(&mut self, cx: &mut Context<Self>) {
         if let Some(r) = &mut self.full {
             r.revision = r.revision.wrapping_add(1);
             r.pending = false;
@@ -312,6 +312,13 @@ impl Inspector {
                 cx.drop_image(old, None);
             }
             r.reset_frame();
+            if self.page.slide_stamp.is_some() {
+                r.widest = self.page.widest();
+                r.lines.scroll_to_item_strict(0, ScrollStrategy::Top);
+                if r.query.is_some() {
+                    self.update_search(cx);
+                }
+            }
         }
     }
     pub(super) fn set_pdf_matches(&mut self, positions: Vec<usize>, cx: &mut Context<Self>) {
@@ -321,18 +328,18 @@ impl Inspector {
         r.current = 0;
         r.matches = positions;
         if let Some(&page) = r.matches.first() {
-            self.pdf_page(page, cx)
+            self.navigate_page(page, cx)
         }
     }
     pub(super) fn page_by(&mut self, next: bool, cx: &mut Context<Self>) {
         if self.loading {
             return;
         }
-        if self.page.pdf_stamp.is_some() {
-            let i = self.pdf.pending.unwrap_or(self.page.current);
+        if self.page.paged() {
+            let i = self.paging.pending.unwrap_or(self.page.current);
             let next = if next { i + 1 } else { i.saturating_sub(1) };
             if i != next && next < self.page.total {
-                self.pdf_page(next, cx);
+                self.navigate_page(next, cx);
             }
             return;
         }
@@ -358,6 +365,9 @@ impl Inspector {
         }
     }
     fn copy_text(&mut self, cx: &mut Context<Self>) {
+        if self.paging.pending.is_some() {
+            return;
+        }
         if self.page.grid.is_some() {
             self.copy_cells(cx);
             return;
@@ -500,7 +510,7 @@ impl Inspector {
             }
             if self.page.pdf_stamp.is_some() {
                 let target = reader.matches[reader.current];
-                self.pdf_page(target, cx);
+                self.navigate_page(target, cx);
                 cx.notify();
                 return;
             }
@@ -526,8 +536,7 @@ impl Inspector {
                 return scope == Scope::Preview && slot == "Ctrl+S";
             }
             if scope == Scope::Preview && slot == "Ctrl+G" {
-                return self.page.grid.is_some()
-                    || (self.page.pdf_stamp.is_some() && self.page.total > 1);
+                return self.page.grid.is_some() || (self.page.paged() && self.page.total > 1);
             }
             if self.jump.input.is_some() {
                 return false;
@@ -592,7 +601,7 @@ impl Inspector {
         let plain = !m.control && !m.alt && !m.platform;
         if key == "g"
             && ctrl
-            && (self.page.grid.is_some() || self.page.pdf_stamp.is_some() && self.page.total > 1)
+            && (self.page.grid.is_some() || self.page.paged() && self.page.total > 1)
         {
             self.start_jump(w, cx);
         } else if self.jump.input.is_some() {
@@ -784,6 +793,8 @@ impl Inspector {
                         "\u{e721}",
                         if pdf {
                             t("在 PDF 中查找", "Find in PDF")
+                        } else if self.page.slide_stamp.is_some() {
+                            t("在此幻灯片中查找", "Find on this slide")
                         } else if sheet {
                             t("在此工作表中查找", "Find in this sheet")
                         } else {
@@ -806,6 +817,8 @@ impl Inspector {
                         },
                         if pdf {
                             t("复制本页文字", "Copy page text")
+                        } else if self.page.slide_stamp.is_some() {
+                            t("复制幻灯片文字", "Copy slide text")
                         } else if sheet && self.grid.label().is_some() {
                             t("复制选中单元格", "Copy selected cells")
                         } else if sheet {
@@ -817,7 +830,7 @@ impl Inspector {
                         p,
                     )
                     .when(self.copied, |d| d.text_color(p.active))
-                    .when(self.copying || self.pdf.pending.is_some(), |d| {
+                    .when(self.copying || self.paging.pending.is_some(), |d| {
                         d.opacity(0.5)
                     })
                     .on_click(cx.listener(|s, _, _, cx| s.copy_text(cx))),
@@ -1149,6 +1162,8 @@ impl Inspector {
                         .text_size(px(12.))
                         .child(if self.page.grid.is_some() {
                             t("单元格不可用或已隐藏。", "Cell unavailable or hidden.")
+                        } else if self.page.slide_stamp.is_some() {
+                            t("幻灯片编号超出范围。", "Slide number out of range.")
                         } else {
                             t("PDF 页码超出范围。", "PDF page out of range.")
                         }),
@@ -1300,9 +1315,13 @@ impl Inspector {
                 .min_h_0()
                 .min_w_0()
                 .when(self.page.image.is_some(), |d| d.child(self.drawing(p, cx)))
-                .when(!self.page.lines.is_empty(), |d| {
-                    d.child(self.text_view(p, cx))
-                }),
+                .when(
+                    !self.page.lines.is_empty()
+                        && (self.page.slide_stamp.is_none()
+                            || self.page.image.is_none()
+                            || state.query.is_some()),
+                    |d| d.child(self.text_view(p, cx)),
+                ),
         )
     }
 }

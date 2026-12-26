@@ -47,77 +47,6 @@ impl Cell {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::{Cell, Decoded, Page, Read, Target, WIDTH};
-    use serde_json::json;
-
-    #[test]
-    fn excel_addresses_round_trip_and_stay_inside_reader_limits() {
-        for col in 0..WIDTH {
-            let c = Cell { row: 1048575, col };
-            assert_eq!(Cell::from_string(&c.label()), Some(c));
-        }
-        assert_eq!(
-            Cell::from_string(" dX425 "),
-            Some(Cell { row: 424, col: 127 })
-        );
-        for bad in [
-            "", "D", "0", "A0", "A1048577", "a1b2", "DY1", "€22", "D 1", "../A2", "A:4", "7A1",
-        ] {
-            assert_eq!(Cell::from_string(bad), None, "{bad}");
-        }
-    }
-
-    #[test]
-    fn preserve_original_coordinates_and_copy_only_displayed_values_in_reading_order() {
-        let info = json!({"kind":"sheet","start":200,"end":204,"rowCount":425,"columns":5,
-            "sheet":0,"sheets":["Current"],"hiddenColumns":[2],
-            "entries":[{"row":201,"cells":[{"col":0,"text":"a\tb"},{"col":2,"text":"private"},
-              {"col":3,"text":"35","formula":"10+25","numeric":true}]},
-              {"row":203,"cells":[{"col":1,"text":"\"r\"\n山"}]}]});
-        let page = Page::summarize_for(&info, true);
-        let g = page.grid.as_ref().unwrap();
-        let a = g.at(0, 0).unwrap();
-        let b = g.at(1, 2).unwrap();
-        assert_eq!(a.label(), "A202");
-        assert_eq!(b.label(), "D204");
-        assert!(g.index(Cell { row: 201, col: 2 }).is_none());
-        assert_eq!(
-            Target::First(3).resolve(g),
-            Ok(Some(Cell { row: 201, col: 3 }))
-        );
-        assert_eq!(Target::Last(3).resolve(g), Ok(Some(b)));
-        assert!(Target::Exact(Cell { row: 200, col: 3 }).resolve(g).is_err());
-        assert_eq!(g.tsv(&page.lines, a, a).unwrap(), "a\tb");
-        assert_eq!(
-            g.tsv(&page.lines, b, a).unwrap(),
-            "\"a\tb\"\t\t35\r\n\t\"\"\"r\"\"\n山\"\t"
-        );
-        assert_eq!(g.tsv(&page.lines, a, b), g.tsv(&page.lines, b, a));
-    }
-
-    #[test]
-    fn stale_or_out_of_bounds_sheet_rows_are_not_swapped_in() {
-        for (start, end, sheet) in [
-            (201, 202, 0),
-            (200, 200, 0),
-            (200, 401, 0),
-            (200, 250, 1),
-            (200, 350, 0),
-        ] {
-            let p = json!({"kind":"sheet","start":start,"end":end,"rowCount":300,"columns":1,"sheet":sheet});
-            assert!(Read::Rows(200, Target::Top).decode(p, 0).is_err());
-        }
-        let matches = json!({"kind":"sheetMatches","limited":true,"entries":[{"row":5,"col":2},
-           {"row":5,"col":2},{"row":0,"col":4},{"row":5,"col":WIDTH},{"row":1048576,"col":1}]});
-        let Decoded::Matches(hits, true) = Read::Find("value".into()).decode(matches, 0).unwrap()
-        else {
-            panic!()
-        };
-        assert_eq!(hits, vec![Cell { row: 0, col: 4 }, Cell { row: 5, col: 2 }]);
-    }
-}
 fn column_name(mut n: usize) -> String {
     let mut s = String::new();
     loop {
@@ -548,5 +477,77 @@ impl Inspector {
             self.grid.note = Some(t("没有可复制的内容", "Nothing to copy").into())
         }
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Cell, Decoded, Page, Read, Target, WIDTH};
+    use serde_json::json;
+
+    #[test]
+    fn excel_addresses_round_trip_and_stay_inside_reader_limits() {
+        for col in 0..WIDTH {
+            let c = Cell { row: 1048575, col };
+            assert_eq!(Cell::from_string(&c.label()), Some(c));
+        }
+        assert_eq!(
+            Cell::from_string(" dX425 "),
+            Some(Cell { row: 424, col: 127 })
+        );
+        for bad in [
+            "", "D", "0", "A0", "A1048577", "a1b2", "DY1", "€22", "D 1", "../A2", "A:4", "7A1",
+        ] {
+            assert_eq!(Cell::from_string(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn preserve_original_coordinates_and_copy_only_displayed_values_in_reading_order() {
+        let info = json!({"kind":"sheet","start":200,"end":204,"rowCount":425,"columns":5,
+            "sheet":0,"sheets":["Current"],"hiddenColumns":[2],
+            "entries":[{"row":201,"cells":[{"col":0,"text":"a\tb"},{"col":2,"text":"private"},
+              {"col":3,"text":"35","formula":"10+25","numeric":true}]},
+              {"row":203,"cells":[{"col":1,"text":"\"r\"\n山"}]}]});
+        let page = Page::summarize_for(&info, true);
+        let g = page.grid.as_ref().unwrap();
+        let a = g.at(0, 0).unwrap();
+        let b = g.at(1, 2).unwrap();
+        assert_eq!(a.label(), "A202");
+        assert_eq!(b.label(), "D204");
+        assert!(g.index(Cell { row: 201, col: 2 }).is_none());
+        assert_eq!(
+            Target::First(3).resolve(g),
+            Ok(Some(Cell { row: 201, col: 3 }))
+        );
+        assert_eq!(Target::Last(3).resolve(g), Ok(Some(b)));
+        assert!(Target::Exact(Cell { row: 200, col: 3 }).resolve(g).is_err());
+        assert_eq!(g.tsv(&page.lines, a, a).unwrap(), "a\tb");
+        assert_eq!(
+            g.tsv(&page.lines, b, a).unwrap(),
+            "\"a\tb\"\t\t35\r\n\t\"\"\"r\"\"\n山\"\t"
+        );
+        assert_eq!(g.tsv(&page.lines, a, b), g.tsv(&page.lines, b, a));
+    }
+
+    #[test]
+    fn stale_or_out_of_bounds_sheet_rows_are_not_swapped_in() {
+        for (start, end, sheet) in [
+            (201, 202, 0),
+            (200, 200, 0),
+            (200, 401, 0),
+            (200, 250, 1),
+            (200, 350, 0),
+        ] {
+            let p = json!({"kind":"sheet","start":start,"end":end,"rowCount":300,"columns":1,"sheet":sheet});
+            assert!(Read::Rows(200, Target::Top).decode(p, 0).is_err());
+        }
+        let matches = json!({"kind":"sheetMatches","limited":true,"entries":[{"row":5,"col":2},
+           {"row":5,"col":2},{"row":0,"col":4},{"row":5,"col":WIDTH},{"row":1048576,"col":1}]});
+        let Decoded::Matches(hits, true) = Read::Find("value".into()).decode(matches, 0).unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(hits, vec![Cell { row: 0, col: 4 }, Cell { row: 5, col: 2 }]);
     }
 }

@@ -1,4 +1,10 @@
 {
+  "Previous slide": "이전 슬라이드",
+  "Next slide": "다음 슬라이드",
+  "Find on this slide": "현재 슬라이드에서 찾기",
+  "Copy slide text": "슬라이드 텍스트 복사",
+  "Slide number out of range.": "슬라이드 번호가 범위를 벗어났습니다.",
+  "The presentation changed. Reopen the preview.": "프레젠테이션이 변경되었습니다. 미리 보기를 다시 여세요.",
   "Copy current rows": "현재 행 범위 복사",
   "Next sheet": "다음 시트",
   "Previous sheet": "이전 시트",
