@@ -1,5 +1,6 @@
 mod coverage;
 mod smart;
+mod spans;
 use super::{Filters, Kind, Request, ordinal_upper};
 use crate::files::Entry;
 use crate::i18n::t;
@@ -157,8 +158,7 @@ impl Store {
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
             .map_err(db_error)?;
         tx.execute_batch(SPELLING_SCHEMA).map_err(db_error)?;
-        tx.execute("UPDATE stats SET version=version+1 WHERE id=1", [])
-            .map_err(db_error)?;
+        spans::bump(&tx)?;
         tx.commit().map_err(db_error)
     }
     pub(super) fn spellings_pending(&self) -> Result<bool> {
@@ -202,8 +202,7 @@ impl Store {
             changed |= next == last;
         }
         if changed {
-            tx.execute("UPDATE stats SET version=version+1 WHERE id=1", [])
-                .map_err(db_error)?;
+            spans::bump(&tx)?;
         }
         tx.commit().map_err(db_error)?;
         self.spellings_pending()
@@ -318,6 +317,7 @@ impl Store {
             transaction.commit().map_err(db_error)?;
         }
         coverage::install(&mut db)?;
+        spans::install(&mut db)?;
         Self::from_connection(db)
     }
 
@@ -473,13 +473,15 @@ impl Store {
         let root = key_for(root)?;
         let transaction = self.connection.transaction().map_err(db_error)?;
         let generation = current_generation(&transaction, &root, generation)?;
+        let mut added = spans::Insertions::default();
         let mut changed = false;
         for snapshot in snapshots {
-            changed |= put_directory(&transaction, &root, generation, snapshot)?;
+            changed |= put_directory(&transaction, &root, generation, snapshot, &mut added)?;
         }
         for change in changes {
-            changed |= apply_file_change(&transaction, &root, change)?;
+            changed |= apply_file_change(&transaction, &root, change, &mut added)?;
         }
+        added.merge(&transaction, &root)?;
         finish_write(transaction, changed)
     }
 
@@ -639,7 +641,8 @@ impl Store {
             && smart::fuzzy_eligible(&terms.words[0])
             && offset == 0;
         let word = (eligible && request.fuzzy_fallback).then(|| ordinal_upper(&terms.words[0]));
-        let plan = SearchPlan::new(terms, request, scope);
+        let mut plan = SearchPlan::new(terms, request, scope);
+        plan.narrow_drives(&transaction, request)?;
         let mut page = smart::fetch_page(&transaction, &plan, request, page_size + 1)?;
         // A file may have appeared while the UI waited for typing to stop.
         // Recheck the literal query in the same snapshot before widening it.
@@ -692,9 +695,7 @@ fn finish_write(transaction: Transaction<'_>, changed: bool) -> Result<bool> {
         if has_spelling(&transaction)? {
             flush_spellings(&transaction, 5000)?;
         }
-        transaction
-            .execute("UPDATE stats SET version=version+1 WHERE id=1", [])
-            .map_err(db_error)?;
+        spans::bump(&transaction)?;
     }
     transaction.commit().map_err(db_error)?;
     Ok(changed)
@@ -892,6 +893,7 @@ fn put_directory(
     root: &str,
     generation: i64,
     snapshot: &DirSnapshot,
+    added: &mut spans::Insertions,
 ) -> Result<bool> {
     let path = display_path(&snapshot.dir)?;
     let key = ordinal_upper(&path);
@@ -994,8 +996,10 @@ fn put_directory(
                     current.attributes
                 ])
                 .map_err(db_error)?;
+            let id = db.last_insert_rowid();
+            added.add(id);
             tokenize
-                .execute(params![db.last_insert_rowid(), pack_tokens(&entry.name)])
+                .execute(params![id, pack_tokens(&entry.name)])
                 .map_err(db_error)?;
             changed = true;
         }
@@ -1027,7 +1031,12 @@ fn put_directory(
     Ok(changed)
 }
 
-fn apply_file_change(db: &Connection, root: &str, change: &FileChange) -> Result<bool> {
+fn apply_file_change(
+    db: &Connection,
+    root: &str,
+    change: &FileChange,
+    added: &mut spans::Insertions,
+) -> Result<bool> {
     let key = key_for(&change.path)?;
     validate_scope(root, &key)?;
     let parent = change
@@ -1112,6 +1121,7 @@ fn apply_file_change(db: &Connection, root: &str, change: &FileChange) -> Result
                 .and_then(|mut s|s.execute(params![dir,name,extension(name,info.folder),info.folder,info.size,info.modified,info.attributes]))
                 .map_err(db_error)?;
             let id = db.last_insert_rowid();
+            added.add(id);
             db.prepare_cached("INSERT INTO postings(rowid,tokens) VALUES(?,?)")
                 .and_then(|mut s| s.execute(params![id, pack_tokens(name)]))
                 .map_err(db_error)?;
@@ -1419,6 +1429,25 @@ struct SearchPlan {
 }
 
 impl SearchPlan {
+    fn narrow_drives(&mut self, db: &Connection, request: &Request) -> Result<()> {
+        if request.scope.is_some() || request.filters.drives.is_empty() {
+            return Ok(());
+        }
+        if self.id == "i.id" && (request.order.is_some() || request.include_count) {
+            return Ok(());
+        }
+        if let Some((first, last)) = spans::lookup(db, &request.filters.drives)? {
+            // Root matching remains mandatory even when all recently inserted
+            // rows appear contiguous. Rows on another drive can be interleaved.
+            if self.id == "i.id" {
+                self.table = "items i CROSS JOIN dirs s ON s.id=i.dir";
+            }
+            self.filter
+                .push_str(&format!(" AND {} BETWEEN ? AND ?", self.id));
+            self.arguments.extend([first.into(), last.into()]);
+        }
+        Ok(())
+    }
     // Both the ordinary and phonetic posting paths must supply the directory
     // alias when a root predicate is present. Subtrees use a narrower plan.
     fn uses_root(request: &Request, scope: Option<&SearchScope>) -> bool {
@@ -1588,9 +1617,10 @@ mod tests {
     use serde_json::{Value, json};
 
     fn catalog() -> Store {
-        let connection = Connection::open_in_memory().unwrap();
+        let mut connection = Connection::open_in_memory().unwrap();
         connection.execute_batch("PRAGMA foreign_keys=ON;").unwrap();
         connection.execute_batch(SCHEMA).unwrap();
+        spans::install(&mut connection).unwrap();
         let mut db = Store::from_connection(connection).unwrap();
         db.enable_pinyin().unwrap();
         db
@@ -1870,6 +1900,151 @@ mod tests {
     }
 
     #[test]
+    fn bounded_drive_search_respects_interleaving_id_reuse_and_cross_window_updates() {
+        let mut db = catalog();
+        let c = r"C:\samples";
+        let d = r"D:\nested";
+        let f = r"F:\third";
+        for (root, name) in [
+            (c, "report-c.txt"),
+            (d, "report-d.txt"),
+            (f, "report-f.txt"),
+        ] {
+            add_volume(&mut db, root, vec![entry(root, name, 0)]);
+        }
+        let drives: Vec<String> = vec!["D:".into()];
+        let bound = |db: &Store| spans::lookup(&db.connection, &drives).unwrap();
+        assert_eq!(bound(&db), Some((2, 2)));
+        let add = |db: &mut Store, root: &str, name: &str| {
+            db.reconcile(
+                Path::new(root),
+                &[],
+                &[FileChange {
+                    path: Path::new(root).join(name),
+                    entry: Some(entry(root, name, 0)),
+                }],
+            )
+            .unwrap();
+        };
+        add(&mut db, d, "report-new.txt");
+        assert_eq!(bound(&db), Some((2, 4)));
+        assert!(db.drop_root(Path::new(d)).unwrap());
+        add(&mut db, c, "report-reused.txt");
+        add_volume(&mut db, d, vec![entry(d, "report-d.txt", 0)]);
+        add(&mut db, c, "hidden-report.txt");
+        add(&mut db, d, "report-new.txt");
+        let mut request: Request = serde_json::from_value(json!({
+            "query":"report","includeCount":true,"filters":{"drives":["D:"],"kind":"file"}
+        }))
+        .unwrap();
+        let check = |db: &Store, req: &Request| {
+            let page = db.search_request(req, 20).unwrap();
+            assert_eq!(page.items.len(), 2);
+            assert!(page.items.iter().all(|r| r.path.starts_with(d)));
+        };
+        check(&db, &request);
+        request.query.clear();
+        request.include_count = false;
+        check(&db, &request);
+        // A writer unaware of the optional accelerator leaves bounds stale.
+        db.connection
+            .execute_batch("DELETE FROM root_spans; UPDATE stats SET version=version+1")
+            .unwrap();
+        assert_eq!(bound(&db), None);
+        check(&db, &request);
+        spans::install(&mut db.connection).unwrap();
+        assert!(db.spans_pending().unwrap());
+        assert!(!db.advance_spans().unwrap());
+        assert!(bound(&db).is_some());
+        check(&db, &request);
+    }
+
+    #[test]
+    fn upgrading_spans_is_resumable_and_never_hides_old_or_new_rows() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("legacy.db");
+        let root = r"D:\文件";
+        let query: Request = serde_json::from_value(json!({
+           "query":"old", "includeCount":true, "filters":{"drives":["D:"]}
+        }))
+        .unwrap();
+        let old = Connection::open(&path).unwrap();
+        old.execute_batch(SCHEMA).unwrap();
+        old.pragma_update(None, "application_id", APPLICATION_ID)
+            .unwrap();
+        old.pragma_update(None, "user_version", SCHEMA_VERSION)
+            .unwrap();
+        let mut db = Store { connection: old };
+        add_volume(
+            &mut db,
+            root,
+            (0..8300)
+                .map(|n| entry(root, &format!("old-{n:04}.txt"), 0))
+                .collect(),
+        );
+        db.set_checkpoint(Path::new(root), Some("original"))
+            .unwrap();
+        drop(db);
+        let reader = Store::reader(&path).unwrap();
+        let total = || reader.search_request(&query, 10).unwrap().count.unwrap();
+        assert_eq!(total(), 8300);
+        let mut writer = Store::open(&path).unwrap();
+        assert!(writer.advance_spans().unwrap());
+        let prev = writer.progress().unwrap();
+        assert_eq!(
+            spans::lookup(&reader.connection, &query.filters.drives).unwrap(),
+            None
+        );
+        assert_eq!(total(), 8300);
+        drop(writer);
+        let mut writer = Store::open(&path).unwrap();
+        assert_eq!(writer.progress().unwrap(), prev);
+        assert_eq!(
+            writer.checkpoint(Path::new(root)).unwrap().as_deref(),
+            Some("original")
+        );
+        let change = FileChange {
+            path: Path::new(root).join("old-new.txt"),
+            entry: Some(entry(root, "old-new.txt", 0)),
+        };
+        writer.reconcile(Path::new(root), &[], &[change]).unwrap();
+        assert_eq!(total(), 8301);
+        assert!(!writer.advance_spans().unwrap());
+        assert_eq!(
+            spans::lookup(&reader.connection, &query.filters.drives).unwrap(),
+            Some((1, 8301))
+        );
+        assert_eq!(total(), 8301);
+    }
+
+    #[test]
+    fn missing_one_of_multiple_spans_restores_the_complete_query() {
+        let mut db = catalog();
+        for root in [r"C:\", r"D:\first", r"D:\second", r"F:\"] {
+            add_volume(&mut db, root, vec![entry(root, "needle", 0)]);
+        }
+        db.connection
+            .execute(
+                "DELETE FROM root_spans WHERE root=?",
+                [key_for(Path::new(r"D:\first")).unwrap()],
+            )
+            .unwrap();
+        let req: Request = serde_json::from_value(json!({"query":"needle","includeCount":true,
+                 "filters":{"drives":["D:","F:"]}}))
+        .unwrap();
+        assert_eq!(
+            spans::lookup(&db.connection, &req.filters.drives).unwrap(),
+            None
+        );
+        assert_eq!(db.search_request(&req, 1).unwrap().count, Some(3));
+        let mut req = req;
+        req.offset = 1;
+        let second = db.search_request(&req, 1).unwrap();
+        assert_eq!(second.items[0].path, r"D:\second\needle");
+        assert!(second.has_more);
+    }
+
+    #[test]
     #[ignore = "manual timing using a temporary, in-memory index"]
     fn drive_filter_benchmark() {
         let mut db = catalog();
@@ -1886,31 +2061,58 @@ mod tests {
                     serde_json::from_value(json!({"query":query,"includeCount":true,
                     "filters":{"drives":drives,"kind":"file"}}))
                     .unwrap();
-                let mut elapsed = Vec::new();
-                let mut front = Vec::new();
+                let mut elapsed = [Vec::new(), Vec::new()];
+                let mut front = [Vec::new(), Vec::new()];
                 let expected = if query == "report-002" { 100 } else { 25_000 }
                     * if drives.is_empty() { 4 } else { drives.len() };
                 let mut req = req;
-                for _ in 0..11 {
-                    req.include_count = false;
-                    let start = std::time::Instant::now();
-                    let initial = db.search_request(&req, 500).unwrap();
-                    front.push(start.elapsed());
-                    assert_eq!(initial.items.len(), expected.min(500));
-                    assert_eq!(initial.has_more, expected > 500);
-                    req.include_count = true;
-                    let start = std::time::Instant::now();
-                    let page = db.search_request(&req, 500).unwrap();
-                    elapsed.push(start.elapsed());
-                    assert_eq!(page.count, Some(expected as u64));
-                    assert_eq!(page.items.len(), expected.min(500));
+                for round in 0..11 {
+                    let mut baseline = None;
+                    for mode in [round % 2, 1 - round % 2] {
+                        // Toggle only the accelerator, keeping the same connection
+                        // and data. Alternate first run to reduce cache bias.
+                        db.connection.execute(
+                        "UPDATE span_progress SET version=(SELECT version FROM stats WHERE id=1)-? WHERE id=1",
+                        [(1-mode) as i64],
+                    ).unwrap();
+                        req.include_count = false;
+                        let start = std::time::Instant::now();
+                        let initial = db.search_request(&req, 500).unwrap();
+                        front[mode].push(start.elapsed());
+                        assert_eq!(initial.items.len(), expected.min(500));
+                        assert_eq!(initial.has_more, expected > 500);
+                        req.include_count = true;
+                        let start = std::time::Instant::now();
+                        let page = db.search_request(&req, 500).unwrap();
+                        elapsed[mode].push(start.elapsed());
+                        assert_eq!(page.count, Some(expected as u64));
+                        assert_eq!(page.items.len(), expected.min(500));
+                        let paths = page
+                            .items
+                            .into_iter()
+                            .map(|item| item.path)
+                            .collect::<Vec<_>>();
+                        assert!(
+                            initial
+                                .items
+                                .iter()
+                                .map(|entry| &entry.path)
+                                .eq(paths.iter())
+                        );
+                        if let Some(previous) = &baseline {
+                            assert_eq!(previous, &paths)
+                        }
+                        baseline = Some(paths);
+                    }
                 }
-                front.sort_unstable();
-                elapsed.sort_unstable();
-                eprintln!(
-                    "query={query:?} drives={drives:?} n={expected} first_page={:?} page_with_count={:?}",
-                    front[5], elapsed[5]
-                );
+                for mode in [0, 1] {
+                    front[mode].sort_unstable();
+                    elapsed[mode].sort_unstable();
+                    eprintln!(
+                        "spans={mode} query={query:?} drives={drives:?} n={expected} first_page={:?} page_with_count={:?}",
+                        front[mode][5], elapsed[mode][5]
+                    );
+                }
             }
         }
     }

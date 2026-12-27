@@ -335,11 +335,12 @@ fn ranked(
 }
 
 fn pinyin_plan(
+    db: &Connection,
     terms: &SearchTerms,
     request: &Request,
     scope: &Option<SearchScope>,
     word: &str,
-) -> SearchPlan {
+) -> Result<SearchPlan> {
     let mut terms = terms.clone();
     terms.words.clear();
     let mut plan = SearchPlan::new(terms, request, scope.clone());
@@ -349,13 +350,15 @@ fn pinyin_plan(
         "phonetics CROSS JOIN items i ON i.id=phonetics.rowid"
     };
     plan.id = "phonetics.rowid";
+    // Keep the last parameter reserved for priority()'s exact phrase.
+    plan.narrow_drives(db, request)?;
     if plan.filter.trim() == "WHERE" {
         plan.filter = " WHERE phonetics MATCH ?".into();
     } else {
         plan.filter.push_str(" AND phonetics MATCH ?");
     }
     plan.arguments.push(phrase(word).into());
-    plan
+    Ok(plan)
 }
 
 fn fuzzy(db: &Connection, plan: &SearchPlan, word: &str) -> Result<(Vec<Hit>, bool)> {
@@ -433,7 +436,7 @@ pub(super) fn pinyin_page(
             matches: Matches::default(),
         });
     }
-    let plan = pinyin_plan(&terms, request, &scope, &word);
+    let plan = pinyin_plan(db, &terms, request, &scope, &word)?;
     let mut items = if request.order.is_some() {
         fetch_page(db, &plan, request, limit + 1)?
     } else {

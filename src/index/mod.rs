@@ -856,6 +856,7 @@ impl Worker {
         let mut db = Store::open(&self.database)?;
         let mut pinyin = db.has_pinyin()?;
         let mut spelling = pinyin && db.spellings_pending()?;
+        let mut span_backfill = db.spans_pending()?;
         let inbox = Arc::new(Mutex::new(Inbox::default()));
         let callback = Arc::clone(&inbox);
         let stop = Arc::clone(&self.shared);
@@ -1086,6 +1087,9 @@ impl Worker {
             }
             if !self.stop() && pinyin && (spelling || db.spellings_pending()?) {
                 spelling = db.advance_spellings()?;
+            }
+            if span_backfill && !building && !spelling && !self.stop() {
+                span_backfill = db.advance_spans()?;
             }
             self.progress(&db);
             self.set_state(|s| {
