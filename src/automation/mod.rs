@@ -655,6 +655,10 @@ pub(crate) fn open_from_desktop(
 }
 
 pub(crate) fn trusted_host_parent() -> bool {
+    trusted_host_pid().is_some()
+}
+
+pub(crate) fn trusted_host_pid() -> Option<u32> {
     use windows_sys::Win32::System::{
         Console::{GetStdHandle, STD_INPUT_HANDLE},
         Pipes::GetNamedPipeServerProcessId,
@@ -665,6 +669,7 @@ pub(crate) fn trusted_host_parent() -> bool {
             && id != std::process::id()
             && window_context::peer(id)
     }
+    .then_some(id)
 }
 
 fn select_help_language(roots: &[String]) {

@@ -1,5 +1,6 @@
 //! FileSkiff front end for supported Windows file dialogs. A separate, low-overhead message loop
 //! keeps a blocked third-party window away from the tray and monitor threads.
+mod focus;
 mod target;
 mod veil;
 use super::{Options, Profile};
@@ -298,6 +299,7 @@ enum Decision {
 }
 struct Choice {
     decision: Decision,
+    caller: Option<target::Identity>,
     child: u32,
     finished: Instant,
 }
@@ -348,7 +350,7 @@ impl Pending {
                 Decision::Choose(path) => Some(path.as_str()),
                 Decision::Cancel => None,
             };
-            original.apply(&self.before, selection, config, fresh);
+            original.apply(&self.before, selection, config, fresh, choice.caller);
             return false;
         }
         unsafe {
@@ -431,7 +433,25 @@ pub(crate) fn return_picker_focus() {
     }
     unsafe {
         if GetForegroundWindow() == h && IsWindowVisible(h) != 0 && IsIconic(h) == 0 {
-            SetForegroundWindow(origin.window());
+            // Only the verified, same-installation resident can finish the
+            // second hop after the picker exits. Never grant it by name.
+            if let Some(pid) = crate::automation::trusted_host_pid() {
+                AllowSetForegroundWindow(pid);
+            }
+            if GetForegroundWindow() == h && SetForegroundWindow(origin.window()) != 0 {
+                // The target can have its own input queue. Give it a bounded
+                // chance to process the activation before destroying the picker.
+                let mut ignored = 0;
+                SendMessageTimeoutW(
+                    origin.window(),
+                    WM_NULL,
+                    0,
+                    0,
+                    SMTO_ABORTIFHUNG | SMTO_BLOCK | SMTO_ERRORONEXIT,
+                    100,
+                    &mut ignored,
+                );
+            }
         }
     }
 }
@@ -490,6 +510,7 @@ fn picker(
         return None;
     };
     owner.upgrade()?.set((guard, lease)).ok()?;
+    let caller = before.target.caller();
     if before.target.snapshot(&Config::default()).as_ref() != Some(before)
         || !before.target.active()
     {
@@ -515,6 +536,7 @@ fn picker(
     let decision = decision(status.code()?, &reply, before.target.kind)?;
     Some(Choice {
         decision,
+        caller,
         child: pid,
         finished,
     })

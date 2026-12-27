@@ -366,11 +366,12 @@ fn run_window(
             ..Default::default()
         };
         let presented = std::rc::Rc::new(std::cell::Cell::new(false));
-        let closed = presented.clone();
+        let closing = presented.clone();
         cx.on_window_closed(move |cx, _| {
             if cx.windows().is_empty() {
-                if direct && closed.get() {
-                    picker::cancel();
+                if direct {
+                    // An unexpected teardown isn't a user cancellation.
+                    picker::return_native();
                 }
                 if mode == Mode::Browse {
                     files::compare::cancel_active();
@@ -420,6 +421,14 @@ fn run_window(
                 });
                 cx.new(|cx| Root::new(view, window, cx))
             } else {
+                // WM_CLOSE (title-bar X, Alt+F4) must take the same path as
+                // Escape while this HWND still has foreground permission.
+                window.on_window_should_close(cx, move |_, _| {
+                    if direct && !closing.get() {
+                        picker::return_native();
+                    }
+                    picker::cancel()
+                });
                 let view = cx.new(|cx| Browser::new(session, InitialRead::Now, window, cx));
                 cx.new(|cx| Root::new(view, window, cx))
             }

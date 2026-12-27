@@ -125,6 +125,7 @@ fn edit_guards(original: &Snapshot, cfg: &Config) -> bool {
         reply: std::sync::mpsc::channel().1,
         choice: Some(Choice {
             decision: Decision::Choose("unexpected edit".into()),
+            caller: target.caller(),
             child: 0,
             finished: Instant::now(),
         }),
@@ -154,6 +155,58 @@ fn hidden(host: Target) -> bool {
 fn unmasked(host: Target) -> bool {
     host.alive()
         && unsafe { GetWindowLongW(host.window(), GWL_EXSTYLE) as u32 & WS_EX_LAYERED == 0 }
+}
+
+// On this private desktop model another app between the modal dialog
+// and its disabled owner. Exercise the production handoff before BM_CLICK.
+fn check_return_order(target: Target) -> bool {
+    let Some(caller) = target.caller() else {
+        return false;
+    };
+    let h = target.window();
+    let owner = caller.window();
+    unsafe {
+        let other = CreateWindowExW(
+            0,
+            windows_sys::core::w!("Static"),
+            windows_sys::core::w!("unrelated"),
+            WS_OVERLAPPEDWINDOW,
+            8,
+            8,
+            300,
+            200,
+            null_mut(),
+            null_mut(),
+            null_mut(),
+            std::ptr::null(),
+        );
+        if other.is_null() {
+            return false;
+        }
+        let flags = SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOSIZE | SWP_NOMOVE;
+        let arranged = SetWindowPos(owner, h, 0, 0, 0, 0, flags) != 0
+            && SetWindowPos(other, h, 0, 0, 0, 0, flags | SWP_SHOWWINDOW) != 0
+            && GetWindow(h, GW_HWNDNEXT) == other
+            && IsWindowEnabled(owner) == 0
+            && GetActiveWindow() == h;
+        if arranged {
+            // Reject an unrelated window even if its process identity matches.
+            if let Some(wrong) = Identity::capture(other) {
+                super::super::focus::prepare(target, wrong);
+            }
+            if GetWindow(h, GW_HWNDNEXT) != other {
+                DestroyWindow(other);
+                return false;
+            }
+            super::super::focus::prepare(target, caller);
+        }
+        let ok = arranged
+            && GetWindow(h, GW_HWNDNEXT) == owner
+            && IsWindowEnabled(owner) == 0
+            && GetActiveWindow() == h;
+        DestroyWindow(other);
+        ok
+    }
 }
 
 fn test_tick(case: &mut Case) {
@@ -358,6 +411,7 @@ fn test_tick(case: &mut Case) {
             reply: std::sync::mpsc::channel().1,
             choice: Some(Choice {
                 decision: Decision::Cancel,
+                caller: target.caller(),
                 child: 0,
                 finished: Instant::now() - Duration::from_secs(2),
             }),
@@ -394,6 +448,14 @@ fn test_tick(case: &mut Case) {
             case.failure = "Native dialog was not restored intact".into();
             case.ticks = 99;
             return;
+        }
+        if scenario("caption-close") || scenario("system-close") {
+            if !check_return_order(target) {
+                case.failure = "Owner was not staged behind the active dialog".into();
+                case.ticks = 99;
+                return;
+            }
+            eprintln!("Owner directly behind dialog, still disabled, dialog still active");
         }
         let decision = if cancel {
             Decision::Cancel
@@ -456,6 +518,7 @@ fn test_tick(case: &mut Case) {
             reply: std::sync::mpsc::channel().1,
             choice: Some(Choice {
                 decision,
+                caller: target.caller(),
                 child: 0,
                 finished: Instant::now(),
             }),
@@ -684,6 +747,8 @@ fn three_shell_dialogs() {
         (Kind::Save, "accept"),
         (Kind::Folder, "accept"),
         (Kind::Open, "cancel"),
+        (Kind::Open, "caption-close"),
+        (Kind::Save, "system-close"),
         (Kind::Save, "cancel"),
         (Kind::Folder, "cancel"),
         (Kind::Save, "overwrite"),
@@ -707,7 +772,10 @@ fn three_shell_dialogs() {
             .env_remove("FILESKIFF_TEST_OVERWRITE")
             .env_remove("FILESKIFF_DIALOG_ORIGIN")
             .env_remove("FILESKIFF_DIALOG_DIRECT");
-        if matches!(mode, "cancel" | "pattern" | "custom" | "virtual") {
+        if matches!(
+            mode,
+            "cancel" | "caption-close" | "system-close" | "pattern" | "custom" | "virtual"
+        ) {
             command.env("FILESKIFF_TEST_CANCEL", "1");
         }
         if mode == "overwrite" {
@@ -812,6 +880,35 @@ fn drive_gpui(
         hwnd as usize
     );
     if cancel {
+        if scenario("caption-close") || scenario("system-close") {
+            // Send to this test process on the private desktop only. This
+            // exercises GPUI's real window procedure, not just the Escape path.
+            let (message, param) = if scenario("system-close") {
+                // SC_CLOSE is a system-menu action. A freshly visible HWND can
+                // answer WM_NULL before its first frame / menu is interactive.
+                // Exercise the command after the same settling interval used
+                // by keyboard selection, and verify its real input queue.
+                std::thread::sleep(Duration::from_millis(250));
+                let mut info = GUITHREADINFO {
+                    cbSize: size_of::<GUITHREADINFO>() as u32,
+                    ..Default::default()
+                };
+                let tid = unsafe { GetWindowThreadProcessId(hwnd, null_mut()) };
+                if tid == 0
+                    || unsafe { GetGUIThreadInfo(tid, &mut info) } == 0
+                    || info.hwndActive != hwnd
+                    || info.hwndFocus != hwnd
+                    || unsafe { IsWindowEnabled(hwnd) } == 0
+                {
+                    return false;
+                }
+                (WM_SYSCOMMAND, SC_CLOSE as usize)
+            } else {
+                (WM_CLOSE, 0)
+            };
+            eprintln!("picker system close {message:#x} {param:#x}");
+            return owns(hwnd) && unsafe { PostMessageW(hwnd, message, param, 0) != 0 };
+        }
         return key(0x1b, 0x01);
     }
     // Directory contents arrive asynchronously. Let the new window process

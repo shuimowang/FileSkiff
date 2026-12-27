@@ -392,6 +392,22 @@ pub(super) struct Identity {
 }
 
 impl Identity {
+    // A brokered file dialog (e.g. Chrome) can belong to another process.
+    // Pin the actual owner, never a process name or whichever browser is open.
+    pub(super) fn capture(hwnd: HWND) -> Option<Self> {
+        let mut pid = 0;
+        let tid = unsafe { GetWindowThreadProcessId(hwnd, &mut pid) };
+        if hwnd.is_null() || tid == 0 || pid == 0 {
+            return None;
+        }
+        Some(Self {
+            hwnd: hwnd as isize,
+            pid,
+            tid,
+            created: process(pid, &Config::default())?.0,
+        })
+    }
+
     pub(super) fn window(self) -> HWND {
         self.hwnd as HWND
     }
@@ -446,6 +462,15 @@ impl Form {
 }
 
 impl Target {
+    pub(super) fn caller(self) -> Option<Identity> {
+        let hwnd = self.owner as HWND;
+        if hwnd.is_null() || !self.exists() || unsafe { GetWindow(self.window(), GW_OWNER) } != hwnd
+        {
+            return None;
+        }
+        Identity::capture(hwnd)
+    }
+
     pub fn window(self) -> HWND {
         self.hwnd as HWND
     }
@@ -654,6 +679,7 @@ impl Target {
         selection: Option<&str>,
         config: &Config,
         fresh: impl Fn() -> bool,
+        caller: Option<Identity>,
     ) -> bool {
         if !fresh() || !self.active() || self.snapshot(config).as_ref() != Some(before) {
             return false;
@@ -686,16 +712,24 @@ impl Target {
         {
             return false;
         }
+        let focus = caller.and_then(|owner| super::focus::prepare(self, owner));
         // Re-read at the last possible point, before handing off a user-selected file.
         if let Some(path) = selection
             && text(self.input as HWND).as_deref() != Some(path)
         {
             return false;
         }
-        if !self.active() || !fresh() {
+        if !fresh() || !self.active() || unsafe { GetDlgItem(self.window(), id) } != button {
             return false;
         }
         let _ = msg(button, BM_CLICK, 0, 0);
+        // Opening a file may legitimately bring up another app. Only cancel
+        // can need an explicit correction after the native dialog disappears.
+        if selection.is_none()
+            && let Some(ticket) = focus
+        {
+            ticket.after_cancel();
+        }
         true
     }
     pub fn fill(self, value: &str) -> bool {
