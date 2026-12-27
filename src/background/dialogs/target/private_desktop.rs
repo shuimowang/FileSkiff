@@ -1,6 +1,6 @@
 //! Live shell test. The only windows it operates on are native dialogs
 //! created on a brand new desktop. The interactive input desktop is untouched.
-use super::super::{AutoGate, Choice, Decision, Pending};
+use super::super::{AutoGate, Choice, Decision, Pending, veil::Guard};
 use super::*;
 use std::{
     cell::RefCell,
@@ -75,6 +75,25 @@ unsafe extern "system" fn tick(_: HWND, _: u32, _: usize, _: u32) {
 fn edit_guards(original: &Snapshot, cfg: &Config) -> bool {
     let target = original.target;
     let now = Instant::now();
+    let mut blank = original.clone();
+    blank.folder = None;
+    let mut loading = AutoGate::default();
+    let later = |ms| now + Duration::from_millis(ms);
+    if loading.ready(target, None, now)
+        || loading.ready(target, Some(&blank), later(32))
+        || loading.ready(target, Some(original), later(64))
+        || !loading.ready(target, Some(original), later(96))
+        || loading.ready(target, Some(original), later(128))
+    {
+        return false;
+    }
+    let mut expired = AutoGate::default();
+    if expired.ready(target, None, now)
+        || expired.ready(target, Some(original), later(500))
+        || !expired.handled(target)
+    {
+        return false;
+    }
     let mut editing = AutoGate::default();
     let mut interrupted = AutoGate::default();
     if editing.observe(original, now) || interrupted.observe(original, now) {
@@ -100,7 +119,7 @@ fn edit_guards(original: &Snapshot, cfg: &Config) -> bool {
         return false;
     }
     let mut stale = Pending {
-        _picker_lifetime: Default::default(),
+        picker_lifetime: Default::default(),
         before: original.clone(),
         reply: std::sync::mpsc::channel().1,
         choice: Some(Choice {
@@ -115,6 +134,27 @@ fn edit_guards(original: &Snapshot, cfg: &Config) -> bool {
         && set_text(edit, &original.text)
         && target.snapshot(cfg).as_ref() == Some(original)
 }
+
+// WS_VISIBLE stays set when the dialog is transparent. Check what Windows
+// actually applied, independently of the production guard's bookkeeping.
+fn hidden(host: Target) -> bool {
+    let h = host.window();
+    let mut alpha = u8::MAX;
+    let mut flags = 0;
+    host.exists()
+        && unsafe {
+            IsWindowVisible(h) == 0
+                || (GetLayeredWindowAttributes(h, null_mut(), &mut alpha, &mut flags) != 0
+                    && flags & LWA_ALPHA != 0
+                    && alpha == 0)
+        }
+}
+
+fn unmasked(host: Target) -> bool {
+    host.alive()
+        && unsafe { GetWindowLongW(host.window(), GWL_EXSTYLE) as u32 & WS_EX_LAYERED == 0 }
+}
+
 fn test_tick(case: &mut Case) {
     if case.ticks > 42 {
         eprintln!("failed step {}: {}", case.step, case.failure);
@@ -224,7 +264,7 @@ fn test_tick(case: &mut Case) {
         let mut manual = AutoGate::default();
         // The manual shortcut must suppress a later auto-open on the same HWND.
         assert_eq!(manual.poll_delay(false, false, None, true), 0);
-        assert_eq!(manual.poll_delay(false, true, None, true), 90);
+        assert_eq!(manual.poll_delay(false, true, None, true), 16);
         assert_eq!(manual.poll_delay(false, true, Some(target), true), 90);
         manual.consume(target);
         assert_eq!(manual.poll_delay(false, true, Some(target), true), 900);
@@ -275,7 +315,7 @@ fn test_tick(case: &mut Case) {
             return;
         }
         let mut delayed = Pending {
-            _picker_lifetime: Default::default(),
+            picker_lifetime: Default::default(),
             before: snapshot.clone(),
             reply: std::sync::mpsc::channel().1,
             choice: Some(Choice {
@@ -301,8 +341,22 @@ fn test_tick(case: &mut Case) {
             };
             ok
         } else {
+            // Also exercise restoration without starting GPUI. A failed
+            // handoff must leave a usable dialog, with its contents intact.
+            let guard = Guard::acquire(target, std::process::id());
+            if guard.is_none() || !hidden(target) {
+                case.failure = "Native dialog remained visible".into();
+                case.ticks = 99;
+                return;
+            }
+            drop(guard);
             expected.to_owned()
         };
+        if !unmasked(target) || target.snapshot(&cfg).as_ref() != Some(&snapshot) {
+            case.failure = "Native dialog was not restored intact".into();
+            case.ticks = 99;
+            return;
+        }
         let decision = if cancel {
             Decision::Cancel
         } else {
@@ -359,7 +413,7 @@ fn test_tick(case: &mut Case) {
             });
         }
         let mut pending = Pending {
-            _picker_lifetime: Default::default(),
+            picker_lifetime: Default::default(),
             before: snapshot,
             reply: std::sync::mpsc::channel().1,
             choice: Some(Choice {
@@ -604,7 +658,12 @@ fn three_shell_dialogs() {
 // GPUI handles key-down events in the message loop before dispatch. Post to
 // the sole test HWND on the private desktop, without focusing it or calling
 // SendInput. The process handle stays open so a reused PID cannot pass.
-fn drive_gpui(process: windows_sys::Win32::Foundation::HANDLE, kind: Kind, cancel: bool) -> bool {
+fn drive_gpui(
+    process: windows_sys::Win32::Foundation::HANDLE,
+    kind: Kind,
+    cancel: bool,
+    on_ready: impl FnOnce() -> bool,
+) -> bool {
     use windows_sys::Win32::{
         Foundation::WAIT_TIMEOUT,
         System::Threading::{GetProcessId, WaitForSingleObject},
@@ -641,6 +700,9 @@ fn drive_gpui(process: windows_sys::Win32::Foundation::HANDLE, kind: Kind, cance
         }
         std::thread::sleep(Duration::from_millis(25));
     };
+    if !on_ready() {
+        return false;
+    }
     let key = |vk, scan: isize| unsafe {
         let bits = 1 | (scan << 16);
         owns(hwnd)
@@ -766,8 +828,18 @@ fn call_picker(case: &Case, expected: &str, before: &Snapshot, cancel: bool) -> 
         OwnedHandle::from_raw_handle(pi.hProcess)
     };
     drop((result, input, error));
-    let ok = drive_gpui(process.as_raw_handle(), case.kind, cancel)
-        && unsafe { WaitForSingleObject(process.as_raw_handle(), 18500) == WAIT_OBJECT_0 };
+    // A non-input desktop cannot exercise foreground transfer. Pair the two
+    // real HWNDs here only after GPUI responds, keeping the guard through exit.
+    let host = before.target;
+    let mut guard = None;
+    let ok = drive_gpui(process.as_raw_handle(), case.kind, cancel, || {
+        if !unmasked(host) {
+            return false;
+        }
+        guard = Guard::acquire(host, std::process::id());
+        guard.is_some() && hidden(host)
+    }) && unsafe { WaitForSingleObject(process.as_raw_handle(), 18500) == WAIT_OBJECT_0 };
+    drop(guard);
     if !ok {
         unsafe {
             TerminateProcess(process.as_raw_handle(), 3);

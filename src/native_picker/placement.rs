@@ -1,5 +1,5 @@
-//! Position only the FileSkiff window. If the picker dies at any point, the
-//! caller's original dialog remains visible and able to receive input.
+//! Fit FileSkiff to the caller's monitor. The resident owns the native
+//! dialog's temporary visibility guard, independently of the GPUI process.
 use crate::i18n::t;
 use gpui::{Bounds, DisplayId, Pixels, Window, point, px, size};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -51,7 +51,7 @@ pub(super) struct Target {
 // Foreground input and stacking order are independent. In particular after
 // detaching thread input the keyboard can be in FileSkiff while the native
 // dialog still covers the picker. Raise only our own active, non-topmost
-// window once. The original stays untouched and remains the fallback.
+// window once. The resident also verifies the original is masked.
 fn reveal_picker(child: HWND, host: HWND) -> bool {
     unsafe {
         if child.is_null()
@@ -87,7 +87,7 @@ fn reveal_picker(child: HWND, host: HWND) -> bool {
             x: common.left.midpoint(common.right),
             y: common.top.midpoint(common.bottom),
         };
-        GetAncestor(WindowFromPoint(point), GA_ROOT) != host && GetForegroundWindow() == child
+        GetAncestor(WindowFromPoint(point), GA_ROOT) == child && GetForegroundWindow() == child
     }
 }
 

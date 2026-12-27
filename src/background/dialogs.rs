@@ -1,6 +1,7 @@
 //! FileSkiff front end for supported Windows file dialogs. A separate, low-overhead message loop
 //! keeps a blocked third-party window away from the tray and monitor threads.
 mod target;
+mod veil;
 use super::{Options, Profile};
 use std::{
     env,
@@ -14,6 +15,8 @@ use std::{
     time::{Duration, Instant},
 };
 use target::{Kind, Snapshot, Target};
+#[cfg(not(test))]
+pub(crate) use veil::restore_on_disconnect;
 use windows_sys::Win32::{
     Foundation::HWND,
     System::Threading::{CREATE_NO_WINDOW, GetCurrentThreadId},
@@ -169,6 +172,7 @@ static HANDLED: std::sync::Mutex<Vec<Target>> = std::sync::Mutex::new(Vec::new()
 struct AutoGate {
     seen: Vec<Target>,
     candidate: Option<(Snapshot, Instant)>,
+    warming: Option<(Target, Instant, Option<String>)>,
 }
 
 impl AutoGate {
@@ -178,6 +182,7 @@ impl AutoGate {
 
     fn consume(&mut self, target: Target) {
         self.candidate = None;
+        self.warming = None;
         if !self.handled(target) {
             self.seen.retain(|t| t.exists());
             self.seen.push(target);
@@ -185,10 +190,52 @@ impl AutoGate {
     }
 
     fn interrupt(&mut self) {
+        if let Some((target, _, _)) = self.warming.take() {
+            self.consume(target);
+        }
         if let Some((before, _)) = self.candidate.take() {
             // Once the user switches away, leave the original dialog manual.
             self.consume(before.target);
         }
+    }
+
+    // A browser may populate its address and filter after showing the edit.
+    // Never mark a blank first frame as handled. Once there is a usable
+    // snapshot, changes are user input and the normal strict checks win.
+    fn ready(&mut self, target: Target, snapshot: Option<&Snapshot>, at: Instant) -> bool {
+        if self.handled(target) {
+            return false;
+        }
+        if let Some((old, _, _)) = self.warming.as_ref()
+            && !old.same_dialog(target)
+        {
+            self.interrupt();
+        }
+        if let Some((_, started, text)) = self.warming.as_ref()
+            && (at.saturating_duration_since(*started) >= Duration::from_millis(320)
+                || text
+                    .as_ref()
+                    .zip(snapshot)
+                    .is_some_and(|(s, cur)| s != &cur.text))
+        {
+            self.consume(target);
+            return false;
+        }
+        if let Some(s) = snapshot
+            && s.pick_options().is_some()
+        {
+            self.warming = None;
+            return self.observe(s, at);
+        }
+        if self.candidate.is_some() {
+            self.consume(target);
+        } else {
+            let (_, _, text) = self.warming.get_or_insert((target, at, None));
+            if text.is_none() {
+                *text = snapshot.map(|s| s.text.clone());
+            }
+        }
+        false
     }
 
     // A settled dialog needs only foreground notifications and its
@@ -205,6 +252,11 @@ impl AutoGate {
         }
         if !candidate {
             return 0;
+        }
+        // Chrome can foreground a still-invisible dialog while it builds its
+        // controls. Look again next frame, not a whole 90 ms after it appears.
+        if self.candidate.is_some() || self.warming.is_some() || (auto && current.is_none()) {
+            return 16;
         }
         if current.is_none_or(|t| auto && !self.handled(t)) {
             90
@@ -231,7 +283,7 @@ impl AutoGate {
             self.consume(now.target);
             return false;
         }
-        if at.saturating_duration_since(*since) < Duration::from_millis(80) {
+        if at.saturating_duration_since(*since) < Duration::from_millis(16) {
             return false;
         }
         self.consume(now.target);
@@ -249,11 +301,13 @@ struct Choice {
     child: u32,
     finished: Instant,
 }
-type Lease = OnceLock<std::process::ChildStdin>;
+// The resident holds both until the native button has been dispatched. An
+// invalid result or a crashed child drops the guard without pressing a button.
+type Lease = OnceLock<(veil::Guard, std::process::ChildStdin)>;
 struct Pending {
     // Drop closes only the pipe of the picker spawned for this request.
     // The waiter has a weak reference so a dead owner cannot strand a window.
-    _picker_lifetime: Arc<Lease>,
+    picker_lifetime: Arc<Lease>,
     before: Snapshot,
     reply: mpsc::Receiver<Option<Choice>>,
     choice: Option<Choice>,
@@ -263,7 +317,12 @@ impl Pending {
     // Keep the result only over this narrowly bounded focus transition.
     fn waiting(&mut self, config: &Config) -> bool {
         let original = self.before.target;
-        if !original.exists() {
+        if !original.exists()
+            || self
+                .picker_lifetime
+                .get()
+                .is_some_and(|(guard, _)| !guard.valid())
+        {
             return false;
         }
         if self.choice.is_none() {
@@ -352,7 +411,7 @@ pub(crate) fn remember_picker_pair(child: isize, host: isize) -> bool {
     {
         return false;
     }
-    PRESENTED.set((child, original.target)).is_ok()
+    veil::presented(original.target.window()) && PRESENTED.set((child, original.target)).is_ok()
 }
 
 pub(crate) fn return_picker_focus() {
@@ -407,25 +466,28 @@ fn picker(before: &Snapshot, roots: &[String], id: usize, owner: Weak<Lease>) ->
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
-    if !before.target.active()
-        || before.target.snapshot(&Config::default()).as_ref() != Some(before)
-        || !before.target.active()
-    {
+    // The gate already observed a stable snapshot. Keep the last full
+    // validation, but do it behind the veil instead of delaying the handoff.
+    if !before.target.active() || !veil::supported(before.target.window()) {
         return None;
     }
     let mut child = cmd.spawn().ok()?;
     let lease = child.stdin.take()?;
-    if let Some(owner) = owner.upgrade() {
-        owner.set(lease).ok()?;
-    } else {
+    let pid = child.id();
+    let Some(guard) = veil::Guard::acquire(before.target, pid) else {
         drop(lease);
         let _ = child.wait();
         return None;
+    };
+    owner.upgrade()?.set((guard, lease)).ok()?;
+    if before.target.snapshot(&Config::default()).as_ref() != Some(before)
+        || !before.target.active()
+    {
+        return None;
     }
     unsafe {
-        AllowSetForegroundWindow(child.id());
+        AllowSetForegroundWindow(pid);
     }
-    let pid = child.id();
     // A direct one-path reply is bounded even for Windows extended paths.
     let mut reply = vec![];
     const MAX_RECEIPT: u64 = 256 * 1024;
@@ -516,7 +578,7 @@ fn launch_picker(before: Snapshot, roots: &[String], id: usize) -> Option<Pendin
         })
         .ok()?;
     Some(Pending {
-        _picker_lifetime: lifetime,
+        picker_lifetime: lifetime,
         before,
         reply,
         choice: None,
@@ -594,8 +656,10 @@ fn run(config: Config, roots: Vec<String>, ready: mpsc::SyncSender<u32>) {
                 }
                 // Keep trying while a foreground #32770 finishes creating its controls.
                 // Target::probe still checks visibility, enabled state and identity before
-                // registering either key. Unrelated dialogs stop after 40 attempts.
-                let candidate = pending.is_none() && probes < 40 && target::is_dialog(h);
+                // registering either key. Unrelated dialogs stop after a bounded initial scan.
+                let candidate = pending.is_none()
+                    && probes < if config.auto { 80 } else { 40 }
+                    && target::is_dialog(h);
                 if !candidate || current.is_some_and(|t| !t.active()) {
                     gate.interrupt();
                     keys = None;
@@ -613,12 +677,15 @@ fn run(config: Config, roots: Vec<String>, ready: mpsc::SyncSender<u32>) {
                     }
                     if let Some(dialog) = current {
                         if config.auto && !gate.handled(dialog) {
-                            if let Some(snapshot) = dialog.snapshot(&config) {
-                                if dialog.active() && gate.observe(&snapshot, Instant::now()) {
-                                    pending = launch_picker(snapshot, &roots, 102);
-                                }
-                            } else {
-                                gate.consume(dialog);
+                            let sample = dialog.snapshot(&config);
+                            if dialog.active()
+                                && gate.ready(dialog, sample.as_ref(), Instant::now())
+                            {
+                                pending = sample.and_then(|s| launch_picker(s, &roots, 102));
+                            } else if sample.is_none() && gate.warming.is_some() {
+                                // The controls themselves can be rebuilt at startup.
+                                current = None;
+                                keys = None;
                             }
                         }
                         if pending.is_some() {
@@ -627,7 +694,13 @@ fn run(config: Config, roots: Vec<String>, ready: mpsc::SyncSender<u32>) {
                         }
                     }
                 }
-                let delay = gate.poll_delay(pending.is_some(), candidate, current, config.auto);
+                // After the first 48 frames, back off on unrelated or slow
+                // dialogs. Never keep a discovery timer when nothing is open.
+                let delay = if candidate && current.is_none() && probes >= 48 {
+                    90
+                } else {
+                    gate.poll_delay(pending.is_some(), candidate, current, config.auto)
+                };
                 if delay != interval {
                     if timer != 0 {
                         KillTimer(null_mut(), timer);

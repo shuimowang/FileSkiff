@@ -497,6 +497,7 @@ fn watch_caller() -> Result<()> {
             }
             drop(pipe);
             if direct_dialog() {
+                crate::background::restore_on_disconnect();
                 return_native()
             }
             fail("caller_closed", "The caller closed the picker input pipe.");
