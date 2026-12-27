@@ -2,11 +2,19 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[下載 FileSkiff.exe · Windows x64 · 28.68 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.136/FileSkiff.exe) · [2.0.0-preview.136 版本說明](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.136) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.136/SHA256SUMS.txt)
+[下載 FileSkiff.exe · Windows x64 · 28.72 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.142/FileSkiff.exe) · [2.0.0-preview.142 版本說明](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.142) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.142/SHA256SUMS.txt)
 
 青嶼是以 Rust 和 GPUI 開發的 Windows 檔案管理器。按 **Ctrl+F** 尋找檔案，按 **空白鍵** 確認內容，再用 **F3** 開啟暫存欄。先收集散落在各資料夾的檔案，選好目的地後再一起複製。
 
-## 本次更新 · 2.0.0-preview.136
+## 本次更新 · 2.0.0-preview.142
+
+- **桌面空白鍵預覽。** 在青嶼桌面或對應的資料夾中選取檔案，按 **空白鍵**，預覽視窗就會顯示在最前方。視窗遭到遮擋或最小化時，回到桌面再按空白鍵即可叫回同一個預覽視窗。如果載入期間切換了應用程式，鍵盤焦點會留在新視窗。
+- **檔案選擇視窗。** 開啟「設定 → 系統整合 → 用青嶼選擇檔案」後，青嶼會提早辨識支援的對話方塊，避免同時顯示兩個視窗。部分應用程式的「另存新檔」視窗仍可能短暫出現。按 **F12** 可切回原來的 Windows 對話方塊。
+- **取消後回到原應用程式。** 修正了關閉檔案選擇視窗時可能沒有回應的問題。按右上角的 **×**、按「取消」或按 **Esc** 後，青嶼會等原視窗恢復可用，再交還焦點。若已切換到其他應用程式或出現新提示，青嶼會停止嘗試還原焦點。
+
+## 常用操作範例
+
+*以下兩張畫面擷取自 preview.136。*
 
 ### 選取檔案時同時搜尋多個磁碟機
 
@@ -60,9 +68,9 @@
 2. 此預覽版**尚未簽署**，Windows 可能顯示「未知的發行者」。在 PowerShell 執行 `Get-FileHash .\FileSkiff.exe -Algorithm SHA256`，即可與下方的雜湊值比對。
 3. 初次啟動時，可選擇啟用青嶼桌面，或將 `fileskiff` 加入使用者 PATH。之後可按側邊欄底部的「設定」或按 **F10** 調整。語言預設跟隨系統，支援繁體中文、簡體中文、英文、日文和韓文。
 
-**FileSkiff.exe 2.0.0-preview.136 的 SHA-256**
+**FileSkiff.exe 2.0.0-preview.142 的 SHA-256**
 
-`b2c1ebc8663c199f85b53d588340f3bc55e90fe56c75008098cc370ea9c159be`
+`bf342dd4adaad6c1bd8fd2aeb8872b3e0cd932f17f70cca59d65d1ea8a831c14`
 
 ## 資料夾監看
 
@@ -197,6 +205,8 @@
 
 ## 青嶼桌面
 
+預覽視窗在最前方時，按 **← / →** 切換檔案，按 **空白鍵** 或 **Esc** 關閉預覽。桌面上原先選取的項目會維持選取狀態。
+
 從「設定 → 青嶼桌面」啟用後，在桌面空白處按右鍵，選擇「對應資料夾」。按 **＋** 新增分頁，拖曳檔案時停留在分頁上即可切換。在青嶼桌面的資料夾間拖曳時，同一磁碟區預設移動，跨磁碟區預設複製。按住 **Ctrl** 複製或 **Shift** 移動。
 
 元件會直接顯示實際檔案。關閉分頁只會移除對應，重新命名和刪除則會改動原始檔案。按兩下空白處可隱藏或顯示圖示和元件。選取「恢復 Windows 桌面」後，在桌面空白處或通知區域圖示上按右鍵並選取「恢復青嶼桌面」即可返回。Windows 11 可能需要先選取「顯示其他選項」。
@@ -234,7 +244,7 @@ fileskiff --query active --json
 請在 Windows x64 安裝 [Rust stable MSVC](https://rustup.rs/)、Visual Studio Build Tools 的「使用 C++ 的桌面開發」工作負載和 Windows SDK，然後在開發人員 PowerShell 執行以下命令。
 
 ```powershell
-git clone --branch v2.0.0-preview.136 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.142 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1

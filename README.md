@@ -2,11 +2,19 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[Download FileSkiff.exe · Windows x64 · 28.68 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.136/FileSkiff.exe) · [2.0.0-preview.136 release notes](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.136) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.136/SHA256SUMS.txt)
+[Download FileSkiff.exe · Windows x64 · 28.72 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.142/FileSkiff.exe) · [2.0.0-preview.142 release notes](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.142) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.142/SHA256SUMS.txt)
 
 FileSkiff is a Windows file manager built with Rust and GPUI. Find a file with **Ctrl+F**, press **Space** to check its contents, then drag it onto the **F3** shelf. Collect files from several folders before choosing where to copy them.
 
-## What’s new in 2.0.0-preview.136
+## What’s new in 2.0.0-preview.142
+
+- **Desktop previews.** Select a file on FileSkiff Desktop or in a mapped folder and press **Space** to bring its preview to the front. If the window is covered or minimized, press Space again from the desktop to bring back the same window. If you switch apps while the preview loads, keyboard focus stays with the app you switched to.
+- **File picker.** With **Settings → Integration → Choose with FileSkiff** enabled, FileSkiff recognizes supported dialogs earlier to avoid showing two windows at once. You may still see a brief flash of the Windows Save As dialog in some apps. Press **F12** in the picker to return to the original Windows dialog.
+- **Returning to the calling app.** Fixed a hang when closing the picker. When you click **×** or **Cancel**, or press **Esc**, FileSkiff waits briefly for the original window to accept input before handing focus back. It stops if you switch apps or another prompt appears.
+
+## Everyday workflows
+
+*The next two screenshots show preview.136.*
 
 ### Search several drives in the file picker
 
@@ -60,9 +68,9 @@ To browse an archive on double-click, choose FileSkiff for its format in **Windo
 2. This preview build is **unsigned**. Windows may identify the publisher as unknown. Run `Get-FileHash .\FileSkiff.exe -Algorithm SHA256` in PowerShell and compare the result with the checksum below.
 3. The first-run wizard offers FileSkiff Desktop and a `fileskiff` command on your user PATH. Both are optional. Open Settings at the bottom of the sidebar or press **F10** to revisit them. The interface follows Windows by default and supports English, Simplified Chinese, Traditional Chinese, Japanese and Korean.
 
-**SHA-256 for FileSkiff.exe · 2.0.0-preview.136**
+**SHA-256 for FileSkiff.exe · 2.0.0-preview.142**
 
-`b2c1ebc8663c199f85b53d588340f3bc55e90fe56c75008098cc370ea9c159be`
+`bf342dd4adaad6c1bd8fd2aeb8872b3e0cd932f17f70cca59d65d1ea8a831c14`
 
 ## Folder monitoring
 
@@ -197,6 +205,8 @@ Totals use logical file lengths, including hidden files. Disk space actually use
 
 ## FileSkiff Desktop
 
+With the preview in front, use **← / →** to browse files. Press **Space** or **Esc** to close it and keep your desktop selection.
+
 Enable **Settings → FileSkiff Desktop**, right-click an empty area of the desktop and choose **Map folder**. Use **+** to add a tab. While dragging files, hover over a tab to switch folders. On the desktop, dragging between folders moves on the same volume and copies across volumes. Hold **Ctrl** to copy or **Shift** to move.
 
 Mapped folders show real files. Closing a tab removes its mapping. Renaming or deleting an item changes the original. Double-click empty space to hide or show desktop icons and widgets. After choosing **Restore Windows desktop**, right-click the desktop or tray icon and select **Restore FileSkiff desktop** to return. On Windows 11, look under **Show more options**.
@@ -234,7 +244,7 @@ Closing the last window leaves FileSkiff in the tray so monitoring can continue.
 On Windows x64, install [stable Rust with the MSVC toolchain](https://rustup.rs/), the Visual Studio Build Tools **Desktop development with C++** workload and the Windows SDK. Run these commands in Developer PowerShell.
 
 ```powershell
-git clone --branch v2.0.0-preview.136 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.142 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1

@@ -2,11 +2,19 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[FileSkiff.exe 다운로드 · Windows x64 · 28.68 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.136/FileSkiff.exe) · [2.0.0-preview.136 릴리스 노트](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.136) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.136/SHA256SUMS.txt)
+[FileSkiff.exe 다운로드 · Windows x64 · 28.72 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.142/FileSkiff.exe) · [2.0.0-preview.142 릴리스 노트](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.142) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.142/SHA256SUMS.txt)
 
 FileSkiff는 Rust와 GPUI로 만든 Windows 파일 관리자입니다. **Ctrl+F**로 파일을 찾고 **스페이스바**로 내용을 확인하세요. 여러 폴더에 흩어진 파일은 **F3**으로 연 임시 목록에 모아 두었다가 대상 폴더를 정한 뒤 한꺼번에 복사할 수 있습니다.
 
-## 2.0.0-preview.136의 주요 변경 사항
+## 2.0.0-preview.142의 주요 변경 사항
+
+- **바탕 화면 미리 보기**　FileSkiff 바탕 화면이나 연결된 폴더에서 파일을 선택하고 **스페이스바**를 누르면 미리 보기 창이 앞으로 나옵니다. 창이 가려지거나 최소화되면 바탕 화면에서 스페이스바를 다시 눌러 같은 창을 불러올 수 있습니다. 미리 보기를 불러오는 동안 다른 앱으로 전환하면 키보드 포커스는 그 앱에 남습니다.
+- **파일 선택 창**　**설정 → 시스템 통합 → FileSkiff로 선택**을 켜면 지원되는 대화 상자를 더 일찍 감지해 두 창이 겹쳐 뜨는 현상을 줄입니다. 일부 앱에서는 Windows의 ‘다른 이름으로 저장’ 창이 잠깐 보일 수 있습니다. 선택 창에서 **F12**를 누르면 원래 Windows 대화 상자로 돌아갑니다.
+- **취소 후 원래 앱으로 돌아가기**　파일 선택 창을 닫을 때 응답이 멈추는 문제를 수정했습니다. 오른쪽 위의 **×** 또는 **취소**를 클릭하거나 **Esc**를 누르면 원래 창이 입력을 받을 수 있을 때까지 잠시 기다렸다가 포커스를 돌려줍니다. 다른 앱으로 전환하거나 새 확인 창이 뜨면 포커스를 돌려주는 동작을 중단합니다.
+
+## 자주 쓰는 기능
+
+*다음 두 화면은 preview.136에서 캡처했습니다.*
 
 ### 파일을 고르면서 여러 드라이브 검색하기
 
@@ -60,9 +68,9 @@ FileSkiff를 종료한 뒤에도 바로 열기 설정은 유지됩니다. 스위
 2. 이 미리 보기 버전은 **디지털 서명이 없습니다**. Windows에서 게시자를 알 수 없다는 메시지가 표시될 수 있습니다. PowerShell에서 `Get-FileHash .\FileSkiff.exe -Algorithm SHA256`을 실행하고 아래 해시와 비교하세요.
 3. 처음 시작할 때 FileSkiff 바탕 화면을 켜거나 사용자 PATH에 `fileskiff`를 추가할 수 있습니다. 두 설정 모두 나중에 사이드바 아래의 설정 또는 **F10**으로 변경할 수 있습니다. 표시 언어는 기본적으로 시스템을 따르며 한국어, 영어, 일본어, 중국어 간체와 번체를 지원합니다.
 
-**FileSkiff.exe 2.0.0-preview.136의 SHA-256**
+**FileSkiff.exe 2.0.0-preview.142의 SHA-256**
 
-`b2c1ebc8663c199f85b53d588340f3bc55e90fe56c75008098cc370ea9c159be`
+`bf342dd4adaad6c1bd8fd2aeb8872b3e0cd932f17f70cca59d65d1ea8a831c14`
 
 ## 폴더 감시
 
@@ -197,6 +205,8 @@ FileSkiff를 종료한 뒤에도 바로 열기 설정은 유지됩니다. 스위
 
 ## FileSkiff 바탕 화면
 
+미리 보기 창이 앞에 있을 때 **← / →**로 파일을 전환하세요. **스페이스바**나 **Esc**로 미리 보기를 닫아도 바탕 화면에서 선택한 항목은 그대로 유지됩니다.
+
 **설정 → FileSkiff 바탕 화면**에서 기능을 켜고 바탕 화면의 빈 공간을 마우스 오른쪽 단추로 클릭해 **폴더 연결**을 선택하세요. **＋**로 탭을 추가하고 파일을 드래그할 때 탭 위에 잠시 머무르면 해당 폴더로 전환됩니다. 바탕 화면의 폴더 사이에서 드래그하면 같은 볼륨에서는 이동하고 다른 볼륨에서는 복사합니다. **Ctrl**로 복사, **Shift**로 이동을 지정할 수 있습니다.
 
 탭을 닫으면 연결만 해제됩니다. 이름 변경과 삭제는 실제 파일에 적용됩니다. 빈 공간을 두 번 클릭하면 아이콘과 위젯을 숨기거나 다시 표시할 수 있습니다. **Windows 바탕 화면 복원**을 선택했다면 바탕 화면이나 트레이 아이콘의 오른쪽 클릭 메뉴에서 **FileSkiff 바탕 화면 복원**을 선택하세요. Windows 11에서는 먼저 **추가 옵션 표시**를 선택해야 할 수 있습니다.
@@ -234,7 +244,7 @@ fileskiff --query active --json
 Windows x64에 [Rust stable MSVC](https://rustup.rs/), Visual Studio Build Tools의 **C++를 사용한 데스크톱 개발** 워크로드와 Windows SDK를 설치합니다. 개발자 PowerShell에서 다음 명령을 실행하세요.
 
 ```powershell
-git clone --branch v2.0.0-preview.136 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.142 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1

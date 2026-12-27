@@ -2,11 +2,19 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[下载 FileSkiff.exe · Windows x64 · 28.68 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.136/FileSkiff.exe) · [2.0.0-preview.136 发布说明](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.136) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.136/SHA256SUMS.txt)
+[下载 FileSkiff.exe · Windows x64 · 28.72 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.142/FileSkiff.exe) · [2.0.0-preview.142 发布说明](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.142) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.142/SHA256SUMS.txt)
 
 青屿把文件搜索、预览和整理放在同一个 Windows 窗口里。按 **Ctrl+F** 找文件，按 **空格** 看内容，用 **F3** 把散落在不同目录的项目放到暂存栏，最后选好目标文件夹再一起复制。
 
-## 本次更新 · 2.0.0-preview.136
+## 本次更新 · 2.0.0-preview.142
+
+- **桌面空格预览。** 在青屿桌面或映射文件夹里选中一个文件，按 **空格**，预览会在前台打开。窗口被挡住或最小化时，回到桌面再按空格即可唤回同一个预览。如果加载期间切换了应用，青屿会保留新应用的键盘焦点。
+- **文件选择窗口。** 开启「设置 → 系统集成 → 用青屿选择文件」后，青屿会提前识别支持的文件框，避免两个窗口同时显示。部分应用的「另存为」窗口仍可能短暂闪现。在选择器里按 **F12** 可以切回原来的 Windows 窗口。
+- **取消后回到原应用。** 修复了关闭选择器时可能卡住的问题。点右上角 **×**、点「取消」或按 **Esc** 后，青屿会等发起请求的窗口恢复可用，再交还焦点。若你已切换应用或出现其他提示，青屿会停止尝试恢复焦点。
+
+## 常用操作示例
+
+*以下两张实机图拍摄于 preview.136。*
 
 ### 选文件时直接搜多个盘
 
@@ -60,9 +68,9 @@
 2. 此预览版未签名，Windows 可能提示「未知发布者」。可用 PowerShell 运行 `Get-FileHash .\FileSkiff.exe -Algorithm SHA256`，与下方校验值核对。
 3. 首次向导可选择启用青屿桌面、将 `fileskiff` 加入用户 PATH。也可以先跳过，之后点侧栏底部的「设置」或按 **F10**。语言默认跟随系统，支持简体中文、繁体中文、英语、日语和韩语。
 
-**2.0.0-preview.136 · SHA-256**
+**2.0.0-preview.142 · SHA-256**
 
-`b2c1ebc8663c199f85b53d588340f3bc55e90fe56c75008098cc370ea9c159be`
+`bf342dd4adaad6c1bd8fd2aeb8872b3e0cd932f17f70cca59d65d1ea8a831c14`
 
 ## 文件夹监控
 
@@ -197,6 +205,8 @@
 
 ## 青屿桌面
 
+预览窗口在前台时，按 **← / →** 切换文件，按 **空格** 或 **Esc** 关闭预览。桌面上原先选中的项目仍会保留。
+
 在「设置 → 青屿桌面」启用后，右键桌面空白处选择「映射文件夹」。用 **＋** 添加标签，把文件拖到标签上并停留即可切换目标。桌面内跨目录拖放时，同卷默认移动，跨卷默认复制。可按 **Ctrl** 强制复制或 **Shift** 强制移动。
 
 组件映射到实际文件夹，重命名和删除会作用于原文件。关闭标签只移除映射。双击空白处可隐藏或显示图标和组件。切换到「恢复 Windows 桌面」后，在桌面空白处或托盘图标上右键选择「恢复青屿桌面」即可返回。Windows 11 可能需先点「显示更多选项」。
@@ -234,7 +244,7 @@ fileskiff --query active --json
 在 Windows x64 安装 [Rust stable MSVC](https://rustup.rs/)、Visual Studio Build Tools 的「使用 C++ 的桌面开发」工作负载及 Windows SDK，在开发者 PowerShell 中运行以下命令。
 
 ```powershell
-git clone --branch v2.0.0-preview.136 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.142 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1
