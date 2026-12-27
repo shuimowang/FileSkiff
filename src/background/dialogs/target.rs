@@ -166,16 +166,24 @@ fn child(h: HWND, kind: &str) -> Option<HWND> {
     (!c.is_null()).then_some(c)
 }
 fn controls(h: HWND) -> Vec<HWND> {
-    unsafe extern "system" fn collect(w: HWND, p: LPARAM) -> i32 {
+    children::<false>(h)
+}
+
+fn children<const INITIALIZING: bool>(h: HWND) -> Vec<HWND> {
+    unsafe extern "system" fn collect<const INITIALIZING: bool>(w: HWND, p: LPARAM) -> i32 {
         let values = unsafe { &mut *(p as *mut Vec<HWND>) };
-        if unsafe { IsWindowVisible(w) } != 0 {
+        if INITIALIZING || unsafe { IsWindowVisible(w) } != 0 {
             values.push(w);
         }
         (values.len() < 512) as i32
     }
     let mut values = Vec::new();
     unsafe {
-        EnumChildWindows(h, Some(collect), (&raw mut values) as LPARAM);
+        EnumChildWindows(
+            h,
+            Some(collect::<INITIALIZING>),
+            (&raw mut values) as LPARAM,
+        );
     }
     values
 }
@@ -220,6 +228,24 @@ fn process(pid: u32, config: &Config) -> Option<(u64, String)> {
 
 // Chrome may foreground the dialog before it is visible or enabled.
 // Only the class is needed to keep a bounded discovery timer alive.
+pub(super) fn foreground_dialog(h: HWND) -> bool {
+    #[cfg(test)]
+    {
+        let mut pid = 0;
+        let tid = unsafe { GetWindowThreadProcessId(h, &mut pid) };
+        if tid != 0 && pid == std::process::id() {
+            // A private desktop is not the input desktop. Verify its own
+            // active dialog without activating or switching desktops.
+            let mut info = GUITHREADINFO {
+                cbSize: size_of::<GUITHREADINFO>() as u32,
+                ..Default::default()
+            };
+            return unsafe { GetGUIThreadInfo(tid, &mut info) != 0 && info.hwndActive == h };
+        }
+    }
+    unsafe { GetForegroundWindow() == h }
+}
+
 pub(super) fn is_dialog(h: HWND) -> bool {
     !h.is_null() && class(h) == "#32770"
 }
@@ -357,12 +383,105 @@ fn folder_from_caption(caption: &str) -> Option<String> {
     };
     Path::new(value).is_absolute().then(|| value.to_string())
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct Identity {
+    hwnd: isize,
+    pid: u32,
+    tid: u32,
+    created: u64,
+}
+
+impl Identity {
+    pub(super) fn window(self) -> HWND {
+        self.hwnd as HWND
+    }
+    pub(super) fn exists(self) -> bool {
+        let mut pid = 0;
+        unsafe { GetWindowThreadProcessId(self.window(), &mut pid) == self.tid && pid == self.pid }
+    }
+}
+
+enum Layout {
+    Folder,
+    Classic,
+    Save,
+}
+
+struct Form {
+    pid: u32,
+    tid: u32,
+    ok: HWND,
+    cancel: HWND,
+    input: HWND,
+    address: HWND,
+    filter: HWND,
+    layout: Layout,
+}
+
+impl Form {
+    // A signature alone only permits temporary masking. All actual actions
+    // still require the visible, enabled controls and a recognized caption.
+    fn confirm(self, h: HWND, config: &Config) -> Option<Target> {
+        let caption = text(self.ok)?;
+        let kind = match self.layout {
+            Layout::Folder if folder_action(&caption) => Kind::Folder,
+            Layout::Classic => classic_kind(&caption)?,
+            Layout::Save if classic_kind(&caption) == Some(Kind::Save) => Kind::Save,
+            _ => return None,
+        };
+        Some(Target {
+            hwnd: h as isize,
+            pid: self.pid,
+            tid: self.tid,
+            created: process(self.pid, config)?.0,
+            owner: unsafe { GetWindow(h, GW_OWNER) } as isize,
+            ok: self.ok as isize,
+            cancel: self.cancel as isize,
+            input: self.input as isize,
+            address: self.address as isize,
+            filter: self.filter as isize,
+            kind,
+        })
+    }
+}
+
 impl Target {
     pub fn window(self) -> HWND {
         self.hwnd as HWND
     }
     pub fn probe(h: HWND, config: &Config) -> Option<Self> {
         if !candidate(h) {
+            return None;
+        }
+        Self::inspect::<false>(h)?.confirm(h, config)
+    }
+    // Before WM_SHOWWINDOW the controls already exist, but IsWindowVisible
+    // rejects the entire tree. Inspect class/ID/parent only; don't send
+    // blocking text messages into a UI thread still creating the dialog.
+    pub(super) fn preflight(h: HWND, config: &Config) -> Option<Identity> {
+        if !config.auto
+            || !is_dialog(h)
+            || !foreground_dialog(h)
+            || unsafe { IsIconic(h) != 0 || IsWindowEnabled(h) == 0 }
+        {
+            return None;
+        }
+        let form = Self::inspect::<true>(h)?;
+        let mut pid = 0;
+        let tid = unsafe { GetWindowThreadProcessId(h, &mut pid) };
+        if tid == 0 || (tid, pid) != (form.tid, form.pid) {
+            return None;
+        }
+        Some(Identity {
+            hwnd: h as isize,
+            pid,
+            tid,
+            created: process(pid, config)?.0,
+        })
+    }
+
+    fn inspect<const EARLY: bool>(h: HWND) -> Option<Form> {
+        if h.is_null() {
             return None;
         }
         let mut pid = 0;
@@ -375,23 +494,31 @@ impl Target {
         if class(ok) != "Button" || class(cancel) != "Button" {
             return None;
         }
-        let values = controls(h);
+        let values = children::<EARLY>(h);
         let address = unique(&values, |w| {
             id(w) == ADDRESS && class(w) == "Address Band Root"
         })?;
-        if !values
+        // The shell view starts with control ID 0 and only receives 1121
+        // near first paint. For masking only, recognize the standard common
+        // dialog template plus its address band before the view loads.
+        // A complete, visible shell view is always required for confirmation.
+        let view_ready = values
             .iter()
-            .any(|&w| id(w) == 1121 && class(w) == "SHELLDLL_DefView")
+            .any(|&w| id(w) == 1121 && class(w) == "SHELLDLL_DefView");
+        // Open and folder selection use mutually exclusive input layouts.
+        // Their navigation controls, unlike the edit controls, are shared.
+        if !view_ready
+            && (!EARLY
+                || class(parent(address)) != "ReBarWindow32"
+                || !values.iter().any(|&w| class(w) == "UpBand")
+                || !values.iter().any(|&w| class(w) == "TravelBand"))
         {
             return None;
         }
-        let (kind, input, filter) = if let Some(field) = unique(&values, |w| {
+        let (layout, input, filter) = if let Some(field) = unique(&values, |w| {
             id(w) == FOLDER && class(w) == "Edit" && parent(w) == h
         }) {
-            if !folder_action(&text(ok)?) {
-                return None;
-            }
-            (Kind::Folder, field, null_mut())
+            (Layout::Folder, field, null_mut())
         } else if let Some(field) = unique(&values, |w| {
             id(w) == FILENAME
                 && class(w) == "Edit"
@@ -404,7 +531,7 @@ impl Target {
             })
             .unwrap_or(null_mut());
             // A custom save dialog can also use the classic Win32 layout.
-            (classic_kind(&text(ok)?)?, field, filter)
+            (Layout::Classic, field, filter)
         } else {
             let field = unique(&values, |w| {
                 id(w) == 1001
@@ -420,14 +547,11 @@ impl Target {
                     && unsafe { GetWindowLongW(w, GWL_STYLE) } & 3 == 3
             })
             .unwrap_or(null_mut());
-            if classic_kind(&text(ok)?) != Some(Kind::Save) {
-                return None;
-            }
-            (Kind::Save, field, filter)
+            (Layout::Save, field, filter)
         };
         let style = unsafe { GetWindowLongW(input, GWL_STYLE) };
         if style & (ES_PASSWORD | ES_READONLY | ES_MULTILINE) != 0
-            || unsafe { IsWindowEnabled(input) } == 0
+            || (!EARLY && unsafe { IsWindowEnabled(input) } == 0)
         {
             return None;
         }
@@ -439,27 +563,31 @@ impl Target {
                 }
             }
         }
-        Some(Self {
-            hwnd: h as isize,
+        Some(Form {
             pid,
             tid,
-            created: process(pid, config)?.0,
-            owner: unsafe { GetWindow(h, GW_OWNER) } as isize,
-            ok: ok as isize,
-            cancel: cancel as isize,
-            input: input as isize,
-            address: address as isize,
-            filter: filter as isize,
-            kind,
+            ok,
+            cancel,
+            input,
+            address,
+            filter,
+            layout,
         })
     }
+
+    pub(super) fn identity(self) -> Identity {
+        Identity {
+            hwnd: self.hwnd,
+            pid: self.pid,
+            tid: self.tid,
+            created: self.created,
+        }
+    }
     pub(super) fn same_dialog(self, other: Self) -> bool {
-        (self.hwnd, self.pid, self.tid, self.created)
-            == (other.hwnd, other.pid, other.tid, other.created)
+        self.identity() == other.identity()
     }
     pub(super) fn exists(self) -> bool {
-        let mut pid = 0;
-        unsafe { GetWindowThreadProcessId(self.window(), &mut pid) == self.tid && pid == self.pid }
+        self.identity().exists()
     }
     pub fn active(self) -> bool {
         #[cfg(test)]

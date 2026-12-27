@@ -1,7 +1,7 @@
 //! The native modal still belongs to the caller. Keep its controls and modal
 //! loop alive for validation, but don't leave a second interactive surface
 //! behind the picker. Never change a window already managed by a compositor.
-use super::target::{Target, is_dialog};
+use super::target::{Identity, Target, is_dialog};
 use std::time::{Duration, Instant};
 use windows_sys::{
     Win32::{
@@ -16,7 +16,7 @@ const READY: *const u16 = w!("FileSkiff.Picker.Ready.1");
 const STYLES: u32 = WS_EX_LAYERED | WS_EX_TRANSPARENT;
 
 pub(super) struct Guard {
-    target: Target,
+    target: Identity,
     picker: u32,
     since: Instant,
 }
@@ -45,22 +45,51 @@ pub(super) fn supported(h: HWND) -> bool {
 }
 
 impl Guard {
+    // The resident holds a provisional guard until it has verified the
+    // actual contents. Never use a provisional identity to send input.
+    pub(super) fn begin(identity: Identity) -> Option<Self> {
+        Self::mask(identity, std::process::id(), || {
+            identity.exists() && super::target::foreground_dialog(identity.window())
+        })
+    }
+    pub(super) fn window(&self) -> HWND {
+        self.target.window()
+    }
+
+    pub(super) fn expired(&self, now: Instant) -> bool {
+        now.saturating_duration_since(self.since) >= Duration::from_millis(1200)
+    }
+
+    pub(super) fn handoff(mut self, target: Target, picker: u32) -> Option<Self> {
+        let h = self.window();
+        if self.target != target.identity()
+            || !target.active()
+            || !self.valid()
+            || unsafe { SetPropW(h, OWNER, picker as usize as HANDLE) == 0 }
+        {
+            return None;
+        }
+        self.picker = picker;
+        self.since = Instant::now();
+        self.valid().then_some(self)
+    }
+
     pub(super) fn acquire(target: Target, picker: u32) -> Option<Self> {
+        target.application()?;
+        Self::mask(target.identity(), picker, || target.active())
+    }
+
+    fn mask(target: Identity, picker: u32, active: impl Fn() -> bool) -> Option<Self> {
         let h = target.window();
-        if picker == 0 || !target.active() || target.application().is_none() {
+        if picker == 0 || !active() {
             return None;
         }
         unsafe {
             let style = GetWindowLongW(h, GWL_EXSTYLE) as u32;
-            if !supported(h)
-                || !target.active()
-                || SetPropW(h, OWNER, picker as usize as HANDLE) == 0
-            {
+            if !supported(h) || !active() || SetPropW(h, OWNER, picker as usize as HANDLE) == 0 {
                 return None;
             }
-            if !belongs_to(h, picker)
-                || !target.active()
-                || GetWindowLongW(h, GWL_EXSTYLE) as u32 != style
+            if !belongs_to(h, picker) || !active() || GetWindowLongW(h, GWL_EXSTYLE) as u32 != style
             {
                 if belongs_to(h, picker) {
                     RemovePropW(h, OWNER);
@@ -74,7 +103,7 @@ impl Guard {
                 since: Instant::now(),
             };
             if !belongs_to(h, picker)
-                || !target.active()
+                || !active()
                 || SetLayeredWindowAttributes(h, 0, 0, LWA_ALPHA) == 0
                 || !transparent(h)
             {

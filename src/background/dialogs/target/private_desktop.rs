@@ -55,6 +55,7 @@ struct Case {
     failure: String,
     gate: AutoGate,
     requested: Option<String>,
+    early: Option<std::sync::mpsc::Receiver<(Guard, bool)>>,
 }
 thread_local! {static CURRENT:RefCell<Option<Case>> = const{ RefCell::new(None) };}
 
@@ -185,6 +186,43 @@ fn test_tick(case: &mut Case) {
         language: "en",
     };
     let detected = Target::probe(current, &cfg);
+    if let Some(rx) = case.early.as_ref() {
+        // The guard may arrive during WM_INITDIALOG. Keep it until the
+        // normal probe confirms a complete, visible, interactive layout,
+        // exactly as the resident does. Never bypass the expiry check.
+        let Some(actual) = detected else {
+            case.failure = "waiting for a complete dialog under the preflight mask".into();
+            return;
+        };
+        match rx.try_recv() {
+            Ok((guard, masked_before_show)) => {
+                case.early = None;
+                if guard.window() != current || guard.expired(Instant::now()) || !guard.valid() {
+                    case.failure = "preflight mask did not survive opening".into();
+                    case.ticks = 99;
+                    return;
+                }
+                eprintln!(
+                    "early {:?}: masked_before_visible={masked_before_show}",
+                    case.kind
+                );
+                if !hidden(actual)
+                    || guard.handoff(actual, std::process::id()).is_none()
+                    || !unmasked(actual)
+                {
+                    case.failure = "preflight handoff or recovery".into();
+                    case.ticks = 99;
+                    return;
+                }
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => return,
+            Err(_) => {
+                case.failure = "preflight could not identify the dialog".into();
+                case.ticks = 99;
+                return;
+            }
+        }
+    }
     if scenario("custom") {
         let ok = unsafe { GetDlgItem(current, IDOK) };
         if case.ticks > 3
@@ -489,6 +527,15 @@ fn case(kind: Kind, root: &Path) {
                 failure: String::new(),
                 gate: AutoGate::default(),
                 requested: None,
+                early: if std::env::var_os("FILESKIFF_TEST_EARLY").is_some()
+                    && !scenario("custom")
+                    && !scenario("virtual")
+                    && !scenario("pattern")
+                {
+                    Some(watch_first_frame(kind))
+                } else {
+                    None
+                },
             })
         });
         let owner = CreateWindowExW(
@@ -531,6 +578,56 @@ fn case(kind: Kind, root: &Path) {
         std::process::exit(0);
     }
 }
+// Run the actual structural probe on the same private desktop on a
+// different thread. The timer in the host consumes the guard without
+// blocking the shell's UI thread, then continues the normal picker test.
+fn watch_first_frame(kind: Kind) -> std::sync::mpsc::Receiver<(Guard, bool)> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let tid = unsafe { GetCurrentThreadId() };
+    let desk = unsafe { GetThreadDesktop(tid) } as usize;
+    std::thread::spawn(move || {
+        if unsafe { SetThreadDesktop(desk as _) } == 0 {
+            return;
+        }
+        let cfg = Config {
+            auto: true,
+            scoped: true,
+            test_pid: Some(std::process::id()),
+            ..Default::default()
+        };
+        let start = Instant::now();
+        let mut first = None;
+        let mut visible = None;
+        while start.elapsed() < Duration::from_secs(4) {
+            let mut info = GUITHREADINFO {
+                cbSize: size_of::<GUITHREADINFO>() as u32,
+                ..Default::default()
+            };
+            if unsafe { GetGUIThreadInfo(tid, &mut info) } != 0 && is_dialog(info.hwndActive) {
+                first.get_or_insert(start.elapsed());
+                if unsafe { IsWindowVisible(info.hwndActive) } != 0 {
+                    visible.get_or_insert(start.elapsed());
+                }
+                if let Some(identity) = Target::preflight(info.hwndActive, &cfg) {
+                    let detect = start.elapsed();
+                    if let Some(guard) = Guard::begin(identity) {
+                        let before =
+                            visible.is_none() && unsafe { IsWindowVisible(info.hwndActive) == 0 };
+                        eprintln!(
+                            "early {kind:?}: first={first:?} visible={visible:?} match={detect:?} masked={:?}",
+                            start.elapsed()
+                        );
+                        let _ = tx.send((guard, before));
+                        return;
+                    }
+                }
+            }
+            std::thread::sleep(Duration::from_millis(8));
+        }
+    });
+    rx
+}
+
 fn private(kind: Kind, root: std::path::PathBuf) {
     let name = wide(&format!("FileSkiff.DialogQA.{}", std::process::id()));
     let desktop = unsafe {

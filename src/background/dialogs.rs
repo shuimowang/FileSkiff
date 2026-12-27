@@ -436,7 +436,13 @@ pub(crate) fn return_picker_focus() {
     }
 }
 
-fn picker(before: &Snapshot, roots: &[String], id: usize, owner: Weak<Lease>) -> Option<Choice> {
+fn picker(
+    before: &Snapshot,
+    roots: &[String],
+    id: usize,
+    owner: Weak<Lease>,
+    early: Option<veil::Guard>,
+) -> Option<Choice> {
     let options = before.pick_options()?;
     let mut cmd = Command::new(env::current_exe().ok()?);
     cmd.arg(match before.target.kind {
@@ -468,13 +474,17 @@ fn picker(before: &Snapshot, roots: &[String], id: usize, owner: Weak<Lease>) ->
         .stderr(Stdio::null());
     // The gate already observed a stable snapshot. Keep the last full
     // validation, but do it behind the veil instead of delaying the handoff.
-    if !before.target.active() || !veil::supported(before.target.window()) {
+    if !before.target.active() || (early.is_none() && !veil::supported(before.target.window())) {
         return None;
     }
     let mut child = cmd.spawn().ok()?;
     let lease = child.stdin.take()?;
     let pid = child.id();
-    let Some(guard) = veil::Guard::acquire(before.target, pid) else {
+    let mask = match early {
+        Some(guard) => guard.handoff(before.target, pid),
+        None => veil::Guard::acquire(before.target, pid),
+    };
+    let Some(guard) = mask else {
         drop(lease);
         let _ = child.wait();
         return None;
@@ -555,10 +565,15 @@ fn start(target: Target, config: &Config, roots: &[String], id: usize) -> Option
             return None;
         }
     }
-    launch_picker(target.snapshot(config)?, roots, id)
+    launch_picker(target.snapshot(config)?, roots, id, None)
 }
 
-fn launch_picker(before: Snapshot, roots: &[String], id: usize) -> Option<Pending> {
+fn launch_picker(
+    before: Snapshot,
+    roots: &[String],
+    id: usize,
+    early: Option<veil::Guard>,
+) -> Option<Pending> {
     before.pick_options()?;
     let (tx, reply) = mpsc::channel();
     let listener = unsafe { GetCurrentThreadId() };
@@ -569,7 +584,7 @@ fn launch_picker(before: Snapshot, roots: &[String], id: usize) -> Option<Pendin
     thread::Builder::new()
         .name("file-dialog-result".into())
         .spawn(move || {
-            if tx.send(picker(&args, &roots, id, owner)).is_ok() {
+            if tx.send(picker(&args, &roots, id, owner, early)).is_ok() {
                 // Complete the handoff on the owner's next message, without a timer delay.
                 unsafe {
                     PostThreadMessageW(listener, RESCAN, 0, 0);
@@ -618,6 +633,8 @@ fn run(config: Config, roots: Vec<String>, ready: mpsc::SyncSender<u32>) {
         }
         let mut keys: Option<Keys> = None;
         let mut pending: Option<Pending> = None;
+        let mut early: Option<veil::Guard> = None;
+        let mut attempted = null_mut();
         let mut timer = 0;
         let mut interval = 0;
         let mut probes = 0;
@@ -637,6 +654,7 @@ fn run(config: Config, roots: Vec<String>, ready: mpsc::SyncSender<u32>) {
                         if config.auto && target.active() {
                             gate.consume(target);
                         }
+                        early = None;
                         pending = start(target, &config, &roots, message.wParam);
                     }
                 } else if !(message.hwnd.is_null() && matches!(message.message, RESCAN | WM_TIMER))
@@ -665,7 +683,30 @@ fn run(config: Config, roots: Vec<String>, ready: mpsc::SyncSender<u32>) {
                     keys = None;
                     current = None;
                 }
+                if h != attempted {
+                    attempted = null_mut();
+                }
+                if !candidate
+                    || early
+                        .as_ref()
+                        .is_some_and(|g| g.window() != h || !g.valid() || g.expired(Instant::now()))
+                {
+                    early = None;
+                }
                 if candidate {
+                    // Foreground notification often precedes the first visible
+                    // frame. Do not wait for the shell to finish WM_GETTEXT
+                    // before masking a verified file-dialog control tree.
+                    if config.auto
+                        && early.is_none()
+                        && attempted != h
+                        && !gate.seen.iter().any(|t| t.window() == h && t.exists())
+                        && veil::supported(h)
+                        && let Some(identity) = Target::preflight(h, &config)
+                    {
+                        attempted = h;
+                        early = veil::Guard::begin(identity);
+                    }
                     if current.is_none() {
                         current = Target::probe(h, &config);
                         if current.is_none() {
@@ -681,12 +722,16 @@ fn run(config: Config, roots: Vec<String>, ready: mpsc::SyncSender<u32>) {
                             if dialog.active()
                                 && gate.ready(dialog, sample.as_ref(), Instant::now())
                             {
-                                pending = sample.and_then(|s| launch_picker(s, &roots, 102));
+                                pending = sample
+                                    .and_then(|s| launch_picker(s, &roots, 102, early.take()));
                             } else if sample.is_none() && gate.warming.is_some() {
                                 // The controls themselves can be rebuilt at startup.
                                 current = None;
                                 keys = None;
                             }
+                        }
+                        if gate.handled(dialog) {
+                            early = None;
                         }
                         if pending.is_some() {
                             keys = None;
@@ -713,6 +758,7 @@ fn run(config: Config, roots: Vec<String>, ready: mpsc::SyncSender<u32>) {
                 }
             }
         }
+        drop(early);
         gate.interrupt();
         if let Ok(mut previous) = HANDLED.lock() {
             *previous = gate.seen;
