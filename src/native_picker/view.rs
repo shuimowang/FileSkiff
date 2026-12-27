@@ -430,7 +430,7 @@ impl Browser {
                         "F12",
                     ))
                     .on_click(cx.listener(|s, _, _, _| {
-                        if !s.saving {
+                        if !s.saving && !picker::dismissing() {
                             picker::return_native();
                         }
                     })),
@@ -1348,7 +1348,7 @@ impl Browser {
             .child(
                 action("cancel", t("取消", "Cancel"), p, false)
                     .tooltip(hint(t("取消", "Cancel"), "Esc"))
-                    .on_click(|_, _, _| picker::cancel()),
+                    .on_click(|_, _, _| picker::request_cancel()),
             );
         let tip = if invalid {
             t("文件路径无效。", "Invalid file path.").to_owned()

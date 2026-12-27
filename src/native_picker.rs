@@ -427,7 +427,8 @@ fn run_window(
                     if direct && !closing.get() {
                         picker::return_native();
                     }
-                    picker::cancel()
+                    picker::request_cancel();
+                    false
                 });
                 let view = cx.new(|cx| Browser::new(session, InitialRead::Now, window, cx));
                 cx.new(|cx| Root::new(view, window, cx))
@@ -1819,7 +1820,8 @@ impl Browser {
             cx.notify();
             return;
         }
-        if key == "f12" && self.session.recipient.is_some() && !self.saving {
+        if key == "f12" && self.session.recipient.is_some() && !self.saving && !picker::dismissing()
+        {
             picker::return_native();
         }
         if e.is_held && key == "enter" {
@@ -1913,7 +1915,7 @@ impl Browser {
             self.up(w, cx);
         } else if key == "escape" {
             if self.session.mode != Mode::Browse {
-                picker::cancel();
+                picker::request_cancel();
             } else if self.source.is_empty()
                 && (!edit || self.filter.read(cx).focus_handle(cx).is_focused(w))
                 && !self.filter.read(cx).value().is_empty()

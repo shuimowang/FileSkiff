@@ -131,6 +131,11 @@ pub(super) fn presented(h: HWND) -> bool {
         && unsafe { SetPropW(h, READY, pid as usize as HANDLE) != 0 }
 }
 
+pub(super) fn paired(h: HWND) -> bool {
+    let pid = std::process::id();
+    belongs_to(h, pid) && transparent(h) && unsafe { GetPropW(h, READY) as usize == pid as usize }
+}
+
 fn restore(h: HWND, pid: u32) {
     if !belongs_to(h, pid) || !is_dialog(h) {
         return;

@@ -2,7 +2,9 @@
 //! configured folder monitors without keeping a browser or disk index open.
 mod dialogs;
 pub(crate) use dialogs::restore_on_disconnect;
-pub(crate) use dialogs::{can_present_picker, remember_picker_pair, return_picker_focus};
+pub(crate) use dialogs::{
+    can_present_picker, cancel_native_dialog, remember_picker_pair, return_picker_focus,
+};
 mod launch;
 pub(crate) use launch::try_open_grouped;
 pub(crate) mod login;

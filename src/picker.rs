@@ -8,7 +8,10 @@ use std::{
     io::{self, Write},
     os::windows::fs::MetadataExt,
     path::{Component, Path, PathBuf, Prefix},
-    sync::{Arc, Mutex, OnceLock},
+    sync::{
+        Arc, Mutex, OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 type Result<T> = std::result::Result<T, String>;
@@ -478,6 +481,7 @@ fn single() -> String {
 // its writer open until the picker exits, so even a metadata query at close
 // would wait for our own exit. A missing identity must never block closing.
 static RESIDENT: OnceLock<Option<u32>> = OnceLock::new();
+static DISMISSING: AtomicBool = AtomicBool::new(false);
 
 fn handoff_pid() -> Option<u32> {
     RESIDENT.get().copied().flatten()
@@ -510,6 +514,12 @@ fn watch_caller() -> Result<()> {
             drop(pipe);
             if direct_dialog() {
                 crate::background::restore_on_disconnect();
+                // The broker can destroy the dialog (dropping the lease)
+                // before the browser re-enables its own window. The bounded
+                // cancellation task already owns the terminal result.
+                if DISMISSING.swap(true, Ordering::AcqRel) {
+                    return;
+                }
                 return_native()
             }
             fail("caller_closed", "The caller closed the picker input pipe.");
@@ -538,6 +548,9 @@ fn exit(body: Value, code: i32) -> ! {
     if direct_dialog() {
         crate::background::return_picker_focus(handoff_pid());
     }
+    write_result(body, code)
+}
+fn write_result(body: Value, code: i32) -> ! {
     let mut out = io::stdout().lock();
     if writeln!(out, "{body}").and_then(|_| out.flush()).is_err() {
         std::process::exit(8);
@@ -545,8 +558,32 @@ fn exit(body: Value, code: i32) -> ! {
     drop(out);
     std::process::exit(code);
 }
-pub(crate) fn finish(paths: &Value) -> ! {
-    exit(json!({"ok":true,"cancelled":false,"paths":paths}), 0)
+pub(crate) fn finish(paths: &Value) {
+    if !dismissing() {
+        exit(json!({"ok":true,"cancelled":false,"paths":paths}), 0)
+    }
+}
+pub(crate) fn dismissing() -> bool {
+    DISMISSING.load(Ordering::Acquire)
+}
+
+// Keep pumping GPUI events while the caller leaves its modal loop. Only
+// one close request may run, even if Escape and WM_CLOSE arrive together.
+pub(crate) fn request_cancel() {
+    if !direct_dialog() {
+        cancel();
+    }
+    if DISMISSING.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    if std::thread::Builder::new().name("picker-dismiss".into()).spawn(|| {
+        if crate::background::cancel_native_dialog(handoff_pid()) {
+            write_result(json!({"ok":false,"cancelled":true,"error":"cancelled","paths":[],"nativeCancelSent":true}), 1)
+        }
+        cancel()
+    }).is_err() {
+        cancel();
+    }
 }
 pub(crate) fn direct_dialog() -> bool {
     std::env::var_os("FILESKIFF_DIALOG_DIRECT").as_deref() == Some(std::ffi::OsStr::new("1"))
@@ -594,7 +631,9 @@ mod tests {
             // the same handoff code that Escape and WM_CLOSE use.
             std::thread::sleep(Duration::from_millis(75));
             assert_eq!(handoff_pid(), Some(id));
-            cancel();
+            request_cancel();
+            std::thread::sleep(Duration::from_secs(3));
+            panic!("Asynchronous cancellation did not exit");
         }
         let mut child = Command::new(std::env::current_exe().unwrap())
             .args([
@@ -630,6 +669,47 @@ mod tests {
             String::from_utf8_lossy(&result.stderr)
         );
         assert!(String::from_utf8_lossy(&result.stdout).contains("\"cancelled\":true"));
+    }
+
+    // The native broker can disappear before its app is re-enabled. Let
+    // the parent close stdin after cancellation started. Its EOF must not
+    // override the pending cancel with a "use system dialog" response.
+    #[test]
+    fn lifetime_eof_during_cancel_does_not_preempt_the_handoff() {
+        use std::io::BufRead;
+        use std::process::{Command, Stdio};
+        const CHILD: &str = "FILESKIFF_TEST_EOF_DURING_DISMISS";
+        if std::env::var_os(CHILD).is_some() {
+            watch_caller().unwrap();
+            assert!(!DISMISSING.swap(true, Ordering::AcqRel));
+            println!("cancelling");
+            std::thread::sleep(std::time::Duration::from_millis(260));
+            assert!(dismissing());
+            write_result(json!({"nativeCancelSent":true}), 1)
+        }
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "picker::tests::lifetime_eof_during_cancel_does_not_preempt_the_handoff",
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .env("FILESKIFF_DIALOG_DIRECT", "1")
+            .env_remove("FILESKIFF_DIALOG_ORIGIN")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut output = io::BufReader::new(child.stdout.take().unwrap()).lines();
+        assert!(
+            output
+                .by_ref()
+                .any(|line| line.unwrap().contains("cancelling"))
+        );
+        drop(child.stdin.take());
+        let response = output.next().unwrap().unwrap();
+        assert!(response.contains("nativeCancelSent"), "{response}");
+        assert_eq!(child.wait().unwrap().code(), Some(1));
     }
 
     fn parsed(args: &[&str]) -> Result<Option<Arc<Picker>>> {

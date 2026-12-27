@@ -391,7 +391,13 @@ pub(crate) fn can_present_picker() -> bool {
 // Only the short-lived GPUI receiver holds this pair. Windows can otherwise
 // choose the taskbar (or a different app) when this top-level window exits,
 // leaving a correct result stranded outside the still-open native dialog.
-static PRESENTED: OnceLock<(isize, Target)> = OnceLock::new();
+#[derive(Clone, Copy)]
+struct Presented {
+    child: isize,
+    origin: Target,
+    caller: Option<target::Identity>,
+}
+static PRESENTED: OnceLock<Presented> = OnceLock::new();
 
 pub(crate) fn remember_picker_pair(child: isize, host: isize) -> bool {
     let front = unsafe { GetForegroundWindow() };
@@ -412,11 +418,46 @@ pub(crate) fn remember_picker_pair(child: isize, host: isize) -> bool {
     {
         return false;
     }
-    veil::presented(original.target.window()) && PRESENTED.set((child, original.target)).is_ok()
+    let caller = original.target.caller();
+    veil::presented(original.target.window())
+        && PRESENTED
+            .set(Presented {
+                child,
+                origin: original.target,
+                caller,
+            })
+            .is_ok()
+}
+
+// User cancellation only. Leave the picker in front instead of activating
+// a short-lived hidden dialog while its owner is still disabled.
+pub(crate) fn cancel_native_dialog(resident: Option<u32>) -> bool {
+    let Some(&Presented {
+        child,
+        origin,
+        caller: Some(caller),
+    }) = PRESENTED.get()
+    else {
+        return false;
+    };
+    let picker = child as HWND;
+    if !resident.is_some_and(crate::window_context::peer)
+        || !veil::paired(origin.window())
+        || unsafe { GetForegroundWindow() != picker }
+    {
+        return false;
+    }
+    let Some(snapshot) = origin.snapshot(&Config::default()) else {
+        return false;
+    };
+    if env::var("FILESKIFF_DIALOG_ORIGIN").ok().as_deref() != Some(&marker(&snapshot)) {
+        return false;
+    }
+    focus::dismiss(picker, origin, caller)
 }
 
 pub(crate) fn return_picker_focus(resident: Option<u32>) {
-    let Some(&(child, origin)) = PRESENTED.get() else {
+    let Some(&Presented { child, origin, .. }) = PRESENTED.get() else {
         return;
     };
     let h = child as HWND;
@@ -545,6 +586,11 @@ fn picker(
 // a crash, malformed output or lost IPC must never dismiss the user's dialog.
 fn decision(code: i32, bytes: &[u8], kind: Kind) -> Option<Decision> {
     let result: serde_json::Value = serde_json::from_slice(bytes).ok()?;
+    // A posted WM_CLOSE must never be followed by a second IDCANCEL,
+    // including when the app is slow or keeps the dialog open.
+    if result.get("nativeCancelSent").is_some() {
+        return None;
+    }
     let paths = result["paths"].as_array()?;
     if code == 1
         && result["ok"] == false
@@ -803,6 +849,8 @@ mod receipt_tests {
         let value = json!({"ok":false,"cancelled":true,"error":"cancelled","paths":[]});
         let bytes = serde_json::to_vec(&value).unwrap();
         assert_eq!(decision(1, &bytes, Kind::Open), Some(Decision::Cancel));
+        let handled = br#"{"ok":false,"cancelled":true,"error":"cancelled","paths":[],"nativeCancelSent":true}"#;
+        assert!(decision(1, handled, Kind::Open).is_none());
         for code in [0, 2, 3, 8, -1] {
             assert!(decision(code, &bytes, Kind::Open).is_none());
         }

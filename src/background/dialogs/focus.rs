@@ -1,5 +1,5 @@
-//! A picker closes in two steps: first back to the native dialog, then
-//! back to its actual owner. Don't let an unrelated window slip between them.
+//! Keep the foreground through a brokered cancellation. Confirmation and
+//! fallback continue to use the original dialog and its validation prompts.
 use super::target::{Identity, Target};
 use std::time::{Duration, Instant};
 use windows_sys::Win32::{
@@ -35,20 +35,34 @@ fn eligible(h: HWND) -> bool {
     }
 }
 
-pub(super) fn prepare(dialog: Target, owner: Identity) -> Option<Ticket> {
-    let native = dialog.window();
-    let caller = owner.window();
-    if dialog.caller() != Some(owner) || !eligible(caller) || !dialog.active() {
-        return None;
+const HANDOFF_LIMIT: Duration = Duration::from_millis(900);
+
+// Unlike the fallback ticket below, the picker still owns the foreground.
+// Pointer motion alone is harmless. Stop as soon as focus actually moves.
+fn handoff_next(elapsed: Duration, still_front: bool, prompt: bool, modal: bool) -> Next {
+    if elapsed >= HANDOFF_LIMIT || !still_front || prompt {
+        Next::Stop
+    } else if modal {
+        Next::Wait
+    } else {
+        Next::Restore
     }
-    let input = last_input();
+}
+
+fn other_popup(caller: HWND, native: HWND) -> bool {
     unsafe {
-        // The caller may still be disabled by the modal session. Put it just
-        // behind the dialog without enabling, activating or waiting on it.
-        if GetWindow(native, GW_HWNDNEXT) != caller {
+        let popup = GetLastActivePopup(caller);
+        !popup.is_null() && popup != caller && popup != native && IsWindowVisible(popup) != 0
+    }
+}
+
+fn behind(caller: HWND, front: HWND) {
+    // Do not enable an app's modal owner or wait on its message pump.
+    unsafe {
+        if GetWindow(front, GW_HWNDNEXT) != caller {
             SetWindowPos(
                 caller,
-                native,
+                front,
                 0,
                 0,
                 0,
@@ -57,6 +71,87 @@ pub(super) fn prepare(dialog: Target, owner: Identity) -> Option<Ticket> {
             );
         }
     }
+}
+
+// Called off the UI thread, only after an explicit user cancellation.
+// true means WM_CLOSE was posted: never submit a second cancellation,
+// even if Windows rejects foreground activation or the owner times out.
+pub(super) fn dismiss(picker: HWND, dialog: Target, owner: Identity) -> bool {
+    let native = dialog.window();
+    let caller = owner.window();
+    let in_front = || unsafe { GetForegroundWindow() == picker && eligible(picker) };
+    if !in_front()
+        || !eligible(caller)
+        || dialog.caller() != Some(owner)
+        || !dialog.alive()
+        || other_popup(caller, native)
+        || !super::veil::paired(native)
+        || !in_front()
+    {
+        return false;
+    }
+    behind(caller, picker);
+    if !dialog.alive()
+        || !super::veil::paired(native)
+        || !in_front()
+        || unsafe { PostMessageW(native, WM_CLOSE, 0, 0) } == 0
+    {
+        return false;
+    }
+
+    // A broker can hide its own HWND hundreds of milliseconds before the
+    // browser can accept focus. Keep the visible picker alive across this gap.
+    let start = Instant::now();
+    let state = || {
+        let visible = dialog.exists() && unsafe { IsWindowVisible(native) != 0 };
+        let front = unsafe { GetForegroundWindow() };
+        handoff_next(
+            start.elapsed(),
+            (front.is_null() || front == picker)
+                && eligible(picker)
+                && owner.exists()
+                && eligible(caller),
+            other_popup(caller, native),
+            // The broker may disable the dialog as it closes. Wait for
+            // destruction/visibility and owner readiness, not a fixed sleep.
+            front.is_null() || visible || unsafe { IsWindowEnabled(caller) == 0 },
+        )
+    };
+    loop {
+        match state() {
+            Next::Stop => break,
+            Next::Wait => std::thread::sleep(Duration::from_millis(8)),
+            Next::Restore => {
+                // Recheck the process creation time and the foreground at
+                // the last moment. One request, no retries or input hooks.
+                if Identity::capture(caller) == Some(owner)
+                    && state() == Next::Restore
+                    && unsafe { SetForegroundWindow(caller) != 0 }
+                {
+                    let activation = Instant::now();
+                    while activation.elapsed() < Duration::from_millis(80) {
+                        let front = unsafe { GetForegroundWindow() };
+                        if !front.is_null() && front != picker {
+                            break;
+                        }
+                        std::thread::sleep(Duration::from_millis(4));
+                    }
+                }
+                break;
+            }
+        }
+    }
+    true
+}
+
+pub(super) fn prepare(dialog: Target, owner: Identity) -> Option<Ticket> {
+    let native = dialog.window();
+    let caller = owner.window();
+    if dialog.caller() != Some(owner) || !eligible(caller) || !dialog.active() {
+        return None;
+    }
+    let input = last_input();
+    behind(caller, native);
     // Only a real foreground handoff may request activation later. A modal
     // on a private, non-input desktop can still test the stacking order.
     if unsafe { GetForegroundWindow() } != native {
@@ -95,13 +190,11 @@ impl Ticket {
             return Next::Stop;
         }
         unsafe {
-            let popup = GetLastActivePopup(h);
             let visible = self.dialog.exists() && IsWindowVisible(native) != 0;
             next(
                 last_input() == Some(self.input),
                 GetForegroundWindow() == h,
-                (!popup.is_null() && popup != h && popup != native && IsWindowVisible(popup) != 0)
-                    || (visible && IsWindowEnabled(native) == 0),
+                other_popup(h, native) || (visible && IsWindowEnabled(native) == 0),
                 visible || IsWindowEnabled(h) == 0,
             )
         }
@@ -144,6 +237,35 @@ impl Ticket {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn broker_hides_before_browser_is_enabled() {
+        // Relative timings from the .140 Chrome trace. These are test data,
+        // not a delay used by the production handoff.
+        for (ms, visible, enabled, want) in [
+            (0, true, false, Next::Wait),
+            (36, false, false, Next::Wait),
+            (45, false, false, Next::Wait),
+            (259, false, true, Next::Restore),
+            (575, false, true, Next::Restore),
+        ] {
+            assert_eq!(
+                handoff_next(Duration::from_millis(ms), true, false, visible || !enabled),
+                want
+            );
+        }
+    }
+
+    #[test]
+    fn handoff_never_chases_focus_or_outlives_its_budget() {
+        for modal in [false, true] {
+            assert_eq!(
+                handoff_next(Duration::ZERO, false, false, modal),
+                Next::Stop
+            );
+            assert_eq!(handoff_next(Duration::ZERO, true, true, modal), Next::Stop);
+            assert_eq!(handoff_next(HANDOFF_LIMIT, true, false, modal), Next::Stop);
+        }
+    }
     #[test]
     fn only_correct_an_uninterrupted_cancel_after_modal_teardown() {
         assert_eq!(next(true, false, false, false), Next::Restore);
