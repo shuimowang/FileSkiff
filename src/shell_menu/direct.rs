@@ -1,5 +1,5 @@
 //! Explicit, per-user opening of filesystem directories. This is independent
-//! of FileSkiff's optional context menu and of the resident Explorer handoff.
+//! of FileSkiff's optional context menu and of the Win+E shortcut.
 //! Never replace a registered handler or edit the generic Folder class.
 use super::{CLASSES, Entry, ID, Key, OWNER, Result, Transaction, notify, t};
 use crate::{
@@ -340,14 +340,16 @@ pub(super) fn delegate(enable: bool) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn set(enabled: bool) -> Result<Value> {
+pub(super) fn set(enabled: bool) -> Result<Value> {
     if !crate::window_context::ordinary_client() {
         return Err(conflict());
     }
     let target = target()?;
     let tx = Transaction::begin()?;
     let changed = if enabled {
-        USER.stage_enable(&target, &tx)?
+        // The plain verb and its validated delegate must become visible together.
+        let changed = USER.stage_enable(&target, &tx)?;
+        USER.stage_delegate(&target, true, &tx)? || changed
     } else if let Some(prior) = USER.registered(Some(&tx))? {
         if prior.target != target && !prior.target.try_exists().is_ok_and(|exists| !exists) {
             return Err(conflict());

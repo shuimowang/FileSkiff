@@ -8,60 +8,10 @@ pub(super) fn separator(p: Palette) -> Div {
 const ICON_SLOT: f32 = 16.;
 const ROW_GAP: f32 = 12.;
 
-// The shortcut was an independent preference before the Explorer integration.
-// Only an explicit choice should extend an existing shortcut to the icon.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ExplorerMode {
-    Off,
-    ShortcutOnly,
-    ShortcutAndIcon,
-}
-
-impl ExplorerMode {
-    fn read(bg: &Value) -> Self {
-        if bg["explorerLaunch"] == true || bg["explorerLaunchActive"] == true {
-            Self::ShortcutAndIcon
-        } else if bg["winE"] == true || bg["winEActive"] == true {
-            Self::ShortcutOnly
-        } else {
-            Self::Off
-        }
-    }
-
-    fn toggled(self) -> Self {
-        if self == Self::Off {
-            Self::ShortcutOnly
-        } else {
-            Self::Off
-        }
-    }
-
-    fn toggle_icon(self) -> Self {
-        match self {
-            Self::ShortcutOnly => Self::ShortcutAndIcon,
-            Self::ShortcutAndIcon => Self::ShortcutOnly,
-            Self::Off => Self::Off,
-        }
-    }
-
-    fn edit(self, bg: &Value) -> Value {
-        json!({
-            "action": if self == Self::ShortcutOnly { "winE" } else { "explorerLaunch" },
-            "value": self != Self::Off,
-            "previous": {"winE":bg["winE"], "explorerLaunch":bg["explorerLaunch"]}
-        })
-    }
-}
-
 fn needs_retry(bg: &Value) -> bool {
-    [
-        ("dialogs", "dialogsActive"),
-        ("winE", "winEActive"),
-        ("folderOpen", "folderOpenActive"),
-        ("explorerLaunch", "explorerLaunchActive"),
-    ]
-    .iter()
-    .any(|&(saved, active)| bg[saved] == true && bg[active] != true)
+    [("dialogs", "dialogsActive"), ("winE", "winEActive")]
+        .iter()
+        .any(|&(saved, active)| bg[saved] == true && bg[active] != true)
 }
 
 pub(super) fn row(
@@ -132,7 +82,6 @@ impl SystemSettings {
         let data = &self.state.background;
         let active = match key {
             "desktop" => data["desktopActive"] == true,
-            "folderOpen" => data["folderOpenActive"] == true,
             "dialogs" => data["dialogsActive"] == true,
             _ => false,
         };
@@ -143,8 +92,6 @@ impl SystemSettings {
         let payload = if matches!(key, "dialogAuto" | "dialogKeys" | "dialogs") {
             json!({"action":"dialogs",(key):!checked,
                 "previous":{"dialogs":data["dialogs"],"dialogAuto":data["dialogAuto"],"dialogKeys":data["dialogKeys"]}})
-        } else if key == "folderOpen" {
-            json!({"action":key,"value":!checked,"previous":{"folderOpen":data[key]}})
         } else {
             json!({"action":key,"value":!checked})
         };
@@ -796,67 +743,50 @@ impl SystemSettings {
         let title = t("用青屿直接打开文件夹", "Open folders directly in FileSkiff");
         let edit = |enable| Change::Direct {
             enable,
-            previous: state.clone(),
+            previous: direct_snapshot(info),
         };
+        let bridge = &info["adminFolders"];
         let writable = direct_writable(info);
-        let stale = writable && state["stale"] == true;
-        let hint = if stale {
+        let enabled = state["enabled"] == true;
+        let hint = if enabled && bridge["enabled"] != true {
             t(
-                "文件夹打开命令已过期。可绑定当前版本，或移除设置以还原。",
-                "The folder command is out of date. Use this version or remove the setting to restore the previous behavior.",
+                "当前仅能接收普通应用的请求。关闭后重新开启，并确认管理员授权。",
+                "Only requests from regular apps are active. Turn this off and back on, then approve the administrator prompt.",
             )
         } else {
             t(
-                "直接打开普通文件夹，支持从浏览器等应用「在文件夹中显示」并选中文件。退出青屿后仍生效。",
-                "Open regular folders and reveal files from supported apps directly in FileSkiff. Works even after quitting FileSkiff.",
+                "支持普通应用和管理员应用打开文件夹或定位文件。启用和移除组件时需管理员授权，青屿仍以普通权限运行。",
+                "Open folders or reveal files from regular and elevated apps. Setup and removal require administrator approval. FileSkiff runs without elevation.",
             )
         };
-        let controls = if stale {
-            let button = |id: &'static str, label: &'static str, enable, cx: &mut Context<Self>| {
-                let change = edit(enable);
-                gpui_component::button::Button::new(id)
-                    .label(label)
-                    .outline()
-                    .disabled(!self.can_edit())
-                    .on_click(cx.listener(move |s, _, _, cx| {
-                        if s.page == Section::Integration {
-                            s.run(Some(change.clone()), cx);
-                        }
-                    }))
-            };
-            div()
-                .flex()
-                .flex_none()
-                .gap_1()
-                .child(button(
-                    "direct-repair",
-                    t("绑定当前版本", "Use this version"),
-                    true,
-                    cx,
-                ))
-                .child(button("direct-remove", t("移除", "Remove"), false, cx))
-                .into_any_element()
-        } else {
-            let enabled = state["enabled"] == true;
-            self.switch(
-                "direct-open",
-                title,
-                enabled,
-                writable.then(|| edit(!enabled)),
-                p,
-                cx,
-            )
-            .into_any_element()
-        };
+        let controls = self.switch(
+            "direct-open",
+            title,
+            enabled,
+            writable.then(|| edit(!enabled)),
+            p,
+            cx,
+        );
         let mut group = card(p).child(row(title, hint, "\u{e8da}", controls, p));
-        let error = info["directError"].as_str().or_else(|| {
-            (state["conflict"] == true).then(|| {
-                t(
-                    "已有其他程序设置了文件夹的打开方式，未作更改。",
-                    "Another app manages folder opening. No changes were made.",
-                )
+        let error = info["directError"]
+            .as_str()
+            .or_else(|| info["adminFoldersError"].as_str())
+            .or_else(|| {
+                (state["conflict"] == true).then(|| {
+                    t(
+                        "已有其他程序设置了文件夹的打开方式，未作更改。",
+                        "Another app manages folder opening. No changes were made.",
+                    )
+                })
             })
-        });
+            .or_else(|| {
+                (bridge["conflict"] == true).then(|| {
+                    t(
+                        "无法验证青屿文件夹组件或其归属。",
+                        "Could not verify the FileSkiff folder bridge or its owner.",
+                    )
+                })
+            });
         if let Some(text) = error {
             group = group.child(
                 note(text.to_owned(), p)
@@ -866,118 +796,12 @@ impl SystemSettings {
             );
         }
         group
-            .child(separator(p))
-            .child(self.admin_folders_row(p, cx))
     }
-    fn admin_folders_row(&self, p: Palette, cx: &mut Context<Self>) -> Div {
-        let info = &self.state.shell;
-        let state = &info["adminFolders"];
-        let title = t("接收管理员应用的请求", "Accept requests from elevated apps");
-        let hint = t(
-            "允许以管理员身份运行的应用打开普通文件夹和定位文件。安装或移除组件需要 UAC 授权，青屿仍以普通权限运行。",
-            "Apps running as administrator can open folders and locate files. Installing or removing the component requires UAC approval. FileSkiff keeps running with standard permissions.",
-        );
-        let edit = |enable| Change::AdminFolders {
-            enable,
-            previous: state.clone(),
-        };
-        let enabled = state["enabled"] == true;
-        let installed = state["installed"] == true;
-        let controls = if installed && !enabled && admin_folders_allowed(info, false) {
-            let button = |id: &'static str, label: &'static str, enable, cx: &mut Context<Self>| {
-                let change = edit(enable);
-                gpui_component::button::Button::new(id)
-                    .label(label)
-                    .outline()
-                    .disabled(!self.can_edit() || !admin_folders_allowed(info, enable))
-                    .on_click(cx.listener(move |s, _, _, cx| {
-                        if s.page == Section::Integration {
-                            s.run(Some(change.clone()), cx);
-                        }
-                    }))
-            };
-            div()
-                .flex()
-                .flex_none()
-                .gap_1()
-                .child(button(
-                    "admin-folders-repair",
-                    t("修复", "Repair"),
-                    true,
-                    cx,
-                ))
-                .child(button(
-                    "admin-folders-remove",
-                    t("移除", "Remove"),
-                    false,
-                    cx,
-                ))
-                .into_any_element()
-        } else {
-            self.switch(
-                "admin-folders",
-                title,
-                enabled,
-                admin_folders_allowed(info, !enabled).then(|| edit(!enabled)),
-                p,
-                cx,
-            )
-            .into_any_element()
-        };
-        let mut body = div()
-            .flex()
-            .flex_col()
-            .flex_none()
-            .child(row(title, hint, "\u{ea18}", controls, p));
-        let error = info["adminFoldersError"].as_str().or_else(|| {
-            (state["conflict"] == true).then(|| {
-                t(
-                    "无法验证青屿文件夹组件或其归属。",
-                    "Could not verify the FileSkiff folder bridge or its owner.",
-                )
-            })
-        });
-        if let Some(text) = error {
-            body = body.child(
-                note(text.to_owned(), p)
-                    .pl(px(28.))
-                    .pb_3()
-                    .text_color(p.danger),
-            );
-        } else if installed {
-            body = body.child(
-                note(
-                    t(
-                        "关闭文件夹直开后，本账户不再接收请求。已安装的组件可在此单独移除。",
-                        "Turning off direct folder opening stops requests for this account. You can remove the installed component here.",
-                    ),
-                    p,
-                )
-                .pl(px(28.))
-                .pb_3(),
-            );
-        } else if info["direct"]["enabled"] == false {
-            body = body.child(
-                note(
-                    t(
-                        "请先开启「用青屿直接打开文件夹」。",
-                        "Turn on direct folder opening first.",
-                    ),
-                    p,
-                )
-                .pl(px(28.))
-                .pb_3(),
-            );
-        }
-        body
-    }
+
     fn explorer_card(&self, p: Palette, cx: &mut Context<Self>) -> Div {
         let bg = &self.state.background;
-        let mode = ExplorerMode::read(bg);
-        let ready = bg["winE"].is_boolean() && bg["explorerLaunch"].is_boolean();
-        let shortcut = mode != ExplorerMode::Off;
-        let icon = mode == ExplorerMode::ShortcutAndIcon;
-        let folders = bg["folderOpen"] == true || bg["folderOpenActive"] == true;
+        let ready = bg["winE"].is_boolean();
+        let shortcut = bg["winE"] == true || bg["winEActive"] == true;
         let title = t("使用 Win+E 打开青屿", "Use Win+E to open FileSkiff");
         let win_e = row(
             title,
@@ -987,98 +811,20 @@ impl SystemSettings {
             ),
             "\u{e765}",
             self.switch(
-                "explorerLaunch",
+                "winE",
                 title,
                 shortcut,
-                ready.then(|| Change::Background(mode.toggled().edit(bg))),
+                ready.then(|| {
+                    Change::Background(
+                        json!({"action":"winE","value":!shortcut,"previous":{"winE":bg["winE"]}}),
+                    )
+                }),
                 p,
                 cx,
             ),
             p,
         );
-        let expanded = self.show_compatibility;
-        let label = t("兼容选项", "Compatibility options");
-        let summary = match (folders, icon) {
-            (false, false) => t("已关闭", "Off"),
-            (true, false) => t("接收文件夹窗口", "Folder handoff"),
-            (false, true) => t("资源管理器图标", "Explorer icon"),
-            (true, true) => t("已开启 2 项", "2 enabled"),
-        };
-        let details = div()
-            .id("compatibility-options")
-            .role(Role::Button)
-            .aria_label(label)
-            .aria_expanded(expanded)
-            .tab_index(0)
-            .rounded_md()
-            .cursor_pointer()
-            .focus_visible(move |d| d.bg(p.soft))
-            .hover(move |d| d.bg(p.over))
-            .flex()
-            .items_center()
-            .gap(px(ROW_GAP))
-            .py(px(11.))
-            .text_size(px(13.))
-            .child(
-                glyph(if expanded { "\u{e70d}" } else { "\u{e76c}" })
-                    .text_size(px(11.))
-                    .w(px(ICON_SLOT))
-                    .text_color(p.dim),
-            )
-            .child(label)
-            .child(div().flex_1().min_w_0())
-            .child(note(summary, p).when(folders || icon, |d| d.text_color(p.active)))
-            .on_click(cx.listener(|s, _, _, cx| {
-                s.show_compatibility = !s.show_compatibility;
-                cx.notify();
-            }));
-        let mut group = card(p).child(win_e).child(separator(p)).child(details);
-        if expanded {
-            let transfer = t(
-                "接收资源管理器窗口（兼容模式）",
-                "File Explorer handoff (compatibility mode)",
-            );
-            let icon_title = t(
-                "点击资源管理器图标时打开青屿",
-                "Also handle the File Explorer icon",
-            );
-            let icon_note = if shortcut {
-                t(
-                    "仅接管图标新开的「主页」或「此电脑」。点击任务栏上已有的窗口仍会切回该窗口。",
-                    "The icon opens FileSkiff for new Home or This PC windows. Clicking an existing window on the taskbar still restores it.",
-                )
-            } else {
-                t("请先开启 Win+E。", "Enable Win+E first.")
-            };
-            let transfer_hint = t(
-                "仅当旧软件强制打开资源管理器时需要。可能短暂显示原生窗口。日常使用建议关闭。",
-                "For older apps that force File Explorer to open. An Explorer window may flash. Leave this off for everyday use.",
-            );
-            let enable_icon = self.switch(
-                "explorer-icon-only",
-                icon_title,
-                icon,
-                (shortcut && ready).then(|| Change::Background(mode.toggle_icon().edit(bg))),
-                p,
-                cx,
-            );
-            group = group.child(
-                div()
-                    .pl(px(ICON_SLOT + ROW_GAP))
-                    .flex()
-                    .flex_col()
-                    .flex_none()
-                    .child(row(
-                        transfer,
-                        transfer_hint,
-                        "",
-                        self.standby_switch("folderOpen", transfer, p, cx),
-                        p,
-                    ))
-                    .child(separator(p))
-                    .child(row(icon_title, icon_note, "", enable_icon, p)),
-            );
-        }
+        let group = card(p).child(win_e);
         div()
             .flex()
             .flex_col()
@@ -1196,53 +942,15 @@ impl Render for SystemSettings {
 
 #[cfg(test)]
 mod explorer_tests {
-    use super::{ExplorerMode, json, needs_retry};
+    use super::{json, needs_retry};
 
     #[test]
-    fn keep_the_shortcut_independent_until_the_icon_is_requested() {
-        let bg = json!({"winE": true, "explorerLaunch": false});
-        let mode = ExplorerMode::read(&bg);
-        assert_eq!(mode, ExplorerMode::ShortcutOnly);
-        assert_eq!(
-            mode.toggled().edit(&bg),
-            json!({"action":"explorerLaunch","value":false,"previous":bg})
-        );
-        assert_eq!(
-            mode.toggle_icon().edit(&bg),
-            json!({"action":"explorerLaunch","value":true,"previous":bg})
-        );
-    }
-
-    #[test]
-    fn a_shortcut_never_silently_enables_the_icon_or_directory_handoff() {
-        let bg = json!({"winE": false, "explorerLaunch": false});
-        let mode = ExplorerMode::read(&bg);
-        assert_eq!(mode, ExplorerMode::Off);
-        assert_eq!(mode.toggled(), ExplorerMode::ShortcutOnly);
-        assert_eq!(mode.toggle_icon(), ExplorerMode::Off);
-        assert_eq!(mode.toggled().toggled(), ExplorerMode::Off);
-        assert_eq!(
-            mode.toggled().edit(&bg),
-            json!({"action":"winE","value":true,"previous":bg})
-        );
-        assert_eq!(mode.toggled().toggle_icon(), ExplorerMode::ShortcutAndIcon);
-        assert_eq!(
-            ExplorerMode::ShortcutAndIcon.toggle_icon(),
-            ExplorerMode::ShortcutOnly
-        );
-    }
-
-    #[test]
-    fn paused_integrations_can_be_retried_or_turned_off() {
-        assert!(!needs_retry(&json!({})));
-        assert!(needs_retry(
-            &json!({"folderOpen":true,"folderOpenActive":false})
-        ));
-        let bg = json!({"winE":true, "winEActive":true, "explorerLaunch":true, "explorerLaunchActive":false});
-        assert!(needs_retry(&bg));
-        assert_eq!(ExplorerMode::read(&bg).toggled(), ExplorerMode::Off);
+    fn obsolete_window_handoffs_do_not_request_background_retry() {
         assert!(!needs_retry(
-            &json!({"folderOpen":true,"folderOpenActive":true})
+            &json!({"explorerLaunch":true,"folderOpen":true})
         ));
+        assert!(needs_retry(&json!({"winE":true,"winEActive":false})));
+        assert!(!needs_retry(&json!({"winE":true,"winEActive":true})));
+        assert!(needs_retry(&json!({"dialogs":true,"dialogsActive":false})));
     }
 }

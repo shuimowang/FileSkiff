@@ -210,15 +210,12 @@ fn main() {
         }
         let result = match arguments.next().filter(|_| arguments.len() == 0).as_deref() {
             Some("status") => shell_menu::direct::status(),
-            Some("enable") => shell_menu::direct::set(true),
-            Some("disable") => shell_menu::direct::set(false),
+            Some("enable") => shell_menu::admin::set_integrated(true, 0),
+            Some("disable") => shell_menu::admin::set_integrated(false, 0),
             Some("admin-status") => shell_menu::admin::status(),
-            Some("admin-enable") => shell_menu::admin::set(true, 0),
-            Some("admin-disable") => shell_menu::admin::set(false, 0),
+
             _ => {
-                eprintln!(
-                    "fileskiff --folder-handler status|enable|disable|admin-status|admin-enable|admin-disable"
-                );
+                eprintln!("fileskiff --folder-handler status|enable|disable|admin-status");
                 std::process::exit(2)
             }
         };

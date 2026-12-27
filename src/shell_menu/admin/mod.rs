@@ -226,7 +226,44 @@ fn probe() -> Result<()> {
     }
     result
 }
-pub(crate) fn set(enable: bool, hwnd: isize) -> Result<Value> {
+// Never publish a new folder verb until the protected server is installed
+// and Windows has actually activated it. A declined prompt cannot change HKCU.
+fn connect(
+    authorize: impl FnOnce() -> Result<()>,
+    activate: impl FnOnce() -> Result<()>,
+    bind: impl FnOnce() -> Result<Value>,
+) -> Result<Value> {
+    authorize()?;
+    activate()?;
+    bind()
+}
+
+pub(crate) fn set_integrated(enable: bool, hwnd: isize) -> Result<Value> {
+    if !window_context::ordinary_client() {
+        return Err(conflict());
+    }
+    let current = direct::status()?;
+    let bridge = status()?;
+    if current["conflict"] != false || bridge["conflict"] != false {
+        return Err(conflict());
+    }
+    let after = if enable {
+        if current["enabled"] == true && bridge["enabled"] == true {
+            return Ok(current);
+        }
+        connect(|| approve(true, hwnd), probe, || direct::set(true))?
+    } else {
+        // Removal restores the previous delegate if UAC is cancelled.
+        disconnect(hwnd)?;
+        direct::set(false)?
+    };
+    if after["enabled"] != enable || after["conflict"] != false || status()?["enabled"] != enable {
+        return Err(conflict());
+    }
+    Ok(after)
+}
+
+fn disconnect(hwnd: isize) -> Result<()> {
     if !window_context::ordinary_client() {
         return Err(conflict());
     }
@@ -234,24 +271,7 @@ pub(crate) fn set(enable: bool, hwnd: isize) -> Result<Value> {
     if before["conflict"] == true {
         return Err(conflict());
     }
-    if enable {
-        let direct = direct::status()?;
-        if direct["enabled"] != true || direct["conflict"] != false {
-            return Err(t(
-                "请先开启直接打开文件夹。",
-                "Turn on direct folder opening first.",
-            )
-            .to_owned());
-        }
-        if before["enabled"] != true {
-            if inspect()? != (true, true) {
-                approve(true, hwnd)?;
-            }
-            // Keep the plain command usable until COM activation really works.
-            probe()?;
-            direct::delegate(true)?;
-        }
-    } else if before["installed"] == true {
+    if before["installed"] == true {
         let attached = direct::binding()?.is_some_and(|(_, d)| d);
         if attached {
             direct::delegate(false)?;
@@ -267,10 +287,10 @@ pub(crate) fn set(enable: bool, hwnd: isize) -> Result<Value> {
     }
     notify();
     let after = status()?;
-    if after["enabled"] != enable || after["installed"] != enable || after["conflict"] != false {
+    if after["enabled"] != false || after["installed"] != false || after["conflict"] != false {
         return Err(conflict());
     }
-    Ok(after)
+    Ok(())
 }
 
 pub(crate) fn remove_if_owned() -> Result<()> {
@@ -281,7 +301,7 @@ pub(crate) fn remove_if_owned() -> Result<()> {
         return Ok(());
     }
     if image::validate() == Ok(true) {
-        set(false, 0)?;
+        disconnect(0)?;
     }
     Ok(())
 }
@@ -289,6 +309,18 @@ pub(crate) fn remove_if_owned() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn cancelled_elevation_and_failed_activation_never_change_folder_opening() {
+        let cancelled = connect(|| Err("cancelled".into()), || panic!(), || panic!());
+        assert_eq!(cancelled.unwrap_err(), "cancelled");
+        let failed = connect(|| Ok(()), || Err("inactive".into()), || panic!());
+        assert_eq!(failed.unwrap_err(), "inactive");
+        assert_eq!(
+            connect(|| Ok(()), || Ok(()), || Ok(json!(true))).unwrap(),
+            true
+        );
+    }
+
     #[test]
     fn only_our_registered_guid() {
         assert_eq!(format!("{{{GUID_ID:?}}}"), CLASS);

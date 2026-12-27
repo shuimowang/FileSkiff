@@ -61,10 +61,6 @@ enum Change {
         enable: bool,
         previous: Value,
     },
-    AdminFolders {
-        enable: bool,
-        previous: Value,
-    },
     Shell {
         path: bool,
         enable: bool,
@@ -141,18 +137,27 @@ fn writable(info: &Value, path: bool) -> bool {
         && state["menuError"].is_null()
 }
 
-// This preference belongs to Windows. It is independent of the tray's
-// folderOpen preference and of FileSkiff's optional Explorer submenu.
+// Capture both halves so a stale settings page cannot overwrite a newer
+// association, a repaired server, or another installation.
+fn direct_snapshot(info: &Value) -> Value {
+    json!([info["direct"], info["adminFolders"]])
+}
+
 fn direct_writable(info: &Value) -> bool {
     let direct = &info["direct"];
+    let bridge = &info["adminFolders"];
     info["directError"].is_null()
+        && info["adminFoldersError"].is_null()
         && direct["enabled"].is_boolean()
         && direct["stale"].is_boolean()
         && direct["conflict"] == false
+        && bridge["conflict"] == false
+        && bridge["installed"].is_boolean()
+        && bridge["enabled"].is_boolean()
 }
 
 fn direct_request(info: &Value, previous: &Value, enable: bool) -> Result<Value, String> {
-    if !direct_writable(info) || &info["direct"] != previous {
+    if !direct_writable(info) || direct_snapshot(info) != *previous {
         return Err(t(
             "系统设置已变化，请刷新状态后重试。",
             "System settings changed. Refresh the status and try again.",
@@ -160,37 +165,6 @@ fn direct_request(info: &Value, previous: &Value, enable: bool) -> Result<Value,
         .into());
     }
     Ok(json!({"action":"direct","enabled":enable}))
-}
-
-// The component can outlive this user's folder association. Only enabling
-// or repairing it requires a working direct folder command.
-fn admin_folders_allowed(info: &Value, enable: bool) -> bool {
-    let state = &info["adminFolders"];
-    if !info["adminFoldersError"].is_null()
-        || state["conflict"] != false
-        || !state["installed"].is_boolean()
-        || !state["enabled"].is_boolean()
-    {
-        return false;
-    }
-    if !enable {
-        return state["installed"] == true;
-    }
-    state["enabled"] == false
-        && direct_writable(info)
-        && info["direct"]["enabled"] == true
-        && info["direct"]["stale"] == false
-}
-
-fn admin_folders_request(info: &Value, previous: &Value, enable: bool) -> Result<Value, String> {
-    if !admin_folders_allowed(info, enable) || &info["adminFolders"] != previous {
-        return Err(t(
-            "系统设置已变化，请刷新状态后重试。",
-            "System settings changed. Refresh the status and try again.",
-        )
-        .into());
-    }
-    Ok(json!({"action":"adminFolders","enabled":enable}))
 }
 
 impl Services {
@@ -279,7 +253,7 @@ impl Services {
                 // edit requiring a background record needs a settings baseline.
                 if matches!(
                     args["action"].as_str(),
-                    Some("winE" | "explorerLaunch" | "folderOpen" | "dialogs" | "desktop")
+                    Some("winE" | "dialogs" | "desktop")
                 ) {
                     let prefs = Preferences::new(self.storage.clone(), true);
                     let (current, error) = prefs.load();
@@ -305,11 +279,6 @@ impl Services {
             Change::Direct { enable, previous } => {
                 let current = launch::integration(&json!({"action":"status"}), self.hwnd)?;
                 let request = direct_request(&current, &previous, enable)?;
-                launch::integration(&request, self.hwnd)?;
-            }
-            Change::AdminFolders { enable, previous } => {
-                let current = launch::integration(&json!({"action":"status"}), self.hwnd)?;
-                let request = admin_folders_request(&current, &previous, enable)?;
                 launch::integration(&request, self.hwnd)?;
             }
             Change::Choices {
@@ -361,7 +330,6 @@ pub(super) struct SystemSettings {
     message: String,
     excluded: Entity<InputState>,
     show_exclusions: bool,
-    show_compatibility: bool,
     editors: Editors,
 }
 impl SystemSettings {
@@ -400,7 +368,6 @@ impl SystemSettings {
             message: String::new(),
             excluded,
             show_exclusions: false,
-            show_compatibility: false,
             editors: Editors::default(),
         }
     }
@@ -659,13 +626,6 @@ mod tests {
         assert!(s.apply(Change::Recheck).is_err());
         assert!(s.apply(Change::DefaultApps).is_err());
         assert!(
-            s.apply(Change::AdminFolders {
-                enable: true,
-                previous: json!({})
-            })
-            .is_err()
-        );
-        assert!(
             s.apply(Change::Direct {
                 enable: true,
                 previous: json!({})
@@ -689,15 +649,7 @@ mod tests {
             })
             .is_err()
         );
-        for action in [
-            "startup",
-            "desktop",
-            "winE",
-            "explorerLaunch",
-            "folderOpen",
-            "dialogs",
-            "retry",
-        ] {
+        for action in ["startup", "desktop", "winE", "dialogs", "retry"] {
             assert!(
                 s.apply(Change::Background(json!({"action":action,"value":true})))
                     .is_err()
@@ -743,71 +695,32 @@ mod tests {
     }
 
     #[test]
-    fn admin_folders_require_direct_open_but_removal_stays_independent() {
-        let off = json!({"installed":false, "enabled":false, "conflict":false});
+    fn direct_open_checks_both_components_and_permits_repair_or_removal() {
         let mut info = json!({
-            "direct":{"enabled":false, "stale":false, "conflict":false},
-            "adminFolders":off
+            "direct":{"enabled":false,"conflict":false,"stale":false},
+            "adminFolders":{"enabled":false,"installed":false,"conflict":false}
         });
-        assert!(!super::admin_folders_allowed(&info, true));
-        assert!(!super::admin_folders_allowed(&info, false));
-        info["direct"]["enabled"] = true.into();
-        assert_eq!(
-            super::admin_folders_request(&info, &off, true).unwrap(),
-            json!({"action":"adminFolders", "enabled":true})
-        );
-        info["adminFolders"]["installed"] = true.into();
-        assert!(super::admin_folders_request(&info, &off, true).is_err());
-        assert!(super::admin_folders_allowed(&info, true));
-        assert!(super::admin_folders_allowed(&info, false));
-        info["adminFolders"]["enabled"] = true.into();
-        assert!(!super::admin_folders_allowed(&info, true));
-        info["adminFolders"]["enabled"] = false.into();
-        info["direct"]["enabled"] = false.into();
-        assert!(!super::admin_folders_allowed(&info, true));
-        assert!(super::admin_folders_allowed(&info, false));
-    }
-
-    #[test]
-    fn admin_folders_refuse_unreadable_and_conflicting_components() {
-        let mut info = json!({"direct":{"enabled":true,"stale":false,"conflict":false}});
-        for state in [
-            json!({}),
-            json!({"installed":true,"conflict":false}),
-            json!({"installed":true,"enabled":false,"conflict":true}),
-        ] {
-            info["adminFolders"] = state;
-            assert!(!super::admin_folders_allowed(&info, true));
-            assert!(!super::admin_folders_allowed(&info, false));
-        }
-        info["adminFolders"] = json!({"installed":true,"enabled":false,"conflict":false});
-        info["adminFoldersError"] = "unavailable".into();
-        assert!(!super::admin_folders_allowed(&info, true));
-        assert!(!super::admin_folders_allowed(&info, false));
-    }
-
-    #[test]
-    fn folder_default_does_not_change_compatibility_or_depend_on_the_tray() {
-        let off = json!({"enabled":false, "conflict":false, "stale":false});
-        let mut info = json!({"direct":off, "menuError":"unavailable", "folderOpen":true});
+        let off = super::direct_snapshot(&info);
         assert_eq!(
             super::direct_request(&info, &off, true).unwrap(),
             json!({"action":"direct","enabled":true})
         );
         info["direct"]["enabled"] = true.into();
         assert!(super::direct_request(&info, &off, true).is_err());
-        info["direct"]["stale"] = true.into();
+        let legacy = super::direct_snapshot(&info);
         for enable in [true, false] {
-            assert_eq!(
-                super::direct_request(&info, &info["direct"], enable).unwrap(),
-                json!({"action":"direct","enabled":enable})
-            );
+            assert!(super::direct_request(&info, &legacy, enable).is_ok());
         }
-        info["directError"] = "busy".into();
-        assert!(!super::direct_writable(&info));
-        info["directError"] = serde_json::Value::Null;
-        info["direct"]["conflict"] = true.into();
-        assert!(super::direct_request(&info, &info["direct"], false).is_err());
+        info["adminFolders"]["installed"] = true.into();
+        assert!(super::direct_request(&info, &legacy, true).is_err());
+        for key in ["direct", "adminFolders"] {
+            let mut changed = info.clone();
+            changed[key]["conflict"] = true.into();
+            assert!(!super::direct_writable(&changed));
+            changed[key]["conflict"] = false.into();
+            changed[format!("{key}Error")] = "unavailable".into();
+            assert!(!super::direct_writable(&changed));
+        }
         assert!(!super::direct_writable(&json!({})));
     }
 }

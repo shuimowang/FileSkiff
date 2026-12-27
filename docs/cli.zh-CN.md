@@ -23,17 +23,15 @@
 | 命令 | 作用 |
 | --- | --- |
 | `fileskiff --folder-handler status` | 只读查询当前注册状态 |
-| `fileskiff --folder-handler enable` | 启用，或将已确认归属的旧命令升级为当前版本 |
-| `fileskiff --folder-handler disable` | 移除本程序拥有的注册，保留其他程序后续写入的设置 |
-| `fileskiff --folder-handler admin-status` | 查询可选组件的 `installed`、`enabled` 和 `conflict` 状态 |
-| `fileskiff --folder-handler admin-enable` | 直开已启用时，为当前登录账户接入管理员应用的请求。首次安装需要确认 UAC |
-| `fileskiff --folder-handler admin-disable` | 断开接收并移除可选组件，移除时需要确认 UAC，保留普通直开 |
+| `fileskiff --folder-handler enable` | 确认 UAC 授权后，启用普通文件夹直开和管理员应用接入 |
+| `fileskiff --folder-handler disable` | 移除本程序拥有的直开设置和组件。移除组件时需确认 UAC，保留其他程序后续写入的设置 |
+| `fileskiff --folder-handler admin-status` | 查询直开组件的 `installed`、`enabled` 和 `conflict` 状态 |
 
 成功时输出 JSON，例如 `{"enabled":true,"stale":false,"conflict":false}`。`stale` 表示需要重新绑定，`conflict` 表示有其他关联或无法确认归属。参数错误返回 2，操作失败返回 1，成功返回 0。无需额外传入 `--json`。
 
-需要从以管理员身份运行的应用定位文件时，打开「接收管理员应用的请求」。青屿在 Program Files 中放置一个受保护的进程外组件，系统级注册仅用于青屿自己的 COM 类。请用当前 Windows 登录账户确认安装或移除。文件管理器仍以普通权限运行，组件不提供额外的文件读取权限。关闭直开会停止接收此类请求。要一起清理组件，可以先关闭管理员应用接入，再关闭直开。
+从 preview.136 起，设置里的一个开关同时处理普通应用和管理员应用的请求。开启时，Windows 会要求管理员授权。在 Program Files 安装并验证青屿自己的 COM 组件后，才会绑定当前用户的文件夹打开方式。主程序仍以普通权限运行。取消授权会保留原设置。升级不会自动请求授权。
 
-此选项只处理 Windows Shell 发来的普通文件夹请求。明确启动 `explorer.exe` 的程序、资源管理器内部导航及虚拟位置可能仍由系统处理。「接收资源管理器窗口（兼容模式）」独立生效，可能先显示原生窗口。只想直开时可关闭兼容模式。
+此选项只处理 Windows Shell 发来的普通文件夹请求。青屿不再监听和替换已经打开的资源管理器窗口。明确启动 `explorer.exe` 的程序、资源管理器内部导航及虚拟位置仍可由系统处理。Win+E 单独设置。
 
 从 2.0.0-preview.104 开始，若青屿窗口正在显示设置、执行未完成的操作或标签页已满，Shell 入口会检查窗口返回的结果。只有窗口明确拒绝且允许重试时才会另开一个窗口，两次请求共用同一超时期限。超时不会自动重试。选中请求抵达前下载记录对应的文件已被移除时，仍能打开存在的父目录。以上处理不改变普通命令行的 `--reuse`、`--window` 和 `--no-dialog` 约定。
 
