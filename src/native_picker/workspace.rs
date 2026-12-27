@@ -499,6 +499,11 @@ impl Workspace {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let Some(shelf) = &self.shelf
+            && shelf.view.read(cx).shelf_changed(changes)
+        {
+            shelf.view.update(cx, |b, cx| b.refresh_preserving(w, cx));
+        }
         for pane in self.tab().panes() {
             let current = pane.view.read(cx);
             if !self.is_visible(pane.view.entity_id()) || !current.source.is_empty() {

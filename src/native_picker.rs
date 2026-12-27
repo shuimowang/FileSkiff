@@ -1113,6 +1113,7 @@ impl Browser {
     }
     fn ready_for_refresh(&self) -> bool {
         self.visible
+            && !self.shelf_panel.reviewing()
             && !self.reading
             && !self.busy
             && self.refresh_ticket.is_none()
@@ -1137,6 +1138,12 @@ impl Browser {
     fn refresh_preserving(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if !self.ready_for_refresh() {
             self.dirty = true;
+            return;
+        }
+        if self.is_shelf_panel() {
+            self.dirty = false;
+            self.refresh_ticket = Some(self.generation);
+            self.shelf_load(self.generation, w, cx);
             return;
         }
         if !self.source.is_empty() {
@@ -1470,6 +1477,10 @@ impl Browser {
         if self.saving || self.address.checking() {
             return;
         }
+        if self.is_shelf_panel() {
+            self.open_shelf_reference(w, cx);
+            return;
+        }
         if let Some(path) = self.active_dir()
             && self.session.mode != Mode::Folder
         {
@@ -1606,7 +1617,9 @@ impl Browser {
     }
     fn open_item(&mut self, pos: usize, w: &mut Window, cx: &mut Context<Self>) {
         self.select(pos, false, false, w, cx);
-        if let Some(dir) = self.active_dir() {
+        if !self.is_shelf_panel()
+            && let Some(dir) = self.active_dir()
+        {
             self.go(dir, w, cx);
         } else {
             self.accept(w, cx);
@@ -1751,6 +1764,14 @@ impl Browser {
             return;
         }
         if self.session.mode == Mode::Browse {
+            if self.is_shelf_panel()
+                && e.keystroke.key == "escape"
+                && self.shelf_dismiss_confirmation()
+            {
+                cx.stop_propagation();
+                cx.notify();
+                return;
+            }
             if self.journal.modal() {
                 self.journal_key(e, w, cx);
                 return;

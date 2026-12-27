@@ -1,4 +1,11 @@
 {
+  "The folder or item type changed. Add the item again from its source.": "來源資料夾或項目類型已變更，請從原始位置重新加入。",
+  "When added": "加入時",
+  "Now on disk": "目前檔案",
+  "Remove {count} unavailable references? The original items will be kept.": "移除 {count} 筆異常記錄？原始項目會保留。",
+  "Review the changes above": "請先核對上方的變更",
+  "Changed items stay out of file operations until reviewed.": "確認前，異常項目不會參與檔案操作。",
+  "The item changed again. Review it before updating.": "項目再次變更，請重新核對。",
   "Please try again shortly.": "請稍後再試。",
   "Last opened": "上次開啟",
   "The file changed. Replace it anyway?": "檔案已變更。仍要取代嗎？",

@@ -1,4 +1,11 @@
 {
+  "The folder or item type changed. Add the item again from its source.": "フォルダーまたは項目の種類が変わりました。元の場所から追加し直してください。",
+  "When added": "追加時",
+  "Now on disk": "現在の状態",
+  "Remove {count} unavailable references? The original items will be kept.": "変更または利用できない {count} 件をリストから外しますか？元の項目は残ります。",
+  "Review the changes above": "上の変更を確認してください",
+  "Changed items stay out of file operations until reviewed.": "変更された項目は確認するまでファイル操作の対象外です。",
+  "The item changed again. Review it before updating.": "項目が再度変更されました。もう一度確認してください。",
   "Please try again shortly.": "しばらくしてからもう一度お試しください。",
   "Last opened": "前回開いた日時",
   "The file changed. Replace it anyway?": "ファイルが変更されました。置き換えますか？",

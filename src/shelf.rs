@@ -197,8 +197,84 @@ impl Item {
         let mut value = json!(self.entry);
         value["id"] = self.id.into();
         value["issue"] = self.issue.map(Issue::text).unwrap_or_default().into();
+        if let Some(issue) = self.issue {
+            value["reviewable"] = matches!(issue, Issue::Edited | Issue::Replaced).into();
+            value["missing"] = (issue == Issue::Missing).into();
+        }
         value
     }
+}
+
+// A review is a transient, single-use authorization. Nothing is pinned while
+// the user reads the two versions and no identity is sent to another process.
+pub(crate) struct Review {
+    revision: u64,
+    prior: Identity,
+    replacement: Item,
+}
+impl Review {
+    pub(crate) fn entry(&self) -> &Entry {
+        &self.replacement.entry
+    }
+    pub(crate) fn confirm(self) -> Result<Value> {
+        let mut guard = Guard::default();
+        if self.replacement.verify(Some(&mut guard)).is_some() {
+            return Err(t(
+                "项目再次变化，请重新核对后再收录。",
+                "The item changed again. Review it before updating.",
+            )
+            .into());
+        }
+        storage::access(true, |shelf| {
+            if shelf.revision != self.revision {
+                return Err(stale());
+            }
+            let old = shelf
+                .items
+                .iter_mut()
+                .find(|item| item.id == self.replacement.id)
+                .ok_or_else(stale)?;
+            if old.source != self.prior
+                || old.parent != self.replacement.parent
+                || old.entry.path != self.replacement.entry.path
+                || old.entry.is_dir != self.replacement.entry.is_dir
+            {
+                return Err(stale());
+            }
+            *old = self.replacement;
+            shelf.revision += 1;
+            Ok(shelf.view())
+        })
+    }
+}
+pub(crate) fn review(revision: u64, id: u64, path: &str) -> Result<Review> {
+    let (parent, prior, dir) = storage::access(false, |shelf| {
+        if shelf.revision != revision {
+            return Err(stale());
+        }
+        let old = shelf
+            .items
+            .iter()
+            .find(|item| item.id == id && item.entry.path == path)
+            .ok_or_else(stale)?;
+        Ok((old.parent, old.source, old.entry.is_dir))
+    })?;
+    let replacement = Item::capture(path, id, None).map_err(|reason| message(path, reason))?;
+    if replacement.parent != parent
+        || replacement.entry.is_dir != dir
+        || replacement.entry.path != path
+    {
+        return Err(t(
+            "来源目录或项目类型已变化，请从原位置重新添加。",
+            "The folder or item type changed. Add the item again from its source.",
+        )
+        .into());
+    }
+    Ok(Review {
+        revision,
+        prior,
+        replacement,
+    })
 }
 
 #[derive(Serialize, Deserialize)]
@@ -452,7 +528,7 @@ pub(crate) fn request(args: &Value) -> Result<Value> {
     if matches!(action, "copy" | "move" | "clipboard") {
         return transfer(args, action);
     }
-    let write = matches!(action, "add" | "clear" | "remove" | "refresh");
+    let write = matches!(action, "add" | "clear" | "remove");
     storage::access(write, |shelf| {
         match action {
             "status" if args["revision"].as_u64() == Some(shelf.revision) => {
@@ -485,17 +561,6 @@ pub(crate) fn request(args: &Value) -> Result<Value> {
                     .map(|i| shelf.items[i].id)
                     .collect::<HashSet<_>>();
                 shelf.items.retain(|r| !ids.contains(&r.id));
-                shelf.revision += 1;
-            }
-            "refresh" => {
-                let selected = shelf.selected(args)?;
-                for i in selected {
-                    let item = &mut shelf.items[i];
-                    match Item::capture(&item.entry.path, item.id, None) {
-                        Ok(fresh) => *item = fresh,
-                        Err(issue) => item.issue = Some(issue),
-                    }
-                }
                 shelf.revision += 1;
             }
             _ => return Err(t("未知暂存操作。", "Unknown shelf action.").into()),
@@ -870,6 +935,57 @@ mod tests {
     }
 
     #[test]
+    fn confirmation_refuses_another_replacement_and_a_changed_list() {
+        let _test = fixture();
+        let root = tempdir().unwrap();
+        let file = root.path().join("report.txt");
+        let other = root.path().join("other.txt");
+        fs::write(&file, b"A").unwrap();
+        let info = request(&json!({"action":"add","paths":[file]})).unwrap();
+        let revision = info["revision"].as_u64().unwrap();
+        let id = info["items"][0]["id"].as_u64().unwrap();
+        fs::rename(&file, root.path().join("original")).unwrap();
+        fs::write(&file, b"B").unwrap();
+        let candidate = review(revision, id, file.to_str().unwrap()).unwrap();
+        assert_eq!(candidate.entry().size, Some(1));
+        fs::rename(&file, root.path().join("reviewed")).unwrap();
+        fs::write(&file, b"C").unwrap();
+        assert!(candidate.confirm().is_err());
+        assert_eq!(call("check")["revision"], revision);
+        assert_eq!(call("check")["items"][0]["issue"], Issue::Replaced.text());
+        let candidate = review(revision, id, file.to_str().unwrap()).unwrap();
+        fs::write(&other, b"other").unwrap();
+        request(&json!({"action":"add","paths":[other]})).unwrap();
+        assert!(candidate.confirm().is_err());
+        assert_eq!(call("check")["items"][0]["issue"], Issue::Replaced.text());
+        let r = call("check")["revision"].as_u64().unwrap();
+        review(r, id, file.to_str().unwrap())
+            .unwrap()
+            .confirm()
+            .unwrap();
+        assert_eq!(call("check")["items"][0]["issue"], "");
+        assert_eq!(fs::read(&file).unwrap(), b"C");
+        assert_eq!(fs::read(root.path().join("reviewed")).unwrap(), b"B");
+        assert_eq!(fs::read(root.path().join("original")).unwrap(), b"A");
+    }
+    #[test]
+    fn missing_or_different_kind_must_be_added_manually() {
+        let _test = fixture();
+        let root = tempdir().unwrap();
+        let file = root.path().join("sample.txt");
+        fs::write(&file, b"prior").unwrap();
+        let info = request(&json!({"action":"add","paths":[file]})).unwrap();
+        let revision = info["revision"].as_u64().unwrap();
+        let id = info["items"][0]["id"].as_u64().unwrap();
+        fs::rename(&file, root.path().join("moved")).unwrap();
+        assert!(review(revision, id, file.to_str().unwrap()).is_err());
+        fs::create_dir(&file).unwrap();
+        assert!(review(revision, id, file.to_str().unwrap()).is_err());
+        assert!(review(revision, id, root.path().join("moved").to_str().unwrap()).is_err());
+        assert_eq!(call("check")["revision"], revision);
+    }
+
+    #[test]
     fn no_partial_copy_until_explicit_refresh() {
         let _test = fixture();
         let root = tempdir().unwrap();
@@ -889,10 +1005,12 @@ mod tests {
         let checked = call("check");
         assert_eq!(checked["items"][0]["issue"], "");
         assert_eq!(checked["items"][1]["issue"], Issue::Edited.text());
-        let refreshed = request(
-            &json!({"action":"refresh","ids":[view["items"][1]["id"]],"revision":view["revision"]}),
-        )
-        .unwrap();
+        let id = view["items"][1]["id"].as_u64().unwrap();
+        let revision = view["revision"].as_u64().unwrap();
+        let refreshed = review(revision, id, b.to_str().unwrap())
+            .unwrap()
+            .confirm()
+            .unwrap();
         assert_eq!(refreshed["items"][1]["issue"], "");
         assert_eq!(refreshed["items"][1]["size"], 7);
         assert!(request(&copy).is_err());
