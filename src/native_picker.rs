@@ -1718,7 +1718,8 @@ impl Browser {
             return;
         }
         if let Some(r) = self.at() {
-            let a = json!({"items":[{"path":r.path,"isDir":r.dir,"name":r.name}],"index":0});
+            let a = json!({"items":[{"path":r.path,"isDir":r.dir,"name":r.name}],"index":0,
+                "source":crate::desktop_look::Source::capture(0)});
             if self.detached {
                 return;
             }

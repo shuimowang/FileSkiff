@@ -1,6 +1,8 @@
 //! Quick Look for the desktop. A private pipe carries the current view,
 //! so paths are neither written to disk nor limited by the command line.
+mod present;
 use crate::i18n::t;
+pub(crate) use present::{Source, ready, recall};
 use serde_json::{Value, json};
 use std::{
     io::{Read, Write},
@@ -54,11 +56,11 @@ pub fn read() -> Result<Value, String> {
 
 pub(crate) fn native(args: &Value, roots: &[String]) -> Result<Value, String> {
     check(args)?;
-    let mut payload = json!({"items":args["items"],"index":args["index"]});
+    let source: Source = serde_json::from_value(args["source"].clone()).map_err(|_| invalid())?;
+    let mut payload = json!({"items":args["items"],"index":args["index"],"source":source});
     let mut bytes = serde_json::to_vec(&payload).map_err(|_| invalid())?;
     if bytes.len() as u64 > LIMIT {
-        payload =
-            json!({"items":[args["items"][args["index"].as_u64().unwrap() as usize]],"index":0});
+        payload = json!({"items":[args["items"][args["index"].as_u64().unwrap() as usize]],"index":0,"source":source});
         bytes = serde_json::to_vec(&payload).map_err(|_| invalid())?;
     }
     if bytes.len() as u64 > LIMIT {
@@ -72,21 +74,20 @@ pub(crate) fn native(args: &Value, roots: &[String]) -> Result<Value, String> {
     let mut child = child
         .creation_flags(0x08000000)
         .stdin(Stdio::piped())
-        .stdout(Stdio::null())
+        .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
         .map_err(|e| e.to_string())?;
-    unsafe {
-        windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(child.id());
-    }
+    source.grant(child.id());
     child
         .stdin
         .take()
         .ok_or_else(invalid)?
         .write_all(&bytes)
         .map_err(|e| e.to_string())?;
-    // The desktop keeps its selection. Limit a single source to one live
-    // preview at a time, with no blocking work in the desktop event loop.
+    // The private ready reply identifies the exact HWND, even with multiple
+    // preview processes. Only this worker waits for the child.
+    let _window = present::receive(&mut child, source);
     let status = child.wait().map_err(|e| e.to_string())?;
     if !status.success() {
         return Err(t("无法打开预览。", "Could not open the preview.").into());

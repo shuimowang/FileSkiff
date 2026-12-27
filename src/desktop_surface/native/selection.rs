@@ -354,6 +354,23 @@ mod tests {
         assert!(rx.try_recv().is_err());
     }
     #[test]
+    fn space_reuses_one_live_preview_and_launches_again_after_close() {
+        let (mut scene, rx) = sample();
+        scene.select(Hit::Item("w".into(), "a".into(), "a1".into()), 0);
+        scene.input(WM_KEYDOWN, 0, VK_SPACE as isize, 0);
+        let first = rx.try_recv().expect("first preview");
+        assert_eq!(first["op"], "preview");
+        assert_eq!(first["source"]["surface"], 0);
+        scene.input(WM_KEYDOWN, 0, VK_SPACE as isize, 0);
+        assert!(rx.try_recv().is_err(), "a second preview was launched");
+        scene.receive(json!({"id":first["id_"],"ok":true,"result":null}));
+        scene.input(WM_KEYDOWN, 0, VK_SPACE as isize, 0);
+        let again = rx.try_recv().expect("new preview after the old one closed");
+        assert_eq!(again["op"], "preview");
+        assert_ne!(first["id_"], again["id_"]);
+        assert_eq!(scene.list_paths(), ["A1"]);
+    }
+    #[test]
     fn changed_results_cannot_leak_an_old_selection() {
         let (mut scene, _) = sample();
         scene.select_all("w", "a");

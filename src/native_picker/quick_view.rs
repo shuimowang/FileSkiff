@@ -138,7 +138,8 @@ impl Viewer {
         }
         self.content.update(cx, |i, cx| i.pause_media(cx));
         let r = &self.row;
-        let args = json!({"items":[{"path":r.path,"isDir":r.dir,"name":r.name}],"index":0});
+        let args = json!({"items":[{"path":r.path,"isDir":r.dir,"name":r.name}],"index":0,
+            "source":crate::desktop_look::Source::capture(0)});
         if self.detached {
             return;
         }

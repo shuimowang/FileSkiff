@@ -108,7 +108,12 @@ impl Scene {
         );
     }
     pub(super) fn preview(&mut self, h: &Hit) {
-        if self.preview || h.key().is_empty() || h.key() == BIN {
+        if h.key().is_empty() || h.key() == BIN {
+            return;
+        }
+        let source = crate::desktop_look::Source::capture(self.hwnd);
+        if self.preview {
+            crate::desktop_look::recall(source);
             return;
         }
         let entries = self.visible_items(h.window(), h.group());
@@ -133,7 +138,7 @@ impl Scene {
             .map(|n| entries[*n])
             .collect();
         self.preview = self.send(
-            json!({"op":"preview","index":pos-start,"items":items}),
+            json!({"op":"preview","index":pos-start,"items":items,"source":source}),
             Reply::Preview,
         );
     }

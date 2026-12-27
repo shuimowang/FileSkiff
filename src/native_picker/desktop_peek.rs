@@ -58,7 +58,10 @@ pub(crate) fn run(args: Vec<String>) -> Result<(), String> {
         return Err(invalid());
     }
     let _guard = crate::uninstall::Guard::desktop()?;
+    crate::picker::prevent_inheritance();
     let request = crate::desktop_look::read()?;
+    let source: crate::desktop_look::Source =
+        serde_json::from_value(request["source"].clone()).map_err(|_| invalid())?;
     let roots = launch::parse(args)?.roots;
     let mut storage = crate::get_profile().join("Rust");
     let mut allowed = roots.clone();
@@ -93,6 +96,9 @@ pub(crate) fn run(args: Vec<String>) -> Result<(), String> {
             cx,
         );
         let opts = WindowOptions {
+            // Have Windows place the preview without unconditionally taking
+            // focus. The original request is checked again at first frame.
+            focus: false,
             window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
                 None,
                 size(px(960.), px(640.)),
@@ -169,9 +175,13 @@ pub(crate) fn run(args: Vec<String>) -> Result<(), String> {
             cx.new(|cx| Root::new(peek, w, cx))
         });
         cx.spawn(async move |cx| match open.await {
-            Ok(_) => {
-                outcome.set(false);
-                cx.update(|cx| cx.activate(true));
+            Ok(handle) => {
+                if let Ok(Some(h)) = handle.update(cx, |_, w, _| placement::hwnd(w)) {
+                    outcome.set(false);
+                    crate::desktop_look::ready(h, source);
+                } else {
+                    cx.update(|cx| cx.quit());
+                }
             }
             Err(e) => {
                 eprintln!("{e}");
