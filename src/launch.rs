@@ -6,6 +6,7 @@ use std::fs;
 use std::os::windows::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf, Prefix};
 
+mod probe;
 const MAX_TABS: usize = 24;
 
 #[derive(Default, Debug, Clone, Serialize, Deserialize)]
@@ -137,6 +138,12 @@ pub(crate) struct Plan {
     pub launch: Launch,
     pub skipped: Vec<String>,
     pub fallback: Vec<serde_json::Value>,
+}
+
+// Release all planning scratch space before the client waits for a window.
+#[derive(Default)]
+struct Scratch {
+    probe: probe::Probe,
     seen: std::collections::HashSet<(PathBuf, Mode)>,
     directories: std::collections::HashMap<PathBuf, String>,
     items: std::collections::HashSet<String>,
@@ -148,36 +155,47 @@ impl Plan {
         raw: &str,
         mode: Mode,
         policy: Missing,
+        scratch: &mut Scratch,
+        remaining: usize,
     ) -> Result<(), crate::automation::Failure> {
         use crate::automation::Failure;
         let mut path = resolve(raw)?;
-        if !self.seen.insert((path.clone(), mode)) {
+        if !scratch.seen.insert((path.clone(), mode)) {
             return Ok(());
         }
         let original = path.clone();
         // Probe only existing directory entries. A missing path never turns
         // into a ShellExecute call, even when its extension is executable.
-        let meta = loop {
-            match fs::symlink_metadata(&path) {
-                Ok(meta) if path == original || meta.is_dir() => break meta,
-                Ok(_) => {}
-                Err(e)
-                    if e.kind() == std::io::ErrorKind::NotFound
-                        || e.kind() == std::io::ErrorKind::NotADirectory =>
-                {
-                    match policy {
-                        Missing::Skip => {
-                            self.skipped.push(clean_path(&original));
-                            return Ok(());
+        let listed = if mode == Mode::Select {
+            scratch.probe.exact(&path, remaining)
+        } else {
+            None
+        };
+        let attributes = if let Some(attributes) = listed {
+            attributes
+        } else {
+            loop {
+                match fs::symlink_metadata(&path) {
+                    Ok(meta) if path == original || meta.is_dir() => break meta.file_attributes(),
+                    Ok(_) => {}
+                    Err(e)
+                        if e.kind() == std::io::ErrorKind::NotFound
+                            || e.kind() == std::io::ErrorKind::NotADirectory =>
+                    {
+                        match policy {
+                            Missing::Skip => {
+                                self.skipped.push(clean_path(&original));
+                                return Ok(());
+                            }
+                            Missing::Parent => {}
+                            Missing::Fail => return Err(Failure::io(e, &path)),
                         }
-                        Missing::Parent => {}
-                        Missing::Fail => return Err(Failure::io(e, &path)),
                     }
+                    Err(e) => return Err(Failure::io(e, &path)),
                 }
-                Err(e) => return Err(Failure::io(e, &path)),
-            }
-            if !path.pop() {
-                return Err(Failure::new("not_found", "No existing parent directory."));
+                if !path.pop() {
+                    return Err(Failure::new("not_found", "No existing parent directory."));
+                }
             }
         };
         let fallback = original != path;
@@ -186,7 +204,7 @@ impl Plan {
                 serde_json::json!({"requested":clean_path(&original),"path":clean_path(&path)}),
             );
         }
-        let folder = meta.file_attributes() & 0x10 != 0;
+        let folder = attributes & 0x10 != 0;
         let select = !fallback && (mode != Mode::Browse || !folder);
         let parent = if select {
             path.parent().unwrap_or(&path)
@@ -195,7 +213,7 @@ impl Plan {
         };
         // Preserve junctions. Normalize path casing only when canonicalization
         // identifies the same spelling, not a redirected destination.
-        let directory = self
+        let directory = scratch
             .directories
             .entry(parent.to_owned())
             .or_insert_with(|| {
@@ -231,16 +249,21 @@ impl Plan {
             }
         };
         if select && path.parent().is_some() {
-            let actual = entry_path(&path);
-            let full = clean_path(&Path::new(directory).join(actual.file_name().unwrap()));
-            if self.items.insert(full.clone()) {
-                if self.items.len() > 20_000 {
+            let actual = if listed.is_some() {
+                path
+            } else {
+                entry_path(&path)
+            };
+            let leaf = actual.file_name().ok_or_else(|| unsupported(raw))?;
+            let full = clean_path(&Path::new(directory).join(leaf));
+            if scratch.items.insert(full.clone()) {
+                if scratch.items.len() > 20_000 {
                     return Err(crate::automation::Failure::new(
                         "too_large",
                         "At most 20000 selected paths.",
                     ));
                 }
-                if meta.file_attributes() & 0x02 != 0 {
+                if attributes & 0x02 != 0 {
                     slot.hidden.push(full.clone());
                 }
                 slot.selection.push(full);
@@ -263,6 +286,7 @@ pub(crate) fn plan(
 ) -> Result<Plan, crate::automation::Failure> {
     let mut args = input.into_iter();
     let mut result = Plan::default();
+    let mut scratch = Scratch::default();
     let mut mode = Mode::Browse;
     let mut expecting = false;
     let mut literal = false;
@@ -330,7 +354,7 @@ pub(crate) fn plan(
                 token = path;
             }
         }
-        result.add(token, mode, policy)?;
+        result.add(token, mode, policy, &mut scratch, args.size_hint().0)?;
         expecting = false;
     }
     if expecting {
@@ -595,6 +619,118 @@ mod tests {
             parse_args(&[&format!("{name}\"")]).unwrap().tabs[0].folder,
             name
         );
+    }
+
+    #[test]
+    #[ignore = "Measures bulk path resolution using temporary files"]
+    fn bulk_plan_timing() {
+        use std::hint::black_box;
+        use std::time::Instant;
+        let tmp = tempfile::tempdir().unwrap();
+        let files: Vec<_> = (0..1850)
+            .map(|n| {
+                let file = tmp
+                    .path()
+                    .join(format!("{n:05}-{}.txt", "清单格".repeat(35)));
+                fs::write(&file, []).unwrap();
+                file
+            })
+            .collect();
+        let mut args = vec!["--select".to_owned()];
+        args.extend(files.iter().map(|p| clean_path(p)));
+        let mut probes = [const { Vec::new() }; 5];
+        for round in 0..9 {
+            for i in 0..5 {
+                let n = (i + round) % 5;
+                let input = args.clone();
+                let start = Instant::now();
+                match n {
+                    0 => {
+                        for p in &files {
+                            black_box(fs::symlink_metadata(p).unwrap());
+                        }
+                    }
+                    1 => {
+                        for p in &files {
+                            black_box(entry_path(p));
+                        }
+                    }
+                    2 => {
+                        for p in &input[1..] {
+                            black_box(resolve(p).unwrap());
+                        }
+                    }
+                    3 => {
+                        for item in fs::read_dir(tmp.path()).unwrap() {
+                            let item = item.unwrap();
+                            black_box((
+                                item.file_name(),
+                                item.metadata().unwrap().file_attributes(),
+                            ));
+                        }
+                    }
+                    _ => {
+                        let prepared = plan(input, Missing::Fail).unwrap();
+                        assert!(prepared.launch.tabs[0].selection == args[1..]);
+                        black_box(prepared);
+                    }
+                }
+                probes[n].push(start.elapsed());
+            }
+        }
+        for (kind, mut samples) in [
+            "attributes",
+            "entry names",
+            "resolve",
+            "one listing",
+            "full plan",
+        ]
+        .into_iter()
+        .zip(probes)
+        {
+            samples.sort_unstable();
+            eprintln!("{kind}: median={:?}", samples[4]);
+        }
+    }
+
+    #[test]
+    fn large_selection_preserves_exact_order_hidden_entries_and_missing_policies() {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_HIDDEN, SetFileAttributesW};
+        let root = tempfile::tempdir().unwrap();
+        let mut paths = vec![];
+        for n in 0..90 {
+            let f = root.path().join(format!("文件 🧭 {n:03}.txt"));
+            if n == 43 {
+                fs::create_dir(&f).unwrap()
+            } else {
+                fs::write(&f, b"test").unwrap()
+            }
+            if n == 56 {
+                let wide: Vec<_> = f.as_os_str().encode_wide().chain([0]).collect();
+                assert_ne!(
+                    unsafe { SetFileAttributesW(wide.as_ptr(), FILE_ATTRIBUTE_HIDDEN) },
+                    0
+                );
+            }
+            paths.push(clean_path(&f));
+        }
+        let missing = clean_path(&root.path().join("gone.txt"));
+        let mut args = vec!["--select".to_owned()];
+        args.extend_from_slice(&paths[..41]);
+        args.push(missing.clone());
+        args.push(paths[8].clone());
+        args.extend_from_slice(&paths[41..]);
+        let err = plan(args.clone(), Missing::Fail).unwrap_err();
+        assert!(!err.message.is_empty());
+        let skipped = plan(args.clone(), Missing::Skip).unwrap();
+        assert_eq!(skipped.skipped, [missing]);
+        assert_eq!(skipped.launch.tabs[0].selection, paths);
+        assert_eq!(skipped.launch.tabs[0].hidden, [paths[56].clone()]);
+        let parent = plan(args, Missing::Parent).unwrap();
+        assert_eq!(parent.fallback.len(), 1);
+        assert_eq!(parent.launch.tabs.len(), 1);
+        assert_eq!(parent.launch.tabs[0].selection, paths);
     }
 
     #[test]

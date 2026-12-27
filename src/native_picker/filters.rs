@@ -579,6 +579,9 @@ impl Browser {
                 } else {
                     (q.offset + LIMIT).min(10_000_000)
                 };
+                // A page action targets the result list. Let Home, End and
+                // arrows move through it even when the query field had focus.
+                self.focus.focus(w, cx);
                 self.reload(w, cx);
                 return;
             }
