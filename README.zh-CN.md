@@ -2,27 +2,39 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[下载 FileSkiff.exe · Windows x64 · 28.22 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.105/FileSkiff.exe) · [2.0.0-preview.105 发布说明](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.105) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.105/SHA256SUMS.txt)
+[下载 FileSkiff.exe · Windows x64 · 28.68 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.136/FileSkiff.exe) · [2.0.0-preview.136 发布说明](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.136) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.136/SHA256SUMS.txt)
 
 青屿把文件搜索、预览和整理放在同一个 Windows 窗口里。按 **Ctrl+F** 找文件，按 **空格** 看内容，用 **F3** 把散落在不同目录的项目放到暂存栏，最后选好目标文件夹再一起复制。
 
-## 本次更新 · 用青屿直接打开文件夹和定位文件（preview.105）
+## 本次更新 · 2.0.0-preview.136
 
-按 **F10**，在「设置 → 系统集成」中开启「用青屿直接打开文件夹」。Windows 会把当前用户的普通文件夹打开请求交给青屿。即使已从托盘退出青屿，这项设置仍然生效。
+### 选文件时直接搜多个盘
 
-![系统集成里的普通文件夹直开与管理员应用请求开关](docs/screenshots/zh-direct-105.png)
+在青屿的文件选择窗口里打开「全盘搜索」，点选 D 和 E，就能同时查找两个盘里的文件。搜索会保留原应用指定的类型和目录范围，先匹配完整后缀（如 `*.tar.gz`），再分页。按 **Alt+PageDown** 翻页后，可以直接用方向键选择，或按 **End** 跳到本页末项。
 
-在 Chrome 下载记录里点「在文件夹中显示」，青屿会直接打开所在目录并选中刚下载的文件。已有对应标签页时会优先复用，窗口最小化时会还原。如果你正开着设置页，或标签页已满，青屿可以另开窗口，保留手头的操作。
+![青屿文件选择窗口同时搜索 D 盘和 E 盘，结果显示各文件的来源目录](docs/screenshots/zh-search-136.png)
 
-![青屿打开下载文件所在的目录，并在文件列表中选中该文件](docs/screenshots/zh-reveal-105.png)
+从「最近」选择文件后，即使筛选或刷新列表，青屿也会保留所选文件的来源目录。来源目录不可用时会提示你重新选择。
 
-需要从管理员工具定位文件时，再开启「**接收管理员应用的请求**」。安装或移除组件时，用当前登录账户确认 Windows 的 UAC 提示。青屿仍以普通权限运行，只能查看当前账户有权访问的内容。
+### 暂存项变了，先核对再使用
 
-直接指定 `explorer.exe` 的软件、控制面板等虚拟位置仍可能打开 Windows 资源管理器。
+按 **F3** 打开暂存栏。文件被编辑、同名替换或移走后，青屿会把检查发现的异常项单独列出。点「定位来源」回到原目录。想采用已修改的文件，点「重新收录」，核对收录时和当前的大小、修改时间，再点「使用当前项目」。若文件再次变化，青屿会要求重新核对。已找不到原文件的项目无法直接重新收录。
 
-要恢复 Windows 原来的文件夹打开方式，请关闭直开选项和「接收资源管理器窗口（兼容模式）」。**Win+E** 可单独设置。
+![暂存栏并排显示源目录和异常项，可在重新收录前核对文件大小与修改时间](docs/screenshots/zh-shelf-136.png)
 
-## 右键菜单与压缩包关联（preview.101）
+- **最近访问** 默认在本机保留最近 100 条路径、类型和访问时间。可按名称或路径筛选，暂停记录或清空列表。在「最近」里按 **Delete** 只移除记录，原文件保留。
+- **文件操作中心** 按 **F12** 可查看失败项、移除排队任务。等待期间改选了文件，复制完成后会保留你的新选区。
+- **批量定位** 同一目录中的大量文件可共用一次目录读取。用 `fileskiff --select --paths-file` 一次定位 1,850 个长中文文件名，等到选中并收到 JSON 回执的耗时中位数从 preview.133 的 381.5 毫秒降到 preview.135 的 115 毫秒。数据来自同机对照测试，两版各 24 次，实际耗时因目录和设备而异。
+
+## 用青屿直接打开文件夹和定位文件
+
+按 **F10**，在「设置 → 系统集成」中开启「用青屿直接打开文件夹」。这一个开关同时支持普通应用和以管理员身份运行的应用。开启直开或移除组件时，Windows 会请求管理员授权（UAC）。请使用当前登录账户授权，青屿主程序仍以普通权限运行。
+
+例如，在 Chrome 下载记录中点「在文件夹中显示」，青屿会直接打开保存目录并选中下载的文件。已有对应标签页时优先复用，窗口最小化时会还原。
+
+退出青屿后直开设置仍然生效。要恢复 Windows 原来的打开方式，关闭该开关即可。直接指定 `explorer.exe` 的应用或控制面板等虚拟位置仍可能使用 Windows 资源管理器。**Win+E** 可单独设置。
+
+## 右键菜单与压缩包关联
 
 ### 自定义「青屿」子菜单
 
@@ -48,9 +60,9 @@
 2. 此预览版未签名，Windows 可能提示「未知发布者」。可用 PowerShell 运行 `Get-FileHash .\FileSkiff.exe -Algorithm SHA256`，与下方校验值核对。
 3. 首次向导可选择启用青屿桌面、将 `fileskiff` 加入用户 PATH。也可以先跳过，之后点侧栏底部的「设置」或按 **F10**。语言默认跟随系统，支持简体中文、繁体中文、英语、日语和韩语。
 
-**2.0.0-preview.105 · SHA-256**
+**2.0.0-preview.136 · SHA-256**
 
-`ed4023ce85d3b5306a5440363dc74a47031c84d12c367ad0b67f853f21ad00d0`
+`b2c1ebc8663c199f85b53d588340f3bc55e90fe56c75008098cc370ea9c159be`
 
 ## 文件夹监控
 
@@ -177,9 +189,11 @@
 
 ### 预览与压缩包
 
-- 图片可按 **R** 旋转预览。可编辑的文本按 **Ctrl+E** 编辑、**Ctrl+S** 保存。若外部程序已改写文件，青屿会保留草稿并停止覆盖。
-- 支持 PDF、DOCX、XLSX 和 PPTX 内容预览。复杂排版可能与 Office 不同。旧版 DOC、XLS、PPT 不提供完整内容预览。音视频播放取决于 Windows 解码器。
-- 可创建 ZIP、7z。双击支持的压缩包，按空格预览条目，勾选后可单独解压。单项预览上限为 24 MiB，包内音视频需先解压。可在本机记住验证通过的 ZIP 和 7z 密码。未加密 RAR 读取能力取决于 Windows 组件，加密 RAR 需要其他工具。
+- **图片。** 在完整预览里按 **R** 旋转支持的本地图片，按 **Ctrl+C** 复制当前方向的图像，或按 **Ctrl+Shift+S** 另存为 PNG 副本。原图保持不变。
+- **PDF、工作表和文本。** 按 **Ctrl+F** 查找，按 **F3 / Shift+F3** 切换匹配项。**Ctrl+G** 可分别跳到页码、单元格或行号。PDF 查找需要文字层，长文本预览最多读取前 1 MiB。
+- **编辑文本。** 按 **Ctrl+E** 编辑可写文本，**Ctrl+S** 保存。外部程序改写原文件时，青屿保留当前草稿，可按 **Ctrl+Shift+S** 另存 UTF-8 TXT 副本。
+- **Office 文档。** 支持 DOCX 正文、XLSX 工作表和 PPTX 幻灯片预览。复杂排版可能与 Office 不同。旧版 DOC、XLS、PPT 不提供完整内容预览。
+- **压缩包。** 可创建 ZIP、7z，或双击支持的压缩包，选中条目按 **空格** 预览。解压后不超过 24 MiB 的单个条目可尝试直接预览，包括 Windows 能解码的音视频。可在本机记住验证通过的 ZIP 和 7z 密码。未加密 RAR 的读取取决于 Windows 组件，加密 RAR 需要其他工具。
 
 ## 青屿桌面
 
@@ -189,14 +203,8 @@
 
 ## 与其他应用协作
 
-### 兼容模式与 Win+E
-
-- **接收资源管理器窗口（兼容模式）**　有些应用会直接启动资源管理器。开启此项后，青屿可接收这类应用新开的文件夹窗口，原生窗口可能短暂出现。青屿核对目录和选区、确认目标窗口已到前台后，才会关闭新开的原生窗口。已有窗口及其中的标签页保持原样。
-- **Win+E 和资源管理器图标**　可以只启用 Win+E，也可以点「同时启用图标」，让新开的「主页」或「此电脑」唤出青屿。点击任务栏上已有的资源管理器窗口仍会切回该窗口。从托盘退出青屿后，兼容模式和 Win+E 集成会停止，直开设置仍然生效。
-
-### 更多集成
-
-- **打开和保存**　「设置 → 系统集成 → 用青屿选择文件」默认关闭。在识别出的标准文件框中，确认后会把选择直接提交给原应用。网页可能立即开始上传，请先核对接收方。**Esc** 取消，**F12** 切回系统文件框。自绘窗口和管理员窗口可能不支持。
+- **Win+E** 可单独启用，按下即可唤出青屿。此功能需要青屿在后台运行，从托盘退出后会恢复 Windows 原有行为。
+- **打开和保存。** 「设置 → 系统集成 → 用青屿选择文件」默认关闭。开启后，青屿可处理普通权限应用的标准「打开」「另存为」和「选择文件夹」窗口。确认后选择会直接交给原应用，网页可能立即开始上传。原应用仍负责覆盖确认和权限提示。按 **Esc** 取消，**F12** 切回系统文件框。自定义窗口和管理员应用的文件框可能不适用。
 - **局域网互传。** 点击右上角的「局域网互传」。两台 Windows 电脑可直接收发，接收端先开启接收，再核对文件清单。Android 手机可选用 [Quicker Link](https://github.com/shuimowang/QuickerLink/releases)，或在「局域网互传」中配置自定义 Quicker 收发动作。
 - **可选的 Quicker 接入**　可通过 [青屿动作](https://getquicker.net/Sharedaction?code=8203df46-3205-4466-a393-944edd208461) 启动。V2 动作首次运行时会提示文件大小，随后下载并校验程序。独立版可单独使用，电脑间互传和本机搜索均不要求安装 Quicker。
 - **本机信息**　同一 Windows 用户和登录会话中的本机程序可以通过只读接口获取青屿窗口的目录、标签页及选区路径。分享日志前请检查是否包含私人路径。
@@ -213,6 +221,8 @@ fileskiff --select "C:\Windows\notepad.exe" --reuse --wait-ready --timeout-ms 50
 fileskiff --query active --json
 ```
 
+在「最近」和「暂存」里，用 `--selection` 读取当前选区，`path` 为 `null`。大选区超过窗口状态容量时，`--query` 用 `truncated` 标出受影响的栏，并用 `selectionCount` 保留真实数量。请勿将截断后的空数组当作未选择。
+
 自动化接入请检查退出码与 `ok`。派发后超时时，若 `safeToRetry=false`，请求可能仍在执行，请勿自动重复打开窗口。参阅[完整命令、JSON 回执及 Rust、C#、PowerShell 示例](docs/cli.zh-CN.md)。
 
 ## 退出、更新与卸载
@@ -224,7 +234,7 @@ fileskiff --query active --json
 在 Windows x64 安装 [Rust stable MSVC](https://rustup.rs/)、Visual Studio Build Tools 的「使用 C++ 的桌面开发」工作负载及 Windows SDK，在开发者 PowerShell 中运行以下命令。
 
 ```powershell
-git clone --branch v2.0.0-preview.105 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.136 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1

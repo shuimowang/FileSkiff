@@ -2,27 +2,39 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[下載 FileSkiff.exe · Windows x64 · 28.22 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.105/FileSkiff.exe) · [2.0.0-preview.105 版本說明](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.105) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.105/SHA256SUMS.txt)
+[下載 FileSkiff.exe · Windows x64 · 28.68 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.136/FileSkiff.exe) · [2.0.0-preview.136 版本說明](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.136) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.136/SHA256SUMS.txt)
 
 青嶼是以 Rust 和 GPUI 開發的 Windows 檔案管理器。按 **Ctrl+F** 尋找檔案，按 **空白鍵** 確認內容，再用 **F3** 開啟暫存欄。先收集散落在各資料夾的檔案，選好目的地後再一起複製。
 
-## 本次更新 · 用青嶼直接開啟資料夾並選取檔案（preview.105）
+## 本次更新 · 2.0.0-preview.136
 
-按 **F10**，在「設定 → 系統整合」開啟「用青嶼直接開啟資料夾」。Windows 會將目前使用者開啟一般資料夾的要求交給青嶼處理。即使從系統匣結束青嶼，這項設定仍然有效。
+### 選取檔案時同時搜尋多個磁碟機
 
-![系統整合設定中的直接開啟資料夾與接收系統管理員應用程式要求選項](docs/screenshots/tw-direct-105.png)
+在青嶼的檔案選擇視窗開啟「全磁碟搜尋」，選取 D 和 E，就能同時搜尋兩個磁碟機。搜尋會沿用原應用程式指定的檔案類型和資料夾範圍，先比對完整副檔名（例如 `*.tar.gz`），再分頁。按 **Alt+PageDown** 換頁後，可直接用方向鍵選取檔案，或按 **End** 跳到本頁最後一項。
 
-在 Chrome 的下載記錄中按一下「在資料夾中顯示」，青嶼會直接開啟所在資料夾並選取下載的檔案。若已有對應的分頁，青嶼會切回該分頁，視窗已最小化時則會還原。若正在使用設定頁或分頁數已達上限，青嶼可另開視窗，保留目前的工作。
+![青嶼檔案選擇視窗同時搜尋 D 槽和 E 槽，結果列出各檔案的來源資料夾](docs/screenshots/tw-search-136.png)
 
-![青嶼開啟下載檔案所在的資料夾，並在清單中選取該檔案](docs/screenshots/tw-reveal-105.png)
+從「最近」選取檔案後，即使篩選或重新整理清單，青嶼也會保留所選檔案的來源資料夾。如果來源資料夾無法使用，會提示你重新選擇。
 
-若要從以系統管理員身分執行的工具定位檔案，請再開啟「**接收系統管理員應用程式的要求**」。安裝或移除元件時，請用目前登入的帳戶確認 Windows 的 UAC 提示。青嶼仍以一般使用者權限執行，僅能查看帳戶有權存取的內容。
+### 暫存項目有變更，先核對再使用
 
-直接啟動 `explorer.exe` 的程式或控制台等虛擬位置仍可能開啟 Windows 檔案總管。
+按 **F3** 開啟暫存欄。檔案經過編輯、遭同名檔案取代或被移走時，青嶼會將檢查發現的異常項目另外列出。按「定位來源」回到原始資料夾。若要採用修改後的檔案，按「重新收錄」，核對加入時與目前的大小和修改時間後再確認。若檔案再次變更，青嶼會要求重新核對。找不到原始檔案的項目無法直接重新收錄。
 
-若要還原 Windows 原本開啟資料夾的方式，請關閉直接開啟選項及「接收檔案總管視窗（相容模式）」。**Win+E** 可另行設定。
+![暫存欄與來源資料夾並排，重新收錄前可核對檔案大小及修改時間](docs/screenshots/tw-shelf-136.png)
 
-## 右鍵選單與壓縮檔關聯（preview.101）
+- **最近使用的項目** 預設在本機保留最近 100 筆路徑、類型及開啟時間。可依名稱或路徑篩選、暫停記錄或清空清單。在「最近」按 **Delete** 只移除記錄，原始檔案會保留。
+- **檔案操作中心** 按 **F12** 可查看失敗項目或移除等待中的工作。若在等候時改選其他檔案，複製完成後會保留新的選取範圍。
+- **批次定位** 同一個資料夾內的大量檔案可共用一次目錄讀取。使用 `fileskiff --select --paths-file` 一次定位 1,850 個長中文檔名，從發出命令到選取完成並收到 JSON 回應，耗時中位數由 preview.133 的 381.5 毫秒降至 preview.135 的 115 毫秒。兩版在同一台電腦各測試 24 次，實際速度因資料夾和裝置而異。
+
+## 用青嶼直接開啟資料夾並選取檔案
+
+按 **F10**，在「設定 → 系統整合」開啟「用青嶼直接開啟資料夾」。這個開關同時支援一般應用程式和以系統管理員身分執行的應用程式。啟用此功能或移除元件時，Windows 會要求系統管理員授權（UAC）。請使用目前的登入帳戶授權，青嶼主程式仍以一般權限執行。
+
+例如，在 Chrome 下載記錄中按一下「在資料夾中顯示」，青嶼會開啟儲存位置並選取下載的檔案。若已有對應的分頁，會優先切回該分頁。視窗最小化時也會還原。
+
+結束青嶼後，直接開啟資料夾的設定仍然有效。關閉這個開關即可還原 Windows 原本的開啟方式。直接啟動 `explorer.exe` 的應用程式或控制台等虛擬位置仍可能使用 Windows 檔案總管。**Win+E** 可另行設定。
+
+## 右鍵選單與壓縮檔關聯
 
 ### 自訂「青嶼」子選單
 
@@ -48,9 +60,9 @@
 2. 此預覽版**尚未簽署**，Windows 可能顯示「未知的發行者」。在 PowerShell 執行 `Get-FileHash .\FileSkiff.exe -Algorithm SHA256`，即可與下方的雜湊值比對。
 3. 初次啟動時，可選擇啟用青嶼桌面，或將 `fileskiff` 加入使用者 PATH。之後可按側邊欄底部的「設定」或按 **F10** 調整。語言預設跟隨系統，支援繁體中文、簡體中文、英文、日文和韓文。
 
-**FileSkiff.exe 2.0.0-preview.105 的 SHA-256**
+**FileSkiff.exe 2.0.0-preview.136 的 SHA-256**
 
-`ed4023ce85d3b5306a5440363dc74a47031c84d12c367ad0b67f853f21ad00d0`
+`b2c1ebc8663c199f85b53d588340f3bc55e90fe56c75008098cc370ea9c159be`
 
 ## 資料夾監看
 
@@ -177,9 +189,11 @@
 
 ### 預覽與壓縮檔
 
-- 在圖片預覽中按 **R** 旋轉。可編輯的文字按 **Ctrl+E** 編輯、**Ctrl+S** 儲存。若其他程式已修改檔案，青嶼會保留草稿並停止覆寫。
-- 可預覽 PDF、DOCX、XLSX 和 PPTX。複雜排版可能與 Office 不同。舊版 DOC、XLS、PPT 的支援有限。影音播放取決於 Windows 可用的解碼器。
-- 可建立 ZIP 和 7z。按兩下支援的壓縮檔後，按空白鍵預覽項目或只解壓縮勾選的內容。單一項目預覽上限為 24 MiB，壓縮檔中的影音需先解壓縮。可在本機記住驗證成功的 ZIP 和 7z 密碼。未加密 RAR 的讀取取決於 Windows 元件，加密 RAR 則需要其他工具。
+- **圖片。** 在完整預覽中按 **R** 旋轉支援的本機圖片，按 **Ctrl+C** 複製目前方向的影像，或按 **Ctrl+Shift+S** 另存 PNG 副本。原圖保持不變。
+- **PDF、試算表和文字。** 按 **Ctrl+F** 尋找，按 **F3 / Shift+F3** 切換符合項目。**Ctrl+G** 可分別跳到指定頁碼、儲存格或行號。PDF 需要有文字層才能搜尋。長文字預覽最多讀取開頭 1 MiB。
+- **編輯文字。** 按 **Ctrl+E** 編輯可寫入的文字檔，按 **Ctrl+S** 儲存。若其他程式修改了原檔，青嶼會保留目前的草稿，可按 **Ctrl+Shift+S** 另存 UTF-8 TXT 副本。
+- **Office 文件。** 可預覽 DOCX 本文、XLSX 工作表和 PPTX 投影片。複雜排版可能與 Office 不同。舊版 DOC、XLS、PPT 不提供完整內容預覽。
+- **壓縮檔。** 可建立 ZIP 和 7z。按兩下支援的壓縮檔，選取項目後按 **空白鍵** 預覽。單一項目解壓縮後不超過 24 MiB 時，可嘗試直接預覽，包括 Windows 能解碼的影音。可在本機記住驗證成功的 ZIP 和 7z 密碼。未加密 RAR 的讀取取決於 Windows 元件，加密 RAR 需使用其他工具。
 
 ## 青嶼桌面
 
@@ -189,14 +203,8 @@
 
 ## 與其他應用程式整合
 
-### 相容模式與 Win+E
-
-- **接收檔案總管視窗（相容模式）**　若應用程式直接啟動檔案總管，青嶼可接收新開啟的資料夾視窗。檔案總管可能短暫出現。青嶼會核對資料夾與選取項目，確認目標視窗已在前景，才關閉新開啟的檔案總管視窗。原有視窗與分頁會保留。
-- **Win+E 和檔案總管圖示**　可只啟用 Win+E，也可選「同時啟用圖示」，讓新開的「首頁」或「本機」視窗喚出青嶼。按一下工作列上已有的視窗仍會切回該視窗。從系統匣結束青嶼後，相容模式和 Win+E 整合會停止，直接開啟資料夾的設定仍然有效。
-
-### 其他整合功能
-
-- **開啟與另存**　「設定 → 系統整合 → 用青嶼選擇檔案」預設關閉。啟用後可在支援的 Windows 對話方塊中直接提交選擇。確認前請先核對接收方，網頁可能立即上傳檔案。按 **Esc** 取消或 **F12** 切回系統視窗。自訂對話方塊或以系統管理員身分執行的程式可能不適用。
+- **Win+E** 可單獨啟用，按下即可叫出青嶼。此功能需要青嶼在背景執行，從系統匣結束後會恢復 Windows 原本的行為。
+- **開啟與另存。** 「設定 → 系統整合 → 用青嶼選擇檔案」預設關閉。啟用後，青嶼可處理一般權限應用程式的標準「開啟」「另存新檔」及「選擇資料夾」視窗。確認後，選取結果會直接交給原應用程式，網頁可能立即開始上傳。覆寫確認與權限提示仍由原應用程式處理。按 **Esc** 取消，按 **F12** 切回系統視窗。自訂視窗和系統管理員權限應用程式的檔案對話方塊可能不適用。
 - **區域網路互傳。** 按一下右上角的「區域網路互傳」。兩台 Windows 電腦可直接傳送檔案。接收端先啟用接收，再核對檔案清單。Android 手機可選用 [Quicker Link](https://github.com/shuimowang/QuickerLink/releases) 或自訂的 Quicker 動作。
 - **Quicker 動作**　可透過 [青嶼動作](https://getquicker.net/Sharedaction?code=8203df46-3205-4466-a393-944edd208461) 啟動。V2 動作首次使用時會顯示檔案大小，接著下載並驗證程式。獨立版的本機搜尋和電腦間互傳均可單獨使用。
 - **隱私權**　相同 Windows 帳戶與登入工作階段中的其他本機程式可透過唯讀介面查詢目錄、分頁和選取路徑。分享記錄前請檢查是否含私人路徑。
@@ -213,6 +221,8 @@ fileskiff --select "C:\Windows\notepad.exe" --reuse --wait-ready --timeout-ms 50
 fileskiff --query active --json
 ```
 
+在「最近」和「暫存」中使用 `--selection` 可取得目前選取的路徑，`path` 為 `null`。大量選取項目超出視窗狀態容量時，`--query` 以 `truncated` 標示受影響的欄，`selectionCount` 保留實際數量。請勿將截斷後的空陣列視為未選取任何項目。
+
 整合時請檢查結束代碼及 `ok`。逾時後若收到 `safeToRetry=false`，原要求可能仍會完成，請勿自動重試。請參閱[命令列參考及 Rust、C#、PowerShell 範例（簡體中文）](docs/cli.zh-CN.md)。
 
 ## 結束、更新及解除安裝
@@ -224,7 +234,7 @@ fileskiff --query active --json
 請在 Windows x64 安裝 [Rust stable MSVC](https://rustup.rs/)、Visual Studio Build Tools 的「使用 C++ 的桌面開發」工作負載和 Windows SDK，然後在開發人員 PowerShell 執行以下命令。
 
 ```powershell
-git clone --branch v2.0.0-preview.105 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.136 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1

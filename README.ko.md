@@ -2,27 +2,39 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[FileSkiff.exe 다운로드 · Windows x64 · 28.22 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.105/FileSkiff.exe) · [2.0.0-preview.105 릴리스 노트](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.105) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.105/SHA256SUMS.txt)
+[FileSkiff.exe 다운로드 · Windows x64 · 28.68 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.136/FileSkiff.exe) · [2.0.0-preview.136 릴리스 노트](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.136) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.136/SHA256SUMS.txt)
 
 FileSkiff는 Rust와 GPUI로 만든 Windows 파일 관리자입니다. **Ctrl+F**로 파일을 찾고 **스페이스바**로 내용을 확인하세요. 여러 폴더에 흩어진 파일은 **F3**으로 연 임시 목록에 모아 두었다가 대상 폴더를 정한 뒤 한꺼번에 복사할 수 있습니다.
 
-## preview.105 · FileSkiff에서 폴더 바로 열기 및 파일 선택
+## 2.0.0-preview.136의 주요 변경 사항
 
-**F10**을 누르고 **설정 → 시스템 통합**에서 **FileSkiff로 폴더 바로 열기**를 켭니다. 현재 Windows 계정으로 일반 폴더를 열면 FileSkiff가 실행됩니다. 트레이에서 FileSkiff를 종료해도 이 설정은 유지됩니다.
+### 파일을 고르면서 여러 드라이브 검색하기
 
-![폴더 바로 열기와 관리자 권한 앱의 요청 받기 설정](docs/screenshots/ko-direct-105.png)
+FileSkiff 파일 선택 창에서 **검색**을 열고 D 드라이브와 E 드라이브를 선택하면 두 곳을 한 번에 검색할 수 있습니다. 원래 앱에서 지정한 파일 형식과 폴더 범위를 유지하고, `*.tar.gz` 같은 복합 확장자까지 확인한 뒤 결과를 페이지로 나눕니다. **Alt+PageDown**으로 다음 페이지에 가면 바로 방향키로 항목을 선택하거나 **End**로 해당 페이지의 마지막 항목으로 이동할 수 있습니다.
 
-Chrome 다운로드 목록에서 **폴더에 표시**를 누르면 FileSkiff가 저장 폴더를 열고 다운로드한 파일을 선택합니다. 이미 열려 있는 폴더라면 해당 탭으로 전환하고, 창이 최소화되어 있으면 복원합니다. 설정을 열어 두었거나 탭 수가 한도에 도달한 경우에는 기존 작업을 그대로 두고 별도 창에서 열 수 있습니다.
+![FileSkiff 파일 선택 창에서 D와 E 드라이브를 함께 검색한 결과와 각 파일의 폴더](docs/screenshots/ko-search-136.png)
 
-![FileSkiff에서 다운로드한 파일이 선택된 저장 폴더](docs/screenshots/ko-reveal-105.png)
+최근 목록에서 파일을 선택한 후 목록을 필터링하거나 새로 고쳐도 원래 폴더가 유지됩니다. 해당 폴더를 사용할 수 없으면 다시 선택하라는 안내가 표시됩니다.
 
-관리자 권한으로 실행하는 도구에서 파일 위치를 열려면 **관리자 권한 앱의 요청 받기**도 켜세요. 구성 요소를 설치하거나 제거할 때 현재 로그인한 계정으로 Windows UAC 요청을 승인하세요. FileSkiff는 일반 권한으로 실행되며 파일 접근 권한은 바뀌지 않습니다.
+### 임시 목록의 변경 사항 확인하기
 
-`explorer.exe`를 직접 실행하는 앱이나 제어판 같은 가상 위치에서는 Windows 파일 탐색기가 열릴 수 있습니다.
+**F3**으로 임시 목록을 엽니다. 수정되었거나 같은 이름의 파일로 바뀌었거나 원래 위치에서 사라진 항목은 확인 후 따로 표시됩니다. **원본 위치 열기**로 원래 폴더에 돌아갈 수 있습니다. 변경된 파일을 쓰려면 **항목 업데이트**를 눌러 추가 당시와 현재의 크기 및 수정 시간을 비교한 뒤 **현재 항목 사용**을 선택하세요. 파일이 다시 바뀌면 한 번 더 확인해야 합니다. 원본이 사라진 항목은 여기서 업데이트할 수 없습니다.
 
-Windows의 원래 동작으로 되돌리려면 폴더 바로 열기와 **파일 탐색기 창 이어받기(호환 모드)**를 모두 끄세요. **Win+E**는 별도로 설정할 수 있습니다.
+![원본 폴더 옆의 임시 목록에서 항목 업데이트 전 파일 크기와 수정 시간을 비교하는 화면](docs/screenshots/ko-shelf-136.png)
 
-## 바로 가기 메뉴와 압축 파일 연결 (preview.101)
+- **최근**　기본적으로 최근 100개 항목의 경로, 유형, 방문 시간을 이 PC에 저장합니다. 이름이나 경로로 필터링하고 기록을 일시 중지하거나 목록을 비울 수 있습니다. 최근 목록에서 **Delete**를 누르면 기록만 삭제되고 원본은 유지됩니다.
+- **파일 작업**　**F12**로 실패한 항목을 확인하거나 대기 중인 작업을 취소할 수 있습니다. 복사를 기다리는 동안 다른 파일을 선택하면 복사가 끝나도 새 선택이 유지됩니다.
+- **일괄 선택**　같은 폴더에 있는 많은 파일을 한 번에 확인할 수 있습니다. `fileskiff --select --paths-file`로 긴 중국어 이름의 파일 1,850개를 선택하고 JSON 응답을 받기까지 걸린 시간의 중앙값은 preview.133에서 381.5ms, preview.135에서 115ms였습니다. 같은 PC에서 각 버전을 24회씩 측정한 결과로, 폴더 및 장치에 따라 달라질 수 있습니다.
+
+## FileSkiff에서 폴더를 바로 열고 파일 찾기
+
+**F10**을 누르고 **설정 → 시스템 통합 → FileSkiff로 폴더 바로 열기**를 켜세요. 관리자 권한으로 실행되는 앱의 요청도 이 스위치 하나로 관리합니다. 기능을 켜거나 연결 프로그램을 제거하면 Windows에서 UAC 승인을 요청합니다. 현재 로그인한 계정으로 승인하세요. FileSkiff 본체는 일반 권한으로 실행됩니다.
+
+예를 들어 Chrome 다운로드 목록에서 **폴더 열기**를 선택하면 FileSkiff가 저장 폴더를 열고 다운로드한 파일을 선택합니다. 같은 폴더의 탭이 있으면 해당 탭을 우선 사용하고, 최소화된 창은 복원합니다.
+
+FileSkiff를 종료한 뒤에도 바로 열기 설정은 유지됩니다. 스위치를 끄면 Windows의 이전 설정으로 돌아갑니다. `explorer.exe`를 직접 실행하는 앱이나 제어판 같은 가상 위치에서는 Windows 파일 탐색기가 열릴 수 있습니다. **Win+E**는 따로 설정할 수 있습니다.
+
+## 바로 가기 메뉴와 압축 파일 연결
 
 ### 자주 쓰는 명령을 마우스 오른쪽 단추 메뉴에 추가하기
 
@@ -48,9 +60,9 @@ Windows의 원래 동작으로 되돌리려면 폴더 바로 열기와 **파일 
 2. 이 미리 보기 버전은 **디지털 서명이 없습니다**. Windows에서 게시자를 알 수 없다는 메시지가 표시될 수 있습니다. PowerShell에서 `Get-FileHash .\FileSkiff.exe -Algorithm SHA256`을 실행하고 아래 해시와 비교하세요.
 3. 처음 시작할 때 FileSkiff 바탕 화면을 켜거나 사용자 PATH에 `fileskiff`를 추가할 수 있습니다. 두 설정 모두 나중에 사이드바 아래의 설정 또는 **F10**으로 변경할 수 있습니다. 표시 언어는 기본적으로 시스템을 따르며 한국어, 영어, 일본어, 중국어 간체와 번체를 지원합니다.
 
-**FileSkiff.exe 2.0.0-preview.105의 SHA-256**
+**FileSkiff.exe 2.0.0-preview.136의 SHA-256**
 
-`ed4023ce85d3b5306a5440363dc74a47031c84d12c367ad0b67f853f21ad00d0`
+`b2c1ebc8663c199f85b53d588340f3bc55e90fe56c75008098cc370ea9c159be`
 
 ## 폴더 감시
 
@@ -177,9 +189,11 @@ Windows의 원래 동작으로 되돌리려면 폴더 바로 열기와 **파일 
 
 ### 미리 보기와 압축 파일
 
-- 이미지 미리 보기에서 **R**을 누르면 회전합니다. 편집 가능한 텍스트는 **Ctrl+E**로 편집하고 **Ctrl+S**로 저장합니다. 다른 프로그램이 파일을 변경하면 초안을 유지하고 덮어쓰기를 중지합니다.
-- PDF, DOCX, XLSX, PPTX를 미리 볼 수 있습니다. 복잡한 레이아웃은 Office에서 보이는 것과 다를 수 있습니다. 기존 DOC, XLS, PPT 형식은 지원이 제한됩니다. 오디오와 비디오 재생에는 Windows 코덱이 필요합니다.
-- ZIP과 7z를 만들 수 있습니다. 지원되는 압축 파일을 두 번 클릭한 다음 스페이스바로 항목을 미리 보거나 선택한 항목만 풀 수 있습니다. 미리 보기 한도는 항목당 24 MiB입니다. 오디오와 비디오는 압축을 푼 다음 재생하세요. 확인된 ZIP 및 7z 암호를 로컬에 저장할 수 있습니다. 암호화되지 않은 RAR 파일 읽기는 Windows 구성 요소에 따라 달라집니다. 암호화된 RAR 파일에는 다른 도구가 필요합니다.
+- **이미지**　전체 미리 보기에서 **R**로 지원되는 로컬 이미지를 회전합니다. **Ctrl+C**로 회전된 이미지를 복사하거나 **Ctrl+Shift+S**로 PNG 사본을 저장할 수 있습니다. 원본은 바뀌지 않습니다.
+- **PDF, 워크시트, 텍스트**　**Ctrl+F**로 검색하고 **F3 / Shift+F3**으로 다음 또는 이전 결과로 이동하세요. **Ctrl+G**로 페이지, 셀 또는 줄을 지정할 수 있습니다. PDF 검색에는 텍스트 레이어가 필요합니다. 긴 텍스트는 처음 1 MiB까지 미리 볼 수 있습니다.
+- **텍스트 편집**　쓰기 가능한 텍스트 파일을 **Ctrl+E**로 편집하고 **Ctrl+S**로 저장합니다. 다른 앱이 원본을 수정하면 FileSkiff가 초안을 유지합니다. **Ctrl+Shift+S**로 UTF-8 TXT 사본을 저장할 수 있습니다.
+- **Office 문서**　DOCX 본문, XLSX 워크시트, PPTX 슬라이드를 미리 볼 수 있습니다. 복잡한 레이아웃은 Office와 다르게 표시될 수 있습니다. 이전 형식인 DOC, XLS, PPT는 지원이 제한됩니다.
+- **압축 파일**　ZIP과 7z 압축 파일을 만들 수 있습니다. 지원되는 압축 파일을 두 번 클릭한 다음 항목을 선택하고 **스페이스바**를 눌러 미리 보세요. 압축을 풀었을 때 24 MiB 이하인 항목이 대상이며 Windows에서 디코딩 가능한 오디오와 동영상도 지원합니다. 확인된 ZIP 및 7z 암호는 이 PC에 저장할 수 있습니다. 암호화되지 않은 RAR을 읽으려면 Windows 구성 요소가 필요하며 암호화된 RAR에는 별도 도구가 필요합니다.
 
 ## FileSkiff 바탕 화면
 
@@ -189,14 +203,8 @@ Windows의 원래 동작으로 되돌리려면 폴더 바로 열기와 **파일 
 
 ## 다른 프로그램과 연동
 
-### 호환 모드와 Win+E
-
-- **파일 탐색기 창 이어받기(호환 모드)**　앱이 파일 탐색기를 직접 실행하면 새로 열린 폴더를 FileSkiff에서 이어받을 수 있습니다. 파일 탐색기가 잠깐 보일 수 있습니다. 폴더와 선택 항목이 일치하고 FileSkiff 창이 맨 앞으로 나온 것을 확인한 다음 새 파일 탐색기 창만 닫습니다. 기존 창과 탭은 그대로 유지됩니다.
-- **Win+E 및 파일 탐색기 아이콘**　Win+E만 쓰거나 **아이콘도 사용**을 선택해 새로 열리는 홈 또는 내 PC 창에서 FileSkiff를 불러올 수 있습니다. 작업 표시줄에서 기존 창을 클릭하면 해당 창으로 돌아갑니다. 트레이에서 FileSkiff를 종료하면 호환 모드와 Win+E 통합은 중지되지만 폴더 바로 열기 설정은 유지됩니다.
-
-### 기타 연동 기능
-
-- **열기 및 저장**　**설정 → 시스템 통합 → FileSkiff로 선택**은 기본적으로 꺼져 있습니다. 켜면 지원되는 Windows 대화 상자에서 선택한 항목을 원래 프로그램으로 바로 전달합니다. 웹사이트에서 즉시 업로드를 시작할 수 있으므로 확인 전에 수신 대상을 확인하세요. **Esc**로 취소하고 **F12**로 Windows 대화 상자로 돌아갑니다. 사용자 지정 대화 상자 또는 관리자 권한으로 실행되는 프로그램은 지원되지 않을 수 있습니다.
+- **Win+E**　별도로 켜면 백그라운드에서 실행 중인 FileSkiff를 불러올 수 있습니다. 시스템 트레이에서 종료하면 Windows의 기본 동작으로 돌아갑니다.
+- **열기 및 저장**　**설정 → 시스템 통합 → FileSkiff로 선택**은 기본적으로 꺼져 있습니다. 켜면 일반 권한으로 실행되는 앱의 표준 열기, 다른 이름으로 저장, 폴더 선택 창에서 FileSkiff를 사용할 수 있습니다. 확인하는 즉시 원래 앱에 선택 결과가 전달되므로 웹사이트에서는 바로 업로드가 시작될 수 있습니다. 덮어쓰기와 권한 확인은 원래 앱이 처리합니다. **Esc**로 취소하고 **F12**로 Windows 대화 상자로 돌아갑니다. 사용자 지정 대화 상자와 관리자 권한 앱에서는 작동하지 않을 수 있습니다.
 - **LAN 전송.** 오른쪽 위의 **LAN 파일 전송**을 엽니다. Windows PC끼리는 수신 측에서 먼저 수신을 시작하고 파일 목록을 확인한 후 승인합니다. Android 휴대폰에는 [Quicker Link](https://github.com/shuimowang/QuickerLink/releases) 또는 직접 설정한 Quicker 동작을 사용할 수 있습니다.
 - **Quicker**　선택 사항인 [FileSkiff 동작](https://getquicker.net/Sharedaction?code=8203df46-3205-4466-a393-944edd208461)을 통해서도 실행할 수 있습니다. V2 동작을 처음 실행하면 파일 크기를 알린 후 프로그램을 다운로드하고 검증합니다. 독립 실행 버전의 로컬 검색과 PC 간 전송에는 Quicker가 필요 없습니다.
 - **개인 정보**　같은 Windows 계정과 로그인 세션에서 실행되는 로컬 프로그램은 읽기 전용 인터페이스로 현재 폴더, 탭, 선택한 항목의 경로를 조회할 수 있습니다. 로그를 공유하기 전에 개인 경로를 확인하세요.
@@ -213,6 +221,8 @@ fileskiff --select "C:\Windows\notepad.exe" --reuse --wait-ready --timeout-ms 50
 fileskiff --query active --json
 ```
 
+최근 및 임시 목록에서 `--selection`으로 선택한 경로를 읽을 수 있습니다. 두 화면 모두 `path`가 `null`입니다. 선택한 항목이 창 상태의 용량 한도를 넘으면 `--query`가 해당 창 영역에 `truncated: true`를 표시합니다. 이때 빈 배열이 반환되어도 실제 선택 수는 `selectionCount`로 확인하세요.
+
 자동화할 때는 종료 코드와 `ok`를 모두 확인하세요. 시간 초과 시 `safeToRetry=false`가 반환되면 원래 요청이 나중에 완료될 수 있으므로 자동으로 다시 시도하지 마세요. [명령줄 참조 및 Rust, C#, PowerShell 예제(중국어 간체)](docs/cli.zh-CN.md)
 
 ## 종료, 업데이트 및 제거
@@ -224,7 +234,7 @@ fileskiff --query active --json
 Windows x64에 [Rust stable MSVC](https://rustup.rs/), Visual Studio Build Tools의 **C++를 사용한 데스크톱 개발** 워크로드와 Windows SDK를 설치합니다. 개발자 PowerShell에서 다음 명령을 실행하세요.
 
 ```powershell
-git clone --branch v2.0.0-preview.105 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.136 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1
