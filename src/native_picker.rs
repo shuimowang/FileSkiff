@@ -559,6 +559,7 @@ struct Browser {
     sort: Sort,
     reverse: bool,
     selected: BTreeSet<usize>,
+    published_selection: selection::PublishedSelection,
     cursor: Option<usize>,
     anchor: Option<usize>,
     typed: bool,
@@ -730,6 +731,7 @@ impl Browser {
             scroll: UniformListScrollHandle::new(),
             icons: icons::Icons::new(),
             selected: BTreeSet::new(),
+            published_selection: Default::default(),
             cursor: None,
             anchor: None,
             typed: false,
@@ -950,6 +952,7 @@ impl Browser {
     }
 
     fn restore_selection(&mut self, reveal: Vec<String>, position: Option<selection::Position>) {
+        self.published_selection.changed();
         if !reveal.is_empty() {
             let lookup = reveal.len() > 8;
             let keys: std::collections::HashSet<_> = if lookup {
@@ -987,6 +990,7 @@ impl Browser {
         }
     }
     fn reset_row_focus(&mut self) {
+        self.published_selection.changed();
         self.selected.clear();
         self.focus_only = None;
         self.jump.clear();
@@ -1295,6 +1299,7 @@ impl Browser {
             return;
         };
         let multiple = self.session.config["multiple"] == true || self.session.mode == Mode::Browse;
+        self.published_selection.changed();
         if !multiple || !toggle {
             self.selected.clear();
         }

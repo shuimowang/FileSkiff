@@ -380,6 +380,9 @@ pub(super) fn query(
             "The selection exceeds the shared snapshot limit.",
         ));
     }
+    if op == "--current-dir" && !info["path"].is_string() {
+        return Err(Failure::busy());
+    }
     if (op == "--current-dir" || op == "--selection") && info["ready"] != true {
         return Err(Failure::busy());
     }

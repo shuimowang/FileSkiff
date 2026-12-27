@@ -94,6 +94,7 @@ impl Browser {
             && restore
             && band.generation == self.generation
         {
+            self.published_selection.changed();
             self.selected = band.original;
             self.cursor = band.old_cursor;
             self.anchor = band.old_anchor;
@@ -270,7 +271,10 @@ impl Browser {
         self.jump.clear();
         self.focus_only = None;
         self.anchor = hits.first().copied().or(self.cursor);
-        self.selected = selected;
+        if self.selected != selected {
+            self.published_selection.changed();
+            self.selected = selected;
+        }
         cx.notify();
     }
 

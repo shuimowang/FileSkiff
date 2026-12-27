@@ -2,6 +2,7 @@
 //! pickers use a single Browser without this workspace or its file actions.
 mod caption;
 mod resizer;
+mod snapshot;
 mod tab_actions;
 use super::view::{Palette, glyph, icon_button};
 use super::*;

@@ -140,6 +140,7 @@ impl Browser {
         self.user_selection(cx);
         // Programmatic set_value is silent. Rebuild the visible list and keep
         // the same row identities even when the old filter returned one hit.
+        self.published_selection.changed();
         let selected = std::mem::take(&mut self.selected);
         self.keep_row_positions(|s| s.refilter(w, cx));
         if !self.busy {

@@ -450,10 +450,10 @@ fileskiff --select --paths-file "D:\请求\files.json" --reuse --wait-ready --ti
 - `hwnd` 为十进制字符串，`pid` 为数值。`activeTab` 从 0 开始。`activeTabId` 和 `tabs[].id` 在窗口内标识标签，拖动排序时仍然有效。标签关闭或窗口重启后应重新查询。不要跨窗口单独存储标签 ID。
 - `tabId` 表示首个目标标签，`createdTabs` 表示新增标签，`reused` 指是否复用窗口。`results` 按请求中的目录组给出实际标签、栏、路径、数量和就绪状态。需要核对后台请求时，用 `results[i].tabId` 找到 `tabs[].id`，再按 `results[i].pane` 取 `panes.left/right.selection`。顶层 `path/selection/ready` 代表用户当前视图，可能与后台目标不同。
 - 窗口正在核实下一个目录时，相关窗格返回 `navigating=true`、`ready=false`。此时路径和选区仍对应可见的旧列表，请等待操作结束再读取。如果新目录读取失败，窗口维持原位置。
-- 在「最近」或「回收站」页调用 `--query HWND --json` 时，`view` 分别为 `recent` 或 `recycleBin`。此时 `path=null`、`ready=false`、`selection=[]`，不会返回下方目录的原选区。`--current-dir` 和 `--selection` 会返回 `not_ready`。
+- 「最近」和「暂存」加载完成后，可用 `--selection` 读取选中的真实路径，`view` 分别为 `recent` 和 `shelf`。这两个视图及回收站没有单一的当前目录，`path` 为 `null`，`--current-dir` 返回 `not_ready`。回收站保持 `view=recycleBin`、`ready=false`，`--selection` 返回 `not_ready`。
 - `tabs[].selection` 和 `ready` 是各自活动栏的状态。`left/right` 是兼容字段，保存目录路径。`panes.right=null` 表示没有右栏。`view=search` 时顶层选区来自搜索结果，实际栏的选区看 `panes`。`--query` 读取最近公布的快照，手工交互到快照发布有很短的异步间隔。
 - 普通启动恢复标签时，先加载当前可见栏。其他已恢复栏保留原路径和标签标识，首次加载前返回 `ready=false` 和 `deferred=true`。切换标签，或使用 `--window`、`--tab` 指定它打开目录或定位文件，都会触发读取。需要等待结果时加 `--wait-ready`。只查询状态不会触发读盘。
-- `selectionCount` 为真实数量。共享快照上限为 1 MiB，预留序列化空间后可能提前截断。`truncated=true` 时不可把空数组当作没有选择。`--selection` 及涉及该组的等待请求会报告 `too_large`。自动化程序应缩小批次，判断是否已经派发。
+- `selectionCount` 为真实数量。共享快照上限为 1 MiB，优先保留活动栏的完整选区，再放入能容纳的其他整组选区。超限的栏返回 `truncated=true` 和空数组，其他栏仍可读取。遇到截断标记请勿把空数组当作未选择。涉及超限选区的等待请求及 `--selection` 会报告 `too_large`。请求可能已执行，先回读目标窗口再决定是否缩小批次。
 - `--list-windows` 只给出 `hwnd/pid/visible/foreground/minimized/ready/path/tabCount/activeTabId/activePane` 等摘要。`--query HWND` 不加 `--json` 保留原先的数字 HWND、`tabs[].active` 栏名和失败退出码 1。新程序加 `--json`，此时 `tabs[].active` 为布尔值。
 - Windows 句柄可能被系统重新分配。长期保存的句柄在使用前先查 PID 和标签信息。同用户、会话、普通权限、相同主程序路径的窗口间可通信。不同版本和不同目录的 EXE 互相隔离。窗口暴露本地状态，谨慎处理选区和路径。
 

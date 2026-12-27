@@ -188,6 +188,30 @@ def exercise(work: Path, application: Path, launcher: Path):
         assert split["hwnd"] != hwnd and len(windows()) == 2
         assert split["tabs"][0]["panes"]["right"]["selection"] == [str(b)]
         assert nav("--window", "0", "--open", scope, error="invalid_argument")["safeToRetry"]
+        # One oversized group must not displace two small background selections.
+        extra = scope / "Large"
+        extra.mkdir()
+        paths = [extra / (f"{i:04d}-" + "清单" * 55 + ".txt") for i in range(3100)]
+        for path in paths:
+            path.touch()
+        data = json.dumps(list(map(str, paths)), ensure_ascii=False).encode()
+        assert len(data) > 1024 * 1024
+        target = split["hwnd"]
+        over = nav("--select", "--paths-file", "-", "--window", target, "--new-tab",
+                   "--timeout-ms", "10000", data=data, error="too_large")
+        assert not over["safeToRetry"]
+        status = call("--query", target)
+        assert status["truncated"] and status["selectionCount"] == len(paths)
+        assert status["selection"] == []
+        old = status["tabs"][0]["panes"]
+        for side, file in (("left", a), ("right", b)):
+            assert not old[side]["truncated"] and old[side]["selection"] == [str(file)]
+        call("--selection", "--window", target, error="too_large")
+        for path in paths[:2]:
+            result = nav("--select", path, "--window", target, "--reuse")
+            assert result["selection"] == [str(path)] and not result["truncated"]
+            assert call("--selection", "--window", target)["selection"] == [str(path)]
+        print("Oversized foreground selection preserved both background panes")
         print("FileSkiff CLI smoke test passed")
     finally:
         # Only HWNDs discovered through this private executable, scope and

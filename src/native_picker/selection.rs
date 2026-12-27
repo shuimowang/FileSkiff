@@ -4,6 +4,20 @@ use super::Browser;
 use gpui::{App, Pixels, Point};
 use std::path::{Path, PathBuf};
 
+// Captures which selection version the local command publisher has seen.
+// Track actual edits instead of hashing every selected path on every repaint.
+#[derive(Default)]
+pub(super) struct PublishedSelection {
+    pub(super) revision: u64,
+    pub(super) cost: std::cell::Cell<Option<usize>>,
+}
+impl PublishedSelection {
+    pub(super) fn changed(&mut self) {
+        self.revision = self.revision.wrapping_add(1);
+        self.cost.set(None);
+    }
+}
+
 pub(super) fn result_parent(path: &str, folder: bool) -> Option<PathBuf> {
     let path = Path::new(path);
     let dir = if folder { path } else { path.parent()? };

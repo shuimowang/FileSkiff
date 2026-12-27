@@ -9,6 +9,7 @@ struct Bridge {
     queue: VecDeque<Incoming>,
     pending: Option<Navigation>,
     scheduled: bool,
+    last: Option<snapshot::Key>,
 }
 
 impl Drop for Bridge {
@@ -41,6 +42,7 @@ impl Outbox {
 }
 struct Publisher {
     outbox: Arc<Outbox>,
+    failed: Arc<std::sync::atomic::AtomicBool>,
     wake: std::sync::mpsc::SyncSender<()>,
 }
 impl Publisher {
@@ -53,6 +55,8 @@ fn publisher(hwnd: isize, host: Arc<cli::Host>) -> Publisher {
     let (wake, rx) = std::sync::mpsc::sync_channel::<()>(1);
     let outbox = Arc::new(Outbox::default());
     let queue = outbox.clone();
+    let failed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let retry = failed.clone();
     std::thread::Builder::new()
         .name("fileskiff-window-context".into())
         .spawn(move || {
@@ -60,9 +64,9 @@ fn publisher(hwnd: isize, host: Arc<cli::Host>) -> Publisher {
             let mut published = Value::Null;
             while rx.recv().is_ok() {
                 while let Some(mut event) = queue.pop() {
-                    fit_snapshot(&mut event.snapshot);
                     let current = event.snapshot == published
                         || context.update(Some(&event.snapshot)).is_ok();
+                    retry.store(!current, std::sync::atomic::Ordering::Release);
                     if let Some(mut reply) = event.response.take() {
                         if reply["ok"] == true {
                             let token = reply["token"].take();
@@ -93,7 +97,11 @@ fn publisher(hwnd: isize, host: Arc<cli::Host>) -> Publisher {
             }
         })
         .expect("native window publisher");
-    Publisher { outbox, wake }
+    Publisher {
+        outbox,
+        wake,
+        failed,
+    }
 }
 fn incomplete_selection(snapshot: &Value, reply: &Value) -> bool {
     reply["results"].as_array().is_some_and(|rows| {
@@ -140,90 +148,6 @@ fn browser_view(b: &Browser) -> &'static str {
     }
 }
 
-fn pane_snapshot(b: &Browser, include_selection: bool) -> Value {
-    let view = browser_view(b);
-    let direct = matches!(view, "directory" | "search");
-    let selection_count = if view == "recycleBin" {
-        0
-    } else {
-        b.selected.len()
-    };
-    let mut result = json!({
-        "path":direct.then_some(&b.session.path),
-        "ready":direct && !b.deferred && !b.busy && !b.address.checking() && b.error.is_empty(),
-        "view":view,"selectionCount":selection_count,"truncated":false
-    });
-    if b.address.checking() {
-        result["navigating"] = Value::Bool(true);
-    }
-    if b.deferred {
-        result["deferred"] = Value::Bool(true);
-    }
-    if include_selection {
-        let mut bytes = 0;
-        let selection = b
-            .selected
-            .iter()
-            .filter_map(|idx| b.rows.get(*idx))
-            .take(selection_count)
-            .map(|r| &r.path)
-            .take_while(|path| {
-                bytes += path.len() + 3;
-                bytes < crate::window_context::LIMIT
-            })
-            .collect::<Vec<_>>();
-        result["truncated"] = json!(selection.len() != selection_count);
-        result["selection"] = json!(selection);
-    }
-    result
-}
-
-// Preserve layout and exact counts when the window contains more than 1 MiB of
-// paths. Clear the largest inactive sets first, then the active set if needed.
-fn fit_snapshot(snapshot: &mut Value) {
-    const LIMIT: usize = crate::window_context::LIMIT;
-    let mut size = serde_json::to_vec(snapshot).map_or(usize::MAX, |v| v.len());
-    if size <= LIMIT {
-        return;
-    }
-    let mut groups = vec![];
-    if let Some(tabs) = snapshot["tabs"].as_array() {
-        for (i, t) in tabs.iter().enumerate() {
-            for side in ["left", "right"] {
-                if let Some(items) = t["panes"][side]["selection"]
-                    .as_array()
-                    .filter(|v| !v.is_empty())
-                {
-                    groups.push((serde_json::to_vec(items).unwrap().len(), i, side));
-                }
-            }
-        }
-    }
-    groups.sort_by_key(|g| std::cmp::Reverse(g.0));
-    for (bytes, i, side) in groups {
-        if size <= LIMIT {
-            break;
-        }
-        let pane = &mut snapshot["tabs"][i]["panes"][side];
-        pane["selection"] = json!([]);
-        pane["truncated"] = true.into();
-        size = size.saturating_sub(bytes.saturating_sub(2));
-    }
-    if size > LIMIT {
-        snapshot["selection"] = json!([]);
-        snapshot["truncated"] = true.into();
-        let i = snapshot["activeTab"].as_u64().unwrap_or_default() as usize;
-        let side = side_name(snapshot["activePane"] == "right");
-        if let Some(pane) = snapshot
-            .get_mut("tabs")
-            .and_then(|tabs| tabs.get_mut(i))
-            .and_then(|tab| tab["panes"].get_mut(side))
-        {
-            pane["truncated"] = true.into();
-        }
-    }
-}
-
 struct Destination {
     tab: usize,
     right: bool,
@@ -239,35 +163,6 @@ struct Navigation {
 }
 
 impl Workspace {
-    fn native_snapshot(&self, cx: &App) -> Value {
-        let mut snapshot = pane_snapshot(self.current().read(cx), true);
-        snapshot["schema"] = 2.into();
-        snapshot["activeTab"] = self.active.into();
-        snapshot["activeTabId"] = tab_key(self.tab().id).into();
-        snapshot["activePane"] = side_name(tab_right(self.tab())).into();
-        snapshot["tabs"]=Value::Array(self.tabs.iter().enumerate().map(|(i,t)|{
-            let active=i==self.active;
-            let right=tab_right(t);
-            let left_data=pane_snapshot(t.left.view.read(cx),!active||right||self.shelf_focus);
-            let right_data=tab_pane(t,true).map(|p|pane_snapshot(p.view.read(cx),!active||!right||self.shelf_focus)).unwrap_or_default();
-            let pane=if right {&right_data} else {&left_data};
-            let current=t.current().view.read(cx);
-            let title=Path::new(&current.session.path).file_name().and_then(|x|x.to_str()).unwrap_or(&current.session.path);
-            json!({"id":tab_key(t.id),"active":active,"title":title,"path":pane["path"],"activePane":side_name(right),
-                   "view":pane["view"],"left":left_data["path"],"right":right_data["path"],"split":t.split,
-                   "panes":{"left":left_data,"right":right_data}})
-        }).collect());
-        let pane = if tab_right(self.tab()) {
-            "right"
-        } else {
-            "left"
-        };
-        if !self.shelf_focus && snapshot["truncated"] == true {
-            snapshot["tabs"][self.active]["panes"][pane]["truncated"] = true.into();
-        }
-        snapshot
-    }
-
     fn attach_bridge(
         &mut self,
         incoming: Option<Incoming>,
@@ -339,6 +234,7 @@ impl Workspace {
             queue: VecDeque::new(),
             pending,
             scheduled: false,
+            last: None,
         });
         // Initial startup may complete asynchronously. Later requests remain
         // queued until each of the previous command's panes has settled.
@@ -431,10 +327,20 @@ impl Workspace {
             response = Some(result);
             bridge.pending = None;
         }
-        bridge.publish.send(Publication {
-            snapshot: self.native_snapshot(cx),
-            response,
-        });
+        let key = snapshot::Key::capture(self, cx);
+        if response.is_some()
+            || bridge.last.as_ref() != Some(&key)
+            || bridge
+                .publish
+                .failed
+                .load(std::sync::atomic::Ordering::Acquire)
+        {
+            bridge.publish.send(Publication {
+                snapshot: snapshot::build(self, cx),
+                response,
+            });
+            bridge.last = Some(key);
+        }
         let advance = bridge.pending.is_none() && !bridge.queue.is_empty();
         self.bridge = Some(bridge);
         if advance {
@@ -800,7 +706,7 @@ fn matches_selection(b: &Browser, paths: &[String]) -> bool {
 
 #[cfg(test)]
 mod native_bridge_tests {
-    use super::{Outbox, Publication, fit_snapshot};
+    use super::{Outbox, Publication};
     use serde_json::json;
     #[test]
     fn outbox_collapses_repaints_without_losing_navigation_acks() {
@@ -815,17 +721,5 @@ mod native_bridge_tests {
         assert_eq!(q.pop().unwrap().snapshot, 40);
         assert_eq!(q.pop().unwrap().snapshot, 99);
         assert!(q.pop().is_none());
-    }
-    #[test]
-    fn published_snapshot_keeps_live_selection_before_background_tabs() {
-        let mut snapshot = json!({"selection":["C:\\test.txt"],"selectionCount":1,"truncated":false,
-            "activeTab":0,"activePane":"left","tabs":[{"panes":{"left":{"selectionCount":1,"truncated":false},"right":
-             {"selection":["x".repeat(crate::window_context::LIMIT)],"truncated":false,"selectionCount":1}}}]});
-        fit_snapshot(&mut snapshot);
-        assert!(serde_json::to_vec(&snapshot).unwrap().len() <= crate::window_context::LIMIT);
-        assert_eq!(snapshot["selectionCount"], 1);
-        assert_eq!(snapshot["truncated"], false);
-        assert_eq!(snapshot["tabs"][0]["panes"]["right"]["truncated"], true);
-        assert_eq!(snapshot["tabs"][0]["panes"]["right"]["selectionCount"], 1);
     }
 }
