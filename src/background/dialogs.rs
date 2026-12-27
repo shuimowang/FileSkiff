@@ -16,7 +16,6 @@ use std::{
     time::{Duration, Instant},
 };
 use target::{Kind, Snapshot, Target};
-#[cfg(not(test))]
 pub(crate) use veil::restore_on_disconnect;
 use windows_sys::Win32::{
     Foundation::HWND,
@@ -416,7 +415,7 @@ pub(crate) fn remember_picker_pair(child: isize, host: isize) -> bool {
     veil::presented(original.target.window()) && PRESENTED.set((child, original.target)).is_ok()
 }
 
-pub(crate) fn return_picker_focus() {
+pub(crate) fn return_picker_focus(resident: Option<u32>) {
     let Some(&(child, origin)) = PRESENTED.get() else {
         return;
     };
@@ -435,7 +434,7 @@ pub(crate) fn return_picker_focus() {
         if GetForegroundWindow() == h && IsWindowVisible(h) != 0 && IsIconic(h) == 0 {
             // Only the verified, same-installation resident can finish the
             // second hop after the picker exits. Never grant it by name.
-            if let Some(pid) = crate::automation::trusted_host_pid() {
+            if let Some(pid) = resident.filter(|pid| crate::window_context::peer(*pid)) {
                 AllowSetForegroundWindow(pid);
             }
             if GetForegroundWindow() == h && SetForegroundWindow(origin.window()) != 0 {

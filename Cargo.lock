@@ -1596,7 +1596,7 @@ dependencies = [
 
 [[package]]
 name = "fileskiff"
-version = "2.0.0-preview.139"
+version = "2.0.0-preview.140"
 dependencies = [
  "async-channel",
  "base64 0.22.1",

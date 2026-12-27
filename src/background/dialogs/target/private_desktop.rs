@@ -793,6 +793,14 @@ fn three_shell_dialogs() {
                 .env("FILESKIFF_DIALOG_RETURN", "1")
                 .env("TEMP", &profile)
                 .env("TMP", &profile);
+            // On the private desktop there is no global foreground HWND.
+            // Exercise direct mode's lifetime reader and exit path, without
+            // trying to present over the interactive user's real dialog.
+            if matches!(mode, "cancel" | "caption-close" | "system-close") {
+                command
+                    .env_remove("FILESKIFF_DIALOG_RETURN")
+                    .env("FILESKIFF_DIALOG_DIRECT", "1");
+            }
             timeout = 52;
         }
         let mut child = command.spawn().unwrap();
@@ -965,7 +973,9 @@ fn call_picker(case: &Case, expected: &str, before: &Snapshot, cancel: bool) -> 
         "receipt.json"
     });
     let result = std::fs::File::create_new(&report).ok()?;
-    let input = std::fs::File::open("NUL").ok()?;
+    // A NUL input would miss a shutdown deadlock: the resident holds this
+    // writer until the picker has completely exited, even on cancellation.
+    let (input, lifetime) = std::io::pipe().ok()?;
     let error = std::fs::File::create("NUL").ok()?;
     let mut desktop = wide(&format!("FileSkiff.DialogQA.{}", std::process::id()));
     let options = before.pick_options()?;
@@ -979,17 +989,16 @@ fn call_picker(case: &Case, expected: &str, before: &Snapshot, cancel: bool) -> 
         .unwrap_or_default();
     let folder = options.folder;
     let mut args = wide(&format!(
-        "\"{}\" {mode} --initial-dir \"{folder}\" --index-root \"{folder}\"{filter}{name} --json --no-dialog",
+        "\"{}\" {mode} --initial-dir \"{folder}\" --index-root \"{folder}\"{filter}{name} --json --no-dialog --close-on-stdin-eof",
         exe.display()
     ));
     let process = unsafe {
-        for file in [&result, &input, &error] {
-            if SetHandleInformation(
-                file.as_raw_handle(),
-                HANDLE_FLAG_INHERIT,
-                HANDLE_FLAG_INHERIT,
-            ) == 0
-            {
+        for handle in [
+            result.as_raw_handle(),
+            input.as_raw_handle(),
+            error.as_raw_handle(),
+        ] {
+            if SetHandleInformation(handle, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT) == 0 {
                 return None;
             }
         }
@@ -1034,6 +1043,7 @@ fn call_picker(case: &Case, expected: &str, before: &Snapshot, cancel: bool) -> 
         guard.is_some() && hidden(host)
     }) && unsafe { WaitForSingleObject(process.as_raw_handle(), 18500) == WAIT_OBJECT_0 };
     drop(guard);
+    drop(lifetime);
     if !ok {
         unsafe {
             TerminateProcess(process.as_raw_handle(), 3);

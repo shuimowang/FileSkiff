@@ -1,7 +1,6 @@
 //! One resident per profile serves Win+E, dialog assistance, the tray and
 //! configured folder monitors without keeping a browser or disk index open.
 mod dialogs;
-#[cfg(not(test))]
 pub(crate) use dialogs::restore_on_disconnect;
 pub(crate) use dialogs::{can_present_picker, remember_picker_pair, return_picker_focus};
 mod launch;

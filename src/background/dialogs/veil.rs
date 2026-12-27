@@ -175,7 +175,6 @@ impl Drop for Guard {
 
 // The child also has a lifetime pipe. If the supervisor terminates without
 // running Drop, release only the dialog tagged with this child's process ID.
-#[cfg(not(test))]
 pub(crate) fn restore_on_disconnect() {
     if let Ok(origin) = std::env::var("FILESKIFF_DIALOG_ORIGIN")
         && let Some((handle, _)) = origin.split_once(':')

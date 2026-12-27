@@ -8,7 +8,7 @@ use std::{
     io::{self, Write},
     os::windows::fs::MetadataExt,
     path::{Component, Path, PathBuf, Prefix},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, OnceLock},
 };
 
 type Result<T> = std::result::Result<T, String>;
@@ -473,9 +473,18 @@ fn single() -> String {
     t("请选择一个项目。", "Select exactly one item.").into()
 }
 
+// GetNamedPipeServerProcessId serializes with ReadFile on the synchronous
+// stdin pipe. Query it only before starting the reader. The resident keeps
+// its writer open until the picker exits, so even a metadata query at close
+// would wait for our own exit. A missing identity must never block closing.
+static RESIDENT: OnceLock<Option<u32>> = OnceLock::new();
+
+fn handoff_pid() -> Option<u32> {
+    RESIDENT.get().copied().flatten()
+}
+
 // The opt-in picker lifetime pipe only signals that the caller is gone.
 // It never carries commands, file names or an affirmative selection.
-#[cfg(not(test))]
 fn watch_caller() -> Result<()> {
     use std::io::Read;
     use windows_sys::Win32::{
@@ -484,6 +493,9 @@ fn watch_caller() -> Result<()> {
     };
     if unsafe { GetFileType(GetStdHandle(STD_INPUT_HANDLE)) } != FILE_TYPE_PIPE {
         return Err("--close-on-stdin-eof requires a redirected input pipe.".into());
+    }
+    if direct_dialog() {
+        RESIDENT.get_or_init(crate::automation::trusted_host_pid);
     }
     std::thread::Builder::new()
         .name("picker-lifetime".into())
@@ -524,7 +536,7 @@ pub(crate) fn prevent_inheritance() {
 
 fn exit(body: Value, code: i32) -> ! {
     if direct_dialog() {
-        crate::background::return_picker_focus();
+        crate::background::return_picker_focus(handoff_pid());
     }
     let mut out = io::stdout().lock();
     if writeln!(out, "{body}").and_then(|_| out.flush()).is_err() {
@@ -567,6 +579,58 @@ pub(crate) fn fail(code: &str, message: &str) -> ! {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Run the real reader and cancellation path in a disposable child. The
+    // parent deliberately retains its writer through exit, just like Pending.
+    #[test]
+    fn direct_picker_closes_with_a_live_lifetime_pipe() {
+        use std::process::{Command, Stdio};
+        use std::time::{Duration, Instant};
+        const PARENT: &str = "FILESKIFF_TEST_PICKER_PIPE_PARENT";
+        if let Ok(id) = std::env::var(PARENT) {
+            let id = id.parse::<u32>().unwrap();
+            watch_caller().unwrap();
+            // Let the reader block on the still-open pipe, then use exactly
+            // the same handoff code that Escape and WM_CLOSE use.
+            std::thread::sleep(Duration::from_millis(75));
+            assert_eq!(handoff_pid(), Some(id));
+            cancel();
+        }
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "picker::tests::direct_picker_closes_with_a_live_lifetime_pipe",
+                "--nocapture",
+            ])
+            .env(PARENT, std::process::id().to_string())
+            .env("FILESKIFF_DIALOG_DIRECT", "1")
+            .env_remove("FILESKIFF_DIALOG_ORIGIN")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let writer = child.stdin.take().unwrap();
+        let start = Instant::now();
+        while child.try_wait().unwrap().is_none() {
+            if start.elapsed() > Duration::from_secs(5) {
+                drop(writer);
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("Picker was waiting for EOF during cancellation");
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let result = child.wait_with_output().unwrap();
+        drop(writer);
+        assert_eq!(
+            result.status.code(),
+            Some(1),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        assert!(String::from_utf8_lossy(&result.stdout).contains("\"cancelled\":true"));
+    }
 
     fn parsed(args: &[&str]) -> Result<Option<Arc<Picker>>> {
         parse(&args.iter().map(|s| s.to_string()).collect::<Vec<_>>())
