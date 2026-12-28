@@ -155,7 +155,7 @@ impl Browser {
                         s.session.picker.as_deref(),
                     )
                 });
-                s.finish_listing(rows, w, cx);
+                s.finish_listing(rows.map(Into::into), w, cx);
             });
         })
         .detach();

@@ -568,8 +568,10 @@ struct Browser {
     forward: Vec<Visit>,
     sort: Sort,
     reverse: bool,
+    shelf_name_order: bool,
     selected: BTreeSet<usize>,
     published_selection: selection::PublishedSelection,
+    neighbours: Option<selection::Neighbours>,
     cursor: Option<usize>,
     anchor: Option<usize>,
     typed: bool,
@@ -577,6 +579,7 @@ struct Browser {
     // Keep its directory with the name, not with the current list cursor.
     name_parent: Option<PathBuf>,
     error: String,
+    omitted: usize,
     busy: bool,
     saving: bool,
     overwrite: Option<Value>,
@@ -742,17 +745,20 @@ impl Browser {
             icons: icons::Icons::new(),
             selected: BTreeSet::new(),
             published_selection: Default::default(),
+            neighbours: None,
             cursor: None,
             anchor: None,
             typed: false,
             name_parent: None,
             error: String::new(),
+            omitted: 0,
             busy: false,
             saving: false,
             overwrite: None,
             generation: 0,
             sort: Sort::Name,
             reverse: false,
+            shelf_name_order: false,
             index: Arc::new(OnceLock::new()),
         };
         if app.session.mode != Mode::Browse {
@@ -843,8 +849,14 @@ impl Browser {
     fn reload(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.load_listing(None, w, cx)
     }
-    fn load_listing(&mut self, ready: Option<Vec<Row>>, w: &mut Window, cx: &mut Context<Self>) {
+    fn load_listing(
+        &mut self,
+        ready: Option<data::Listing>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.address.clear();
+        self.omitted = 0;
         self.listing_owner = Arc::new(());
         self.deferred = false;
         if let Some(watch) = self.picker_watch.as_mut() {
@@ -917,7 +929,7 @@ impl Browser {
                             || task.strong_count() == 0,
                         )
                     } else {
-                        data::sources(&source, &storage, &roots, picker.as_deref())
+                        data::sources(&source, &storage, &roots, picker.as_deref()).map(Into::into)
                     }
                 })
                 .await;
@@ -933,7 +945,7 @@ impl Browser {
 
     fn finish_listing(
         &mut self,
-        result: Result<Vec<Row>, String>,
+        result: Result<data::Listing, String>,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -944,16 +956,19 @@ impl Browser {
         {
             self.record_visit(&self.session.path, true, cx);
         }
-        self.rows = match result {
+        let listing = match result {
             Ok(list) => list,
             Err(message) => {
                 self.error = message;
-                Vec::new()
+                data::Listing::default()
             }
         };
+        self.omitted = listing.omitted;
+        self.rows = listing.rows;
         self.refilter(w, cx);
-        let reveal = std::mem::take(&mut self.session.reveal);
-        let position = self.restore_position.take();
+        let mut reveal = std::mem::take(&mut self.session.reveal);
+        let mut position = self.restore_position.take();
+        selection::remap(&listing.aliases, &mut reveal, position.as_mut());
         self.restore_selection(reveal, position);
         if !self.typed && !self.selected.is_empty() {
             self.sync_picker_name(w, cx);
@@ -964,26 +979,9 @@ impl Browser {
     fn restore_selection(&mut self, reveal: Vec<String>, position: Option<selection::Position>) {
         self.published_selection.changed();
         if !reveal.is_empty() {
-            let lookup = reveal.len() > 8;
-            let keys: std::collections::HashSet<_> = if lookup {
-                reveal
-                    .iter()
-                    .map(|s| files::path_key(Path::new(s)))
-                    .collect()
-            } else {
-                Default::default()
-            };
-            for (pos, index) in self.shown.iter().enumerate() {
-                let path = &self.rows[*index].path;
-                let matches = if lookup {
-                    keys.contains(&files::path_key(Path::new(path)))
-                } else {
-                    reveal.iter().any(|s| s.eq_ignore_ascii_case(path))
-                };
-                if matches {
-                    self.selected.insert(*index);
-                    self.cursor.get_or_insert(pos);
-                }
+            for (pos, index) in selection::matches(&reveal, &self.shown, &self.rows) {
+                self.selected.insert(index);
+                self.cursor.get_or_insert(pos);
             }
             self.anchor = self.cursor;
         }
@@ -1000,6 +998,7 @@ impl Browser {
         }
     }
     fn reset_row_focus(&mut self) {
+        self.neighbours = None;
         self.published_selection.changed();
         self.selected.clear();
         self.focus_only = None;
@@ -1086,6 +1085,10 @@ impl Browser {
         let sort = self.sort;
         let asc = !self.reverse;
         if sort == Sort::Name {
+            if self.is_shelf_panel() && self.shelf_name_order {
+                shelf_panel::order_names(rows, &mut self.shown, self.reverse);
+                return;
+            }
             if !asc {
                 if self.source.is_empty() {
                     name_filter::descending(&self.rows, &mut self.shown);
@@ -1123,6 +1126,7 @@ impl Browser {
     }
     fn ready_for_refresh(&self) -> bool {
         self.visible
+            && !self.address.checking()
             && !self.shelf_panel.reviewing()
             && !self.reading
             && !self.busy
@@ -1195,20 +1199,36 @@ impl Browser {
                     return;
                 }
                 match fresh {
-                    Ok(rows) => {
+                    Ok(data::Listing {
+                        rows,
+                        omitted,
+                        aliases,
+                    }) => {
                         pane.error.clear();
+                        pane.omitted = omitted;
                         let reveal = pane.next_selection.finish();
                         let changed = pane.rows != rows || !reveal.is_empty();
                         pane.reset_listing_sizes(changed);
                         if changed {
                             let before = reveal.is_empty().then(|| {
-                                (pane.operation_paths(), selection::Position::capture(pane))
+                                (
+                                    pane.operation_paths(),
+                                    selection::Position::capture(pane),
+                                    selection::Neighbours::capture(pane),
+                                )
                             });
                             pane.generation = pane.generation.wrapping_add(1);
                             pane.rows = rows;
                             pane.refilter(w, cx);
-                            if let Some((selected, position)) = before {
+                            if let Some((mut selected, mut position, neighbours)) = before {
+                                selection::remap(&aliases, &mut selected, Some(&mut position));
                                 pane.restore_selection(selected, Some(position));
+                                if pane.selected.is_empty()
+                                    && pane.focus_only.is_none()
+                                    && !pane.shown.is_empty()
+                                {
+                                    pane.neighbours = neighbours;
+                                }
                             } else {
                                 pane.restore_selection(reveal, None);
                             }
@@ -1262,7 +1282,7 @@ impl Browser {
         &mut self,
         v: Visit,
         restore: bool,
-        ready: Option<Vec<Row>>,
+        ready: Option<data::Listing>,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -1315,6 +1335,7 @@ impl Browser {
         let Some(&i) = self.shown.get(pos) else {
             return;
         };
+        self.search.change = Default::default();
         let multiple = self.session.config["multiple"] == true || self.session.mode == Mode::Browse;
         self.published_selection.changed();
         if !multiple || !toggle {
@@ -1718,7 +1739,7 @@ impl Browser {
             return;
         }
         if let Some(r) = self.at() {
-            let a = json!({"items":[{"path":r.path,"isDir":r.dir,"name":r.name}],"index":0,
+            let a = json!({"items":[r.preview_item()],"index":0,
                 "source":crate::desktop_look::Source::capture(0)});
             if self.detached {
                 return;

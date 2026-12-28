@@ -114,7 +114,9 @@ impl Step {
         if !missing(target) {
             return Err(occupied());
         }
-        move_handle_no_replace(&file, target).map_err(|e| match e.kind() {
+        // Steps contain verified canonical, local disk paths. Preserve their
+        // extended form at the Win32 boundary, just as on the original move.
+        move_handle_no_replace(&file, &copying::extended(target)).map_err(|e| match e.kind() {
             io::ErrorKind::AlreadyExists => occupied(),
             _ => super::name_error(t("移动项目", "move the item"), e),
         })
@@ -281,6 +283,7 @@ pub(super) fn track<T>(
         }
         entry.id = history.reserve_id();
         let trim = entry.recovery.is_some();
+        let review = (trim && entry.copy_failures > 0 && !entry.cancelled).then_some(entry.id);
         history.items.push_back(entry);
         if trim {
             let mut remaining = 8 * 1024 * 1024;
@@ -290,8 +293,22 @@ pub(super) fn track<T>(
                 }
             }
         }
+        drop(history);
+        if let Some(id) = review {
+            super::transfer_control::bind_recovery(id);
+        }
     }
     outcome
+}
+
+pub(crate) fn can_review_copy(id: u64) -> bool {
+    // A queued task receipt can outlive cleared, completed or evicted history.
+    HISTORY.try_lock().is_ok_and(|journal| {
+        journal
+            .items
+            .iter()
+            .any(|e| e.id == id && e.copy_failures > 0 && e.recovery.is_some() && !e.cancelled)
+    })
 }
 
 fn stale() -> String {
@@ -384,6 +401,11 @@ pub fn copy_retry(args: &Value) -> Result<Value, String> {
     item.persisted = plan.persisted();
     item.restored &= item.copy_failures != 0;
     item.recovery = (item.copy_failures != 0).then_some(plan);
+    let pending = item.recovery.is_some() && !item.cancelled;
+    drop(journal);
+    if pending {
+        super::transfer_control::bind_recovery(id);
+    }
     Ok(response)
 }
 
@@ -542,6 +564,58 @@ mod tests {
     }
 
     #[test]
+    fn receipts_are_bound_to_the_actual_partial_copy_and_expire_after_retry_or_clear() {
+        let sample = Sample::new();
+        let mut ids = Vec::new();
+        let mut destinations = Vec::new();
+        let mut held = Vec::new();
+        for n in 0..2 {
+            let dir = sample.root.path().join(format!("group-{n}"));
+            let dest = sample.root.path().join(format!("out-{n}"));
+            fs::create_dir(&dir).unwrap();
+            fs::create_dir(&dest).unwrap();
+            let a = dir.join("a.txt");
+            let b = dir.join("b.txt");
+            fs::write(&a, format!("done {n}")).unwrap();
+            fs::write(&b, format!("pending {n}")).unwrap();
+            held.push(fs::OpenOptions::new().write(true).open(&b).unwrap());
+            let paths = [a.display().to_string(), b.display().to_string()];
+            let control = crate::files::TransferControl::new();
+            assert!(
+                control
+                    .run(|| transfer(&paths, dest.to_str().unwrap(), false))
+                    .is_err()
+            );
+            let id = control.recovery().expect("recoverable copy");
+            assert!(can_review_copy(id));
+            let failed = copy_failures(&json!({"id":id})).unwrap();
+            assert_eq!(failed["items"].as_array().unwrap().len(), 1);
+            assert_eq!(failed["items"][0]["path"], paths[1]);
+            assert_eq!(
+                fs::read_to_string(dest.join("a.txt")).unwrap(),
+                format!("done {n}")
+            );
+            assert!(!dest.join("b.txt").exists());
+            ids.push(id);
+            destinations.push(dest);
+        }
+        assert_ne!(ids[0], ids[1]);
+        drop(held);
+        let data = copy_failures(&json!({"id":ids[0]})).unwrap();
+        copy_retry(
+            &json!({"id":ids[0],"revision":data["revision"],"ids":[data["items"][0]["id"]]}),
+        )
+        .unwrap();
+        assert_eq!(
+            fs::read_to_string(destinations[0].join("b.txt")).unwrap(),
+            "pending 0"
+        );
+        assert!(!destinations[1].join("b.txt").exists());
+        assert!(!can_review_copy(ids[0]) && can_review_copy(ids[1]));
+        command("clear").unwrap();
+        assert!(!can_review_copy(ids[1]));
+    }
+    #[test]
     fn retry_only_the_requested_failures_once_even_with_colliding_names() {
         let sample = Sample::new();
         let dest = sample.path("destination");
@@ -685,6 +759,33 @@ mod tests {
         assert_eq!(rejected["items"][0]["retryable"], false);
         assert_eq!(fs::read_dir(&dest).unwrap().count(), 0);
         command("clear").unwrap();
+    }
+
+    #[test]
+    fn long_rename_is_reversible_without_overwriting_a_sibling() {
+        let sample = Sample::new();
+        let dir = (0..8).fold(sample.root.path().to_path_buf(), |p, n| {
+            p.join(format!("folder-{n}-{}", "界".repeat(38)))
+        });
+        fs::create_dir_all(&dir).unwrap();
+        let before = dir.join("first.txt");
+        let second = dir.join("second.txt");
+        fs::write(&before, "original").unwrap();
+        fs::write(&second, "untouched").unwrap();
+        let id = inspect(&before).unwrap();
+        let input = before.to_str().unwrap();
+        assert!(input.encode_utf16().count() > 350);
+        assert!(rename(input, "second.txt").is_err());
+        assert_eq!(fs::read_to_string(&second).unwrap(), "untouched");
+        let output = PathBuf::from(rename(input, "edited.txt").unwrap());
+        assert!(inspect(&output) == Some(id));
+        assert_eq!(command("status").unwrap()["canUndo"], true);
+        command("undo").unwrap();
+        assert!(inspect(&before) == Some(id));
+        assert!(!output.exists());
+        command("redo").unwrap();
+        assert!(inspect(&output) == Some(id));
+        assert_eq!(fs::read_to_string(&output).unwrap(), "original");
     }
 
     #[test]

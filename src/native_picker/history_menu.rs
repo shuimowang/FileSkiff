@@ -80,7 +80,7 @@ impl Browser {
     pub(super) fn commit_history(
         &mut self,
         delta: isize,
-        listing: Option<Vec<Row>>,
+        listing: Option<data::Listing>,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {

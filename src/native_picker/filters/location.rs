@@ -145,6 +145,7 @@ impl Browser {
 
     pub(super) fn choose_scope(&mut self, scope: Scope, w: &mut Window, cx: &mut Context<Self>) {
         if self.search.query.scope != scope {
+            self.search.change = Default::default();
             self.search.query.scope = scope;
             self.search.query.offset = 0;
             self.session.reveal.clear();

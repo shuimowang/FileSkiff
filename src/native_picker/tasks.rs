@@ -43,6 +43,7 @@ type Operation = Box<dyn FnOnce() -> Outcome + Send>;
 pub(super) enum Event {
     Attention,
     Close,
+    ReviewCopy(u64),
     Completed {
         id: usize,
         outputs: Vec<String>,
@@ -248,6 +249,7 @@ impl Section {
 }
 
 struct Receipt {
+    recovery: Option<u64>,
     info: Info,
     outcome: ResultKind,
     detail: String,
@@ -316,6 +318,7 @@ impl Running {
 }
 
 pub(super) struct Center {
+    has_journal: bool,
     serial: usize,
     waiting: VecDeque<Work>,
     running: Option<Running>,
@@ -329,8 +332,9 @@ pub(super) struct Center {
     dark: bool,
 }
 impl Center {
-    pub(super) fn new(dark: bool, cx: &mut Context<Self>) -> Self {
+    pub(super) fn new(dark: bool, has_journal: bool, cx: &mut Context<Self>) -> Self {
         Self {
+            has_journal,
             serial: 0,
             waiting: VecDeque::new(),
             running: None,
@@ -529,7 +533,14 @@ impl Center {
         let locate = outputs.iter().take(32).cloned().collect();
         let id = r.job.info.id;
         outputs.truncate(2048);
+        let recovery = match &r.job.control {
+            Controller::Files(control) if self.has_journal && warn && !cancelled => {
+                control.recovery()
+            }
+            _ => None,
+        };
         self.remember(Receipt {
+            recovery,
             info: r.job.info,
             outcome,
             detail,
@@ -574,6 +585,7 @@ impl Center {
                 check.cancel();
             }
             self.remember(Receipt {
+                recovery: None,
                 info: job.info,
                 outcome: ResultKind::Cancelled,
                 detail: t("已从队列移除", "Removed from queue").into(),

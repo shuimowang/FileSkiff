@@ -208,7 +208,8 @@ impl Settings {
                     .text_size(px(11.))
                     .text_color(if active { p.active } else { p.dim }),
             );
-        preference_row(p, field == Field::Startup)
+        self.focus_rows
+            .track(field.key(), preference_row(p, field == Field::Startup), cx)
             .child(div().flex_1().min_w_0().child(field.title()))
             .child(trigger)
     }

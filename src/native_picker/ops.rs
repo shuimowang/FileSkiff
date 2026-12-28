@@ -95,38 +95,16 @@ struct Menu {
 struct RenameDraft {
     path: String,
     dir: bool,
-    initial: Arc<OnceLock<Result<Stamp, String>>>,
-}
-#[derive(PartialEq, Eq)]
-struct Stamp {
-    identity: Option<files::identity::Identity>,
-    created: u64,
-    kind: std::fs::FileType,
+    initial: Arc<OnceLock<Result<files::RenameStamp, String>>>,
 }
 impl RenameDraft {
-    fn read(&self) -> Result<Stamp, String> {
-        use std::os::windows::fs::MetadataExt;
-        let path = Path::new(&self.path);
-        let meta = std::fs::symlink_metadata(path).map_err(|err| err.to_string())?;
-        Ok(Stamp {
-            identity: files::identity::inspect(path),
-            created: meta.creation_time(),
-            kind: meta.file_type(),
-        })
-    }
-    fn capture(&self) -> &Result<Stamp, String> {
-        self.initial.get_or_init(|| self.read())
+    fn capture(&self) -> &Result<files::RenameStamp, String> {
+        self.initial
+            .get_or_init(|| files::RenameStamp::capture(&self.path))
     }
     fn apply(&self, name: &str) -> Result<String, String> {
         let before = self.capture().as_ref().map_err(Clone::clone)?;
-        if &self.read()? != before {
-            return Err(t(
-                "此路径的项目已变化或无法核实，请重新选择。",
-                "The item changed or could not be verified. Select it again.",
-            )
-            .into());
-        }
-        files::rename(&self.path, name)
+        files::rename_checked(&self.path, name, Some(before))
     }
 }
 
@@ -136,6 +114,8 @@ pub(super) struct State {
     rename: Option<RenameDraft>,
     failures: Option<RecycleReview>,
     input: Entity<InputState>,
+    rename_controls: [FocusHandle; 3],
+    rename_scope: FocusHandle,
     pending: Option<&'static str>,
     // Keep operation feedback independent of navigation errors.
     notice: Option<(String, bool)>,
@@ -164,6 +144,8 @@ impl State {
             rename: None,
             failures: None,
             input,
+            rename_controls: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
+            rename_scope: cx.focus_handle(),
             pending: None,
             notice: None,
             serial: 0,
@@ -238,6 +220,19 @@ fn output_paths(mut paths: Vec<String>, destination: &str) -> Vec<String> {
             && seen.insert(files::path_key(path))
     });
     paths
+}
+
+fn ordered_path_text(shown: &[usize], selected: &BTreeSet<usize>, rows: &[Row]) -> String {
+    let mut text = String::new();
+    for &id in shown {
+        if selected.contains(&id) {
+            if !text.is_empty() {
+                text.push_str("\r\n");
+            }
+            text.push_str(&rows[id].path);
+        }
+    }
+    text
 }
 
 impl Browser {
@@ -595,6 +590,11 @@ impl Browser {
         if !self.can_perform(op) {
             return;
         }
+        if matches!(op, Shelf | Cut | Rename | Recycle | Pack | Locate)
+            && self.review_search_change(cx)
+        {
+            return;
+        }
         self.ops.notice = None;
         let paths = self.operation_paths();
         let path = paths
@@ -709,10 +709,10 @@ impl Browser {
                 );
             }
             CopyPath => {
-                let value = if paths.is_empty() {
+                let value = if paths.len() < 2 {
                     path
                 } else {
-                    paths.join("\r\n")
+                    ordered_path_text(&self.shown, &self.selected, &self.rows)
                 };
                 self.perform_job(
                     label,
@@ -811,7 +811,36 @@ impl Browser {
             return true;
         }
         if self.ops.rename.is_some() {
+            let focused = self
+                .ops
+                .rename_controls
+                .iter()
+                .position(|h| h.is_focused(w));
             if self.ops.active() {
+                cx.stop_propagation();
+                w.prevent_default();
+            } else if key == "tab" {
+                let next =
+                    (focused.unwrap_or(3) + if e.keystroke.modifiers.shift { 3 } else { 1 }) % 4;
+                if next == 3 {
+                    self.ops.input.update(cx, |field, cx| field.focus(w, cx));
+                } else {
+                    self.ops.rename_controls[next].focus(w, cx);
+                }
+                w.prevent_default();
+                cx.stop_propagation();
+                cx.notify();
+            } else if let Some(target) = focused
+                && matches!(key, "enter" | "space")
+            {
+                if !e.is_held {
+                    match target {
+                        0 => self.apply_rename(w, cx),
+                        1 => self.cancel_rename(w, cx),
+                        _ => self.ops.input.update(cx, |field, cx| field.focus(w, cx)),
+                    }
+                }
+                w.prevent_default();
                 cx.stop_propagation();
             } else if key == "escape" {
                 self.cancel_rename(w, cx);
@@ -820,6 +849,7 @@ impl Browser {
                 if !e.is_held {
                     let dir = self.ops.rename.as_ref().is_some_and(|r| r.dir);
                     self.ops.input.update(cx, |input, cx| {
+                        input.focus(w, cx);
                         let name = input.value().to_string();
                         let range = rename_range(&name, dir, input.selected_range());
                         input.set_selected_range(range, cx);
@@ -1136,10 +1166,25 @@ impl Browser {
         }
         if let Some(draft) = &self.ops.rename {
             let field = super::view::field(Input::new(&self.ops.input), p);
+            use gpui_component::FocusTrapElement;
+            let [apply, cancel, path] = &self.ops.rename_controls;
+            let expanded = path.is_focused(w);
+            // The editor already shows the file name. On a long path, reserve
+            // the end of this line for the parent that distinguishes siblings.
+            let location =
+                if !expanded && unicode_width::UnicodeWidthStr::width(draft.path.as_str()) > 48 {
+                    Path::new(&draft.path)
+                        .parent()
+                        .and_then(Path::to_str)
+                        .unwrap_or(&draft.path)
+                } else {
+                    &draft.path
+                };
             let panel = div()
                 .flex()
                 .flex_col()
                 .w(px(416.))
+                .max_w(relative(0.96))
                 .rounded_lg()
                 .bg(p.bg)
                 .text_color(p.ink)
@@ -1154,10 +1199,20 @@ impl Browser {
                 )
                 .child(
                     div()
-                        .text_color(p.dim)
+                        .id("rename-location")
+                        .tab_index(0)
+                        .track_focus(path)
+                        .cursor_pointer()
+                        .text_color(if expanded { p.active } else { p.dim })
                         .text_size(px(12.))
-                        .truncate()
-                        .child(draft.path.clone()),
+                        .when(!expanded, |d| d.truncate().text_ellipsis_middle())
+                        .when(expanded, |d| d.max_h(px(110.)).overflow_y_scroll())
+                        .tooltip(view::hint(draft.path.clone(), ""))
+                        .on_click(cx.listener(|s, _, w, cx| {
+                            s.ops.rename_controls[2].focus(w, cx);
+                            cx.notify();
+                        }))
+                        .child(location.to_owned()),
                 )
                 .child(field)
                 .when_some(self.ops.notice.as_ref(), |d, (msg, _)| {
@@ -1175,10 +1230,16 @@ impl Browser {
                         .gap_2()
                         .child(
                             action("cancel-rename", t("取消", "Cancel"), p, false)
+                                .tab_index(2)
+                                .track_focus(cancel)
+                                .focus_visible(move |d| d.border_color(p.active).bg(p.soft))
                                 .on_click(cx.listener(|s, _, w, cx| s.cancel_rename(w, cx))),
                         )
                         .child(
                             action("apply-rename", t("重命名", "Rename"), p, true)
+                                .tab_index(1)
+                                .track_focus(apply)
+                                .focus_visible(move |d| d.border_2().border_color(p.ink))
                                 .when(self.ops.active(), |d| d.opacity(0.4))
                                 .on_click(cx.listener(|s, _, w, cx| s.apply_rename(w, cx))),
                         ),
@@ -1192,7 +1253,9 @@ impl Browser {
                     .items_center()
                     .bg(rgba(0x00000065))
                     .occlude()
+                    .tab_group()
                     .child(panel)
+                    .focus_trap("edit-rename", &self.ops.rename_scope)
                     .into_any_element(),
             );
         }
@@ -1271,6 +1334,23 @@ mod tests {
         RenameDraft, menu_selection, name_parts, output_paths, recycle_result, rename_range,
     };
     use serde_json::json;
+    #[test]
+    fn copy_text_follows_display_order_without_changing_transfer_order() {
+        let rows = ["A", "B", "C"].map(|name| super::Row::folder(name.to_owned()));
+        let selection = [0, 1, 2].into_iter().collect();
+        assert_eq!(
+            super::ordered_path_text(&[2, 1, 0], &selection, &rows),
+            "C\r\nB\r\nA"
+        );
+        assert_eq!(
+            super::ordered_path_text(&[1, 2], &selection, &rows),
+            "B\r\nC"
+        );
+        assert_eq!(
+            super::ordered_path_text(&[2, 1, 0], &[0, 2].into(), &rows),
+            "C\r\nA"
+        );
+    }
     #[test]
     fn keyboard_menu_targets_only_selected_rows_after_sorting() {
         let selected = [3, 8].into_iter().collect();

@@ -319,6 +319,7 @@ impl Services {
 pub(super) struct HelpTopic(pub(super) &'static str);
 impl EventEmitter<HelpTopic> for SystemSettings {}
 pub(super) struct SystemSettings {
+    focus_rows: super::settings::FocusRows,
     copied: Option<&'static str>,
     services: Services,
     page: Section,
@@ -334,6 +335,7 @@ pub(super) struct SystemSettings {
 }
 impl SystemSettings {
     pub(super) fn new(
+        focus_rows: super::settings::FocusRows,
         storage: PathBuf,
         roots: Vec<String>,
         index: WindowIndex,
@@ -352,6 +354,7 @@ impl SystemSettings {
         })
         .detach();
         Self {
+            focus_rows,
             services: Services {
                 storage,
                 roots,

@@ -217,10 +217,17 @@ fn queue(root: PathBuf, roots: Vec<String>, proxy: Proxy) -> mpsc::SyncSender<Va
         let mut watch = Watches::new(&root, proxy.clone());
         let mut prepared = initial::prepare(&root, &mut watch);
         let recycle = Arc::new(empty::EmptyBin::default());
+        let mut preview: Option<async_channel::Sender<Value>> = None;
         for args in rx {
             let id = args["id_"].as_u64().unwrap_or(0);
             let reply = |data| Signal::Reply(crate::response(id, data));
             let cmd = args["op"].as_str().unwrap_or_default().to_owned();
+            if cmd == "previewSelection" {
+                if let Some(sender) = &preview {
+                    let _ = sender.force_send(args);
+                }
+                continue;
+            }
             let event = match cmd.as_str() {
                 "data" => {
                     let result = match prepared.take() {
@@ -246,6 +253,11 @@ fn queue(root: PathBuf, roots: Vec<String>, proxy: Proxy) -> mpsc::SyncSender<Va
                 "prompt" | "choose" | "run" | "icons" | "copy" | "drag" | "folder" | "transfer"
                 | "rename" | "newFolder" | "paste" | "recycle" | "binStatus" | "openBin"
                 | "preview" | "binPrepare" | "binCommit" | "binDiscard" => {
+                    let feed = (cmd == "preview").then(|| {
+                        let (tx, rx) = async_channel::bounded(1);
+                        preview = Some(tx);
+                        rx
+                    });
                     let recycle = Arc::clone(&recycle);
                     let proxy = proxy.clone();
                     let roots = roots.clone();
@@ -267,7 +279,7 @@ fn queue(root: PathBuf, roots: Vec<String>, proxy: Proxy) -> mpsc::SyncSender<Va
                                         recycle.request(&args, &proxy)
                                     }
                                 }
-                                "preview" => crate::desktop_look::native(&args, &roots),
+                                "preview" => crate::desktop_look::run(&args, &roots, feed),
                                 "icons" => previews::icons(&args),
                                 "rename" | "newFolder" => (|| {
                                     let path = crate::text(&args, "path")?;

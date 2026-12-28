@@ -47,6 +47,7 @@ struct Contents {
 impl Contents {
     fn capture(path: &str) -> Result<Self, String> {
         let dir = Path::new(path);
+        files::ensure_literal_path(dir)?;
         let parent = dir.parent().ok_or_else(changed)?;
         let root = stamp(dir)?;
         // Match dissolve's own refusal to traverse junctions or symlinks.
@@ -62,6 +63,7 @@ impl Contents {
         for entry in fs::read_dir(dir).map_err(|e| e.to_string())? {
             let child = entry.map_err(|e| e.to_string())?;
             let name = child.file_name().into_string().map_err(|_| changed())?;
+            files::ensure_literal_path(Path::new(&name))?;
             let collision = match fs::symlink_metadata(parent.join(&name)) {
                 Ok(_) => true,
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
@@ -84,20 +86,23 @@ impl Contents {
         if &Self::capture(&self.folder)? != self {
             return Err(changed());
         }
-        let out = json!(files::dissolve(&self.folder)?);
-        if out["sourceRemoved"] != true || out["error"].is_string() {
+        let out = files::dissolve(&self.folder)?;
+        if !out.source_removed || out.error.is_some() {
             return Err(format!(
                 "{} / {}  ·  {}",
-                out["moved"],
+                out.moved,
                 self.items.len(),
-                out["error"].as_str().unwrap_or_else(|| t(
+                out.error.as_deref().unwrap_or_else(|| t(
                     "操作已取消或未全部完成。",
                     "The operation was cancelled or only partially completed."
                 ))
             ));
         }
-        // The Shell may have assigned a numbered name. Only reveal paths
-        // verified by identity. Never infer a new name from the preview.
+        self.verified_outputs(out.published)
+    }
+    fn verified_outputs(&self, published: Vec<std::ffi::OsString>) -> Result<Vec<String>, String> {
+        // Inspect only the names actually committed, including collision
+        // suffixes. A replaced output must not appear selected after refresh.
         let mut ids: HashSet<_> = self
             .items
             .iter()
@@ -105,19 +110,15 @@ impl Contents {
             .collect();
         let parent = Path::new(&self.folder).parent().ok_or_else(changed)?;
         let mut outputs = Vec::new();
-        if !ids.is_empty()
-            && let Ok(entries) = fs::read_dir(parent)
-        {
-            for e in entries.flatten() {
-                let p = e.path();
-                if let Some(id) = files::identity::inspect(&p)
-                    && ids.remove(&id.fingerprint())
-                {
-                    outputs.push(crate::clean_path(&p));
-                    if ids.is_empty() {
-                        break;
-                    }
-                }
+        for name in published {
+            if ids.is_empty() {
+                break;
+            }
+            let path = parent.join(name);
+            if let Some(id) = files::identity::inspect(&path)
+                && ids.remove(&id.fingerprint())
+            {
+                outputs.push(crate::clean_path(&path));
             }
         }
         Ok(outputs)
@@ -140,6 +141,20 @@ struct Report {
     lines: Vec<Line>,
     plan: Option<Plan>,
     summary: String,
+}
+impl Report {
+    fn next_issue(&self, cursor: Option<usize>, reverse: bool) -> Option<usize> {
+        let n = self.lines.len();
+        (0..n)
+            .map(|step| {
+                if reverse {
+                    (cursor.unwrap_or(n) + n - step - 1) % n
+                } else {
+                    (cursor.map_or(0, |v| v + 1) + step) % n
+                }
+            })
+            .find(|&i| self.lines[i].issue)
+    }
 }
 fn inspect(paths: Vec<String>, dissolve: bool, mut request: Value) -> Result<Report, String> {
     if dissolve {
@@ -248,6 +263,7 @@ pub(super) struct State {
     preserve: bool,
     sensitive: bool,
     scroll: UniformListScrollHandle,
+    issue: Option<usize>,
 }
 impl State {
     fn controls(w: &mut Window, cx: &mut Context<Browser>) -> Vec<Entity<InputState>> {
@@ -279,6 +295,7 @@ impl State {
             preserve: true,
             sensitive: false,
             scroll: UniformListScrollHandle::new(),
+            issue: None,
         }
     }
     pub(super) fn modal(&self) -> bool {
@@ -342,6 +359,8 @@ impl Browser {
             f.update(cx, |s, cx| s.set_value(initial, w, cx));
         }
         self.bulk.paths = paths;
+        self.bulk.scroll = UniformListScrollHandle::new();
+        self.bulk.issue = None;
         self.bulk.dissolve = dissolve;
         self.bulk.numbering = 0;
         self.bulk.preserve = true;
@@ -381,10 +400,20 @@ impl Browser {
                     return;
                 }
                 match result {
-                    Ok(report) => b.bulk.preview = Some(report),
+                    Ok(report) => {
+                        // A recheck must not lose the row being examined.
+                        if let Some(index) = b.bulk.issue {
+                            if !report.lines.get(index).is_some_and(|line| line.issue) {
+                                b.bulk.issue = report.next_issue(Some(index), false);
+                            }
+                            if let Some(next) = b.bulk.issue {
+                                b.bulk.scroll.scroll_to_item(next, ScrollStrategy::Nearest);
+                            }
+                        }
+                        b.bulk.preview = Some(report);
+                    }
                     Err(error) => b.bulk.error = error,
                 }
-                b.bulk.scroll.scroll_to_item(0, ScrollStrategy::Top);
                 cx.notify();
             });
         })
@@ -457,7 +486,17 @@ impl Browser {
         if !self.bulk.modal() {
             return false;
         }
-        if e.keystroke.key == "escape" {
+        if e.keystroke.key == "f3"
+            && !self.bulk.dissolve
+            && !self.bulk.running
+            && self.bulk.edit.is_none()
+        {
+            if !e.is_held {
+                self.jump_conflict(e.keystroke.modifiers.shift, cx);
+            }
+            w.prevent_default();
+            cx.stop_propagation();
+        } else if e.keystroke.key == "escape" {
             if self.bulk.edit.take().is_some() {
                 self.focus.focus(w, cx);
                 cx.notify();
@@ -471,6 +510,17 @@ impl Browser {
             cx.stop_propagation();
         }
         true
+    }
+    fn jump_conflict(&mut self, reverse: bool, cx: &mut Context<Self>) {
+        if let Some(report) = self.bulk.preview.as_ref()
+            && let Some(index) = report.next_issue(self.bulk.issue, reverse)
+        {
+            self.bulk.issue = Some(index);
+            self.bulk
+                .scroll
+                .scroll_to_item_strict(index, ScrollStrategy::Center);
+            cx.notify();
+        }
     }
 
     fn bulk_rules(&self, p: Palette, cx: &mut Context<Self>) -> Div {
@@ -716,6 +766,13 @@ impl Browser {
         let dissolve = self.bulk.dissolve;
         let active = self.bulk.running;
         let ready = !active && self.bulk.preview.as_ref().is_some_and(|r| r.plan.is_some());
+        let conflicts = !active
+            && !dissolve
+            && self
+                .bulk
+                .preview
+                .as_ref()
+                .is_some_and(|r| r.lines.iter().any(|l| l.issue));
         let mut panel = div()
             .w(px(640.))
             .h(px(396.))
@@ -746,13 +803,39 @@ impl Browser {
                             }),
                     )
                     .child(
-                        div().text_color(p.dim).child(
-                            self.bulk
-                                .preview
-                                .as_ref()
-                                .map(|r| r.summary.clone())
-                                .unwrap_or_default(),
-                        ),
+                        div()
+                            .id("bulk-conflicts")
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .text_color(p.dim)
+                            .when(conflicts, |d| {
+                                d.cursor_pointer()
+                                    .tab_index(0)
+                                    .role(Role::Button)
+                                    .text_color(p.danger)
+                                    .hover(move |d| d.bg(p.soft))
+                                    .focus_visible(move |d| d.bg(p.soft))
+                                    .tooltip(|w, cx| {
+                                        Tooltip::new(t(
+                                            "下一处冲突  F3  ·  上一处  Shift+F3",
+                                            "Next conflict  F3  ·  Previous  Shift+F3",
+                                        ))
+                                        .build(w, cx)
+                                    })
+                                    .on_click(cx.listener(|s, _, _, cx| s.jump_conflict(false, cx)))
+                            })
+                            .child(
+                                self.bulk
+                                    .preview
+                                    .as_ref()
+                                    .map(|r| r.summary.clone())
+                                    .unwrap_or_default(),
+                            )
+                            .when(conflicts, |d| {
+                                d.child(glyph("\u{e76c}").text_size(px(10.)))
+                                    .child(div().text_size(px(11.)).text_color(p.dim).child("F3"))
+                            }),
                     ),
             );
         if dissolve {
@@ -841,6 +924,7 @@ impl Browser {
                                     .text_size(px(BODY))
                                     .line_height(px(LINE))
                                     .w_full()
+                                    .when(s.bulk.issue == Some(index), |d| d.bg(p.soft))
                                     .when(!dissolve && !active, |d| d.hover(move |d| d.bg(p.over)))
                                     .child(
                                         div()
@@ -964,8 +1048,47 @@ impl Browser {
 
 #[cfg(test)]
 mod tests {
-    use super::{Contents, execute, inspect};
+    use super::{Contents, execute, fs, inspect};
     use serde_json::json;
+    #[test]
+    fn dissolve_reveals_only_verified_destinations_and_never_rescans_for_replacements() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("source");
+        fs::create_dir(&dir).unwrap();
+        let existing = root.path().join("a.txt");
+        fs::write(&existing, "existing").unwrap();
+        fs::write(dir.join("a.txt"), "moved").unwrap();
+        let snapshot = Contents::capture(dir.to_str().unwrap()).unwrap();
+        let target = root.path().join("a (2).txt");
+        assert_eq!(snapshot.apply().unwrap(), [crate::clean_path(&target)]);
+        fs::rename(&target, root.path().join("elsewhere")).unwrap();
+        fs::write(&target, "replacement").unwrap();
+        assert!(
+            snapshot
+                .verified_outputs(vec!["a (2).txt".into()])
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(fs::read_to_string(&existing).unwrap(), "existing");
+    }
+    #[test]
+    fn conflict_jump_wraps_in_both_directions_and_reports_utf16_units() {
+        let root = tempfile::tempdir().unwrap();
+        let paths = ["a.txt", "b", "c.txt"].map(|name| {
+            let p = root.path().join(name);
+            fs::write(&p, "test").unwrap();
+            p.display().to_string()
+        });
+        let prefix = "x".repeat(252);
+        let report = inspect(paths.to_vec(), false, json!({"rules":{"prefix":prefix}})).unwrap();
+        assert!(report.plan.is_none());
+        assert!(report.lines[0].new.contains("257/255"));
+        assert_eq!(report.next_issue(None, false), Some(0));
+        assert_eq!(report.next_issue(Some(0), false), Some(2));
+        assert_eq!(report.next_issue(Some(2), false), Some(0));
+        assert_eq!(report.next_issue(None, true), Some(2));
+        assert_eq!(report.next_issue(Some(0), true), Some(2));
+    }
     #[test]
     fn changed_items_require_another_review() {
         let r = tempfile::tempdir().unwrap();

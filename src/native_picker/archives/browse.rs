@@ -255,6 +255,7 @@ impl Browser {
             path: item.path.clone(),
             dir: false,
             bytes: item.bytes,
+            size_known: true,
             modified: Default::default(),
             shelf: None,
         };

@@ -18,6 +18,7 @@ pub use copying::{cancel_copies, copies_active, set_copy_storage};
 pub use dissolve::dissolve;
 #[cfg(test)]
 pub(crate) use history::TEST_LOCK as HISTORY_TEST_LOCK;
+pub(crate) use history::can_review_copy;
 pub use history::{copy_failures, copy_retry, operations};
 use std::{
     cmp::Ordering,
@@ -685,6 +686,24 @@ pub fn open_terminal(path: &str, kind: &str) -> Result<(), String> {
     })
 }
 
+/// Validate *before* absolute(), stat, or opening an identity handle. The
+/// ordinary Win32 parser can silently retarget "name." or "name " to "name".
+/// Check parent segments too, including paths received from the command line.
+pub(crate) fn ensure_literal_path(path: &Path) -> Result<(), String> {
+    for component in path.components() {
+        if let std::path::Component::Normal(name) = component
+            && matches!(name.as_encoded_bytes().last(), Some(b'.' | b' '))
+        {
+            return Err(crate::i18n::fmt!(
+                "「{}」末尾有空格或句点，无法安全区分同名项目。操作已停止。",
+                "“{}” ends in a space or period. Stopped to avoid using another item.",
+                name.to_string_lossy()
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn absolute(value: &str) -> Result<&Path, String> {
     let path = Path::new(value);
     if !path.is_absolute() || value.contains('\0') {
@@ -694,10 +713,17 @@ fn absolute(value: &str) -> Result<&Path, String> {
         )
         .to_owned());
     }
+    ensure_literal_path(path)?;
     Ok(path)
 }
 
 pub(crate) fn child_path(parent: &Path, name: &str) -> Result<PathBuf, String> {
+    let units = name.encode_utf16().count();
+    if units > 255 {
+        return Err(
+            crate::i18n::fmt!("名称过长（{units}/255 个 UTF-16 单元）","Name too long ({units}/255 UTF-16 units)";units),
+        );
+    }
     let stem = name
         .split('.')
         .next()
@@ -713,7 +739,6 @@ pub(crate) fn child_path(parent: &Path, name: &str) -> Result<PathBuf, String> {
         .is_some_and(|suffix| suffix.chars().count() == 1 && "123456789¹²³".contains(suffix));
     if name.trim().is_empty()
         || name.ends_with(['.', ' '])
-        || name.encode_utf16().count() > 255
         || device
         || name
             .chars()
@@ -729,13 +754,58 @@ pub(crate) fn child_path(parent: &Path, name: &str) -> Result<PathBuf, String> {
 }
 
 pub fn rename(path: &str, name: &str) -> Result<String, String> {
+    rename_checked(path, name, None)
+}
+
+#[derive(PartialEq, Eq)]
+pub(crate) struct RenameStamp {
+    identity: Option<identity::Identity>,
+    created: u64,
+    kind: fs::FileType,
+}
+
+impl RenameStamp {
+    fn read(file: &fs::File) -> Result<Self, String> {
+        let meta = file.metadata().map_err(|err| err.to_string())?;
+        Ok(Self {
+            identity: identity::identify(file),
+            created: meta.creation_time(),
+            kind: meta.file_type(),
+        })
+    }
+
+    pub(crate) fn capture(path: &str) -> Result<Self, String> {
+        use windows_sys::Win32::Storage::FileSystem::{
+            FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+        };
+        let file = identity::open(
+            absolute(path)?,
+            0,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        )
+        .map_err(|err| err.to_string())?;
+        Self::read(&file)
+    }
+}
+
+pub(crate) fn rename_checked(
+    path: &str,
+    name: &str,
+    expected: Option<&RenameStamp>,
+) -> Result<String, String> {
+    let source = absolute(path)?;
     history::track("rename", path, name, 1, |entry| {
-        rename_item(path, name, entry)
+        rename_item(source, name, expected, entry)
     })
 }
 
-fn rename_item(path: &str, name: &str, entry: &mut history::Entry) -> Result<String, String> {
-    let source = absolute(path)?;
+fn rename_item(
+    source: &Path,
+    name: &str,
+    expected: Option<&RenameStamp>,
+    entry: &mut history::Entry,
+) -> Result<String, String> {
+    use windows_sys::Win32::Storage::FileSystem::{DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE};
     let parent = source.parent().ok_or_else(|| {
         t(
             "驱动器根目录不能在这里重命名。",
@@ -744,21 +814,27 @@ fn rename_item(path: &str, name: &str, entry: &mut history::Entry) -> Result<Str
         .to_owned()
     })?;
     let target = child_path(parent, name)?;
-    let from = wide(source.as_os_str());
-    let into = wide(target.as_os_str());
     entry.target = target.to_string_lossy().into_owned();
-    if from == into {
+    if source.as_os_str() == target.as_os_str() {
         entry.noop = true;
         return Ok(entry.target.clone());
     }
-    entry.prepare(source, &target);
-    // An existing destination must never be overwritten by an ordinary rename.
-    if unsafe { MoveFileExW(from.as_ptr(), into.as_ptr(), 0) } == 0 {
-        return Err(name_error(
-            t("重命名", "rename this item"),
-            io::Error::last_os_error(),
-        ));
+    let fail = |error| name_error(t("重命名", "rename this item"), error);
+    // Keep the same file open from identity verification through publication.
+    // Resolve only the parent so a link itself, never its target, is renamed.
+    let destination = fs::canonicalize(parent).map_err(fail)?.join(name);
+    let file = identity::open(source, DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE).map_err(fail)?;
+    if let Some(before) = expected
+        && RenameStamp::read(&file)? != *before
+    {
+        return Err(t(
+            "此路径的项目已变化或无法核实，请重新选择。",
+            "The item changed or could not be verified. Select it again.",
+        )
+        .to_owned());
     }
+    entry.prepare(source, &target);
+    move_handle_no_replace(&file, &destination).map_err(fail)?;
     entry.completed = 1;
     Ok(entry.target.clone())
 }
@@ -846,12 +922,30 @@ pub(crate) fn ambiguous_selection() -> String {
 }
 
 fn selection(paths: &[String]) -> Result<Vec<&Path>, String> {
+    selection_roots(paths, |path| {
+        // A dangling link can itself be a transfer source.
+        fs::symlink_metadata(path).map(|_| ()).map_err(|error| {
+            crate::i18n::fmt!(
+                "所选项目已变化或无法访问：{error}",
+                "A selected item changed or is inaccessible: {error}"; error
+            )
+        })
+    })
+    .map(|entries| entries.into_iter().map(|(path, _)| path).collect())
+}
+
+// Keep each original index for recycle retry tokens, even after deduplication.
+// A folded key alone must never decide which source (or subtree) is discarded.
+fn selection_roots(
+    paths: &[String],
+    validate: impl Fn(&Path) -> Result<(), String>,
+) -> Result<Vec<(&Path, usize)>, String> {
     let mut rows = Vec::new();
     let mut seen = std::collections::HashMap::<String, &Path>::new();
     let same_item = |a: &Path, b: &Path| {
         a == b || identity::inspect(a).is_some_and(|id| identity::inspect(b) == Some(id))
     };
-    for value in paths {
+    for (index, value) in paths.iter().enumerate() {
         let path = absolute(value)?;
         if path.parent().is_none() {
             return Err(t(
@@ -866,15 +960,9 @@ fn selection(paths: &[String]) -> Result<Vec<&Path>, String> {
                 return Err(ambiguous_selection());
             }
         } else {
-            // symlink_metadata allows a dangling link itself to be selected.
-            fs::symlink_metadata(path).map_err(|error| {
-                crate::i18n::fmt!(
-                    "所选项目已变化或无法访问：{error}",
-                    "A selected item changed or is inaccessible: {error}"; error
-                )
-            })?;
+            validate(path)?;
             seen.insert(key, path);
-            rows.push(path);
+            rows.push((path, index));
         }
     }
     if rows.is_empty() {
@@ -882,7 +970,7 @@ fn selection(paths: &[String]) -> Result<Vec<&Path>, String> {
     }
     // Selecting a directory and a descendant schedules that tree just once.
     let mut roots = Vec::with_capacity(rows.len());
-    'items: for path in rows {
+    'items: for (path, index) in rows {
         for ancestor in path.ancestors().skip(1) {
             if let Some(known) = seen.get(&path_key(ancestor)) {
                 if !same_item(ancestor, known) {
@@ -891,7 +979,7 @@ fn selection(paths: &[String]) -> Result<Vec<&Path>, String> {
                 continue 'items;
             }
         }
-        roots.push(path);
+        roots.push((path, index));
     }
     Ok(roots)
 }
@@ -1878,7 +1966,6 @@ unsafe extern "system" {
         total: *mut u64,
         free: *mut u64,
     ) -> i32;
-    fn MoveFileExW(source: *const u16, destination: *const u16, flags: u32) -> i32;
     fn GlobalAlloc(flags: u32, bytes: usize) -> Ptr;
     fn GlobalFree(handle: Ptr) -> Ptr;
     fn GlobalLock(handle: Ptr) -> Ptr;

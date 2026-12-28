@@ -407,15 +407,29 @@ impl Center {
                     }
                 }),
         );
+        if let Some(id) = receipt.recovery.filter(|id| files::can_review_copy(*id)) {
+            actions = actions.child(
+                action_button(
+                    "review-incomplete",
+                    t("查看未完成项", "Review incomplete items"),
+                    p,
+                    true,
+                )
+                .on_click(cx.listener(move |_, _, _, cx| cx.emit(Event::ReviewCopy(id)))),
+            );
+        }
         if let Some(folder) = folder {
             let source = receipt.info.source.clone();
-            actions = actions.child(
-                action_button("source", t("定位来源", "Show source"), p, false).on_click(
-                    cx.listener(move |_, _, _, cx| {
-                        cx.emit(Event::Location(folder.clone(), vec![source.clone()]))
-                    }),
-                ),
-            );
+            let label = if receipt.info.count > 1 {
+                t("定位首项", "Show first item")
+            } else {
+                t("定位来源", "Show source")
+            };
+            actions = actions.child(action_button("source", label, p, false).on_click(
+                cx.listener(move |_, _, _, cx| {
+                    cx.emit(Event::Location(folder.clone(), vec![source.clone()]))
+                }),
+            ));
         }
         actions = actions.child(
             action_button("results", t("打开目标目录", "Open destination"), p, false).on_click(

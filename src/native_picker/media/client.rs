@@ -121,13 +121,7 @@ impl Client {
                 if session(open, bytes, input, &tx, &closed).is_err()
                     && !closed.load(Ordering::Acquire)
                 {
-                    report(
-                        &tx,
-                        t(
-                            "播放中断。可重试或使用高级预览。",
-                            "Playback stopped. Retry or use advanced preview.",
-                        ),
-                    );
+                    report(&tx, t("播放中断，请重试。", "Playback stopped. Try again."));
                 }
             })?;
         Ok((

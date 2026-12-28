@@ -61,6 +61,7 @@ impl Browser {
             self.session.reveal.clear();
             self.restore_position = None;
         }
+        self.search.change = Default::default();
         self.search.query.offset = 0;
         self.reload(w, cx);
     }
@@ -205,7 +206,14 @@ impl Browser {
                 s.refilter(w, cx);
                 let reveal = std::mem::take(&mut s.session.reveal);
                 let restore = s.restore_position.take();
+                if !failed && restore.is_some() {
+                    s.search.change.record(&reveal, &s.rows);
+                }
                 s.restore_selection(reveal, restore);
+                if let Some(pos) = s.focus_only.or(s.cursor) {
+                    s.scroll
+                        .scroll_to_item(pos / s.columns(), super::super::ScrollStrategy::Nearest);
+                }
                 if !s.typed && !s.selected.is_empty() {
                     s.sync_picker_name(w, cx);
                 }
@@ -320,6 +328,7 @@ impl Browser {
                             return false;
                         }
                         if offset > 0 && page.count.is_some_and(|total| offset as u64 >= total) {
+                            s.search.change.record(&s.operation_paths(), &[]);
                             s.search.query.offset =
                                 (page.count.unwrap_or_default().saturating_sub(1) as usize / LIMIT)
                                     * LIMIT;
@@ -335,6 +344,7 @@ impl Browser {
                         // (not an obsolete snapshot from when the query started).
                         if active && rows != s.rows {
                             let current = s.visit(cx);
+                            s.search.change.record(&current.selection, &rows);
                             s.rows = rows;
                             s.refilter(w, cx);
                             s.restore_selection(current.selection, Some(current.position));
@@ -397,6 +407,9 @@ impl Browser {
                 self.filter_click(9, usize::from(next), w, cx);
             }
         } else if m.control && key == "enter" {
+            if self.review_search_change(cx) {
+                return true;
+            }
             if (self.busy || (self.shown.is_empty() && self.search.page.building))
                 && self.filter.read(cx).focus_handle(cx).is_focused(w)
             {

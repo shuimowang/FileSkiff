@@ -1129,10 +1129,14 @@ impl Inspector {
                 p,
             ));
         if !row.dir {
-            card = card.child(detail(Fact::Size, bytes(row.bytes), p));
+            card = card.child(detail(Fact::Size, size_label(row, meta), p));
         }
-        if !row.modified.is_empty() {
-            card = card.child(detail(Fact::Modified, row.modified.text(), p));
+        let time = meta["modified"]
+            .as_i64()
+            .map(|ms| data::modified(Some(ms)))
+            .unwrap_or_else(|| row.modified.text());
+        if !time.is_empty() {
+            card = card.child(detail(Fact::Modified, time, p));
         }
         if let Some(err) = &self.error {
             card = card.child(
@@ -1148,10 +1152,20 @@ impl Inspector {
                 t("空文件", "Empty file")
             });
         } else {
-            card = card.child(div().text_color(p.dim).child(t(
-                "可尝试在「高级预览」中查看内容。",
-                "Try Advanced preview to view the contents.",
-            )));
+            let help = if self.archive_hint
+                && crate::archive::Format::of(Path::new(&row.path)).is_some()
+            {
+                t(
+                    "返回文件列表，按 Enter 浏览压缩包。",
+                    "Return to the file list and press Enter to browse the archive.",
+                )
+            } else {
+                t(
+                    "此格式仅显示文件信息。",
+                    "Only file details are available for this format.",
+                )
+            };
+            card = card.child(div().text_color(p.dim).child(help));
         }
         body = body.child(card);
         body

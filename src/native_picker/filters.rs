@@ -366,7 +366,33 @@ impl Page {
         }
     }
 }
+#[derive(Default)]
+pub(super) struct SelectionChange {
+    missing: BTreeSet<String>,
+    expanded: bool,
+}
+
+impl SelectionChange {
+    fn record(&mut self, before: &[String], rows: &[super::Row]) {
+        if before.is_empty() {
+            return;
+        }
+        let visible: std::collections::HashSet<_> = rows.iter().map(|r| r.path.as_str()).collect();
+        self.missing.extend(
+            before
+                .iter()
+                .filter(|path| !visible.contains(path.as_str()))
+                .cloned(),
+        );
+    }
+    pub(super) fn pending(&self) -> bool {
+        !self.missing.is_empty()
+    }
+}
+
 pub(super) struct Search {
+    pub(super) change: SelectionChange,
+    layout: FilterSpace,
     cancelled: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     pub(super) select_first: bool,
     locate_first: Option<bool>,
@@ -379,6 +405,47 @@ pub(super) struct Search {
     extra: Entity<InputState>,
     exclude: Entity<InputState>,
     range: Option<[Entity<InputState>; 4]>,
+}
+
+// The size available below the wrapped scope buttons varies by language,
+// pane header, and window size. A temporary collapse must not change the
+// normal preference or the active query.
+#[derive(Default)]
+struct FilterSpace {
+    area: f32,
+    header: f32,
+    notice: f32,
+    compact_open: bool,
+}
+pub(super) enum SearchRegion {
+    Viewport,
+    Header,
+    SelectionNotice,
+}
+impl FilterSpace {
+    fn budget(&self, row: f32, notice: bool) -> f32 {
+        // Keep the stats, column headings, and at least one readable result.
+        if self.area < 1. {
+            return 288.;
+        }
+        (self.area - 32. - 30. - row - 4. - if notice { self.notice } else { 0. }).max(36.)
+    }
+    fn compact(&self, row: f32, notice: bool) -> bool {
+        // A half row of chips isn't useful. Keep enough height for the
+        // result list, even with long translations and wrapped controls.
+        self.budget(row, notice) - self.header.max(40.) < 120.
+    }
+}
+
+impl Page {
+    fn outside_folder(&self, scope: &Scope) -> bool {
+        *scope == Scope::Folder
+            && self.active
+            && !self.covered
+            && !self.building
+            && !self.preparing
+            && self.coverage.scope_note().is_none()
+    }
 }
 impl Search {
     pub(super) fn new(w: &mut Window, cx: &mut Context<Browser>) -> Self {
@@ -400,6 +467,8 @@ impl Search {
             .detach();
         }
         Self {
+            change: Default::default(),
+            layout: Default::default(),
             last: None,
             cancelled: None,
             select_first: false,
@@ -448,6 +517,7 @@ impl Search {
         q
     }
     pub(super) fn restore(&mut self, q: Query, w: &mut Window, cx: &mut Context<Browser>) {
+        self.change = Default::default();
         self.advanced = !q.extra.is_empty() || !q.exclude.is_empty();
         if q.date == 7 || q.size == 7 {
             self.ensure_range(w, cx);
@@ -535,9 +605,175 @@ fn chip(id: usize, name: &'static str, selected: bool, p: Palette) -> Stateful<D
                     }),
             )
         })
-        .child(name)
+        .when(!name.is_empty(), |d| d.child(name))
 }
 impl Browser {
+    pub(super) fn search_measure(&self, part: SearchRegion, cx: &Context<Self>) -> AnyElement {
+        let owner = cx.weak_entity();
+        canvas(
+            move |bounds, window, cx| {
+                let h = f32::from(bounds.size.height);
+                let _ = owner.update(cx, |s, cx| {
+                    let m = &mut s.search.layout;
+                    let value = match part {
+                        SearchRegion::Viewport => &mut m.area,
+                        SearchRegion::Header => &mut m.header,
+                        SearchRegion::SelectionNotice => &mut m.notice,
+                    };
+                    if (*value - h).abs() > 0.5 {
+                        *value = h;
+                        if !s
+                            .search
+                            .layout
+                            .compact(s.requested_height(), s.search.change.pending())
+                        {
+                            s.search.layout.compact_open = false;
+                        }
+                        // A notification consumed during prepaint is not enough
+                        // on a resize without a subsequent input event.
+                        let entity = cx.weak_entity();
+                        window.on_next_frame(move |_, cx| {
+                            let _ = entity.update(cx, |_, cx| cx.notify());
+                        });
+                    }
+                });
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .inset_0()
+        .into_any_element()
+    }
+    pub(super) fn folder_filter_hint(&self, cx: &App) -> Option<String> {
+        if self.session.mode != super::Mode::Browse
+            || self.source != "search"
+            || !self.search.page.outside_folder(&self.search.query.scope)
+        {
+            return None;
+        }
+        let shortcut = super::keys::label(cx, super::keys::Scope::Main, "Ctrl+K");
+        if shortcut.is_empty() {
+            Some(t("此目录不在索引范围。请回到目录，用右上角的筛选框查找本层文件名。","Outside the index. Return to this folder and use the filter to match names in this folder only.").to_owned())
+        } else {
+            Some(crate::i18n::fmt!(
+                "此目录不在索引范围。回到目录后按 {}，仅筛选本层文件名，不含子目录。",
+                "Outside the index. Return to this folder and press {} to filter names here, excluding subfolders.",
+                shortcut
+            ))
+        }
+    }
+    pub(super) fn review_search_change(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.source != "search" || !self.search.change.pending() {
+            return false;
+        }
+        self.search.change.expanded = true;
+        cx.notify();
+        true
+    }
+    pub(super) fn sort_results(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        // Keep the actual paths and keyboard focus, even when a new query is
+        // needed to sort the entire index rather than just this page.
+        if !self.busy {
+            self.session.reveal = self.operation_paths();
+            self.restore_position = Some(super::selection::Position::capture(self));
+        }
+        self.search.query.offset = 0;
+        self.reload(w, cx);
+    }
+    pub(super) fn search_change_notice(&self, p: Palette, cx: &mut Context<Self>) -> Div {
+        use super::view::{action, hint};
+        let missing = &self.search.change.missing;
+        let expanded = self.search.change.expanded;
+        let review = if expanded {
+            t("收起", "Collapse")
+        } else {
+            t("查看缺项", "Review missing")
+        };
+        let caption = crate::i18n::fmt!(
+            "未保留 {} 项，当前选中 {} 项",
+            "{} no longer selected · {} selected",
+            missing.len(),
+            self.selected.len()
+        );
+        let confirm = if self.selected.is_empty() {
+            t("知道了", "Got it")
+        } else {
+            t("保留当前选择", "Keep current selection")
+        };
+        let mut box_ = div()
+            .flex()
+            .flex_col()
+            .flex_shrink_0()
+            .bg(p.soft)
+            .px_2()
+            .py_1()
+            .gap_1()
+            .text_size(px(12.));
+        let buttons = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_1()
+            .flex_shrink_0()
+            .child(
+                action("review-missing", review, p, false)
+                    .h(px(24.))
+                    .px_2()
+                    .on_click(cx.listener(|s, _, _, cx| {
+                        s.search.change.expanded = !s.search.change.expanded;
+                        cx.stop_propagation();
+                        cx.notify();
+                    })),
+            )
+            .child(
+                action("accept-selection", confirm, p, true)
+                    .h(px(24.))
+                    .px_2()
+                    .on_click(cx.listener(|s, _, w, cx| {
+                        s.search.change = Default::default();
+                        s.focus.focus(w, cx);
+                        cx.stop_propagation();
+                        cx.notify();
+                    })),
+            );
+        box_ = box_.child(
+            div()
+                .flex()
+                .gap_1()
+                .when(self.pane_width < 480., |d| d.flex_col())
+                .when(self.pane_width >= 480., |d| d.items_center())
+                .child(
+                    div()
+                        .min_w_0()
+                        .when(self.pane_width >= 480., |d| d.flex_1())
+                        .text_color(p.ink)
+                        .child(caption),
+                )
+                .child(buttons),
+        );
+        if expanded {
+            box_ = box_.child(
+                div()
+                    .id("missing-targets")
+                    .flex()
+                    .flex_col()
+                    .max_h(px(92.))
+                    .overflow_y_scroll()
+                    .children(missing.iter().enumerate().map(|(i, path)| {
+                        div()
+                            .id(("missing-target", i))
+                            .flex_shrink_0()
+                            .text_color(p.ink)
+                            .truncate()
+                            .text_ellipsis_middle()
+                            .child(path.clone())
+                            .tooltip(hint(path.clone(), ""))
+                    })),
+            );
+        }
+        box_.relative()
+            .child(self.search_measure(SearchRegion::SelectionNotice, cx))
+    }
     fn filter_click(&mut self, row: usize, col: usize, w: &mut Window, cx: &mut Context<Self>) {
         let q = &mut self.search.query;
         match row {
@@ -563,7 +799,15 @@ impl Browser {
             4 => q.size = col,
             5 => q.pinyin = !q.pinyin,
             6 => {
-                self.search.expanded = !self.search.expanded;
+                if self
+                    .search
+                    .layout
+                    .compact(self.requested_height(), self.search.change.pending())
+                {
+                    self.search.layout.compact_open = !self.search.layout.compact_open;
+                } else {
+                    self.search.expanded = !self.search.expanded;
+                }
                 cx.notify();
                 return;
             }
@@ -582,6 +826,7 @@ impl Browser {
                 // A page action targets the result list. Let Home, End and
                 // arrows move through it even when the query field had focus.
                 self.focus.focus(w, cx);
+                self.search.change = Default::default();
                 self.reload(w, cx);
                 return;
             }
@@ -603,9 +848,14 @@ impl Browser {
                 }
                 return;
             }
-            12 => q.order = None,
+            12 => {
+                q.order = None;
+                self.sort_results(w, cx);
+                return;
+            }
             _ => return,
         }
+        self.search.change = Default::default();
         self.search.query.offset = 0;
         if col == 7 && matches!(row, 3 | 4) {
             self.search.ensure_range(w, cx);
@@ -617,71 +867,105 @@ impl Browser {
         roots: &[String],
         location_warning: Option<&'static str>,
         p: Palette,
-        w: &Window,
+        _w: &Window,
         cx: &mut Context<Self>,
     ) -> Div {
         let q = self.search.snapshot(cx);
         let page = &self.search.page;
+        let room = &self.search.layout;
+        let budget = room.budget(self.requested_height(), self.search.change.pending());
+        let compact = room.compact(self.requested_height(), self.search.change.pending());
+        let expanded = if compact {
+            room.compact_open
+        } else {
+            self.search.expanded
+        };
         let button = |row: usize, col: usize, text: &'static str, active: bool| {
             chip(row * 32 + col, text, active, p).on_click(cx.listener(move |s, _, w, cx| {
                 cx.stop_propagation();
                 s.filter_click(row, col, w, cx);
             }))
         };
+        let condensed = self.pane_width < 402.;
+        let all = t("全盘", "All drives");
+        let here = t("当前目录及子目录", "Current folder and subfolders");
+        let filter_label = t("筛选", "Filters");
+        let count = q.count() + usize::from(condensed && q.pinyin);
+        let icon_only = self.pane_width < 200. || (count > 0 && self.pane_width < 245.);
+        let choices = |d: Div| {
+            d.child(button(1, 0, t("全部", "All"), q.kind == 0))
+                .child(button(1, 1, t("文件", "Files"), q.kind == 1))
+                .child(button(1, 2, t("文件夹", "Folders"), q.kind == 2))
+                .child(button(5, 0, t("拼音", "Pinyin"), q.pinyin))
+        };
         let first = div()
+            .relative()
+            .child(self.search_measure(SearchRegion::Header, cx))
+            .flex_shrink_0()
             .flex()
             .flex_wrap()
             .items_center()
             .gap_1()
             .px_3()
             .py_1()
+            .when(condensed, |d| d.px_2())
             .bg(p.bg)
-            .when(self.search.expanded, |d| {
-                d.border_b_1().border_color(p.divider)
-            })
+            // A stable border also avoids crossing the auto-collapse
+            // threshold repeatedly when the pane fits to the pixel.
+            .border_b_1()
+            .border_color(if expanded { p.divider } else { p.bg })
             .child(
-                button(0, 0, t("全盘", "All drives"), q.scope == Scope::All).tooltip(
-                    super::view::hint(
-                        t("搜索所有已索引的位置", "Search all indexed locations"),
-                        "",
-                    ),
-                ),
+                button(
+                    0,
+                    0,
+                    if condensed { "" } else { all },
+                    q.scope == Scope::All,
+                )
+                .aria_label(all)
+                .when(condensed, |d| d.px_1p5())
+                .tooltip(super::view::hint(
+                    t("搜索所有已索引的位置", "Search all indexed locations"),
+                    "",
+                )),
             )
             .child(
                 button(
                     0,
                     1,
-                    t("当前目录及子目录", "Current folder and subfolders"),
+                    if condensed { "" } else { here },
                     q.scope == Scope::Folder,
                 )
-                .tooltip(super::view::hint(self.session.path.clone(), "")),
+                .aria_label(here)
+                .when(condensed, |d| d.px_1p5())
+                .tooltip(super::view::hint(
+                    format!("{here}\n{}", self.session.path),
+                    "",
+                )),
             )
-            .child(div().w(px(1.)).h(px(16.)).mx_1().bg(p.edge))
-            .child(button(1, 0, t("全部", "All"), q.kind == 0))
-            .child(button(1, 1, t("文件", "Files"), q.kind == 1))
-            .child(button(1, 2, t("文件夹", "Folders"), q.kind == 2))
-            .child(button(5, 0, t("拼音", "Pinyin"), q.pinyin))
+            .when(!condensed, |row| {
+                choices(row.child(div().w(px(1.)).h(px(16.)).mx_1().bg(p.edge)))
+            })
             .child(div().flex_1())
             .child(
                 button(
                     6,
                     0,
-                    t("筛选", "Filters"),
-                    self.search.expanded || q.count() > 0,
+                    if icon_only { "" } else { filter_label },
+                    expanded || count > 0,
                 )
-                .when(q.count() > 0, |d| {
-                    d.child(div().text_size(px(11.)).child(q.count().to_string()))
+                .aria_label(filter_label)
+                .when(condensed, |d| d.px_1p5().gap_1())
+                .when(icon_only, |d| {
+                    d.tooltip(super::view::hint(filter_label, ""))
                 })
-                .child(
-                    glyph(if self.search.expanded {
-                        "\u{e70e}"
-                    } else {
-                        "\u{e70d}"
-                    })
-                    .text_size(px(10.)),
-                ),
+                .when(count > 0, |d| {
+                    d.child(div().text_size(px(11.)).child(count.to_string()))
+                })
+                .child(glyph(if expanded { "\u{e70e}" } else { "\u{e70d}" }).text_size(px(10.))),
             )
-            .child(button(8, 0, t("重置", "Reset"), false))
+            .when(!condensed, |row| {
+                row.child(button(8, 0, t("重置", "Reset"), false))
+            })
             .child(
                 icon_button("end-search", "\u{e711}", p)
                     .tooltip(crate::native_picker::view::hint(
@@ -702,9 +986,11 @@ impl Browser {
             .border_color(p.divider)
             .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
             .id("search-options")
+            .max_h(px(budget))
+            .overflow_y_scroll()
             .on_click(|_, _, cx| cx.stop_propagation())
             .child(first);
-        if self.search.expanded {
+        if expanded {
             // Keep wrapped choices aligned with their first choice. Stack the
             // label only when the pane cannot fit a separate label column.
             let stacked = self.pane_width < 370.;
@@ -731,10 +1017,15 @@ impl Browser {
                 .px_3()
                 .py_2()
                 .gap_1p5()
-                .max_h(px((f32::from(w.viewport_size().height)
-                    - if self.pane_width < 510. { 412. } else { 354. })
-                .clamp(64., 224.)))
+                .flex_shrink_0()
+                .max_h(px((budget - room.header.max(40.) - 2.).clamp(64., 224.)))
                 .overflow_y_scroll();
+            if condensed {
+                group = group.child(
+                    choices(div().flex().flex_none().flex_wrap().items_center().gap_1())
+                        .child(button(8, 0, t("重置", "Reset"), false)),
+                );
+            }
             if let Some(row) = self.drive_strip(roots, p, stacked, label_width, cx) {
                 group = group.child(row);
             }
@@ -859,9 +1150,7 @@ impl Browser {
             .border_b_1()
             .border_color(p.divider);
         let live = page.active && !self.busy;
-        if !self.search.expanded
-            && let Some(scope) = self.drive_summary(p, cx)
-        {
+        if !expanded && let Some(scope) = self.drive_summary(p, cx) {
             stats = stats.child(scope);
         }
         if live && page.suggested {
@@ -938,7 +1227,7 @@ impl Browser {
         );
         let compact_badge = narrow
             || (self.pane_width < 800.
-                && (page.suggested || page.more || q.offset > 0 || !self.search.expanded));
+                && (page.suggested || page.more || q.offset > 0 || !expanded));
         if let Some(badge) = self.coverage_badge(p, compact_badge, cx) {
             stats = stats.child(badge);
         }
@@ -962,7 +1251,14 @@ impl Browser {
                 0,
             ));
         }
-        if !page.building && !page.passive && !self.busy && self.index.get().is_some() && !narrow {
+        if !page.building
+            && !page.passive
+            && !self.busy
+            && self.index.get().is_some()
+            && !narrow
+            && !page.outside_folder(&q.scope)
+            && location_warning.is_none()
+        {
             stats = stats.child(icon(
                 "check-index",
                 "\u{e895}",
@@ -1011,6 +1307,46 @@ impl Browser {
 mod tests {
     use super::{MIB, Query, time_range};
     use serde_json::json;
+    #[test]
+    fn only_uncovered_folder_scope_offers_current_level_filtering() {
+        let mut page = super::Page {
+            active: true,
+            ..Default::default()
+        };
+        let folder = super::Scope::Folder;
+        assert!(page.outside_folder(&folder));
+        assert!(!page.outside_folder(&super::Scope::All));
+        page.building = true;
+        assert!(!page.outside_folder(&folder));
+        page.building = false;
+        page.preparing = true;
+        assert!(!page.outside_folder(&folder));
+        page.preparing = false;
+        page.covered = true;
+        assert!(!page.outside_folder(&folder));
+        page.covered = false;
+        page.active = false;
+        assert!(!page.outside_folder(&folder));
+    }
+    #[test]
+    fn search_selection_review_keeps_exact_paths_until_acknowledged() {
+        let paths: Vec<_> = (0..500).map(|n| format!("C:\\file-{n}")).collect();
+        let mut rows: Vec<_> = paths
+            .iter()
+            .rev()
+            .cloned()
+            .map(super::super::Row::folder)
+            .collect();
+        let mut change = super::SelectionChange::default();
+        change.record(&paths, &rows);
+        assert!(!change.pending());
+        rows.truncate(495);
+        change.record(&paths, &rows);
+        assert_eq!(change.missing.len(), 5);
+        assert!(paths[..5].iter().all(|name| change.missing.contains(name)));
+        change.record(&paths, &rows);
+        assert_eq!(change.missing.len(), 5);
+    }
     #[test]
     fn only_late_fallback_is_allowed_and_all_match_kinds_are_labeled() {
         assert_eq!(

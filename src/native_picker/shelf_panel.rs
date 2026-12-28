@@ -38,6 +38,16 @@ impl State {
     }
 }
 
+// The shelf stores insertion order and stable revision-bound IDs. Reorder
+// only the view, with a deterministic path tie-breaker for duplicate names.
+pub(super) fn order_names(rows: &[Row], shown: &mut [usize], desc: bool) {
+    let keys: Vec<_> = rows.iter().map(|r| r.name.to_lowercase()).collect();
+    shown.sort_by(|&a, &b| {
+        let order =
+            crate::files::natural(&keys[a], &keys[b]).then_with(|| rows[a].path.cmp(&rows[b].path));
+        if desc { order.reverse() } else { order }
+    });
+}
 fn snapshot(value: Value, roots: &[String]) -> (State, Vec<Row>) {
     let revision = value["revision"].as_u64().unwrap_or_default();
     let mut problems = vec![];

@@ -61,16 +61,20 @@ impl SystemSettings {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let enabled = change.is_some() && self.can_edit();
-        Switch::new(id)
-            .checked(on)
-            .disabled(!enabled)
-            .color(p.active)
-            .accessibility_label(title)
-            .on_change(cx.listener(move |s, value: &bool, _, cx| {
-                if enabled && *value != on {
-                    s.run(change.clone(), cx);
-                }
-            }))
+        self.focus_rows
+            .track(id, div().flex_none().py_2(), cx)
+            .child(
+                Switch::new(id)
+                    .checked(on)
+                    .disabled(!enabled)
+                    .color(p.active)
+                    .accessibility_label(title)
+                    .on_change(cx.listener(move |s, value: &bool, _, cx| {
+                        if enabled && *value != on {
+                            s.run(change.clone(), cx);
+                        }
+                    })),
+            )
     }
     fn standby_switch(
         &self,

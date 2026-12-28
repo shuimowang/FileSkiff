@@ -630,6 +630,8 @@ impl Browser {
                     .query
                     .order
                     .map_or((false, false), |(key, desc)| (sort == key, desc))
+            } else if self.is_shelf_panel() && sort == Sort::Name && !self.shelf_name_order {
+                (false, false)
             } else {
                 (sort == self.sort, self.reverse)
             };
@@ -697,11 +699,13 @@ impl Browser {
                                     matches!(sort, Sort::Time | Sort::Size)
                                 },
                             ));
-                            s.search.query.offset = 0;
-                            s.reload(w, cx);
+                            s.sort_results(w, cx);
                             return;
                         }
-                        s.reverse = if s.sort == sort {
+                        if s.is_shelf_panel() && sort == Sort::Name {
+                            s.shelf_name_order = true;
+                        }
+                        s.reverse = if active {
                             !s.reverse
                         } else {
                             matches!(sort, Sort::Time | Sort::Size)
@@ -740,10 +744,15 @@ impl Browser {
                 !self.session.roots.is_empty(),
             );
             body = if self.session.mode == Mode::Browse {
-                body.child(self.search_controls(&roots, location_warning, p, w, cx))
+                body.relative()
+                    .child(self.search_measure(filters::SearchRegion::Viewport, cx))
+                    .child(self.search_controls(&roots, location_warning, p, w, cx))
             } else {
                 body.child(self.picker_search_controls(&roots, p, cx))
             };
+            if self.search.change.pending() && !self.busy {
+                body = body.child(self.search_change_notice(p, cx));
+            }
         } else if self.is_shelf_panel() {
             body = body.child(self.shelf_header(p, cx));
             if self.rows.is_empty() && !self.busy && self.error.is_empty() {
@@ -779,6 +788,23 @@ impl Browser {
         body = body.child(self.heading(p, cx));
         if self.shown.is_empty() {
             self.sizes.suspend();
+            if !self.busy
+                && self.error.is_empty()
+                && let Some(hint) = self.folder_filter_hint(cx)
+            {
+                return body.child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .px_3()
+                        .text_center()
+                        .text_color(p.dim)
+                        .child(hint),
+                );
+            }
             let text = if self.busy {
                 t("加载中…", "Loading…")
             } else if !self.error.is_empty() {
@@ -793,6 +819,8 @@ impl Browser {
                 self.search_empty_label()
             } else if self.source == "search" && self.filter.read(cx).value().is_empty() {
                 t("搜索文件名", "Search file names")
+            } else if self.source.is_empty() && self.omitted > 0 && self.rows.is_empty() {
+                t("有项目无法列出。", "Some items could not be listed.")
             } else if self.source.is_empty()
                 && self.session.mode == Mode::Folder
                 && self.filter.read(cx).value().is_empty()
@@ -994,6 +1022,7 @@ impl Browser {
                 .flex_1()
                 .min_h_0()
                 .min_w_0()
+                .children(self.resize_anchor())
                 .child(list)
                 .child(Scrollbar::vertical(&self.scroll).viewport_from_layout()),
         )
@@ -1151,6 +1180,7 @@ impl Browser {
             .flex_1()
             .min_h_0()
             .min_w_0()
+            .children(self.resize_anchor())
             .child(list)
             .child(Scrollbar::vertical(&self.scroll).viewport_from_layout())
     }
@@ -1204,6 +1234,14 @@ impl Browser {
                     .truncate()
                     .child(self.error.clone()),
             );
+        }
+        if self.omitted > 0 && self.source.is_empty() && !self.busy && self.error.is_empty() {
+            bottom = bottom.child(div().text_color(p.dim).truncate().child(crate::i18n::fmt!(
+                "已列出 {} 项，另有 {} 项无法读取。",
+                "Listed {} items. {} others could not be read.",
+                self.rows.len(),
+                self.omitted
+            )));
         }
         if mode == Mode::Browse {
             bottom = bottom.py_1().px_3().min_h(px(30.)).justify_center();

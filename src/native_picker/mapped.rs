@@ -34,6 +34,7 @@ impl Item {
             name: self.name.clone(),
             modified: super::data::ModifiedTime::from_ms(Some(self.modified)),
             bytes: self.size,
+            size_known: !self.dir,
             shelf: None,
         }
     }
@@ -323,12 +324,14 @@ impl Board {
             _ => {}
         })
         .detach();
-        let tasks = cx.new(|cx| tasks::Center::new(dark, cx));
+        // The standalone mapping trial has no journal of its own.
+        let tasks = cx.new(|cx| tasks::Center::new(dark, false, cx));
         cx.observe(&tasks, |_, _, cx| cx.notify()).detach();
         cx.subscribe_in(&tasks, w, |s, _, event: &tasks::Event, w, cx| {
             match event {
                 tasks::Event::Attention => s.open_tasks(false, w, cx),
                 tasks::Event::Close => s.close_tasks(w, cx),
+                tasks::Event::ReviewCopy(_) => {}
                 tasks::Event::Completed { message, warn, .. } => {
                     if *warn {
                         s.error = message.clone()

@@ -108,12 +108,17 @@ impl Workspace {
             },
         )
         .detach();
-        let center = cx.new(|cx| tasks::Center::new(session.dark, cx));
+        let center = cx.new(|cx| tasks::Center::new(session.dark, true, cx));
         cx.observe(&center, |_, _, cx| cx.notify()).detach();
         cx.subscribe_in(&center, w, |s, _, event: &tasks::Event, w, cx| {
             match event {
                 tasks::Event::Attention => s.open_tasks(false, w, cx),
                 tasks::Event::Close => s.close_tasks(w, cx),
+                tasks::Event::ReviewCopy(record) => {
+                    s.close_tasks(w, cx);
+                    s.current()
+                        .update(cx, |b, cx| b.open_copy_record(*record, w, cx));
+                }
                 tasks::Event::Location(path, reveal) => {
                     s.close_tasks(w, cx);
                     if s.tabs.len() >= 24 {
@@ -459,6 +464,9 @@ impl Workspace {
         }
     }
     fn sync_preview(&self, cx: &mut Context<Self>) {
+        self.sync_preview_selection(false, cx)
+    }
+    fn sync_preview_selection(&self, explicit: bool, cx: &mut Context<Self>) {
         if !self.preview_open {
             return;
         }
@@ -477,7 +485,7 @@ impl Workspace {
             .filter(|_| row.is_some())
             .and_then(|i| active.folder_reading(*i));
         self.preview.update(cx, |i, cx| {
-            i.show(row, count, cx);
+            i.show_selection(row, count, explicit, cx);
             i.show_folder_size(reading, cx);
         });
     }
@@ -870,7 +878,7 @@ impl Workspace {
     fn toggle_preview(&mut self, cx: &mut Context<Self>) {
         self.preview_open = !self.preview_open;
         if self.preview_open {
-            self.sync_preview(cx);
+            self.sync_preview_selection(true, cx);
         } else {
             self.preview.update(cx, |v, cx| v.show(None, 0, cx));
         }
@@ -1678,9 +1686,10 @@ impl Workspace {
         if (view.read(cx).pane_width - sizing).abs() > 0.5 {
             view.update(cx, |b, cx| {
                 let old = b.columns();
+                let anchor = b.visible_cursor();
                 b.pane_width = sizing;
                 if b.columns() != old
-                    && let Some(pos) = b.cursor
+                    && let Some(pos) = anchor
                 {
                     b.scroll
                         .scroll_to_item(pos / b.columns(), ScrollStrategy::Nearest);

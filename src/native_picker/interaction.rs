@@ -92,6 +92,37 @@ impl Browser {
             .unwrap_or_else(|| (measured.first * cols).min(self.shown.len().saturating_sub(1)))
     }
 
+    pub(super) fn visible_cursor(&self) -> Option<usize> {
+        self.focus_only
+            .or(self.cursor)
+            .filter(|i| *i < self.shown.len() && self.view_anchor() == *i)
+    }
+
+    /// Run before the uniform list consumes its deferred scroll. A pane
+    /// header, toolbar or split may resize it even if the window did not.
+    pub(super) fn resize_anchor(&self) -> Option<AnyElement> {
+        let pos = self.visible_cursor()?;
+        let row = pos / self.columns();
+        let handle = self.scroll.clone();
+        let old = handle.0.borrow().base_handle.bounds().size.height;
+        Some(
+            canvas(
+                move |bounds, _, _| {
+                    if old > bounds.size.height
+                        && bounds.size.height > px(0.)
+                        && handle.0.borrow().deferred_scroll_to_item.is_none()
+                    {
+                        handle.scroll_to_item(row, ScrollStrategy::Nearest);
+                    }
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .inset_0()
+            .into_any_element(),
+        )
+    }
+
     pub(super) fn view_wheel(&self, cx: &Context<Self>) -> AnyElement {
         let weak = cx.weak_entity();
         // Intercept modified wheel input before the virtual list scrolls.
@@ -176,6 +207,16 @@ impl Browser {
         }
         let end = self.shown.len() - 1;
         let focus = self.focus_only.or(self.cursor).filter(|n| *n <= end);
+        if focus.is_none()
+            && !m.control
+            && !m.shift
+            && matches!(k.key.as_str(), "up" | "down")
+            && let Some(n) = self.neighbours.take()
+            && let Some(position) = n.find(k.key == "up", &self.shown, &self.rows)
+        {
+            self.select(position, false, false, w, cx);
+            return true;
+        }
         let i = focus.unwrap_or(0);
         let cols = self.columns();
         let page = || self.measured_rows().step * cols;

@@ -30,10 +30,12 @@ const SHARE_WITHOUT_DELETE: u32 = FILE_SHARE_READ.0 | FILE_SHARE_WRITE.0;
 #[derive(Default, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DissolveOutcome {
-    moved: usize,
+    pub(crate) moved: usize,
     renamed: usize,
-    source_removed: bool,
-    error: Option<String>,
+    pub(crate) source_removed: bool,
+    pub(crate) error: Option<String>,
+    #[serde(skip)]
+    pub(crate) published: Vec<OsString>,
 }
 
 pub fn dissolve(path: &str) -> Result<DissolveOutcome, String> {
@@ -104,9 +106,10 @@ pub fn dissolve(path: &str) -> Result<DissolveOutcome, String> {
     let mut outcome = DissolveOutcome::default();
     for name in names {
         match move_entry(&source_path, &parent, &name) {
-            Ok(renamed) => {
+            Ok(actual) => {
                 outcome.moved += 1;
-                outcome.renamed += usize::from(renamed);
+                outcome.renamed += usize::from(actual != name);
+                outcome.published.push(actual);
             }
             Err(error) => {
                 outcome.error = Some(crate::i18n::fmt!(
@@ -178,7 +181,7 @@ fn check_directory(file: &File) -> Result<(), String> {
     Ok(())
 }
 
-fn move_entry(source: &Path, parent: &Path, name: &OsStr) -> io::Result<bool> {
+fn move_entry(source: &Path, parent: &Path, name: &OsStr) -> io::Result<OsString> {
     let child = open_entry(&source.join(name), DELETE.0, SHARE_WITHOUT_DELETE)?;
     let directory = child.metadata()?.file_attributes() & ATTR_DIRECTORY != 0;
     // On conflict, ask the filesystem for the next available name. No check
@@ -190,7 +193,7 @@ fn move_entry(source: &Path, parent: &Path, name: &OsStr) -> io::Result<bool> {
             numbered_name(name, directory, index)
         };
         match move_handle_no_replace(&child, &parent.join(&candidate)) {
-            Ok(()) => return Ok(index != 1),
+            Ok(()) => return Ok(candidate),
             Err(error) if is_collision(&error, parent, &candidate) => continue,
             Err(error) => return Err(error),
         }
@@ -282,6 +285,8 @@ mod tests {
         let result = dissolve(source.to_str().unwrap()).unwrap();
         assert!(result.source_removed, "{result:?}");
         assert_eq!((result.moved, result.renamed), (5, 4));
+        assert!(result.published.iter().any(|n| n == "报告 (3).txt"));
+        assert_eq!(result.published.len(), result.moved);
         assert!(!source.exists());
         assert!(parent.join("现有目录 (2)").is_dir());
         assert_eq!(

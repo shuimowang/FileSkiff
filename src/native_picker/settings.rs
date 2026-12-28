@@ -7,7 +7,9 @@ use super::{
     view::{Palette, glyph, icon_button},
     *,
 };
-use gpui_component::{Disableable, switch::Switch, tooltip::Tooltip};
+use gpui_component::{
+    Disableable, FocusTrapElement, scroll::ScrollableElement, switch::Switch, tooltip::Tooltip,
+};
 mod about;
 mod choice;
 use choice::{Choices, Field};
@@ -93,11 +95,67 @@ pub(super) enum Event {
     Close,
 }
 impl EventEmitter<Event> for Settings {}
+#[derive(Default, Clone)]
+pub(super) struct FocusRows(
+    std::rc::Rc<std::cell::RefCell<std::collections::HashMap<&'static str, FocusRow>>>,
+);
+#[derive(Clone)]
+struct FocusRow {
+    focus: FocusHandle,
+    bounds: std::rc::Rc<std::cell::Cell<Bounds<Pixels>>>,
+}
+impl FocusRows {
+    // GPUI switches create their own focus handle. Track the enclosing row
+    // so keyboard traversal reveals its description as well as the switch.
+    pub(super) fn track(&self, key: &'static str, row: Div, cx: &mut App) -> Div {
+        let slot = self
+            .0
+            .borrow_mut()
+            .entry(key)
+            .or_insert_with(|| FocusRow {
+                focus: cx.focus_handle(),
+                bounds: Default::default(),
+            })
+            .clone();
+        row.relative().track_focus(&slot.focus).child(
+            canvas(move |bounds, _, _| slot.bounds.set(bounds), |_, _, _, _| {})
+                .absolute()
+                .inset_0(),
+        )
+    }
+    fn reveal(&self, scroll: &ScrollHandle, w: &mut Window, cx: &App) {
+        let Some(rect) = self
+            .0
+            .borrow()
+            .values()
+            .find(|s| s.focus.contains_focused(w, cx))
+            .map(|s| s.bounds.get())
+        else {
+            return;
+        };
+        let area = scroll.bounds();
+        if area.size.height <= px(0.) || rect.size.height <= px(0.) {
+            return;
+        }
+        let gap = px(4.);
+        let delta = if rect.top() < area.top() + gap {
+            area.top() + gap - rect.top()
+        } else if rect.bottom() > area.bottom() - gap {
+            area.bottom() - gap - rect.bottom()
+        } else {
+            return;
+        };
+        let before = scroll.offset();
+        scroll.set_offset(point(before.x, (before.y + delta).min(px(0.))));
+        w.refresh();
+    }
+}
 pub(super) struct Settings {
     storage: PathBuf,
     roots: Vec<String>,
     options: Options,
     focus: FocusHandle,
+    focus_rows: FocusRows,
     page: &'static str,
     dark: bool,
     system: Entity<SystemSettings>,
@@ -144,8 +202,18 @@ impl Settings {
         let roots = session.roots.clone();
         let focus = cx.focus_handle();
         focus.focus(w, cx);
+        let focus_rows = FocusRows::default();
+        // Root resolves Tab before a raw KeyDown handler when an input owns
+        // the binding. Reveal the final focus, not intermediate candidates.
+        cx.observe_keystrokes(|s: &mut Self, e, w, cx| {
+            if e.keystroke.key == "tab" && s.focus.contains_focused(w, cx) {
+                s.focus_rows.reveal(&s.scroll, w, cx);
+            }
+        })
+        .detach();
         let system = cx.new(|cx| {
             SystemSettings::new(
+                focus_rows.clone(),
                 storage.clone(),
                 roots.clone(),
                 Arc::downgrade(index),
@@ -194,6 +262,7 @@ impl Settings {
             system,
             options: session.options.clone(),
             focus,
+            focus_rows,
             page: "general",
             dark,
             shortcuts,
@@ -244,6 +313,7 @@ impl Settings {
             return;
         }
         if self.choice_key(e, w, cx) {
+            self.focus_rows.reveal(&self.scroll, w, cx);
             cx.stop_propagation();
             w.prevent_default();
             return;
@@ -387,7 +457,12 @@ impl Settings {
                 }
             },
         );
-        preference_row(p, !matches!(key, "showHidden" | "preview"))
+        self.focus_rows
+            .track(
+                key,
+                preference_row(p, !matches!(key, "showHidden" | "preview")),
+                cx,
+            )
             .child(
                 div()
                     .flex_1()
@@ -960,19 +1035,14 @@ impl Render for Settings {
                             }))
                             .child(div().px(px(24.)).pb_5().child(body)),
                     )
-                    .child(
-                        gpui_component::scroll::Scrollbar::vertical(&self.scroll)
-                            .viewport_from_layout(),
-                    ),
+                    .vertical_scrollbar(&self.scroll),
             );
         }
         div()
-            .id("native-settings")
             .tab_group()
             .absolute()
             .inset_0()
             .occlude()
-            .track_focus(&self.focus)
             .flex()
             .items_center()
             .justify_center()
@@ -997,6 +1067,7 @@ impl Render for Settings {
                     .child(page.when(welcome, |d| d.child(self.welcome_buttons(p, cx)))),
             )
             .children(self.choice_popup(p, cx))
+            .focus_trap("native-settings", &self.focus)
     }
 }
 

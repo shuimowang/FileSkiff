@@ -10,6 +10,8 @@ struct Peek {
     content: Entity<Inspector>,
     focus: FocusHandle,
     rows: Vec<Row>,
+    // Distinct from the reader's cursor, which may have advanced with arrows.
+    requested: String,
     pos: usize,
     dark: bool,
     copied: bool,
@@ -43,6 +45,7 @@ fn snapshot(request: &Value, roots: &[String]) -> Result<(Vec<Row>, usize), Stri
             path: path.to_owned(),
             dir,
             bytes: item["size"].as_u64().unwrap_or(0),
+            size_known: item["size"].is_u64(),
             modified: data::ModifiedTime::from_ms(item["modified"].as_i64()),
             shelf: None,
         });
@@ -80,6 +83,9 @@ pub(crate) fn run(args: Vec<String>) -> Result<(), String> {
     let options = settings::Options::read(&prefs["prefs"]);
     let shortcuts = keys::Keymap::read(&prefs["prefs"]["shortcuts"]);
     let (rows, pos) = snapshot(&request, &allowed)?;
+    let updates = (request["source"]["surface"].as_i64().unwrap_or_default() != 0)
+        .then(crate::desktop_look::updates)
+        .transpose()?;
     let failed = std::rc::Rc::new(std::cell::Cell::new(true));
     let outcome = failed.clone();
     gpui_platform::application().run(move |cx| {
@@ -121,6 +127,22 @@ pub(crate) fn run(args: Vec<String>) -> Result<(), String> {
             let peek = cx.new(|cx| {
                 let focus = cx.focus_handle();
                 focus.focus(w, cx);
+                if let Some(updates) = updates {
+                    cx.spawn_in(w, async move |this: WeakEntity<Peek>, cx| {
+                        while let Ok(request) = updates.recv().await {
+                            let Ok((rows, pos)) = snapshot(&request, &allowed) else {
+                                continue;
+                            };
+                            if this
+                                .update_in(cx, |s, w, cx| s.follow(rows, pos, w, cx))
+                                .is_err()
+                            {
+                                break;
+                            }
+                        }
+                    })
+                    .detach();
+                }
                 let navigation_roots = roots.clone();
                 let content = cx.new(|cx| {
                     let mut v = Inspector::new_full(dark, roots, cx);
@@ -162,6 +184,7 @@ pub(crate) fn run(args: Vec<String>) -> Result<(), String> {
                 Peek {
                     content,
                     focus,
+                    requested: rows[pos].path.clone(),
                     rows,
                     pos,
                     dark,
@@ -197,6 +220,26 @@ pub(crate) fn run(args: Vec<String>) -> Result<(), String> {
 }
 
 impl Peek {
+    fn follow(&mut self, rows: Vec<Row>, pos: usize, w: &mut Window, cx: &mut Context<Self>) {
+        let target = &rows[pos];
+        if target.path == self.requested {
+            return;
+        }
+        let changing = target.path != self.rows[self.pos].path;
+        if changing && self.content.update(cx, |i, cx| i.block_close(cx)) {
+            return;
+        }
+        self.requested.clone_from(&target.path);
+        self.pos = pos;
+        self.rows = rows;
+        if changing {
+            self.copied = false;
+            self.focus.focus(w, cx);
+            self.content
+                .update(cx, |i, cx| i.show(Some(self.rows[pos].clone()), 1, cx));
+        }
+        cx.notify();
+    }
     fn release(&mut self, cx: &mut Context<Self>) -> bool {
         self.content.update(cx, |s, cx| {
             if s.block_close(cx) {
@@ -379,6 +422,18 @@ impl Render for Peek {
 #[cfg(test)]
 mod tests {
     use super::{json, snapshot};
+    #[test]
+    fn preview_preserves_unknown_and_empty_sizes_across_handoffs() {
+        let mut a = json!({"path":r"D:\q\a.7z","isDir":false});
+        for size in [None, Some(0_u64), Some(178)] {
+            a["size"] = size.into();
+            a["modified"] = 12345000.into();
+            let (rows, _) = snapshot(&json!({"index":0,"items":[a]}), &[]).unwrap();
+            let request = rows[0].preview_item();
+            assert_eq!(request["size"].as_u64(), size);
+            assert_eq!(request["modified"], 12345000);
+        }
+    }
     #[test]
     fn title_and_format_come_from_the_file_and_not_a_stale_caption() {
         let req = json!({"index":1,"items":[{"path":r"D:\q\dir","isDir":true},

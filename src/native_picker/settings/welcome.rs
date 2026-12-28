@@ -114,7 +114,8 @@ impl Settings {
                 }
             };
             rows = rows.child(
-                preference_row(p, key == "welcome-path")
+                self.focus_rows
+                    .track(key, preference_row(p, key == "welcome-path"), cx)
                     .child(
                         glyph(if key == "welcome-desktop" {
                             "\u{e7f4}"

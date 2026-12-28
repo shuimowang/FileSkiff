@@ -697,11 +697,9 @@ fn matches_selection(b: &Browser, paths: &[String]) -> bool {
         .selected
         .iter()
         .filter_map(|idx| b.rows.get(*idx))
-        .map(|row| files::path_key(Path::new(&row.path)))
+        .map(|row| row.path.as_str())
         .collect::<std::collections::HashSet<_>>();
-    paths
-        .iter()
-        .all(|path| selected.contains(&files::path_key(Path::new(path))))
+    selected.len() == paths.len() && paths.iter().all(|path| selected.contains(path.as_str()))
 }
 
 #[cfg(test)]

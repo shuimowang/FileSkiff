@@ -174,6 +174,20 @@ impl Scene {
         array(&self.group(group)["items"]).iter().collect()
     }
 
+    pub(super) fn desktop_page(&mut self, requested: usize) {
+        let page = requested.min(self.grid.pages.saturating_sub(1));
+        if page == self.page || self.dragging || self.native_drag.is_some() {
+            return;
+        }
+        self.page = page;
+        // The range anchor and keyboard target belong to the previous grid.
+        // Clearing just the highlight can leave a hidden, actionable range.
+        self.selected.clear();
+        self.focus = None;
+        self.anchor = None;
+        self.invalidate_all();
+    }
+
     pub(super) fn select_all(&mut self, win: &str, group: &str) {
         if self.filtering(win) {
             let Some(order) = self.board_order(win) else {
@@ -331,6 +345,26 @@ mod tests {
     }
 
     #[test]
+    fn page_change_drops_old_range_and_keyboard_target_only_on_a_real_turn() {
+        let (mut scene, rx) = sample();
+        scene.grid.pages = 2;
+        let item = |id: &str| Hit::Item(String::new(), "a".into(), id.into());
+        scene.select(item("a1"), 0);
+        scene.input(WM_KEYDOWN, 0, VK_PRIOR as isize, 0);
+        assert_eq!(scene.list_paths(), ["A1"]);
+        for key in [VK_NEXT, VK_PRIOR] {
+            scene.input(WM_KEYDOWN, 0, key as isize, 0);
+            assert!(scene.selected.is_empty() && scene.anchor.is_none() && scene.focus.is_none());
+            scene.input(WM_KEYDOWN, 0, VK_SPACE as isize, 0);
+            scene.input(WM_KEYDOWN, 0, VK_RETURN as isize, 0);
+            assert!(rx.try_recv().is_err());
+            scene.select(item("a3"), SHIFT);
+            assert_eq!(scene.list_paths(), ["A3"]);
+            scene.select(item("a2"), SHIFT);
+            assert_eq!(scene.list_paths(), ["A2", "A3"]);
+        }
+    }
+    #[test]
     fn filtered_range_select_all_preview_and_file_operations_agree() {
         let (mut scene, rx) = sample();
         scene.select(Hit::Item("w".into(), "a".into(), "a1".into()), 0);
@@ -362,6 +396,9 @@ mod tests {
         assert_eq!(first["op"], "preview");
         assert_eq!(first["source"]["surface"], 0);
         scene.input(WM_KEYDOWN, 0, VK_SPACE as isize, 0);
+        let update = rx.try_recv().unwrap();
+        assert_eq!(update["op"], "previewSelection");
+        assert_eq!(update["items"], first["items"]);
         assert!(rx.try_recv().is_err(), "a second preview was launched");
         scene.receive(json!({"id":first["id_"],"ok":true,"result":null}));
         scene.input(WM_KEYDOWN, 0, VK_SPACE as isize, 0);

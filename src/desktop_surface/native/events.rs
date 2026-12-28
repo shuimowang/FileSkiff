@@ -112,10 +112,6 @@ impl Scene {
             return;
         }
         let source = crate::desktop_look::Source::capture(self.hwnd);
-        if self.preview {
-            crate::desktop_look::recall(source);
-            return;
-        }
         let entries = self.visible_items(h.window(), h.group());
         let mut ids = vec![];
         if self.selected.len() > 1 && self.selected.contains(h.key()) {
@@ -137,10 +133,20 @@ impl Scene {
             .take(512)
             .map(|n| entries[*n])
             .collect();
-        self.preview = self.send(
-            json!({"op":"preview","index":pos-start,"items":items,"source":source}),
-            Reply::Preview,
-        );
+        let mut args = json!({"op":"preview","index":pos-start,"items":items,"source":source});
+        if self.preview {
+            args["op"] = "previewSelection".into();
+            if self.tx.try_send(args).is_err() {
+                self.note(t(
+                    "文件操作较多，请稍后重试。",
+                    "Too many file operations. Try again shortly.",
+                ));
+                return;
+            }
+            crate::desktop_look::recall(source);
+        } else {
+            self.preview = self.send(args, Reply::Preview);
+        }
     }
     pub(super) fn copy(&mut self, cut: bool) {
         let paths = self.list_paths();
@@ -642,13 +648,11 @@ impl Scene {
             }
             VK_BACK if !win.is_empty() => self.tool(&win, "up"),
             VK_PRIOR | VK_NEXT if win.is_empty() => {
-                self.page = if k == VK_NEXT {
-                    (self.page + 1).min(self.grid.pages - 1)
+                self.desktop_page(if k == VK_NEXT {
+                    self.page.saturating_add(1)
                 } else {
                     self.page.saturating_sub(1)
-                };
-                self.selected.clear();
-                self.redraw = true;
+                });
             }
             VK_APPS => {
                 let pt = self.mouse;
@@ -795,6 +799,7 @@ impl Scene {
                     }
                 } else {
                     self.selected.clear();
+                    self.anchor = None;
                     self.invalidate_all();
                 }
                 self.focus = hit.clone();

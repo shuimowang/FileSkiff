@@ -300,6 +300,7 @@ fn ordinal(left: &[u16], right: &[u16]) -> Ordering {
 
 fn capture(text: &str) -> Result<Source, String> {
     let input = Path::new(text);
+    crate::files::ensure_literal_path(input)?;
     if !input.is_absolute()
         || text.contains('\0')
         || !matches!(input.components().next(),

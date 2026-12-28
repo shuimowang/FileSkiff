@@ -10,6 +10,7 @@ mod retry;
 
 #[derive(Default)]
 pub(super) struct State {
+    requested_copy: Option<u64>,
     review: Option<retry::Review>,
     open: bool,
     loading: bool,
@@ -194,10 +195,17 @@ fn run(action: Option<(bool, Option<u64>)>) -> ResultView {
 }
 
 impl Browser {
+    pub(super) fn open_copy_record(&mut self, id: u64, w: &mut Window, cx: &mut Context<Self>) {
+        self.journal_open(w, cx);
+        if self.journal.open && self.journal.loading {
+            self.journal.requested_copy = Some(id);
+        }
+    }
     pub(super) fn journal_open(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if self.session.mode != Mode::Browse || self.journal.loading || self.journal.applying {
             return;
         }
+        self.journal.requested_copy = None;
         self.journal.review = None;
         self.journal.open = true;
         self.ops.dismiss_menu();
@@ -224,6 +232,21 @@ impl Browser {
                 if s.journal.open {
                     s.journal.warning = report.warning;
                     s.journal.feedback = report.feedback;
+                    if let Some(id) = s.journal.requested_copy.take() {
+                        if visible_history(&s.journal.snapshot).any(|item| {
+                            item["id"].as_u64() == Some(id)
+                                && item["copyFailures"].as_u64().unwrap_or(0) > 0
+                        }) {
+                            s.review_copies(id, cx);
+                        } else if !s.journal.warning {
+                            s.journal.warning = true;
+                            s.journal.feedback = t(
+                                "该批次已完成或记录已清除。",
+                                "This batch has finished or its record was cleared.",
+                            )
+                            .into();
+                        }
+                    }
                 } else if !report.feedback.is_empty() {
                     s.notify_operation(report.feedback, report.warning, cx);
                 }
@@ -241,6 +264,7 @@ impl Browser {
         if self.journal.applying {
             return;
         }
+        self.journal.requested_copy = None;
         self.journal.review = None;
         self.journal.open = false;
         self.journal.snapshot = Value::Null;

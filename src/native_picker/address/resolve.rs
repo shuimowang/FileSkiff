@@ -1,6 +1,6 @@
 //! Address-bar input is a navigation proposal, not a committed tab.
 //! Resolve and read it before replacing the previous view or its history.
-use super::super::{Browser, Mode, PaneEvent, Row, Visit, data};
+use super::super::{Browser, Mode, PaneEvent, Visit, data};
 use crate::{
     files,
     i18n::t,
@@ -161,7 +161,7 @@ enum Request {
 struct Listing {
     folder: String,
     reveal: Vec<String>,
-    rows: Vec<Row>,
+    rows: data::Listing,
 }
 
 fn resolve(base: &Path, raw: &str, roots: &[String]) -> Result<PathBuf, String> {
@@ -222,14 +222,11 @@ fn list(
         task.strong_count() == 0
     })?;
     if let Some(chosen) = reveal.first_mut() {
-        let key = files::path_key(Path::new(chosen));
+        let key = rows.aliases.get(chosen).unwrap_or(chosen);
         let actual = rows
+            .rows
             .iter()
-            .find(|r| !r.dir && r.path.eq_ignore_ascii_case(chosen))
-            .or_else(|| {
-                rows.iter()
-                    .find(|r| !r.dir && files::path_key(Path::new(&r.path)) == key)
-            })
+            .find(|r| !r.dir && r.path == *key)
             .ok_or_else(|| t("未找到该文件。", "File not found.").to_owned())?;
         *chosen = actual.path.clone();
     }

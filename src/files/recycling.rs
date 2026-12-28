@@ -1,5 +1,5 @@
 //! Keep the Shell's recycle-only contract. No forced deletes or process control.
-use super::{absolute, history, identity, path_key, shell_operation};
+use super::{history, identity, path_key, selection_roots, shell_operation};
 use crate::i18n::t;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -47,27 +47,8 @@ pub(super) fn run(paths: &[String], retry: Option<&[String]>) -> Result<Value, S
     if paths.is_empty() || retry.is_some_and(|tokens| tokens.len() != paths.len()) {
         return Err(t("请先选择项目。", "Select an item first.").into());
     }
-    let mut seen = HashSet::new();
-    let mut items = Vec::new();
-    for (index, name) in paths.iter().enumerate() {
-        let path = absolute(name)?;
-        if path.parent().is_none() {
-            return Err(t(
-                "驱动器根目录不能作为批量文件操作的项目。",
-                "Drive roots cannot be included in batch operations.",
-            )
-            .into());
-        }
-        if seen.insert(path_key(path)) {
-            items.push((path, index));
-        }
-    }
-    items.retain(|(path, _)| {
-        !path
-            .ancestors()
-            .skip(1)
-            .any(|p| seen.contains(&path_key(p)))
-    });
+    // Keep per-item failures below, but reject ambiguous roots before Shell dispatch.
+    let items = selection_roots(paths, |_| Ok(()))?;
     let total = items.len();
     let mut failures = Vec::new();
     let operation = history::track("recycle", &paths[0], "", total, |entry| {
@@ -139,6 +120,34 @@ pub(super) fn run(paths: &[String], retry: Option<&[String]>) -> Result<Value, S
         operation?;
     }
     Ok(json!({"total":total,"completed":total-failures.len(),"failures":failures}))
+}
+
+#[cfg(test)]
+#[test]
+fn ambiguous_recycle_is_rejected_before_dispatch_even_for_parent_conflicts() {
+    let root = tempfile::tempdir().unwrap();
+    let first = root.path().join("İ");
+    let second = root.path().join("i\u{0307}");
+    fs::create_dir(&first).unwrap();
+    fs::create_dir(&second).unwrap();
+    let child = second.join("child.txt");
+    fs::write(&child, "x").unwrap();
+    let selected = |p: &Path| p.display().to_string();
+    let mut dispatch = 0;
+    for other in [&second, &child] {
+        let args = [selected(&first), selected(other)];
+        if selection_roots(&args, |_| Ok(())).is_ok() {
+            dispatch += 1;
+        }
+    }
+    assert_eq!(dispatch, 0);
+    let normal = [selected(&child), selected(&first), selected(&second)];
+    let mut args = normal.to_vec();
+    args.remove(1);
+    assert_eq!(
+        selection_roots(&args, |_| Ok(())).unwrap(),
+        vec![(second.as_path(), 1)]
+    );
 }
 
 #[cfg(test)]

@@ -331,8 +331,13 @@ fn validate_name(name: &str) -> Result<()> {
     Ok(())
 }
 
+fn archive_path(path: &Path) -> Result<PathBuf> {
+    crate::files::ensure_literal_path(path)?;
+    std::path::absolute(path).map_err(display)
+}
+
 fn existing_dir(path: &Path) -> Result<PathBuf> {
-    let path = std::path::absolute(path).map_err(display)?;
+    let path = archive_path(path)?;
     verify_dirs(&path)?;
     if path.is_dir() {
         Ok(path)
@@ -450,7 +455,7 @@ fn run_request(
     if op == "archive_create" {
         return create(args, &job);
     }
-    let path = std::path::absolute(required_path(args, "path")?).map_err(display)?;
+    let path = archive_path(required_path(args, "path")?)?;
     let format = Format::of(&path)
         .ok_or_else(|| t("此压缩包格式暂不支持。", "Unsupported archive format.").to_string())?;
     let file = OpenOptions::new()
@@ -983,18 +988,17 @@ fn create(args: &Value, job: &job::Job) -> Result<Value> {
         .collect::<Result<Vec<_>>>()?;
     // Validate the exact revision, order and paths before any source reads.
     // The writers reopen files as they stream them, so keep the guards alive.
-    let _guard = crate::shelf::hold(args, &inputs)?;
     let paths = inputs
         .iter()
-        .map(|path| std::path::absolute(path).map_err(display))
+        .map(|path| archive_path(Path::new(path)))
         .collect::<Result<Vec<_>>>()?;
+    let _guard = crate::shelf::hold(args, &inputs)?;
     let explicit = args["target"]
         .as_str()
         .filter(|p| !p.is_empty())
         .map(Path::new)
-        .map(std::path::absolute)
-        .transpose()
-        .map_err(display)?;
+        .map(archive_path)
+        .transpose()?;
     let format = match args["format"].as_str() {
         Some("7z") => Format::SevenZ,
         None if explicit.as_deref().and_then(Format::of) == Some(Format::SevenZ) => Format::SevenZ,
@@ -1132,6 +1136,7 @@ fn collect_sources(
     job: &job::Job,
 ) -> Result<()> {
     job.check()?;
+    crate::files::ensure_literal_path(path)?;
     let metadata = fs::symlink_metadata(path).map_err(display)?;
     if metadata.file_attributes() & REPARSE_POINT != 0 {
         return Err(crate::i18n::fmt!(

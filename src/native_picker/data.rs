@@ -3,7 +3,7 @@
 use crate::{automation, files, i18n::t, picker::Picker, preferences::Preferences, recent, shelf};
 use serde_json::{Value, json};
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     path::{Component, Path},
 };
 use windows_sys::Win32::{
@@ -17,18 +17,24 @@ pub(super) struct Row {
     pub path: String,
     pub dir: bool,
     pub bytes: u64,
+    pub size_known: bool,
     pub modified: ModifiedTime,
     /// The exact item and snapshot shown to the user (id, revision).
     pub shelf: Option<(u64, u64)>,
 }
 
 impl Row {
+    pub(super) fn preview_item(&self) -> Value {
+        json!({"path":self.path,"isDir":self.dir,"name":self.name,
+            "size":self.size_known.then_some(self.bytes), "modified":self.modified.ms()})
+    }
     pub(super) fn folder(path: String) -> Self {
         Self {
             name: label(&path).to_owned(),
             path,
             dir: true,
             bytes: 0,
+            size_known: false,
             modified: ModifiedTime::default(),
             shelf: None,
         }
@@ -47,6 +53,7 @@ impl Row {
             path: path.to_owned(),
             dir: item["isDir"].as_bool()?,
             bytes: item["size"].as_u64().unwrap_or_default(),
+            size_known: item["size"].is_u64(),
             modified: ModifiedTime::from_ms(item["modifiedUnixMs"].as_i64().filter(|&ms| ms != 0)),
             shelf: None,
         })
@@ -76,6 +83,9 @@ impl ModifiedTime {
     }
     pub(super) fn is_empty(self) -> bool {
         self.0 == 0
+    }
+    pub(super) fn ms(self) -> Option<i64> {
+        (!self.is_empty()).then(|| (self.0 / 10_000) as i64 - 11_644_473_600_000)
     }
     pub(super) fn minute(self) -> u64 {
         self.0 / 600_000_000
@@ -127,8 +137,87 @@ pub(super) fn list(
     picker: Option<&Picker>,
     show_hidden: bool,
 ) -> Result<Vec<Row>, String> {
-    list_files(path, picker, show_hidden, false, &[], || false)
+    list_files(path, picker, show_hidden, false, &[], || false).map(|v| v.rows)
 }
+
+#[derive(Default, Debug)]
+pub(super) struct Listing {
+    pub rows: Vec<Row>,
+    pub omitted: usize,
+    pub aliases: HashMap<String, String>,
+}
+impl From<Vec<Row>> for Listing {
+    fn from(rows: Vec<Row>) -> Self {
+        Self {
+            rows,
+            ..Default::default()
+        }
+    }
+}
+
+// Never run file probes on the UI thread. Exact names take precedence. A
+// folded string is only a candidate filter, never evidence of identity.
+fn verified_aliases(
+    rows: &[Row],
+    requested: &[String],
+    cancelled: impl Fn() -> bool,
+) -> Result<HashMap<String, String>, String> {
+    let mut missing: HashSet<_> = requested.iter().map(String::as_str).collect();
+    let mut aliases = HashMap::new();
+    if missing.is_empty() {
+        return Ok(aliases);
+    }
+    for row in rows {
+        missing.remove(row.path.as_str());
+        if missing.is_empty() {
+            return Ok(aliases);
+        }
+    }
+    let mut candidates = HashMap::<String, Vec<&str>>::new();
+    for name in missing {
+        if files::ensure_literal_path(Path::new(name)).is_err() {
+            continue;
+        }
+        // An item moved out of this directory (e.g. Dissolve) usually has
+        // no other spelling. Avoid folding every full path in a large list.
+        if requested.len() == 1
+            && std::fs::symlink_metadata(name)
+                .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        {
+            return Ok(aliases);
+        }
+        candidates
+            .entry(label(name).to_lowercase())
+            .or_default()
+            .push(name);
+    }
+    if candidates.is_empty() {
+        return Ok(aliases);
+    }
+    for row in rows {
+        if cancelled() {
+            return Err(String::new());
+        }
+        let path = Path::new(&row.path);
+        let Some(options) = candidates.get(&row.name.to_lowercase()) else {
+            continue;
+        };
+        if files::ensure_literal_path(path).is_err() {
+            continue;
+        }
+        let Some(id) = files::identity::inspect(path) else {
+            continue;
+        };
+        for &old in options {
+            let original = Path::new(old);
+            if files::identity::inspect(original) == Some(id) {
+                aliases.insert(old.to_owned(), row.path.clone());
+            }
+        }
+    }
+    Ok(aliases)
+}
+
 pub(super) fn list_files(
     path: &str,
     picker: Option<&Picker>,
@@ -136,29 +225,36 @@ pub(super) fn list_files(
     show_protected: bool,
     revealed: &[String],
     cancelled: impl Fn() -> bool,
-) -> Result<Vec<Row>, String> {
+) -> Result<Listing, String> {
     // Same directory-first natural ordering, attributes and filename checks as
     // the existing browser. Reuse DirEntry metadata instead of statting again.
-    let entries = files::list_until(
+    let listing = files::list_until(
         path,
         show_hidden,
         show_hidden && show_protected,
         &revealed.iter().map(String::as_str).collect::<HashSet<_>>(),
         |dir, name, path| accepts(picker, dir, name) && !files::staging::writing(path),
-        cancelled,
-    )?
-    .entries;
-    Ok(entries
+        &cancelled,
+    )?;
+    let rows: Vec<_> = listing
+        .entries
         .into_iter()
         .map(|e| Row {
             name: e.name,
             path: e.path,
             dir: e.is_dir,
             bytes: e.size.unwrap_or_default(),
+            size_known: e.size.is_some(),
             modified: ModifiedTime(e.write_ticks),
             shelf: None,
         })
-        .collect())
+        .collect();
+    let aliases = verified_aliases(&rows, revealed, cancelled)?;
+    Ok(Listing {
+        rows,
+        omitted: listing.omitted,
+        aliases,
+    })
 }
 
 // Scoped launches must not supplement an empty test profile with actual known
@@ -339,6 +435,7 @@ pub(super) fn reference_rows(
                 path: path.to_owned(),
                 dir,
                 bytes: item["size"].as_u64().unwrap_or_default(),
+                size_known: item["size"].is_u64(),
                 modified: ModifiedTime::from_ms(item["modified"].as_i64()),
                 shelf: if on_shelf {
                     Some((item["id"].as_u64()?, result["revision"].as_u64()?))
@@ -364,6 +461,26 @@ mod tests {
         crate::picker::parse(&args).unwrap().unwrap()
     }
 
+    #[test]
+    fn background_selection_only_remaps_a_verified_alias() {
+        let dir = tempdir().unwrap();
+        let name = |leaf: &str| dir.path().join(leaf).display().to_string();
+        for original in ["Résumé.txt", "İ.txt", "i\u{0307}.txt"] {
+            fs::write(name(original), b"test").unwrap();
+        }
+        let reveal = [name("RÉSUMÉ.TXT"), name("İ.txt"), name("gone.txt")];
+        let list = list_files(
+            dir.path().to_str().unwrap(),
+            None,
+            true,
+            false,
+            &reveal,
+            || false,
+        )
+        .unwrap();
+        assert_eq!(list.aliases.len(), 1);
+        assert_eq!(list.aliases[&reveal[0]], name("Résumé.txt"));
+    }
     #[test]
     fn cancelled_listing_is_not_published_and_later_scan_is_complete() {
         let dir = tempdir().unwrap();

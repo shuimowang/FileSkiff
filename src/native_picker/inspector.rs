@@ -41,6 +41,7 @@ pub(super) struct LinkLocation {
 impl EventEmitter<LinkLocation> for Inspector {}
 
 pub(super) struct Inspector {
+    pub(super) archive_hint: bool,
     paging: navigation::Paging,
     jump: navigation::Jump,
     pdf: pdf::Document,
@@ -104,6 +105,14 @@ fn limit(text: &str, cap: usize) -> String {
         Some((n, _)) => format!("{}…", &text[..n]),
         None => text.to_owned(),
     }
+}
+
+fn size_label(row: &Row, meta: &Value) -> String {
+    meta["size"]
+        .as_u64()
+        .or_else(|| row.size_known.then_some(row.bytes))
+        .map(bytes)
+        .unwrap_or_else(|| "—".into())
 }
 
 fn ext(name: &str) -> String {
@@ -420,6 +429,7 @@ impl Inspector {
     pub(super) fn new(dark: bool, roots: Vec<String>, _: &mut Context<Self>) -> Self {
         Self {
             paging: Default::default(),
+            archive_hint: false,
             jump: Default::default(),
             pdf: Default::default(),
             grid: Default::default(),
@@ -547,6 +557,15 @@ impl Inspector {
         self.fetch(0, None, cx);
     }
     pub(super) fn show(&mut self, row: Option<Row>, count: usize, cx: &mut Context<Self>) {
+        self.show_selection(row, count, false, cx)
+    }
+    pub(super) fn show_selection(
+        &mut self,
+        row: Option<Row>,
+        count: usize,
+        explicit: bool,
+        cx: &mut Context<Self>,
+    ) {
         if self.editor.is_some() {
             return;
         }
@@ -558,6 +577,7 @@ impl Inspector {
                     a.path == b.path
                         && a.modified == b.modified
                         && a.bytes == b.bytes
+                        && a.size_known == b.size_known
                         && a.dir == b.dir
                 }
                 _ => false,
@@ -574,12 +594,21 @@ impl Inspector {
         self.row = row;
         self.meta = None;
         self.copied = false;
-        self.fetch(0, None, cx);
+        self.load_page(0, None, explicit, cx);
         if self.full.is_some() && self.player.is_none() {
             self.play(cx);
         }
     }
     fn fetch(&mut self, index: usize, stamp: Option<String>, cx: &mut Context<Self>) {
+        self.load_page(index, stamp, false, cx);
+    }
+    fn load_page(
+        &mut self,
+        index: usize,
+        stamp: Option<String>,
+        explicit: bool,
+        cx: &mut Context<Self>,
+    ) {
         self.grid = Default::default();
         self.pdf = Default::default();
         self.jump = Default::default();
@@ -652,8 +681,17 @@ impl Inspector {
             (source, job)
         });
         cx.spawn(async move |this, cx| {
+            // Keep rapid selections coalesced. Avoid probing even mapped drives
+            // synchronously on the event thread.
+            let immediate = if explicit && initial && !expanded && !row.dir {
+                let path = row.path.clone();
+                cx.background_spawn(async move { crate::files::identity::local(Path::new(&path)) })
+                    .await
+            } else {
+                false
+            };
             cx.background_executor()
-                .timer(Duration::from_millis(if expanded {
+                .timer(Duration::from_millis(if expanded || immediate {
                     40
                 } else if initial {
                     135
@@ -1147,11 +1185,7 @@ impl Render for Inspector {
             .border_color(p.divider)
             .child(detail(Fact::Type, kind, p));
         if !row.dir {
-            facts = facts.child(detail(
-                Fact::Size,
-                bytes(meta["size"].as_u64().unwrap_or(row.bytes)),
-                p,
-            ));
+            facts = facts.child(detail(Fact::Size, size_label(row, meta), p));
         } else if let Some(size) = self.folder_size {
             facts = facts.child(detail(Fact::Size, size.label(), p)).child(
                 div()

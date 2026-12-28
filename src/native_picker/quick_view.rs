@@ -68,6 +68,7 @@ impl Viewer {
             focus.focus(w, cx);
             let content = cx.new(|cx| {
                 let mut i = Inspector::new_full(dark, roots, cx);
+                i.archive_hint = true;
                 i.begin_full(row.clone(), player, autoplay, cx);
                 i
             });
@@ -138,7 +139,7 @@ impl Viewer {
         }
         self.content.update(cx, |i, cx| i.pause_media(cx));
         let r = &self.row;
-        let args = json!({"items":[{"path":r.path,"isDir":r.dir,"name":r.name}],"index":0,
+        let args = json!({"items":[r.preview_item()],"index":0,
             "source":crate::desktop_look::Source::capture(0)});
         if self.detached {
             return;
@@ -310,21 +311,26 @@ impl Render for Viewer {
                     }),
             )
             .child(
-                action("advanced", t("高级预览", "Advanced preview"), p, false)
-                    .border_0()
-                    .bg(p.chrome)
-                    .text_color(p.active)
-                    .px_2()
-                    .gap_2()
-                    .child(view::glyph("\u{e8a7}").text_size(px(12.)))
-                    .tooltip(|w, cx| {
-                        Tooltip::new(t(
-                            "在独立窗口打开高级预览",
-                            "Open advanced preview in a separate window",
-                        ))
-                        .build(w, cx)
-                    })
-                    .on_click(cx.listener(|s, _, _, cx| s.advanced(cx))),
+                action(
+                    "advanced",
+                    t("独立窗口预览", "Preview in new window"),
+                    p,
+                    false,
+                )
+                .border_0()
+                .bg(p.chrome)
+                .text_color(p.active)
+                .px_2()
+                .gap_2()
+                .child(view::glyph("\u{e8a7}").text_size(px(12.)))
+                .tooltip(|w, cx| {
+                    Tooltip::new(t(
+                        "在独立窗口中继续查看此文件",
+                        "View this file in a separate window",
+                    ))
+                    .build(w, cx)
+                })
+                .on_click(cx.listener(|s, _, _, cx| s.advanced(cx))),
             );
         div()
             .id("quick-view")

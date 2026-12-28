@@ -240,9 +240,9 @@ impl Grid {
             }
         }
         for (id, at) in self.assigned.iter().filter(|(id, _)| !moving(id)) {
-            if used.insert(*at) {
-                write_spot(&mut result, id, self.cells[*at].0)
-            } else {
+            // A fallback cell on a temporarily smaller desktop isn't a new
+            // preference. Only persist deliberate moves or actual displacements.
+            if !used.insert(*at) {
                 displaced.push(id)
             }
         }
@@ -301,6 +301,47 @@ mod tests {
             .unwrap();
         assert_eq!(after["a"]["screen"], 1);
         assert_eq!(after["b"]["screen"], 0);
+    }
+    #[test]
+    fn moving_a_neighbour_does_not_commit_fallback_cells() {
+        let monitor = Monitor {
+            area: Rect {
+                x: 0,
+                y: 0,
+                w: 900,
+                h: 680,
+            },
+            scale: 1.,
+        };
+        let saved = json!({"a":{"screen":1,"col":0,"row":0},"b":{"screen":0,"col":1,"row":0},
+                         "c":{"screen":0,"col":1,"row":1},"d":{"screen":0,"col":0,"row":99}});
+        let ids = || ["a", "b", "c", "d"].map(String::from).to_vec();
+        let grid = Grid::new(&[monitor], ids(), &saved, "medium", 0);
+        let (_, cell) = grid
+            .cells
+            .iter()
+            .find(|(s, _)| s.col == 2 && s.row == 0)
+            .unwrap();
+        let moved = grid
+            .moved(
+                &saved,
+                &["b".into()].into(),
+                "b",
+                (cell.x + cell.w / 2, cell.y + cell.h / 2),
+            )
+            .unwrap();
+        assert_eq!(moved["b"]["col"], 2);
+        for key in ["a", "c", "d"] {
+            assert_eq!(saved[key], moved[key]);
+        }
+        let restored = Grid::new(&[monitor, monitor], ids(), &moved, "medium", 0);
+        let index = restored
+            .assigned
+            .iter()
+            .find(|(id, _)| id == "a")
+            .unwrap()
+            .1;
+        assert_eq!(restored.cells[index].0.screen, 1);
     }
     #[test]
     fn unplugged_display_never_leaves_an_unreachable_board() {

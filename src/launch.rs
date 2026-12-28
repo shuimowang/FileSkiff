@@ -47,6 +47,7 @@ fn missing() -> String {
 }
 
 fn resolve(raw: &str) -> Result<PathBuf, String> {
+    files::ensure_literal_path(Path::new(raw))?;
     let mut input = raw.trim().to_owned();
     if input.is_empty() {
         return Err(missing());

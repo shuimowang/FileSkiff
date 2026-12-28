@@ -629,17 +629,11 @@ impl Scene {
             Action::Toggle => {
                 self.toggle();
             }
-            Action::Previous => {
-                self.page = self.page.saturating_sub(1);
-                self.redraw = true;
-            }
-            Action::Next => {
-                self.page = (self.page + 1).min(self.grid.pages.saturating_sub(1));
-                self.redraw = true;
-            }
+            Action::Previous => self.desktop_page(self.page.saturating_sub(1)),
+            Action::Next => self.desktop_page(self.page.saturating_add(1)),
             Action::Size(value) => {
                 self.data["layout"]["desktopSize"] = value.into();
-                self.page = 0;
+                self.desktop_page(0);
                 self.invalidate_all();
                 self.save();
             }
@@ -953,6 +947,21 @@ impl Scene {
 #[cfg(test)]
 mod tests {
     use super::{Action, Scene, desktop_menu, glyph_color, json, remove_tab};
+    #[test]
+    fn desktop_paging_via_menu_resets_keyboard_and_range_selection() {
+        let (tx, _rx) = std::sync::mpsc::sync_channel(8);
+        let mut s = Scene::new(tx, true, 0, None);
+        s.grid.pages = 2;
+        let item = super::Hit::Item(String::new(), super::DESK.to_owned(), "first".into());
+        s.select(item.clone(), 0);
+        s.menu_action(Action::Previous, None);
+        assert_eq!(s.selected.len(), 1);
+        s.menu_action(Action::Next, None);
+        assert!(s.selected.is_empty() && s.anchor.is_none() && s.focus.is_none());
+        s.select(item, 0);
+        s.menu_action(Action::Previous, None);
+        assert!(s.selected.is_empty() && s.anchor.is_none() && s.focus.is_none());
+    }
     #[test]
     fn menu_palette_follows_windows_and_preserves_contrast_text() {
         // The same black legacy COLORREF is returned under both app themes.

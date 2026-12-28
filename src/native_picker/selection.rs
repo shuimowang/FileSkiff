@@ -1,6 +1,6 @@
 //! Restore list navigation by path. Row numbers belong to one view of a
 //! directory and are no longer meaningful after sorting, filtering or reload.
-use super::Browser;
+use super::{Browser, Row};
 use gpui::{App, Pixels, Point};
 use std::path::{Path, PathBuf};
 
@@ -32,11 +32,91 @@ pub(super) struct Position {
     focus: Option<String>,
 }
 
+pub(super) fn remap(
+    aliases: &std::collections::HashMap<String, String>,
+    selected: &mut [String],
+    position: Option<&mut Position>,
+) {
+    if aliases.is_empty() {
+        return;
+    }
+    let apply = |name: &mut String| {
+        if let Some(actual) = aliases.get(name) {
+            name.clone_from(actual);
+        }
+    };
+    selected.iter_mut().for_each(apply);
+    if let Some(p) = position {
+        for name in [&mut p.cursor, &mut p.anchor, &mut p.focus]
+            .into_iter()
+            .flatten()
+        {
+            apply(name);
+        }
+    }
+}
+
+pub(super) fn matches<'a>(
+    requested: &'a [String],
+    shown: &'a [usize],
+    rows: &'a [Row],
+) -> impl Iterator<Item = (usize, usize)> + 'a {
+    let mut remaining: std::collections::HashSet<&str> =
+        requested.iter().map(String::as_str).collect();
+    shown.iter().enumerate().filter_map(move |(pos, &id)| {
+        remaining
+            .remove(rows[id].path.as_str())
+            .then_some((pos, id))
+    })
+}
+
 fn resolve<'a>(name: Option<&str>, names: impl Iterator<Item = &'a str>) -> Option<usize> {
     let name = name?;
     names
         .enumerate()
-        .find_map(|(i, key)| key.eq_ignore_ascii_case(name).then_some(i))
+        .find_map(|(i, key)| (key == name).then_some(i))
+}
+
+// A disappearing row has no selection and no actionable keyboard focus.
+// Remember only its neighbours for the next unmodified Up or Down.
+pub(super) struct Neighbours {
+    up: Option<String>,
+    down: Option<String>,
+}
+impl Neighbours {
+    pub(super) fn capture(list: &Browser) -> Option<Self> {
+        if list.session.mode != super::Mode::Browse
+            || !list.source.is_empty()
+            || list.tile_edge != 0
+            || list.selected.len() != 1
+            || list.focus_only.is_some()
+        {
+            return None;
+        }
+        let pos = list.cursor?;
+        if !list.selected.contains(list.shown.get(pos)?) {
+            return None;
+        }
+        let path = |i: usize| list.shown.get(i).map(|&id| list.rows[id].path.clone());
+        Some(Self {
+            up: pos.checked_sub(1).and_then(path),
+            down: path(pos + 1),
+        })
+    }
+    pub(super) fn find(&self, up: bool, shown: &[usize], rows: &[Row]) -> Option<usize> {
+        let lookup = |name: &Option<String>| {
+            resolve(
+                name.as_deref(),
+                shown.iter().map(|&i| rows[i].path.as_str()),
+            )
+        };
+        let (first, second) = if up {
+            (&self.up, &self.down)
+        } else {
+            (&self.down, &self.up)
+        };
+        lookup(first).or_else(|| lookup(second))
+    }
 }
 
 impl Position {
@@ -133,6 +213,7 @@ impl Browser {
     }
 
     pub(super) fn user_selection(&mut self, cx: &App) {
+        self.neighbours = None;
         let last_job = self
             .ops
             .center
@@ -145,6 +226,28 @@ impl Browser {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn exact_match_has_no_selection_threshold_and_consumes_each_request_once() {
+        let first = "İ.txt".to_owned();
+        let different = "i\u{0307}.txt".to_owned();
+        assert_eq!(first.to_lowercase(), different.to_lowercase());
+        let mut rows = vec![
+            Row::folder(different.clone()),
+            Row::folder(first.clone()),
+            Row::folder(first.clone()),
+        ];
+        rows.extend((1..20000).map(|n| Row::folder(format!("item-{n}"))));
+        let shown: Vec<_> = (0..rows.len()).collect();
+        for len in [1, 8, 9, 20000] {
+            let mut names = vec![first.clone()];
+            names.extend((1..len).map(|n| format!("item-{n}")));
+            let selected: Vec<_> = matches(&names, &shown, &rows)
+                .map(|(_, i)| rows[i].path.clone())
+                .collect();
+            assert_eq!(selected, names);
+        }
+        assert_eq!(matches(&[first, different], &shown, &rows).count(), 2);
+    }
     #[test]
     fn editing_a_result_uses_its_folder_even_for_a_network_share() {
         let path = Path::new(r"C:\资料");
@@ -162,10 +265,23 @@ mod tests {
     #[test]
     fn cursor_and_keyboard_can_follow_items_independently() {
         let rows = || ["00", "A", "C", "D", "E"].into_iter();
-        assert_eq!(resolve(Some("d"), rows()), Some(3));
+        assert_eq!(resolve(Some("d"), rows()), None);
+        assert_eq!(resolve(Some("D"), rows()), Some(3));
         assert_eq!(resolve(Some("A"), rows()), Some(1));
         assert_eq!(resolve(Some("B"), rows()), None);
         assert_eq!(resolve(None, rows()), None);
+    }
+    #[test]
+    fn missing_row_resumes_from_neighbours_without_selecting_the_next_delete_target() {
+        let rows = ["A", "B", "D", "E"].map(|s| Row::folder(s.to_owned()));
+        let n = Neighbours {
+            up: Some("B".into()),
+            down: Some("D".into()),
+        };
+        assert_eq!(n.find(true, &[0, 1, 2, 3], &rows), Some(1));
+        assert_eq!(n.find(false, &[0, 1, 2, 3], &rows), Some(2));
+        assert_eq!(n.find(false, &[0, 1], &rows), Some(1));
+        assert_eq!(n.find(false, &[], &rows), None);
     }
     #[test]
     fn transfers_respect_later_selection_but_can_select_new_work() {

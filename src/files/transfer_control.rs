@@ -32,6 +32,7 @@ struct State {
     answer: Option<bool>,
     all: Option<bool>,
     skipped: HashSet<String>,
+    recovery: Option<u64>,
 }
 
 #[derive(Default)]
@@ -49,6 +50,14 @@ thread_local! {
 
 pub(super) fn current() -> Option<TransferControl> {
     CURRENT.with_borrow(Clone::clone)
+}
+
+// Called by the journal only after it assigned an actual record ID. Queue
+// IDs, source names and completion order are not sufficient to match batches.
+pub(super) fn bind_recovery(id: u64) {
+    if let Some(control) = current() {
+        control.lock().recovery = Some(id);
+    }
 }
 
 pub(crate) fn transfer_skipped(path: &str) -> bool {
@@ -127,6 +136,9 @@ impl Drop for Scope<'_> {
 }
 
 impl TransferControl {
+    pub(crate) fn recovery(&self) -> Option<u64> {
+        self.lock().recovery
+    }
     pub fn new() -> Self {
         Self::default()
     }
