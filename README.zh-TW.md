@@ -2,15 +2,17 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[下載 FileSkiff.exe · Windows x64 · 28.72 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.142/FileSkiff.exe) · [2.0.0-preview.142 版本說明](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.142) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.142/SHA256SUMS.txt)
+[下載 FileSkiff.exe · Windows x64 · 28.84 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.143/FileSkiff.exe) · [2.0.0-preview.143 版本說明](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.143) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.143/SHA256SUMS.txt)
 
 青嶼是以 Rust 和 GPUI 開發的 Windows 檔案管理器。按 **Ctrl+F** 尋找檔案，按 **空白鍵** 確認內容，再用 **F3** 開啟暫存欄。先收集散落在各資料夾的檔案，選好目的地後再一起複製。
 
-## 本次更新 · 2.0.0-preview.142
+## 本次更新 · 2.0.0-preview.143
 
-- **桌面空白鍵預覽。** 在青嶼桌面或對應的資料夾中選取檔案，按 **空白鍵**，預覽視窗就會顯示在最前方。視窗遭到遮擋或最小化時，回到桌面再按空白鍵即可叫回同一個預覽視窗。如果載入期間切換了應用程式，鍵盤焦點會留在新視窗。
-- **檔案選擇視窗。** 開啟「設定 → 系統整合 → 用青嶼選擇檔案」後，青嶼會提早辨識支援的對話方塊，避免同時顯示兩個視窗。部分應用程式的「另存新檔」視窗仍可能短暫出現。按 **F12** 可切回原來的 Windows 對話方塊。
-- **取消後回到原應用程式。** 修正了關閉檔案選擇視窗時可能沒有回應的問題。按右上角的 **×**、按「取消」或按 **Esc** 後，青嶼會等原視窗恢復可用，再交還焦點。若已切換到其他應用程式或出現新提示，青嶼會停止嘗試還原焦點。
+- **重新命名與壓縮更安心。** 選取多個檔案後按 **F2**，點衝突數量或按 **F3** 跳至下一處，按 **Shift+F3** 回到上一處。修正了長路徑下單一項目重新命名與復原失敗的問題。若檔名結尾的空格或句點可能讓 Windows 誤用其他項目，青嶼會停止操作並說明原因。
+- **搜尋結果更新時核對選取項目。** 排序後仍在本頁的檔案會保持選取。如果新增的結果把已選檔案推至其他頁，請按「查看缺項」核對路徑，再決定是否保留目前的選取範圍。窄視窗也會為搜尋結果保留空間。
+- **只重試未完成的複製。** 在主視窗按 **F12**，對可復原的複製工作按「檢視未完成項目」。關閉占用檔案的程式後，只勾選需要重試的項目。已複製的檔案會保留。
+- **在原視窗預覽新檔案。** 在桌面或對應的資料夾中改選檔案，再按 **空白鍵**。選取項目沒變時會保留閱讀進度，有未儲存的編輯時會先提示。選取本機圖片後按 **F8**，預覽窗格也會更快顯示圖片。
+- **整理大型資料夾更俐落。** 解散資料夾後，只核對實際移出的項目。修正了桌面換頁後用 Shift 多選可能包含上一頁檔案的問題。
 
 ## 常用操作範例
 
@@ -68,9 +70,9 @@
 2. 此預覽版**尚未簽署**，Windows 可能顯示「未知的發行者」。在 PowerShell 執行 `Get-FileHash .\FileSkiff.exe -Algorithm SHA256`，即可與下方的雜湊值比對。
 3. 初次啟動時，可選擇啟用青嶼桌面，或將 `fileskiff` 加入使用者 PATH。之後可按側邊欄底部的「設定」或按 **F10** 調整。語言預設跟隨系統，支援繁體中文、簡體中文、英文、日文和韓文。
 
-**FileSkiff.exe 2.0.0-preview.142 的 SHA-256**
+**FileSkiff.exe 2.0.0-preview.143 的 SHA-256**
 
-`bf342dd4adaad6c1bd8fd2aeb8872b3e0cd932f17f70cca59d65d1ea8a831c14`
+`accc307317375c5a89630b1e238ef2ca54beb51ab98559d509dd64875797260b`
 
 ## 資料夾監看
 
@@ -244,7 +246,7 @@ fileskiff --query active --json
 請在 Windows x64 安裝 [Rust stable MSVC](https://rustup.rs/)、Visual Studio Build Tools 的「使用 C++ 的桌面開發」工作負載和 Windows SDK，然後在開發人員 PowerShell 執行以下命令。
 
 ```powershell
-git clone --branch v2.0.0-preview.142 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.143 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1

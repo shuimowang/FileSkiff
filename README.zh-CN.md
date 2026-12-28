@@ -2,15 +2,17 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[下载 FileSkiff.exe · Windows x64 · 28.72 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.142/FileSkiff.exe) · [2.0.0-preview.142 发布说明](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.142) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.142/SHA256SUMS.txt)
+[下载 FileSkiff.exe · Windows x64 · 28.84 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.143/FileSkiff.exe) · [2.0.0-preview.143 发布说明](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.143) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.143/SHA256SUMS.txt)
 
 青屿把文件搜索、预览和整理放在同一个 Windows 窗口里。按 **Ctrl+F** 找文件，按 **空格** 看内容，用 **F3** 把散落在不同目录的项目放到暂存栏，最后选好目标文件夹再一起复制。
 
-## 本次更新 · 2.0.0-preview.142
+## 本次更新 · 2.0.0-preview.143
 
-- **桌面空格预览。** 在青屿桌面或映射文件夹里选中一个文件，按 **空格**，预览会在前台打开。窗口被挡住或最小化时，回到桌面再按空格即可唤回同一个预览。如果加载期间切换了应用，青屿会保留新应用的键盘焦点。
-- **文件选择窗口。** 开启「设置 → 系统集成 → 用青屿选择文件」后，青屿会提前识别支持的文件框，避免两个窗口同时显示。部分应用的「另存为」窗口仍可能短暂闪现。在选择器里按 **F12** 可以切回原来的 Windows 窗口。
-- **取消后回到原应用。** 修复了关闭选择器时可能卡住的问题。点右上角 **×**、点「取消」或按 **Esc** 后，青屿会等发起请求的窗口恢复可用，再交还焦点。若你已切换应用或出现其他提示，青屿会停止尝试恢复焦点。
+- **重命名和压缩更稳妥。** 选中多个文件按 **F2**，点冲突数量或按 **F3** 跳到下一处冲突，按 **Shift+F3** 返回上一处。修复了长路径下单项改名和撤销失败的问题。遇到末尾带空格或句点、可能被 Windows 当成另一项的名称时，青屿会停止操作并提示原因。
+- **搜索刷新后核对选区。** 排序时保留仍在本页的选择。如果新结果把已选文件挤到了别页，点「查看缺项」核对路径，再决定重新选择还是只保留当前选区。窄窗口会给结果列表留出更多空间。
+- **只重试没复制成功的文件。** 在主窗口按 **F12**。可恢复的复制任务会显示「查看未完成项」。解除文件占用后，只勾选需要重试的项目，已完成的副本会保留。
+- **预览跟随选择。** 桌面或映射组件改选文件后，按 **空格** 在原预览窗口查看新文件。选区没变时保留阅读进度，未保存的编辑会先提示。选中本地图片后按 **F8**，侧边预览响应更快。
+- **整理大目录少等待。** 解散文件夹后，青屿只核对实际移出的项目。修复了桌面翻页后 Shift 多选可能包含上一页文件的问题。
 
 ## 常用操作示例
 
@@ -68,9 +70,9 @@
 2. 此预览版未签名，Windows 可能提示「未知发布者」。可用 PowerShell 运行 `Get-FileHash .\FileSkiff.exe -Algorithm SHA256`，与下方校验值核对。
 3. 首次向导可选择启用青屿桌面、将 `fileskiff` 加入用户 PATH。也可以先跳过，之后点侧栏底部的「设置」或按 **F10**。语言默认跟随系统，支持简体中文、繁体中文、英语、日语和韩语。
 
-**2.0.0-preview.142 · SHA-256**
+**2.0.0-preview.143 · SHA-256**
 
-`bf342dd4adaad6c1bd8fd2aeb8872b3e0cd932f17f70cca59d65d1ea8a831c14`
+`accc307317375c5a89630b1e238ef2ca54beb51ab98559d509dd64875797260b`
 
 ## 文件夹监控
 
@@ -244,7 +246,7 @@ fileskiff --query active --json
 在 Windows x64 安装 [Rust stable MSVC](https://rustup.rs/)、Visual Studio Build Tools 的「使用 C++ 的桌面开发」工作负载及 Windows SDK，在开发者 PowerShell 中运行以下命令。
 
 ```powershell
-git clone --branch v2.0.0-preview.142 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.143 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1

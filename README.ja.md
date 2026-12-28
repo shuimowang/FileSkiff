@@ -2,15 +2,17 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[FileSkiff.exe をダウンロード · Windows x64 · 28.72 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.142/FileSkiff.exe) · [2.0.0-preview.142 リリースノート](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.142) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.142/SHA256SUMS.txt)
+[FileSkiff.exe をダウンロード · Windows x64 · 28.84 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.143/FileSkiff.exe) · [2.0.0-preview.143 リリースノート](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.143) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.143/SHA256SUMS.txt)
 
 FileSkiff は Rust と GPUI で開発した Windows 向けファイルマネージャーです。**Ctrl+F** でファイルを探し、**スペースキー** で中身を確認できます。別々のフォルダーからファイルを集めるときは、**F3** で開く一時リストにドラッグしておき、保存先を決めてからまとめてコピーできます。
 
-## 2.0.0-preview.142 の主な変更
+## 2.0.0-preview.143 の主な変更
 
-- **デスクトップでのプレビュー**　FileSkiff デスクトップまたは割り当てたフォルダーでファイルを選び、**スペースキー** を押すと、プレビューが手前に開きます。ほかのウィンドウに隠れたときや最小化したときも、デスクトップでもう一度スペースキーを押すと同じプレビューを呼び戻せます。読み込み中に別のアプリに切り替えた場合は、そのアプリにフォーカスが残ります。
-- **ファイル選択画面**　「設定 → システム連携 → FileSkiff で選択」をオンにすると、対応するダイアログを早めに検出し、二つの画面が重なって表示されるのを防ぎます。アプリによっては、Windows の「名前を付けて保存」が一瞬表示されることがあります。選択画面で **F12** を押すと、元のダイアログに戻れます。
-- **キャンセル後のフォーカス**　ファイル選択画面を閉じるときに応答しなくなる問題を修正しました。右上の **×**、「キャンセル」、**Esc** のいずれかで閉じると、元のウィンドウが入力を受け付けるまで少し待ってからフォーカスを戻します。別のアプリに切り替えたり、確認画面が表示されたりした場合は処理を中止します。
+- **名前の変更と圧縮の対象を正確に。** 複数の項目を選んで **F2** を押すと、競合件数のクリックまたは **F3** で次の競合へ、**Shift+F3** で前の競合へ移動できます。長いパスでの個別の名前変更と取り消しを修正しました。末尾の空白やピリオドで Windows が別の項目を扱うおそれがあるときは、操作を中止して理由を表示します。
+- **検索結果の変化を確認。** 並べ替えても同じページに残る項目は選択したままです。新しい結果が加わって選択中のファイルが別のページに移ったら、「外れた項目」でパスを確認できます。幅の狭いペインでも結果を見やすくしました。
+- **失敗したコピーだけを再試行。** メイン画面で **F12** を押し、再試行できるコピーの「未完了の項目を確認」を選びます。ファイルを使用中のアプリを閉じ、必要な項目だけを選び直してください。コピー済みのファイルはそのまま残ります。
+- **同じウィンドウで次のファイルをプレビュー。** デスクトップや割り当てたフォルダーで別のファイルを選んで **スペースキー** を押すと、表示が切り替わります。選択が変わらなければ閲覧位置を維持し、未保存の編集があれば確認を求めます。ローカル画像を選択して **F8** を押したときの表示も速くなりました。
+- **大きなフォルダーでの待ち時間を短縮。** フォルダーを解除した後は、移動した項目だけを照合します。デスクトップのページを切り替えた後、Shift キーを使った範囲選択に前のページの項目が含まれる問題も修正しました。
 
 ## よく使う操作の例
 
@@ -68,9 +70,9 @@ FileSkiff の終了後もこの設定は有効です。元の動作に戻すに�
 2. このプレビュー版は**未署名**です。Windows で発行元が不明と表示されることがあります。PowerShell で `Get-FileHash .\FileSkiff.exe -Algorithm SHA256` を実行し、次のハッシュ値と照合できます。
 3. 初回起動時に FileSkiff デスクトップを有効にしたり、`fileskiff` をユーザーの PATH に追加したりできます。どちらも任意です。後からサイドバー下部の「設定」または **F10** で変更できます。表示言語は既定でシステムに従い、日本語、英語、簡体字中国語、繁体字中国語、韓国語に対応しています。
 
-**FileSkiff.exe 2.0.0-preview.142 の SHA-256**
+**FileSkiff.exe 2.0.0-preview.143 の SHA-256**
 
-`bf342dd4adaad6c1bd8fd2aeb8872b3e0cd932f17f70cca59d65d1ea8a831c14`
+`accc307317375c5a89630b1e238ef2ca54beb51ab98559d509dd64875797260b`
 
 ## フォルダー監視
 
@@ -244,7 +246,7 @@ fileskiff --query active --json
 Windows x64 に [Rust stable MSVC](https://rustup.rs/)、Visual Studio Build Tools の「C++ によるデスクトップ開発」ワークロードと Windows SDK をインストールし、開発者用 PowerShell で次のコマンドを実行してください。
 
 ```powershell
-git clone --branch v2.0.0-preview.142 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.143 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1
