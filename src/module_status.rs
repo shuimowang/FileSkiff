@@ -94,6 +94,17 @@ pub(crate) fn surface(host: HWND, child: Option<HWND>) {
     }
 }
 
+pub(crate) fn desktop_window(host: HWND, storage: &Path) -> Option<HWND> {
+    let id = scope(storage);
+    unsafe {
+        if host.is_null() || GetPropW(host, MODULE) as usize != (id | Role::Service as usize) {
+            return None;
+        }
+        let h = GetPropW(host, CANVAS) as HWND;
+        (!h.is_null() && GetPropW(h, MODULE) as usize == (id | Role::Desktop as usize)).then_some(h)
+    }
+}
+
 pub(crate) fn register(hwnd: isize, storage: &Path, role: Role) -> Registration {
     let key = scope(storage);
     SCOPE.store(key, Ordering::Release);

@@ -69,11 +69,28 @@ fn windows(layout: &mut Layout, allowed: &HashSet<&str>) {
         return;
     };
     let mut seen_windows = HashSet::new();
+    let mut weather_count = 0;
     windows.retain_mut(|window| {
         let Some(id) = window["id"].as_str().filter(|id| !id.is_empty()) else {
             return false;
         };
         let id = id.to_owned();
+        if window["kind"] == "weather" {
+            // A weather card is a layout object, never a directory, item,
+            // file operation target, or watch/search root.
+            if crate::weather::Place::from(&window["place"]).is_none()
+                || weather_count >= crate::weather::MAX_PLACES
+                || !seen_windows.insert(id)
+            {
+                return false;
+            }
+            weather_count += 1;
+            window["ids"] = json!([]);
+            if let Some(map) = window.as_object_mut() {
+                map.remove("selectedGroupId");
+            }
+            return true;
+        }
         let mut seen = HashSet::new();
         let Some(ids) = window["ids"].as_array_mut() else {
             return false;
@@ -116,6 +133,12 @@ pub(super) fn normalize(doc: &mut Desktop) {
     let ids = doc.groups.iter().map(|g| g.id.as_str()).collect();
     let layout = &mut doc.desktop.layout;
     windows(layout, &ids);
+    if layout.get("widgetShortcut").is_some_and(|v| {
+        !v.as_str()
+            .is_some_and(|s| crate::widget_shortcut::parse(s).is_ok())
+    }) {
+        layout.remove("widgetShortcut");
+    }
     if layout.get("desktopSize").is_some_and(|v| !size(v)) {
         layout.remove("desktopSize");
     }
@@ -166,7 +189,16 @@ fn retain_other_groups(current: &Layout, patch: &mut Layout, mapped: &HashSet<&s
         return;
     }
     let mut hidden = Layout::new();
-    hidden.insert("windows".into(), Value::Array(existing.clone()));
+    hidden.insert(
+        "windows".into(),
+        Value::Array(
+            existing
+                .iter()
+                .filter(|w| w["kind"] != "weather")
+                .cloned()
+                .collect(),
+        ),
+    );
     windows(&mut hidden, &ids);
     if let Some(Value::Array(old)) = hidden.remove("windows") {
         for w in old {
@@ -184,6 +216,9 @@ fn retain_other_groups(current: &Layout, patch: &mut Layout, mapped: &HashSet<&s
 }
 
 pub(super) fn apply(doc: &mut Desktop, source: &listing::Sources, incoming: &Layout) -> Result<()> {
+    if let Some(value) = incoming.get("widgetShortcut") {
+        crate::widget_shortcut::parse(value.as_str().ok_or_else(invalid)?)?;
+    }
     if incoming.get("desktopSize").is_some_and(|v| !size(v))
         || incoming
             .get("hideOnDoubleClick")
@@ -198,6 +233,18 @@ pub(super) fn apply(doc: &mut Desktop, source: &listing::Sources, incoming: &Lay
     }
     let mut patch = incoming.clone();
     if patch.contains_key("windows") {
+        if let Some(wins) = patch.get("windows").and_then(Value::as_array) {
+            let mut n = 0;
+            for card in wins.iter().filter(|w| w["kind"] == "weather") {
+                n += 1;
+                if n > crate::weather::MAX_PLACES
+                    || crate::weather::Place::from(&card["place"]).is_none()
+                    || !card["ids"].as_array().is_some_and(Vec::is_empty)
+                {
+                    return Err(invalid());
+                }
+            }
+        }
         let mapped = doc
             .groups
             .iter()

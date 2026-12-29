@@ -2,15 +2,41 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[下載 FileSkiff.exe · Windows x64 · 29.13 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.146/FileSkiff.exe) · [2.0.0-preview.146 版本說明](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.146) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.146/SHA256SUMS.txt)
+[下載 FileSkiff.exe · Windows x64 · 29.46 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.149/FileSkiff.exe) · [2.0.0-preview.149 版本說明](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.149) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.149/SHA256SUMS.txt)
 
 青嶼是以 Rust 和 GPUI 開發的 Windows 檔案管理器。按 **Ctrl+F** 尋找檔案，按 **空白鍵** 確認內容，再用 **F3** 開啟暫存欄。先收集散落在各資料夾的檔案，選好目的地後再一起複製。
 
-## 本次更新 · 2.0.0-preview.146
+## 本次更新 · 2.0.0-preview.149
+
+### 不用切換視窗就能加入附件
+
+撰寫郵件時，直接叫出桌面元件即可取得附件。先按 **F10** 啟用「青嶼桌面」，在桌面空白處按右鍵，選擇「新增元件 → 對應資料夾」。回到「青嶼桌面 → 暫時叫出桌面元件」，選擇 **Ctrl+Alt+Space** 或自訂組合鍵。預設未設定快速鍵。
+
+按下快速鍵，選取地圖和指南，一起拖進郵件。拖出檔案後面板會自動收起。只想看一下時，按 **Esc** 即可回到原本的應用程式。按 **Ctrl+Shift+← / →** 可切換元件。
+
+![暫時叫出的面板中已選取地圖和指南，下方顯示選取數量與關閉方式](docs/screenshots/tw-desktop-summon-149.png)
+
+### 對照兩地的天氣
+
+在桌面空白處按右鍵，選擇「新增元件 → 天氣…」。輸入城市或行政區，按 **Enter** 搜尋，核對地點後再按 **Enter**。也可直接輸入經緯度。新元件預設保持展開，需要時可個別開啟「自動摺疊」。
+
+![杭州的逐時預報顯示溫度和降水機率，東京的七天預報顯示每天的高低溫](docs/screenshots/tw-desktop-weather-149.png)
+
+逐時預報可翻頁查看未來 24 小時，切換至七天預報可查看每天的高低溫。青嶼不會以 IP 推測位置。送出地名後才會搜尋，查詢預報時會傳送所選地點的座標。
+
+天氣預報由 [Open-Meteo](https://open-meteo.com/) 提供，地名資料來自 [GeoNames](https://www.geonames.org/)。數值經過四捨五入，時間以當地為準。 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) · [公共 API 使用條款](https://open-meteo.com/en/terms)
+
+### 看清完整檔名
+
+在桌面或元件中的檔案上停留約半秒，即可查看完整檔名、類型、大小、修改時間和所在位置。本機捷徑若能解析，也會顯示目標路徑。若不需要，請關閉「設定 → 檔案與預覽 → 顯示工具提示」。
+
+![游標停在 PDF 上，工具提示顯示完整檔名和所在資料夾](docs/screenshots/tw-desktop-file-tip-149.png)
+
+## 對應資料夾與釘選搜尋
 
 ### 收起桌面元件，逐層瀏覽資料夾
 
-按 **F10**，在「青嶼桌面」啟用桌面。以滑鼠右鍵按一下桌面空白處，選擇「對應資料夾」。元件預設展開。按標題列的向上箭頭，或按兩下標題列空白處，即可為這個元件開啟「自動摺疊」。滑鼠停留時展開，移開後收起。
+按 **F10**，在「青嶼桌面」啟用桌面。以滑鼠右鍵按一下桌面空白處，選擇「新增元件 → 對應資料夾」。元件預設展開。按標題列的向上箭頭，或按兩下標題列空白處，即可為這個元件開啟「自動摺疊」。滑鼠停留時展開，移開後收起。
 
 將檔案拖到「活動」上方稍候，再沿著「春日市集 → 定稿」逐層展開，放開滑鼠就能放入目標資料夾。按 **Esc** 取消。上方收起的「下載」仍會顯示 **+2**，表示有兩個新增項目。
 
@@ -107,9 +133,9 @@
 2. 此預覽版**尚未簽署**，Windows 可能顯示「未知的發行者」。在 PowerShell 執行 `Get-FileHash .\FileSkiff.exe -Algorithm SHA256`，即可與下方的雜湊值比對。
 3. 初次啟動時，可選擇啟用青嶼桌面，或將 `fileskiff` 加入使用者 PATH。之後可按側邊欄底部的「設定」或按 **F10** 調整。語言預設跟隨系統，支援繁體中文、簡體中文、英文、日文和韓文。
 
-**FileSkiff.exe 2.0.0-preview.146 的 SHA-256**
+**FileSkiff.exe 2.0.0-preview.149 的 SHA-256**
 
-`bfe1ed754dc33f00b515436d5b21fd14338f59f3c479f0e6fbf33ce8fb2f255e`
+`ecd4eeeff8ac3c76e922f8e879dd57b0b8a8186a33f08eff61f75da7e9e6a219`
 
 ## 資料夾監看
 
@@ -249,11 +275,11 @@
 
 預覽視窗在最前方時，按 **← / →** 切換檔案，按 **空白鍵** 或 **Esc** 關閉預覽。桌面上原先選取的項目會維持選取狀態。
 
-從「設定 → 青嶼桌面」啟用後，在桌面空白處按右鍵，選擇「對應資料夾」。按 **＋** 新增分頁，拖曳檔案時停留在分頁上即可切換。在青嶼桌面的資料夾間拖曳時，同一磁碟區預設移動，跨磁碟區預設複製。按住 **Ctrl** 複製或 **Shift** 移動。
+從「設定 → 青嶼桌面」啟用後，在桌面空白處按右鍵，選擇「新增元件 → 對應資料夾」。按 **＋** 新增分頁，拖曳檔案時停留在分頁上即可切換。在青嶼桌面的資料夾間拖曳時，同一磁碟區預設移動，跨磁碟區預設複製。按住 **Ctrl** 複製或 **Shift** 移動。
 
 元件會直接顯示實際檔案。關閉分頁只會移除對應，重新命名和刪除則會改動原始檔案。按兩下空白處可隱藏或顯示圖示和元件。選取「恢復 Windows 桌面」後，在桌面空白處或通知區域圖示上按右鍵並選取「恢復青嶼桌面」即可返回。Windows 11 可能需要先選取「顯示其他選項」。
 
-- 每個元件均可從「…」選單切換「自動摺疊」與「滑鼠停留時展開資料夾」。選取資料夾後也可按 **Ctrl+→** 展開。預覽最多 8 層，每層最多 256 項，按浮動清單的標題可開啟完整目錄。
+- 資料夾元件可從「…」選單切換「自動摺疊」與「滑鼠停留時展開資料夾」。選取資料夾後也可按 **Ctrl+→** 展開。預覽最多 8 層，每層最多 256 項，按浮動清單的標題可開啟完整目錄。
 - 對應資料夾中的 **↓** 表示近期有暫存下載檔寫入，**+** 表示新增項目。查看該分頁的內容後標記會消失，也可選「全部標示為已讀」。標記僅在本次執行期間有效。
 - 最多釘選 16 個搜尋，每頁 500 項。儲存的搜尋條件不包含自動建議的模糊結果。清單檢視會顯示來源資料夾。從搜尋元件拖出預設為複製，若要重新命名、剪下或刪除，請先開啟檔案所在位置。
 
@@ -290,7 +316,7 @@ fileskiff --query active --json
 請在 Windows x64 安裝 [Rust stable MSVC](https://rustup.rs/)、Visual Studio Build Tools 的「使用 C++ 的桌面開發」工作負載和 Windows SDK，然後在開發人員 PowerShell 執行以下命令。
 
 ```powershell
-git clone --branch v2.0.0-preview.146 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.149 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1

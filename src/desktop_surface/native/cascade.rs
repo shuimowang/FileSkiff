@@ -178,6 +178,12 @@ impl Cascade {
         };
         self.levels.get(self.find(*n)?)?.picked(*index)
     }
+    pub(super) fn hovered_item(&self, h: &Hit) -> Option<&Value> {
+        let Hit::Branch(_, token, Some(i)) = h else {
+            return None;
+        };
+        self.levels.get(self.find(*token)?)?.items.get(*i)
+    }
     pub(super) fn destination(&self, h: &Hit) -> Option<String> {
         let Hit::Branch(_, n, index) = h else {
             return None;
@@ -252,7 +258,7 @@ impl Scene {
             }
         }
     }
-    fn open_branch(&mut self, hit: Hit, keyboard: bool) {
+    pub(super) fn open_branch(&mut self, hit: Hit, keyboard: bool) {
         if self
             .waiting
             .values()

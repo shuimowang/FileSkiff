@@ -2,15 +2,41 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[Download FileSkiff.exe · Windows x64 · 29.13 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.146/FileSkiff.exe) · [2.0.0-preview.146 release notes](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.146) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.146/SHA256SUMS.txt)
+[Download FileSkiff.exe · Windows x64 · 29.46 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.149/FileSkiff.exe) · [2.0.0-preview.149 release notes](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.149) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.149/SHA256SUMS.txt)
 
 FileSkiff is a Windows file manager built with Rust and GPUI. Find a file with **Ctrl+F**, press **Space** to check its contents, then drag it onto the **F3** shelf. Collect files from several folders before choosing where to copy them.
 
-## What’s new in 2.0.0-preview.146
+## What’s new in 2.0.0-preview.149
+
+### Grab attachments without leaving a draft
+
+Press **F10** and enable **FileSkiff Desktop**. Right-click the desktop and choose **Add widget → Map folder**. Back in **FileSkiff Desktop → Bring widgets to the front**, choose **Ctrl+Alt+Space** or record another shortcut. No key is assigned by default.
+
+While composing an email, press your shortcut, select the map and guide, and drag them into the message. The panel closes after you drag the files out. Press **Esc** to return without dragging or **Ctrl+Shift+← / →** to switch widgets.
+
+![The temporary panel shows a map and guide selected, with a count and Esc hint in the footer](docs/screenshots/en-desktop-summon-149.png)
+
+### Compare the weather in two places
+
+Right-click the desktop and choose **Add widget → Weather…**. Enter a town or district, press **Enter** to search, check the region and press **Enter** again. You can also enter coordinates. Each new widget stays expanded until you enable **Auto-collapse** for it.
+
+![Hangzhou shows hourly temperatures and precipitation chances alongside Tokyo’s seven-day forecast](docs/screenshots/en-desktop-weather-149.png)
+
+Page through the next 24 hours or switch to the seven-day outlook for daily highs and lows. FileSkiff only looks up a place name when you submit it. Forecast requests send the coordinates you choose. FileSkiff does not infer your location from your IP address.
+
+Forecasts by [Open-Meteo](https://open-meteo.com/), place names by [GeoNames](https://www.geonames.org/). Values are rounded and times are local to the forecast location. [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) · [Public API terms](https://open-meteo.com/en/terms)
+
+### Read a long filename before opening it
+
+Rest the pointer on a file on the desktop or in a widget for half a second. The tooltip shows its full name, type, size, modification time and location. Local shortcuts also show their target when available. To turn this off, clear **Settings → Files & preview → Show tooltips**.
+
+![A tooltip reveals the complete name and folder of a PDF whose label is shortened](docs/screenshots/en-desktop-file-tip-149.png)
+
+## Mapped folders and pinned searches
 
 ### Collapse a desktop widget and browse nested folders
 
-Press **F10**, enable **FileSkiff Desktop**, then right-click an empty part of the desktop and choose **Map folder**. Widgets start expanded. Click the up arrow or double-click a blank spot on a widget’s title bar to turn on **Auto-collapse** for that widget. Hover over the title to expand it and move away to collapse it.
+Press **F10**, enable **FileSkiff Desktop**, then right-click an empty part of the desktop and choose **Add widget → Map folder**. Widgets start expanded. Click the up arrow or double-click a blank spot on a widget’s title bar to turn on **Auto-collapse** for that widget. Hover over the title to expand it and move away to collapse it.
 
 To file a document, drag it over **Events**, pause, then follow **Spring Fair → Final**. Release to drop it there or press **Esc** to cancel. The collapsed Downloads widget above still shows **+2** for two new items.
 
@@ -107,9 +133,9 @@ To browse an archive on double-click, choose FileSkiff for its format in **Windo
 2. This preview build is **unsigned**. Windows may identify the publisher as unknown. Run `Get-FileHash .\FileSkiff.exe -Algorithm SHA256` in PowerShell and compare the result with the checksum below.
 3. The first-run wizard offers FileSkiff Desktop and a `fileskiff` command on your user PATH. Both are optional. Open Settings at the bottom of the sidebar or press **F10** to revisit them. The interface follows Windows by default and supports English, Simplified Chinese, Traditional Chinese, Japanese and Korean.
 
-**SHA-256 for FileSkiff.exe · 2.0.0-preview.146**
+**SHA-256 for FileSkiff.exe · 2.0.0-preview.149**
 
-`bfe1ed754dc33f00b515436d5b21fd14338f59f3c479f0e6fbf33ce8fb2f255e`
+`ecd4eeeff8ac3c76e922f8e879dd57b0b8a8186a33f08eff61f75da7e9e6a219`
 
 ## Folder monitoring
 
@@ -249,11 +275,11 @@ Totals use logical file lengths, including hidden files. Disk space actually use
 
 With the preview in front, use **← / →** to browse files. Press **Space** or **Esc** to close it and keep your desktop selection.
 
-Enable **Settings → FileSkiff Desktop**, right-click an empty area of the desktop and choose **Map folder**. Use **+** to add a tab. While dragging files, hover over a tab to switch folders. On the desktop, dragging between folders moves on the same volume and copies across volumes. Hold **Ctrl** to copy or **Shift** to move.
+Enable **Settings → FileSkiff Desktop**, right-click an empty area of the desktop and choose **Add widget → Map folder**. Use **+** to add a tab. While dragging files, hover over a tab to switch folders. On the desktop, dragging between folders moves on the same volume and copies across volumes. Hold **Ctrl** to copy or **Shift** to move.
 
 Mapped folders show real files. Closing a tab removes its mapping. Renaming or deleting an item changes the original. Double-click empty space to hide or show desktop icons and widgets. After choosing **Restore Windows desktop**, right-click the desktop or tray icon and select **Restore FileSkiff desktop** to return. On Windows 11, look under **Show more options**.
 
-- Set **Auto-collapse** and **Expand folders on hover** independently in each widget’s **…** menu. You can also select a folder and press **Ctrl+→**. Cascading lists show up to eight levels and 256 entries per level. Click a list header to open the full folder.
+- For mapped folders, set **Auto-collapse** and **Expand folders on hover** independently in each widget’s **…** menu. You can also select a folder and press **Ctrl+→**. Cascading lists show up to eight levels and 256 entries per level. Click a list header to open the full folder.
 - In mapped folders, **↓** marks recent writes to temporary downloads. **+** counts new arrivals. View the tab’s contents to clear its markers or choose **Mark all as read**. Markers last for the current session.
 - Pin up to 16 searches with 500 items per page. Each widget uses the saved criteria and excludes automatic fuzzy suggestions. List view shows each item’s parent folder. Dragging out of a search widget copies by default. Open the file location first to rename, cut or delete an item.
 
@@ -290,7 +316,7 @@ Closing the last window leaves FileSkiff in the tray so monitoring can continue.
 On Windows x64, install [stable Rust with the MSVC toolchain](https://rustup.rs/), the Visual Studio Build Tools **Desktop development with C++** workload and the Windows SDK. Run these commands in Developer PowerShell.
 
 ```powershell
-git clone --branch v2.0.0-preview.146 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.149 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1

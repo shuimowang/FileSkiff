@@ -25,6 +25,9 @@ enum Action {
     Recycle,
     Properties,
     Map,
+    Weather,
+    Location,
+    Source,
     Toggle,
     Previous,
     Next,
@@ -74,6 +77,9 @@ impl Action {
             Self::Recycle | Self::Empty => "\u{e74d}",
             Self::Properties => "\u{e946}",
             Self::Map => "\u{e8b7}",
+            Self::Weather => "\u{e706}",
+            Self::Location => "\u{e707}",
+            Self::Source => "\u{e774}",
             Self::Toggle => "\u{e7b3}",
             Self::Previous | Self::Back => "\u{e76b}",
             Self::Next | Self::Forward => "\u{e76c}",
@@ -321,22 +327,7 @@ fn appearance(spec: &Value, list: &mut Vec<Action>) -> Option<Popup> {
         }
         menu.group(t("间距", "Spacing"), "\u{e8fd}", Some(sub));
     }
-    if let Some(mut sub) = Popup::new() {
-        let current = (spec["opacity"].as_f64().unwrap_or(0.32) * 100.).round() as u32;
-        let mut options = vec![10, 20, 32, 40, 50, 60, 75, 90, 100];
-        if !options.contains(&current) && (10..=100).contains(&current) {
-            options.push(current);
-            options.sort_unstable();
-        }
-        for n in options {
-            sub.add(list, &format!("{n}%"), Action::Opacity(n), current == n);
-        }
-        menu.group(
-            t("背景不透明度", "Background opacity"),
-            "\u{e706}",
-            Some(sub),
-        );
-    }
+    opacity(&mut menu, spec, list);
     menu.line();
     menu.add(list, t("组件名称", "Widget name"), Action::Title, false);
     menu.add(
@@ -360,10 +351,36 @@ fn appearance(spec: &Value, list: &mut Vec<Action>) -> Option<Popup> {
     );
     Some(menu)
 }
+fn opacity(menu: &mut Popup, spec: &Value, list: &mut Vec<Action>) {
+    if let Some(mut sub) = Popup::new() {
+        let current = (spec["opacity"].as_f64().unwrap_or(0.32) * 100.).round() as u32;
+        let mut options = vec![10, 20, 32, 40, 50, 60, 75, 90, 100];
+        if !options.contains(&current) && (10..=100).contains(&current) {
+            options.push(current);
+            options.sort_unstable();
+        }
+        for n in options {
+            sub.add(list, &format!("{n}%"), Action::Opacity(n), current == n);
+        }
+        menu.group(
+            t("背景不透明度", "Background opacity"),
+            "\u{e706}",
+            Some(sub),
+        );
+    }
+}
 
 fn desktop_menu(s: &Scene, list: &mut Vec<Action>) -> Option<Popup> {
     let mut menu = Popup::new()?;
-    menu.add(list, t("映射文件夹", "Map folder"), Action::Map, false);
+    let mut widgets = Popup::new()?;
+    widgets.add(
+        list,
+        &format!("{}…", t("映射文件夹", "Map folder")),
+        Action::Map,
+        false,
+    );
+    widgets.add(list, t("天气…", "Weather…"), Action::Weather, false);
+    menu.group(t("添加组件", "Add widget"), "\u{e710}", Some(widgets));
     menu.add(
         list,
         if s.hidden() {
@@ -423,6 +440,49 @@ fn window_menu(
     let spec = s.spec(id);
     let ids = array(&spec["ids"]);
     let mut menu = Popup::new()?;
+    if crate::weather::is_widget(spec) {
+        menu.add(
+            list,
+            t("更换城市…", "Change location…"),
+            Action::Location,
+            false,
+        );
+        menu.add(
+            list,
+            &format!("{}\tF5", t("刷新", "Refresh")),
+            Action::Refresh,
+            false,
+        );
+        menu.line();
+        menu.add(
+            list,
+            t("自动折叠", "Auto-collapse"),
+            Action::AutoFold,
+            spec["autoFold"] == true,
+        );
+        menu.add(
+            list,
+            t("锁定位置和大小", "Lock position and size"),
+            Action::ToggleLock,
+            spec["windowLocked"] == true,
+        );
+        opacity(&mut menu, spec, list);
+        menu.add(
+            list,
+            t("重置排列", "Reset layout"),
+            Action::ResetWindow,
+            false,
+        );
+        menu.line();
+        menu.add(list, crate::weather::PROVIDER.name(), Action::Source, false);
+        menu.add(
+            list,
+            t("移除天气组件", "Remove weather widget"),
+            Action::Close,
+            false,
+        );
+        return Some(menu);
+    }
     menu.add(
         list,
         t("自动折叠", "Auto-collapse"),
@@ -684,6 +744,14 @@ impl Scene {
             Action::Paste => {
                 self.paste(&path);
             }
+            Action::Weather => self.choose_weather(""),
+            Action::Location => self.choose_weather(win),
+            Action::Source => {
+                self.weather_tool(win, "source");
+            }
+            Action::Refresh if crate::weather::is_widget(spec) => {
+                self.weather_tool(win, "refresh");
+            }
             Action::Refresh => {
                 self.refresh_icons();
             }
@@ -796,6 +864,17 @@ impl Scene {
         }
     }
     pub(super) fn tool(&mut self, win: &str, name: &str) {
+        if self.weather_tool(win, name) {
+            return;
+        }
+        if self.visit.is_some() {
+            match name {
+                "close" => return self.dismiss_visit(true),
+                "back-widget" | "next-widget" => return self.switch_widget(name == "next-widget"),
+                "search" | "clear" | "prev" | "next" | "refresh" | "next-page" | "prev-page" => {}
+                _ => return,
+            }
+        }
         match name {
             "fold" => self.toggle_fold(win),
             "refresh" => self.refresh_icons(),
@@ -1057,6 +1136,7 @@ mod tests {
     #[test]
     fn desktop_icons_and_view_header_have_visible_ink_at_each_dpi() {
         use windows_sys::Win32::Graphics::Gdi::{BITMAP, GetObjectW};
+        use windows_sys::Win32::UI::WindowsAndMessaging::{GetMenuItemCount, GetSubMenu};
         let (tx, _rx) = std::sync::mpsc::sync_channel(4);
         let scene = Scene::new(tx, true, 0, None);
         for edge in [16, 20, 24, 32] {
@@ -1070,9 +1150,23 @@ mod tests {
                         .count(),
                     8
                 );
+                let widgets = unsafe { GetSubMenu(menu.handle, 0) };
+                assert!(!widgets.is_null());
+                assert_eq!(unsafe { GetMenuItemCount(widgets) }, 2);
+                assert!(matches!(
+                    commands.as_slice(),
+                    [Action::Map, Action::Weather, ..]
+                ));
+                assert_eq!(
+                    menu.symbols
+                        .iter()
+                        .filter(|(h, _, _)| *h == widgets)
+                        .count(),
+                    2
+                );
                 menu.decorate(edge, glyph_color(dark, false, 0));
-                // Eight visible items, plus Reset in the View submenu.
-                assert_eq!(menu.bitmaps.len(), 9);
+                // Eight visible entries, Map folder and Weather, plus Reset.
+                assert_eq!(menu.bitmaps.len(), 11);
                 for glyph in &menu.bitmaps {
                     let mut bitmap = BITMAP::default();
                     let n = size_of::<BITMAP>() as i32;

@@ -64,6 +64,7 @@ enum Kind {
     Recent,
     Shelf,
     DesktopLayout,
+    WeatherCache,
     CopyLog,
     LegacyBinary,
     Database,
@@ -150,6 +151,7 @@ fn kind(parent: Dir, name: &str) -> Option<Kind> {
         (Rust | Scoped, crate::recent::FILE_NAME) => Kind::Recent,
         (Rust | Scoped, crate::shelf::FILE_NAME) => Kind::Shelf,
         (Rust | Scoped, crate::desktop_data::FILE_NAME) => Kind::DesktopLayout,
+        (Rust | Scoped, crate::weather::cache::NAME) => Kind::WeatherCache,
         (Rust | Scoped, s) if crate::copy_log::is_name(s) => Kind::CopyLog,
         (Compatibility, "Qingyu.Compatibility.exe") => Kind::LegacyBinary,
         (Root | ScopedLegacy, "folder-monitors.xml") => Kind::Monitors,
@@ -192,6 +194,7 @@ fn recognizable(kind: Kind, path: &Path, file: &File, len: u64) -> bool {
             Recent => return Some(crate::recent::owns(file)),
             Shelf => return Some(crate::shelf::owns(file)),
             DesktopLayout => return Some(crate::desktop_data::owns(file)),
+            WeatherCache => return Some(crate::weather::cache::owns(file)),
             LegacyBinary => {
                 if len != 75_034_112 {
                     return None;

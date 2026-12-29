@@ -108,10 +108,18 @@ fn suffix(row: &Row) -> &str {
 // No shell lookups on the render path, including unmounted search results.
 // Showing a type must still work when the extension is hidden in the name.
 pub(super) fn type_name(row: &Row) -> String {
-    if row.dir {
+    type_label(&row.name, row.dir)
+}
+
+pub(super) fn type_label(name: &str, directory: bool) -> String {
+    if directory {
         return t("文件夹", "Folder").into();
     }
-    let ext = suffix(row).to_uppercase();
+    let ext = Path::new(name)
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or_default()
+        .to_uppercase();
     match ext.as_str() {
         "" => t("文件", "File").into(),
         "LNK" => t("快捷方式", "Shortcut").into(),

@@ -31,7 +31,9 @@ impl Reveal {
 
 impl Scene {
     pub(super) fn folded(&self, win: &str) -> bool {
-        self.spec(win)["autoFold"] == true && !self.views.get(win).is_some_and(|v| v.reveal.open)
+        self.visit.is_none()
+            && self.spec(win)["autoFold"] == true
+            && !self.views.get(win).is_some_and(|v| v.reveal.open)
     }
     pub(super) fn full_bounds(&self, id: &str) -> Option<Rect> {
         let spec = self.spec(id);
@@ -92,6 +94,9 @@ impl Scene {
         self.views.values().filter_map(|v| v.reveal.deadline).min()
     }
     pub(super) fn tick_fold(&mut self, now: Instant) {
+        if self.visit.is_some() {
+            return;
+        }
         let hit = if self.foreign || self.dragging {
             self.drop.as_ref()
         } else {

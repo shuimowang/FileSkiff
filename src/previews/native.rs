@@ -274,12 +274,20 @@ pub(super) fn decode_image(bytes: &[u8], edge: u32, page: u32) -> Result<Decoded
 }
 
 pub fn shortcut(path: &Path) -> Result<Value, String> {
-    read_shortcut(path).map_err(
+    read_shortcut(path, false).map_err(
         |e| crate::i18n::fmt!("无法读取快捷方式：{e}", "Could not read the shortcut: {e}"; e),
     )
 }
 
-fn read_shortcut(path: &Path) -> windows::core::Result<Value> {
+pub(crate) fn shortcut_target(path: &Path) -> Option<String> {
+    let value = read_shortcut(path, true).ok()?;
+    value
+        .as_str()
+        .filter(|v| !v.trim().is_empty() && !v.chars().any(char::is_control))
+        .map(str::to_owned)
+}
+
+fn read_shortcut(path: &Path, target_only: bool) -> windows::core::Result<Value> {
     let _apartment = Apartment::open()?;
     // Load and read metadata without resolving, opening or running the target.
     unsafe {
@@ -293,7 +301,14 @@ fn read_shortcut(path: &Path) -> windows::core::Result<Value> {
             .GetPath(&mut buffer, std::ptr::null_mut(), SLGP_RAWPATH.0 as u32)
             .is_ok()
         {
+            if target_only {
+                let len = buffer.iter().position(|c| *c == 0).unwrap_or(buffer.len());
+                return Ok(Value::String(String::from_utf16_lossy(&buffer[..len])));
+            }
             add_property(&mut properties, "target", t("目标", "Target"), &buffer);
+        }
+        if target_only {
+            return Ok(Value::Null);
         }
         buffer.fill(0);
         if link.GetArguments(&mut buffer).is_ok() {

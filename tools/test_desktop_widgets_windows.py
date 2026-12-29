@@ -63,11 +63,25 @@ class WidgetDesktop(qa.Desktop):
         return self.wait_frame(lambda f: f["depth"] == depth
                                and f["hits"][-1]["kind"] == "child", f"hover level {depth}")
 
+    def check_item_tip(self, item, suffix):
+        before = self.frame()
+        self.point(item)
+        shown = self.wait_frame(lambda f: f["tooltip"], "file hover")
+        tip = shown["tooltip"]
+        assert tip["name"].endswith(suffix) and len(tip["rows"]) >= 2
+        x, y = center(item)
+        assert not (tip["x"] <= x < tip["x"]+tip["w"] and tip["y"] <= y < tip["y"]+tip["h"])
+        assert shown["selected"] == before["selected"]
+        assert shown["revision"] == before["revision"]
+        self.leave()
+        self.wait_frame(lambda f: f["tooltip"] is None, "dismiss item tip")
+
 
 def folders(desktop, source, branch, incoming):
     widget = lambda f: f["windows"][0]
     first = desktop.frame()
     assert not widget(first)["folded"] and not widget(first)["new"]
+    desktop.check_item_tip(hit(first, "item", id=key(source)), source.name)
     desktop.click(hit(first, "tool", tool="fold"))
     desktop.leave()
     rolled = desktop.wait_frame(lambda f: widget(f)["folded"], "fold")
@@ -94,7 +108,8 @@ def folders(desktop, source, branch, incoming):
     level = desktop.popup(1)
     (incoming / "independent.txt").write_text("another tab", encoding="utf8")
     time.sleep(.55)
-    assert desktop.frame()["depth"] == 1
+    hovering = desktop.frame()
+    assert hovering["depth"] == 1 and hovering["tooltip"] is None
     desktop.point(hit(level, "child"))
     desktop.popup(2)
     desktop.escape()
@@ -141,6 +156,8 @@ def live_search(desktop, scope, store):
 
     first = ready(500)
     assert first["pins"][0]["more"]
+    desktop.check_item_tip(next(item for item in first["hits"]
+                                if item["kind"] == "item" and item["window"]), ".png")
     desktop.click(hit(first, "tool", tool="next-page"))
     page = ready(3)
     assert not page["pins"][0]["more"]

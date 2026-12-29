@@ -307,6 +307,11 @@ impl Settings {
         cx.emit(Event::Close);
     }
     pub(super) fn key(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
+        if self.page == "desktop" && self.system.update(cx, |s, cx| s.widget_key(e, cx)) {
+            cx.stop_propagation();
+            w.prevent_default();
+            return;
+        }
         if self.page == "shortcuts" && self.shortcuts.update(cx, |s, cx| s.key(e, w, cx)) {
             cx.stop_propagation();
             w.prevent_default();
@@ -534,8 +539,8 @@ impl Settings {
                         o.tips,
                         t("显示悬停提示", "Show tooltips"),
                         t(
-                            "鼠标停在项目上时查看完整路径。",
-                            "Hover over an item to see its full path.",
+                            "在窗口或桌面组件中悬停文件，查看完整名称、大小、修改时间和位置。",
+                            "Pause over a file in a window or desktop widget to see its name, size, date and location.",
                         ),
                         p,
                         cx,

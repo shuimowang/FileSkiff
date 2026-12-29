@@ -134,6 +134,9 @@ impl Scene {
     fn tool_hint(&self, win: &str, key: &str, anchor: Rect, screen: Monitor) -> Option<Layer> {
         let pin = self.pin(self.active(win));
         let text = match key {
+            "back-widget" => t("上一个组件", "Previous widget"),
+            "next-widget" => t("下一个组件", "Next widget"),
+            "close" if self.visit.is_some() => t("收起", "Dismiss"),
             "fold" if self.spec(win)["autoFold"] == true => t("保持展开", "Keep expanded"),
             "fold" => t("自动折叠", "Auto-collapse"),
             "next-page" => t("下一页", "Next page"),
@@ -146,12 +149,26 @@ impl Scene {
             "settings" => t("布局与外观", "Layout and appearance"),
             "add" => t("添加文件夹标签页", "Add folder tab"),
             "refresh" => t("刷新", "Refresh"),
+            "source" => t("查看天气数据来源", "View weather data source"),
+            "location" => t("更换城市", "Change location"),
+            "hourly" => t("逐小时预报", "Hourly forecast"),
+            "daily" => t("七天预报", "7-day forecast"),
+            "weather-prev" => t("上一个时段", "Previous hours"),
+            "weather-next" => t("下一个时段", "Next hours"),
             _ => return None,
         };
         let key = match key {
+            "back-widget" => "Ctrl+Shift+←",
+            "next-widget" => "Ctrl+Shift+→",
+            "close" if self.visit.is_some() => "Esc",
             "next-page" => "Ctrl+PgDn",
             "prev-page" => "Ctrl+PgUp",
             "refresh" => "F5",
+            "source" => "Ctrl+Enter",
+            "daily" => "→",
+            "weather-prev" => "PgUp",
+            "weather-next" => "PgDn",
+            "hourly" => "←",
             "search" => "Ctrl+F",
             _ => "",
         };
@@ -184,7 +201,11 @@ impl Scene {
         Some(Layer::new(r.x, r.y, p.finish(), true))
     }
     pub(super) fn paint(&mut self, canvas: &Canvas) -> Result<()> {
+        if self.visit.as_ref().is_some_and(|v| v.board.is_empty()) {
+            return self.empty_visit(canvas);
+        }
         if self.hidden() || self.screens.is_empty() || self.data.is_null() {
+            self.cancel_item_tip();
             canvas.paint_native(vec![], 0, 0, 0, None)?;
             self.tiles.clear();
             for v in self.views.values_mut() {
@@ -204,14 +225,20 @@ impl Scene {
             .map(|g| (strval(g, "id"), g))
             .collect();
         let desktop = groups.get(DESK).copied().unwrap_or(&Value::Null);
-        let loose = array(&desktop["items"]);
+        let loose = if self.visit.is_none() {
+            array(&desktop["items"])
+        } else {
+            &[]
+        };
         let files: HashMap<&str, &Value> = loose
             .iter()
             .map(|item| (strval(item, "id"), item))
             .collect();
         let mut ids = Vec::with_capacity(loose.len() + 1);
         ids.extend(loose.iter().map(|i| strval(i, "id").to_owned()));
-        ids.push(BIN.into());
+        if self.visit.is_none() {
+            ids.push(BIN.into())
+        }
         let grid = Grid::new(&self.screens, ids, &layout["spots"], size, self.page);
         let mut layers = Vec::with_capacity(grid.assigned.len() + self.views.len() + 2);
         let mut hits = Vec::with_capacity(grid.assigned.len());
@@ -265,7 +292,7 @@ impl Scene {
         let mut board_resolved = 0;
         for spec in array(&layout["windows"]) {
             let id = strval(spec, "id");
-            if id.is_empty() {
+            if id.is_empty() || self.visit.as_ref().is_some_and(|v| v.board != id) {
                 continue;
             }
             let (bounds, scale) = self.panel_bounds(spec);
@@ -279,25 +306,38 @@ impl Scene {
                     .iter()
                     .filter_map(|v| groups.get(v.as_str()?).copied())
                     .collect();
-                if members.is_empty() {
+                let weather = crate::weather::point(spec);
+                if members.is_empty() && weather.is_none() {
                     continue;
                 }
                 let style = self.effective_spec(spec);
                 let v = self.views.entry(id.into()).or_default();
-                let out = board::render(
-                    &style,
-                    &members,
-                    bounds,
-                    scale,
-                    strval(spec, "selectedGroupId"),
-                    v.scroll,
-                    &v.query,
-                    &self.selected,
-                    self.hover.as_ref(),
-                    self.drop.as_ref(),
-                    &self.icons.images,
-                    &self.activity,
-                )
+                let out = if let Some(key) = weather {
+                    board::render_weather(
+                        &style,
+                        bounds,
+                        scale,
+                        self.hover.as_ref(),
+                        self.weather.state(key),
+                        (v.weather_daily, v.weather_page),
+                        &self.activity,
+                    )
+                } else {
+                    board::render(
+                        &style,
+                        &members,
+                        bounds,
+                        scale,
+                        strval(&style, "selectedGroupId"),
+                        v.scroll,
+                        &v.query,
+                        &self.selected,
+                        self.hover.as_ref(),
+                        self.drop.as_ref(),
+                        &self.icons.images,
+                        &self.activity,
+                    )
+                }
                 .ok_or_else(msg_error)?;
                 if bounds.h > board::header_height(scale) {
                     v.scroll = v.scroll.clamp(0, out.max_scroll);
@@ -324,6 +364,9 @@ impl Scene {
             .find(|s| s.area.contains(self.mouse.0, self.mouse.1))
             .copied()
             .unwrap_or(self.screens[0]);
+        if let Some(layer) = self.item_tip_layer(&hits, screen) {
+            layers.push(layer);
+        }
         if let Some(h @ Hit::Tool(win, tool)) = self.hover.as_ref()
             && self.hint_at.is_none()
             && !self.dragging
@@ -367,9 +410,11 @@ impl Scene {
             .band
             .map(|r| [r.x, r.y, r.x.saturating_add(r.w), r.y.saturating_add(r.h)]);
         canvas.paint_native(layers, board_items, board_resolved, resolved, band)?;
-        self.page = grid.page;
-        self.grid = grid;
-        self.tiles = cache;
+        if self.visit.is_none() {
+            self.page = grid.page;
+            self.grid = grid;
+            self.tiles = cache;
+        }
         self.hits = hits;
         self.board_items = board_items;
         self.board_resolved = board_resolved;

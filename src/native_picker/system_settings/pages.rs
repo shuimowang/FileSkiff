@@ -189,8 +189,11 @@ impl SystemSettings {
                 d.child(self.retry("retry-desktop", t("重试", "Retry"), p, cx))
             })
             .child(self.standby_switch("desktop", name, p, cx));
-        let main = card(p).child(row(name, hint, "\u{e91b}", controls, p));
         let can_edit = self.can_edit() && layout["revision"].is_u64() && !self.state.busy();
+        let main = card(p)
+            .child(row(name, hint, "\u{e91b}", controls, p))
+            .child(separator(p))
+            .child(self.widget_shortcut(on && can_edit, p, cx));
         let patch = |key: &str, value: Value| {
             Change::Layout(json!({"action":"set","revision":layout["revision"],(key):value}))
         };
@@ -289,8 +292,8 @@ impl SystemSettings {
                     .child(sizes),
             );
         let tip=div().flex().items_start().gap_2().child(glyph("\u{e8b7}").text_color(p.active))
-            .child(note(t("右键桌面空白处映射文件夹。在组件的「…」菜单中设置自动折叠、悬停展开和新文件标记。在全盘搜索中点「固定到桌面」可保存搜索条件。",
-                "Right-click the desktop to map a folder. In a widget’s More menu, choose auto-collapse, folder previews on hover and new item highlights. In Search, use Pin to desktop to save the filters."),p).min_w_0().flex_1());
+            .child(note(t("右键桌面空白处，选择「添加组件」来映射文件夹或查看天气。在组件的「…」菜单中设置自动折叠。在全盘搜索中点「固定到桌面」可保存搜索条件。",
+                "Right-click the desktop and choose Add widget to map a folder or check the weather. Use the widget’s More menu for auto-collapse. In Search, use Pin to desktop to save filters."),p).min_w_0().flex_1());
         div()
             .flex()
             .flex_col()

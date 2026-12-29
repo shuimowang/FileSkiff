@@ -10,6 +10,7 @@ use gpui_component::{Disableable, switch::Switch};
 mod indexing;
 mod pages;
 mod registration;
+mod summon;
 use registration::{Choices, Editors};
 type WindowIndex = std::sync::Weak<OnceLock<crate::index::IndexService>>;
 
@@ -319,6 +320,8 @@ impl Services {
 pub(super) struct HelpTopic(pub(super) &'static str);
 impl EventEmitter<HelpTopic> for SystemSettings {}
 pub(super) struct SystemSettings {
+    capturing_widget: bool,
+    widget_error: Option<String>,
     focus_rows: super::settings::FocusRows,
     copied: Option<&'static str>,
     services: Services,
@@ -354,6 +357,8 @@ impl SystemSettings {
         })
         .detach();
         Self {
+            capturing_widget: false,
+            widget_error: None,
             focus_rows,
             services: Services {
                 storage,
@@ -399,6 +404,8 @@ impl SystemSettings {
             self.state = Snapshot::default();
         }
         self.page = page;
+        self.capturing_widget = false;
+        self.widget_error = None;
         self.copied = None;
         self.dark = dark;
         self.message.clear();
@@ -432,6 +439,10 @@ impl SystemSettings {
         }
         let page = self.page;
         let services = self.services.clone();
+        self.capturing_widget = false;
+        self.widget_error = None;
+        let widget_change =
+            matches!(&change,Some(Change::Layout(args)) if args.get("widgetShortcut").is_some());
         self.editors.saving = matches!(change, Some(Change::Choices { .. }));
         self.writing = change.is_some();
         self.loading = !self.writing;
@@ -462,13 +473,18 @@ impl SystemSettings {
                 s.message = failure
                     .filter(|error| !state.issues.contains(error))
                     .unwrap_or_default();
+                if widget_change && !s.message.is_empty() {
+                    s.widget_error = Some(std::mem::take(&mut s.message));
+                }
                 s.editors.observe(&state.shell);
                 s.state = state;
                 cx.notify();
                 if s.page == Section::Indexing && s.state.index["building"] == true {
                     s.observe_index(serial, cx);
                 }
-                if s.page == Section::Desktop && s.state.busy() {
+                if s.page == Section::Desktop
+                    && (s.state.busy() || (widget_change && s.widget_error.is_none()))
+                {
                     cx.spawn(async move |weak, cx| {
                         cx.background_executor()
                             .timer(Duration::from_millis(420))

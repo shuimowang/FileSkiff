@@ -489,7 +489,7 @@ impl Profile {
             }
         }
     }
-    pub(crate) fn language_changed(&self) {
+    pub(crate) fn display_preferences_changed(&self) {
         let h = self.window();
         if !h.is_null() && Self::owner(h) {
             unsafe {
@@ -507,6 +507,7 @@ impl Profile {
         // reconfiguring standby just to inspect the desktop layout.
         let _lock = self.lock()?;
         let (raw, current) = self.read()?;
+        let desk = crate::module_status::desktop_window(self.window(), &self.storage);
         if args["action"] == "set" {
             if !crate::window_context::ordinary_client() {
                 return Err(unavailable());
@@ -519,8 +520,33 @@ impl Profile {
             {
                 return Err(other_copy());
             }
+            if let Some(text) = args["widgetShortcut"].as_str()
+                && !text.is_empty()
+                && desk.and_then(|h| crate::widget_shortcut::reported(h, text)) != Some(true)
+            {
+                crate::widget_shortcut::available(text)?;
+            }
         }
-        crate::desktop_data::preferences(&self.storage, args)
+        let mut state = crate::desktop_data::preferences(&self.storage, args)?;
+        if let Some(window) = desk {
+            if args.get("widgetShortcut").is_some() {
+                unsafe {
+                    windows_sys::Win32::UI::WindowsAndMessaging::PostMessageW(
+                        window,
+                        surface::RELOAD,
+                        0,
+                        0,
+                    );
+                }
+            }
+            if let Some(active) = state["widgetShortcut"]
+                .as_str()
+                .and_then(|key| crate::widget_shortcut::reported(window, key))
+            {
+                state["shortcutRegistered"] = active.into();
+            }
+        }
+        Ok(state)
     }
     pub(crate) fn request(&self, a: &Value) -> Result<Value> {
         let _lock = self.lock()?;

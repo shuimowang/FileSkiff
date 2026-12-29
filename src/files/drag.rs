@@ -201,19 +201,32 @@ impl Prepared {
     /// Call on the original OLE-initialized thread, outside any borrowed
     /// GPUI window or entity. Never re-create a mouse press on late delivery.
     pub(crate) fn start(self, hwnd: isize) -> Result<(), String> {
+        self.start_with(hwnd, || {}).map(drop)
+    }
+    // Dismiss a transient source only after the data object is ready and
+    // capture has been released. Keep the HWND alive until OLE returns.
+    pub(crate) fn start_with(
+        self,
+        hwnd: isize,
+        before_drag: impl FnOnce(),
+    ) -> Result<bool, String> {
         if active() || !held(hwnd) {
-            return Ok(());
+            return Ok(false);
         }
         let object = data_object(&self.bytes)?;
         if !held(hwnd) {
-            return Ok(());
+            return Ok(false);
         }
         SOURCE.set(hwnd);
         let _guard = SourceGuard;
         // Another application may have become foreground during the drag.
         // Ownership of the captured gesture, not focus, authorizes handoff.
         if unsafe { ReleaseCapture() } == 0 || !pressed() {
-            return Ok(());
+            return Ok(false);
+        }
+        before_drag();
+        if !pressed() {
+            return Ok(false);
         }
         unsafe {
             SHDoDragDrop(
@@ -223,7 +236,7 @@ impl Prepared {
                 DROPEFFECT_COPY,
             )
         }
-        .map(drop)
+        .map(|effect| effect.0 != 0)
         .map_err(|e| e.to_string())
     }
 }
@@ -253,6 +266,51 @@ mod tests {
         assert!(!drop_here(0, -2400, 500));
     }
 
+    #[test]
+    fn desktop_export_yields_one_unicode_drop_and_rejects_an_expired_gesture() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("项目 🌊");
+        let note = root.path().join("样本 01, 二.txt");
+        let nested = dir.join("原始文件.txt");
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(&note, "note").unwrap();
+        std::fs::write(&nested, "folder contents").unwrap();
+        let names = [
+            note.to_string_lossy().into_owned(),
+            dir.to_string_lossy().into_owned(),
+        ];
+        let payload = desktop(&names).unwrap();
+        unsafe {
+            OleInitialize(None).unwrap();
+            let object = data_object(&payload.bytes).unwrap();
+            let mut medium = object.GetData(&format()).unwrap();
+            let handle = HDROP(medium.u.hGlobal.0);
+            let count = DragQueryFileW(handle, u32::MAX, None);
+            let received: Vec<_> = (0..count)
+                .map(|i| {
+                    let mut path = vec![0; DragQueryFileW(handle, i, None) as usize + 1];
+                    let len = DragQueryFileW(handle, i, Some(&mut path)) as usize;
+                    String::from_utf16(&path[..len]).unwrap()
+                })
+                .collect();
+            ReleaseStgMedium(&mut medium);
+            drop(object);
+            OleUninitialize();
+            assert_eq!(received, names);
+        }
+        // A late preparation message must not start OLE or dismiss a fresh
+        // popup after a previous gesture lost capture.
+        assert!(
+            !payload
+                .start_with(0, || panic!("no active capture"))
+                .unwrap()
+        );
+        assert!(!active());
+        assert_eq!(std::fs::read_to_string(&note).unwrap(), "note");
+        assert_eq!(std::fs::read_to_string(&nested).unwrap(), "folder contents");
+        std::fs::remove_file(note).unwrap();
+        assert!(desktop(&names).is_err());
+    }
     #[test]
     fn shell_receives_unicode_paths_across_directories_and_never_a_replacement() {
         let _shelf = shelf::fixture();

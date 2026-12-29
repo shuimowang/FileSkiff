@@ -46,6 +46,20 @@ fn local_directory(path: &Path) -> bool {
     })
 }
 
+// Only invoked after dwell, on a worker. Never follow the link, request
+// its arguments, touch an online-only file, or test the target's existence.
+pub(crate) fn shortcut_target(path: &str) -> Option<String> {
+    let file = Path::new(path);
+    if !crate::files::shortcut::is_link(file) || !local_directory(file.parent()?) {
+        return None;
+    }
+    let meta = fs::symlink_metadata(file).ok()?;
+    if !meta.is_file() || meta.len() > 1024 * 1024 || meta.file_attributes() & 0x441400 != 0 {
+        return None;
+    }
+    crate::previews::shortcut_target(file)
+}
+
 pub fn summary(path: &str, show_hidden: bool, show_protected: bool) -> Value {
     let path = Path::new(path);
     if !local_directory(path) {
@@ -85,6 +99,76 @@ pub fn summary(path: &str, show_hidden: bool, show_protected: bool) -> Value {
         }
     }
     json!({"folders": folders, "files": files, "names": names, "partial": partial})
+}
+
+// Measure actual glyph advances, never split a surrogate pair, emoji or
+// combining sequence. Preserve both ends of unexpectedly long paths.
+pub(crate) fn wrap(value: &str, max: usize, fits: impl Fn(&str) -> bool) -> Vec<String> {
+    use unicode_segmentation::UnicodeSegmentation;
+    let mut safe: String = value
+        .chars()
+        .take(2048)
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    if value.len() > 2048 && value.chars().nth(2048).is_some() {
+        let last = value.char_indices().rev().nth(511).map_or(0, |(i, _)| i);
+        safe.push('…');
+        safe.extend(value[last..].chars().filter(|c| !c.is_control()));
+    }
+    let mut offsets: Vec<_> = safe.grapheme_indices(true).map(|v| v.0).collect();
+    offsets.push(safe.len());
+    let mut lines = Vec::new();
+    let end = offsets.len() - 1;
+    let mut from = 0;
+    while from < end && lines.len() < max {
+        let count = (end - from).min(192);
+        let mut low = 0usize;
+        let mut high = count + 1;
+        while low + 1 < high {
+            let n = (low + high) / 2;
+            if fits(&safe[offsets[from]..offsets[from + n]]) {
+                low = n
+            } else {
+                high = n
+            }
+        }
+        let mut len = low.max(1);
+        if lines.len() + 1 == max && from + len < end {
+            let mut keep = len;
+            loop {
+                let left = from + keep / 2;
+                let right = end - (keep - keep / 2);
+                let part = format!(
+                    "{}…{}",
+                    &safe[offsets[from]..offsets[left]],
+                    &safe[offsets[right]..]
+                );
+                if fits(&part) || keep == 0 {
+                    lines.push(part);
+                    break;
+                }
+                keep -= 1;
+            }
+            break;
+        }
+        if from + len < end {
+            // Prefer a directory separator or word boundary, but don't
+            // waste most of a line for one exceptionally long segment.
+            let min = (len * 3 / 5).max(1);
+            for separators in [&['\\', '/'][..], &[' ', '\u{3000}'][..]] {
+                if let Some(n) = (min..=len)
+                    .rev()
+                    .find(|&n| safe[..offsets[from + n]].ends_with(separators))
+                {
+                    len = n;
+                    break;
+                }
+            }
+        }
+        lines.push(safe[offsets[from]..offsets[from + len]].to_owned());
+        from += len;
+    }
+    lines
 }
 
 #[cfg(test)]

@@ -101,6 +101,7 @@ impl Scene {
         if !changed {
             return;
         }
+        self.check_item_tip();
         let valid: HashSet<&str> = array(&self.data["groups"])
             .iter()
             .flat_map(|g| array(&g["items"]))

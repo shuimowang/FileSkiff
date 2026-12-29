@@ -108,6 +108,7 @@ struct Board {
     storage: PathBuf,
     dark: bool,
     autoplay: bool,
+    tips: bool,
     sets: Vec<Set>,
     current: usize,
     groups: Vec<Group>,
@@ -228,7 +229,7 @@ pub(super) fn launch(args: Vec<String>, selected: Option<String>) -> Result<(), 
         .detach();
         let open = cx.open_window(opts, move |w, cx| {
             let board = cx.new(|cx| {
-                let mut b = Board::new(storage, roots, dark, options.autoplay, w, cx);
+                let mut b = Board::new(storage, roots, dark, &options, w, cx);
                 b.load(paths, selected, w, cx);
                 if options.follows_system() {
                     cx.observe_window_appearance(w, move |b, w, cx| {
@@ -287,7 +288,7 @@ impl Board {
         storage: PathBuf,
         roots: Vec<String>,
         dark: bool,
-        autoplay: bool,
+        options: &settings::Options,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -364,7 +365,8 @@ impl Board {
             storage,
             roots,
             dark,
-            autoplay,
+            autoplay: options.autoplay,
+            tips: options.tips,
             sets: vec![],
             current: 0,
             groups: vec![],

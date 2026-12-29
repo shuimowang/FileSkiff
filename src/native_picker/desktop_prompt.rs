@@ -1,5 +1,6 @@
-//! Single-purpose native text entry for the desktop surface. The child
-//! never reads profiles, interprets paths or performs the requested change.
+//! Standalone native text and city pickers for the desktop surface. Only
+//! the parent process can modify the desktop layout.
+mod location;
 use super::{
     view::{Palette, action, glyph},
     *,
@@ -15,6 +16,8 @@ struct Request {
     initial: String,
     #[serde(default)]
     file: bool,
+    #[serde(default)]
+    weather: bool,
     language: Option<String>,
     dark: Option<bool>,
 }
@@ -52,6 +55,9 @@ fn selection_end(initial: &str, file: bool) -> usize {
 // affirmative answer. An intentionally cleared window title is distinct.
 fn reply(value: Option<&str>) -> ! {
     let response = value.map_or(Value::Null, |v| json!({"value":v}));
+    answer(response)
+}
+fn answer(response: Value) -> ! {
     let mut out = io::stdout().lock();
     let success = writeln!(out, "{response}")
         .and_then(|_| out.flush())
@@ -189,7 +195,11 @@ pub(crate) fn run() -> Result<(), String> {
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
                 None,
-                size(px(426.), px(180.)),
+                if request.weather {
+                    size(px(500.), px(458.))
+                } else {
+                    size(px(426.), px(180.))
+                },
                 cx,
             ))),
             titlebar: Some(TitlebarOptions {
@@ -207,8 +217,13 @@ pub(crate) fn run() -> Result<(), String> {
         })
         .detach();
         let launch = cx.open_window(options, move |w, cx| {
-            let prompt = cx.new(|cx| Prompt::new(request, dark, w, cx));
-            cx.new(|cx| Root::new(prompt, w, cx))
+            if request.weather {
+                let picker = cx.new(|cx| location::Picker::new(request, dark, w, cx));
+                cx.new(|cx| Root::new(picker, w, cx))
+            } else {
+                let prompt = cx.new(|cx| Prompt::new(request, dark, w, cx));
+                cx.new(|cx| Root::new(prompt, w, cx))
+            }
         });
         cx.spawn(async move |cx| {
             if launch.await.is_err() {

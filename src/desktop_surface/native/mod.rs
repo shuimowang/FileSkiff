@@ -8,11 +8,14 @@ mod draw;
 mod events;
 mod fold;
 mod icons;
+mod item_tip;
 mod layout;
 mod menu;
 mod pinned;
 mod selection;
+mod summon;
 mod tiles;
+mod weather;
 use super::*;
 use crate::desktop_canvas::{
     Canvas,
@@ -95,6 +98,9 @@ impl Hit {
 }
 #[derive(Default)]
 struct View {
+    weather_daily: bool,
+    weather_page: usize,
+    weather_wheel: i32,
     reveal: fold::Reveal,
     query: String,
     surrogate: Option<u16>,
@@ -118,6 +124,8 @@ struct Icons {
     requests: usize,
 }
 enum Reply {
+    ShortcutHint,
+    Place(String, (i32, i32)),
     Children,
     Listing,
     Save,
@@ -142,6 +150,7 @@ enum TextAction {
     Label(String),
 }
 struct Scene {
+    weather: crate::weather::schedule::Schedule,
     tx: mpsc::SyncSender<Value>,
     seq: u64,
     waiting: HashMap<u64, Reply>,
@@ -153,6 +162,8 @@ struct Scene {
     writing: bool,
     loading: bool,
     views: HashMap<String, View>,
+    visit: Option<Box<summon::Visit>>,
+    recent_board: String,
     activity: activity::Activity,
     cascade: cascade::Cascade,
     incoming: HashMap<String, searches::Page>,
@@ -170,6 +181,8 @@ struct Scene {
     focus: Option<Hit>,
     hover: Option<Hit>,
     hint_at: Option<Instant>,
+    tips_enabled: bool,
+    item_tip: Option<item_tip::Card>,
     anchor: Option<Hit>,
     pressed: Option<events::Press>,
     drop: Option<Hit>,
@@ -199,6 +212,7 @@ fn bin_item() -> Value {
 impl Scene {
     fn new(tx: mpsc::SyncSender<Value>, scoped: bool, hwnd: isize, qa: Option<PathBuf>) -> Self {
         let mut s = Self {
+            weather: Default::default(),
             tx,
             seq: 0,
             waiting: Default::default(),
@@ -210,6 +224,8 @@ impl Scene {
             writing: false,
             loading: false,
             views: Default::default(),
+            visit: None,
+            recent_board: String::new(),
             activity: Default::default(),
             cascade: Default::default(),
             incoming: Default::default(),
@@ -227,6 +243,8 @@ impl Scene {
             focus: None,
             hover: None,
             hint_at: None,
+            tips_enabled: true,
+            item_tip: None,
             anchor: None,
             pressed: None,
             drop: None,
@@ -260,6 +278,14 @@ impl Scene {
         }
     }
     fn send(&mut self, mut args: Value, reply: Reply) -> bool {
+        if self.visit.is_some()
+            && (matches!(
+                args["op"].as_str(),
+                Some("transfer" | "recycle" | "paste" | "emptyBin" | "rename" | "newFolder")
+            ) || (args["op"] == "copy" && args["cut"] == true))
+        {
+            return false;
+        }
         self.seq += 1;
         args["id_"] = self.seq.into();
         if self.tx.try_send(args).is_err() {
@@ -286,9 +312,11 @@ impl Scene {
         self.flush();
     }
     fn save(&mut self) {
-        if self.data.is_null() {
+        if self.data.is_null() || self.visit.is_some() {
             return;
         }
+        self.weather
+            .configure(array(&self.data["layout"]["windows"]));
         let mut patch = json!({});
         for key in [
             "spots",
@@ -396,10 +424,13 @@ impl Scene {
         out
     }
     fn active(&self, id: &str) -> &str {
+        if let Some(group) = self.visit.as_ref().and_then(|v| v.tabs.get(id)) {
+            return group;
+        }
         strval(self.spec(id), "selectedGroupId")
     }
     fn hidden(&self) -> bool {
-        self.data["hidden"] == true
+        self.visit.is_none() && self.data["hidden"] == true
     }
     fn adopt(&mut self, mut state: Value) {
         if !state["groups"].is_array() {
@@ -426,6 +457,19 @@ impl Scene {
         });
         self.activity.adopt(&self.data, &state, Instant::now());
         self.data = state;
+        self.check_item_tip();
+        self.weather
+            .configure(array(&self.data["layout"]["windows"]));
+        if let Some(v) = self.visit.as_ref()
+            && !v.board.is_empty()
+            && !crate::weather::is_widget(self.spec(&v.board))
+            && (!self.spec(&v.board).is_object()
+                || !array(&self.spec(&v.board)["ids"])
+                    .iter()
+                    .any(|g| g == self.active(&v.board)))
+        {
+            self.dismiss_visit(false);
+        }
         self.reconcile_selection();
         self.reindex_art();
         self.invalidate_all();
@@ -437,6 +481,10 @@ impl Scene {
         };
         let err = message["error"].as_str().map(str::to_owned);
         let mut data = message["data"].take();
+        if matches!(reply, Reply::ShortcutHint) {
+            self.accept_target(id, data);
+            return;
+        }
         if matches!(reply, Reply::Children) {
             self.folder_ready(id, data, err);
             return;
@@ -486,6 +534,11 @@ impl Scene {
             return;
         }
         match reply {
+            Reply::Place(id, at) => {
+                if let Some(place) = crate::weather::Place::from(&data) {
+                    self.set_weather(&id, at, place);
+                }
+            }
             Reply::Listing => {
                 if self.edit.is_empty() && !self.dragging && !self.foreign {
                     self.adopt(data);
@@ -547,6 +600,7 @@ impl Scene {
     fn tick(&mut self, now: Instant) {
         if self.hint_at.is_some_and(|by| now >= by) {
             self.hint_at = None;
+            self.begin_item_tip();
             self.redraw = true;
         }
         self.apply_search_pages();
@@ -657,9 +711,27 @@ impl Scene {
                 v[k] = self.data["layout"][k].clone();
             }
         }
+        if let Some(panel) = &self.visit {
+            let id = strval(spec, "id");
+            v["selectedGroupId"] = self.active(id).into();
+            v["temporary"] = true.into();
+            v["widgetIndex"] = self
+                .windows()
+                .iter()
+                .position(|w| w["id"] == panel.board)
+                .unwrap_or(0)
+                .into();
+            v["widgetCount"] = self.windows().len().into();
+            v["windowLocked"] = true.into();
+            v["autoFold"] = false.into();
+            v["opacity"] = 0.95.into();
+        }
         v
     }
     fn panel_bounds(&self, spec: &Value) -> (Rect, f32) {
+        if let Some(p) = &self.visit {
+            return (p.bounds, self.screens[0].scale);
+        }
         let m = self.screens[self.spec_screen(spec)];
         let mut bounds = self
             .moving
@@ -715,12 +787,20 @@ impl Scene {
                 "folded":self.folded(id),"new":array(&s["ids"]).iter().filter_map(Value::as_str).map(|k|self.activity.count(k)).sum::<usize>(),
                 "downloading":array(&s["ids"]).iter().filter_map(Value::as_str).map(|k|self.activity.downloads(k)).sum::<usize>()})
         }).collect();
-        let info = json!({"hits":hits,"windows":windows,"width":self.size.0,"height":self.size.1,"scale":self.screens[0].scale,
+        let (width, height) = if self.visit.is_some() {
+            (self.screens[0].area.w, self.screens[0].area.h)
+        } else {
+            self.size
+        };
+        let info = json!({"hits":hits,"windows":windows,"width":width,"height":height,"scale":self.screens[0].scale,
+            "temporary":self.visit.is_some(),"visibleWidget":self.visit.as_ref().map(|v|&v.board),
+            "weather":self.weather_diagnostics(),
+            "tooltip":self.item_tip.as_ref().and_then(item_tip::Card::probe),
             "depth":self.cascade.len(),"isHover":self.hover.is_some(),
             "pins":array(&self.data["groups"]).iter().filter(|g|g["kind"]=="search").map(|g|json!({"id":g["id"],"loaded":g["loaded"],"count":array(&g["items"]).len(),"more":g["more"]})).collect::<Vec<_>>(),
             "hidden":self.hidden(),"selected":self.selected,"revision":self.data["revision"],
             "boardItems":self.board_items,"boardResolved":self.board_resolved,
-            "desktopItems":if self.hidden(){0}else{self.grid.assigned.len()},"desktopResolved":self.desk_resolved});
+            "desktopItems":if self.hidden()||self.visit.is_some(){0}else{self.grid.assigned.len()},"desktopResolved":self.desk_resolved});
         if let Ok(mut f) = std::fs::File::create_new(dir.join(format!("desktop-frame-{n}.json"))) {
             let _ = serde_json::to_writer(&mut f, &info);
         }
@@ -780,6 +860,10 @@ pub(super) fn run(
     } else {
         Some(desktop_host::Host::attach(window.hwnd())?)
     };
+    let weather_proxy = proxy.clone();
+    let weather_online = !scoped
+        || (std::env::var("FILESKIFF_DESKTOP_QA").as_deref() == Ok("1")
+            && std::env::var("FILESKIFF_WEATHER_QA").as_deref() == Ok("online"));
     let canvas = Canvas::attach(window.hwnd(), move |data| {
         if !files::drag::active() {
             let _ = proxy.send_event(Signal::Drop(data));
@@ -788,6 +872,10 @@ pub(super) fn run(
     let qa = (scoped && std::env::var("FILESKIFF_DESKTOP_QA").as_deref() == Ok("1"))
         .then(|| storage.clone());
     let mut s = Scene::new(tx, scoped, canvas.hwnd(), qa);
+    s.tips_enabled = crate::preferences::saved_tips(&storage);
+    let mut hotkey = crate::widget_shortcut::Binding::new(window.hwnd());
+    let keys_allowed =
+        !scoped || (s.qa.is_some() && std::env::var("FILESKIFF_WIDGET_QA").as_deref() == Ok("1"));
     let start = Instant::now();
     let mut next = start;
     let mut present = None;
@@ -805,7 +893,8 @@ pub(super) fn run(
             shutdown();
             return;
         }
-        if now >= next {
+        let heartbeat = now >= next;
+        if heartbeat {
             next = now + Duration::from_millis(750);
             if !session.alive() || (!s.ready && start.elapsed() > Duration::from_secs(16)) {
                 s.exit = true;
@@ -817,7 +906,13 @@ pub(super) fn run(
                     _ => Err(msg_error()),
                 };
                 if geo
-                    .and_then(|v| s.resize(&v))
+                    .and_then(|v| {
+                        if s.visit.is_none() {
+                            s.resize(&v)
+                        } else {
+                            Ok(())
+                        }
+                    })
                     .and_then(|_| canvas.fit(s.ready))
                     .is_err()
                 {
@@ -836,12 +931,39 @@ pub(super) fn run(
                     ..
                 } => next = now,
                 Event::UserEvent(signal) => match signal {
+                    Signal::Weather(result) => {
+                        s.weather.finish(*result, crate::weather::now());
+                        s.redraw_weather();
+                    }
                     Signal::Matches(page) => {
                         s.incoming.insert(page.id.clone(), page);
                     }
-                    Signal::Background(message, pt) => {
+                    Signal::Summon(h, detail) => {
+                        if s.ready
+                            && hotkey.accepts(h, detail)
+                            && let Err(e) = s.summon(summon::Origin::current())
+                        {
+                            s.note(e)
+                        }
+                    }
+                    Signal::Background(h, message, pt) => {
                         let msg = (message & 65535) as u32;
-                        if msg == WM_APP + 291 {
+                        if let Some(v) = s.visit.as_ref() {
+                            if h == s.hwnd && msg == WM_APP + 291 {
+                                s.probe(&v.canvas, pt)
+                            } else if h == s.hwnd && s.ready {
+                                s.visit_input(
+                                    msg,
+                                    (message >> 16) & 65535,
+                                    pt,
+                                    ((message as u64) >> 32) as i16,
+                                );
+                            } else if h == window.hwnd() && msg == WM_LBUTTONDOWN {
+                                s.dismiss_visit(false)
+                            }
+                        } else if h != window.hwnd() && h != canvas.hwnd() {
+                            // Ignore events queued by an already destroyed temporary window.
+                        } else if msg == WM_APP + 291 {
                             s.probe(&canvas, pt);
                         } else if s.ready {
                             s.input(
@@ -854,10 +976,15 @@ pub(super) fn run(
                     }
                     Signal::Toggle => {
                         if s.ready {
+                            s.dismiss_visit(true);
+                            s.finish_visit();
                             s.toggle()
                         }
                     }
                     Signal::Reload => {
+                        hotkey.retry_failed();
+                        s.tips_enabled = crate::preferences::saved_tips(&storage);
+                        s.cancel_item_tip();
                         i18n::select(
                             crate::preferences::saved_language(&storage)
                                 .unwrap_or(i18n::FOLLOW_SYSTEM),
@@ -872,7 +999,7 @@ pub(super) fn run(
                     }
                     Signal::Reply(data) => s.receive(data),
                     Signal::Drop(drop) => {
-                        if s.ready {
+                        if s.ready && s.visit.is_none() {
                             s.external(drop)
                         }
                     }
@@ -880,10 +1007,16 @@ pub(super) fn run(
                         if s.native_drag == Some(id)
                             && s.dragging
                             && files::drag::held(s.hwnd)
-                            && files::drag::outside(s.hwnd, false)
+                            && (s.visit.is_some() || files::drag::outside(s.hwnd, false))
                         {
                             s.clear_drag();
-                            if let Err(e) = drag.start(s.hwnd) {
+                            if let Some(v) = &s.visit {
+                                let result = drag.start_with(s.hwnd, || v.hide(true));
+                                s.dismiss_visit(true);
+                                if let Err(e) = result {
+                                    s.note(e)
+                                }
+                            } else if let Err(e) = drag.start(s.hwnd) {
                                 s.note(e)
                             }
                         }
@@ -900,7 +1033,18 @@ pub(super) fn run(
                 },
                 _ => {}
             }
+            if keys_allowed && !s.data.is_null() {
+                let key = strval(&s.data["layout"], "widgetShortcut");
+                hotkey.sync(key);
+                if s.visit.is_some() && key.is_empty() {
+                    s.dismiss_visit(true)
+                }
+            }
             s.tick(now);
+            s.finish_visit();
+            if s.weather.check_due(heartbeat) {
+                s.start_weather(&storage, &weather_proxy, weather_online);
+            }
             if s.stop_requested {
                 s.stop_requested = false;
                 if let Err(e) = session.stop() {
@@ -910,9 +1054,20 @@ pub(super) fn run(
             if s.redraw && !s.data.is_null() {
                 let due = *idle_deadline.get_or_insert(now);
                 if now >= due {
-                    if s.paint(&canvas).is_err() {
-                        s.exit = true;
+                    let pop = s.visit.as_ref().map(|v| v.canvas.clone());
+                    if s.paint(pop.as_deref().unwrap_or(&canvas)).is_err() {
+                        if pop.is_some() {
+                            s.dismiss_visit(true);
+                            s.finish_visit();
+                            idle_deadline = None;
+                        } else {
+                            s.exit = true;
+                        }
                     } else {
+                        if pop.is_some() {
+                            s.show_visit();
+                            s.finish_visit();
+                        }
                         idle_deadline = None;
                         if !s.ready {
                             present.get_or_insert(now + Duration::from_millis(280));

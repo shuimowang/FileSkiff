@@ -2,15 +2,41 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[FileSkiff.exe 다운로드 · Windows x64 · 29.13 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.146/FileSkiff.exe) · [2.0.0-preview.146 릴리스 노트](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.146) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.146/SHA256SUMS.txt)
+[FileSkiff.exe 다운로드 · Windows x64 · 29.46 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.149/FileSkiff.exe) · [2.0.0-preview.149 릴리스 노트](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.149) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.149/SHA256SUMS.txt)
 
 FileSkiff는 Rust와 GPUI로 만든 Windows 파일 관리자입니다. **Ctrl+F**로 파일을 찾고 **스페이스바**로 내용을 확인하세요. 여러 폴더에 흩어진 파일은 **F3**으로 연 임시 목록에 모아 두었다가 대상 폴더를 정한 뒤 한꺼번에 복사할 수 있습니다.
 
-## 2.0.0-preview.146의 주요 변경 사항
+## 2.0.0-preview.149의 주요 변경 사항
+
+### 메일을 쓰는 중에 첨부 파일 가져오기
+
+**F10**을 눌러 **FileSkiff 바탕 화면**을 켜고 바탕 화면의 빈 곳을 마우스 오른쪽 단추로 클릭한 뒤 **위젯 추가 → 폴더 연결**을 선택하세요. **FileSkiff 바탕 화면 → 위젯을 앞으로 가져오기**에서 **Ctrl+Alt+Space**를 선택하거나 원하는 키를 등록하세요. 처음에는 바로 가기 키가 지정되어 있지 않습니다.
+
+메일을 쓰다가 바로 가기 키를 누르고 지도와 가이드를 함께 선택해 메일로 끌어 놓으세요. 파일을 끌어내면 패널이 자동으로 닫힙니다. 보기만 했다면 **Esc**로 원래 앱에 돌아갈 수 있습니다. **Ctrl+Shift+← / →**로 위젯을 전환할 수 있습니다.
+
+![지도와 가이드를 선택한 임시 패널 아래에 선택한 항목 수와 닫는 방법이 표시됨](docs/screenshots/ko-desktop-summon-149.png)
+
+### 출발지와 목적지 날씨 비교하기
+
+바탕 화면을 마우스 오른쪽 단추로 클릭하고 **위젯 추가 → 날씨…** 를 선택하세요. 도시나 지역 이름을 입력하고 **Enter**로 검색한 뒤 지역을 확인하고 **Enter**를 다시 누르세요. 위도와 경도를 직접 입력해도 됩니다. 새 위젯은 펼쳐진 상태로 유지되며 필요할 때 개별적으로 **자동 접기**를 켤 수 있습니다.
+
+![항저우의 시간별 기온과 강수 확률, 도쿄의 7일 예보를 나란히 표시한 화면](docs/screenshots/ko-desktop-weather-149.png)
+
+페이지를 넘겨 앞으로 24시간의 예보를 확인하거나 7일 예보로 전환해 날짜별 최고·최저 기온을 볼 수 있습니다. 지명은 검색을 실행할 때만 전송하고 예보를 가져올 때는 선택한 위치의 좌표를 보냅니다. IP 주소로 위치를 추정하지 않습니다.
+
+[Open-Meteo](https://open-meteo.com/) 예보와 [GeoNames](https://www.geonames.org/) 지명 데이터를 사용합니다. 수치는 반올림하며 시간은 현지 시각입니다. [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) · [공개 API 이용 약관](https://open-meteo.com/en/terms)
+
+### 잘린 파일 이름 확인하기
+
+바탕 화면이나 위젯에서 파일 위에 포인터를 약 0.5초 동안 두면 전체 이름, 유형, 크기, 수정한 날짜와 위치가 표시됩니다. 로컬 바로 가기의 대상 경로도 확인할 수 있으면 함께 표시됩니다. **설정 → 파일 및 미리 보기 → 도구 설명 표시**에서 끌 수 있습니다.
+
+![PDF 위에 포인터를 올리면 도구 설명에 전체 파일 이름과 위치가 표시됨](docs/screenshots/ko-desktop-file-tip-149.png)
+
+## 폴더 연결과 검색 고정
 
 ### 위젯을 접고 하위 폴더까지 바로 찾아가기
 
-**F10**을 눌러 설정에서 **FileSkiff 바탕 화면**을 켭니다. 바탕 화면의 빈 곳을 마우스 오른쪽 단추로 클릭하고 **폴더 연결**을 선택하세요. 위젯은 처음에 펼쳐져 있습니다. 제목 표시줄의 위쪽 화살표를 누르거나 빈 곳을 두 번 클릭하면 해당 위젯에만 **자동 접기**가 적용됩니다. 제목에 마우스를 올리면 펼쳐지고 벗어나면 다시 접힙니다.
+**F10**을 눌러 설정에서 **FileSkiff 바탕 화면**을 켭니다. 바탕 화면의 빈 곳을 마우스 오른쪽 단추로 클릭하고 **위젯 추가 → 폴더 연결**을 선택하세요. 위젯은 처음에 펼쳐져 있습니다. 제목 표시줄의 위쪽 화살표를 누르거나 빈 곳을 두 번 클릭하면 해당 위젯에만 **자동 접기**가 적용됩니다. 제목에 마우스를 올리면 펼쳐지고 벗어나면 다시 접힙니다.
 
 파일을 ‘행사’ 위로 끌어 잠시 기다린 다음 ‘봄 축제 → 최종본’으로 이동해 놓으세요. **Esc**로 취소할 수 있습니다. 위쪽의 다운로드 위젯은 접혀 있어도 새 항목 두 개를 **+2**로 표시합니다.
 
@@ -107,9 +133,9 @@ FileSkiff를 종료한 뒤에도 바로 열기 설정은 유지됩니다. 스위
 2. 이 미리 보기 버전은 **디지털 서명이 없습니다**. Windows에서 게시자를 알 수 없다는 메시지가 표시될 수 있습니다. PowerShell에서 `Get-FileHash .\FileSkiff.exe -Algorithm SHA256`을 실행하고 아래 해시와 비교하세요.
 3. 처음 시작할 때 FileSkiff 바탕 화면을 켜거나 사용자 PATH에 `fileskiff`를 추가할 수 있습니다. 두 설정 모두 나중에 사이드바 아래의 설정 또는 **F10**으로 변경할 수 있습니다. 표시 언어는 기본적으로 시스템을 따르며 한국어, 영어, 일본어, 중국어 간체와 번체를 지원합니다.
 
-**FileSkiff.exe 2.0.0-preview.146의 SHA-256**
+**FileSkiff.exe 2.0.0-preview.149의 SHA-256**
 
-`bfe1ed754dc33f00b515436d5b21fd14338f59f3c479f0e6fbf33ce8fb2f255e`
+`ecd4eeeff8ac3c76e922f8e879dd57b0b8a8186a33f08eff61f75da7e9e6a219`
 
 ## 폴더 감시
 
@@ -249,11 +275,11 @@ FileSkiff를 종료한 뒤에도 바로 열기 설정은 유지됩니다. 스위
 
 미리 보기 창이 앞에 있을 때 **← / →**로 파일을 전환하세요. **스페이스바**나 **Esc**로 미리 보기를 닫아도 바탕 화면에서 선택한 항목은 그대로 유지됩니다.
 
-**설정 → FileSkiff 바탕 화면**에서 기능을 켜고 바탕 화면의 빈 공간을 마우스 오른쪽 단추로 클릭해 **폴더 연결**을 선택하세요. **＋**로 탭을 추가하고 파일을 드래그할 때 탭 위에 잠시 머무르면 해당 폴더로 전환됩니다. 바탕 화면의 폴더 사이에서 드래그하면 같은 볼륨에서는 이동하고 다른 볼륨에서는 복사합니다. **Ctrl**로 복사, **Shift**로 이동을 지정할 수 있습니다.
+**설정 → FileSkiff 바탕 화면**에서 기능을 켜고 바탕 화면의 빈 공간을 마우스 오른쪽 단추로 클릭해 **위젯 추가 → 폴더 연결**을 선택하세요. **＋**로 탭을 추가하고 파일을 드래그할 때 탭 위에 잠시 머무르면 해당 폴더로 전환됩니다. 바탕 화면의 폴더 사이에서 드래그하면 같은 볼륨에서는 이동하고 다른 볼륨에서는 복사합니다. **Ctrl**로 복사, **Shift**로 이동을 지정할 수 있습니다.
 
 탭을 닫으면 연결만 해제됩니다. 이름 변경과 삭제는 실제 파일에 적용됩니다. 빈 공간을 두 번 클릭하면 아이콘과 위젯을 숨기거나 다시 표시할 수 있습니다. **Windows 바탕 화면 복원**을 선택했다면 바탕 화면이나 트레이 아이콘의 오른쪽 클릭 메뉴에서 **FileSkiff 바탕 화면 복원**을 선택하세요. Windows 11에서는 먼저 **추가 옵션 표시**를 선택해야 할 수 있습니다.
 
-- 위젯마다 더 보기 메뉴에서 **자동 접기**와 **마우스를 올리면 폴더 펼치기**를 설정할 수 있습니다. 폴더를 선택하고 **Ctrl+→**를 눌러도 펼쳐집니다. 최대 8단계까지, 각 단계에서 256개까지 표시합니다. 목록 제목을 클릭하면 전체 폴더가 열립니다.
+- 폴더 위젯마다 더 보기 메뉴에서 **자동 접기**와 **마우스를 올리면 폴더 펼치기**를 설정할 수 있습니다. 폴더를 선택하고 **Ctrl+→**를 눌러도 펼쳐집니다. 최대 8단계까지, 각 단계에서 256개까지 표시합니다. 목록 제목을 클릭하면 전체 폴더가 열립니다.
 - **↓**는 다운로드 임시 파일에 최근 쓰기 작업이 있었음을, **+**는 새 항목 수를 나타냅니다. 탭 내용을 보거나 **모두 읽음으로 표시**를 선택하면 표시가 사라집니다. 표시는 현재 세션에만 유지됩니다.
 - 검색은 최대 16개까지 고정할 수 있으며 페이지당 500개를 표시합니다. 저장한 조건을 사용하며 자동으로 제안되는 유사 검색 결과는 제외합니다. 목록에서는 상위 폴더를 확인할 수 있습니다. 검색 위젯에서 끌어내면 기본적으로 복사됩니다. 이름 변경, 잘라내기, 삭제는 먼저 파일 위치를 열고 진행하세요.
 
@@ -290,7 +316,7 @@ fileskiff --query active --json
 Windows x64에 [Rust stable MSVC](https://rustup.rs/), Visual Studio Build Tools의 **C++를 사용한 데스크톱 개발** 워크로드와 Windows SDK를 설치합니다. 개발자 PowerShell에서 다음 명령을 실행하세요.
 
 ```powershell
-git clone --branch v2.0.0-preview.146 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.149 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1

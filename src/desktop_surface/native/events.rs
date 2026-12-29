@@ -37,6 +37,9 @@ impl Scene {
         self.save();
     }
     fn raise(&mut self, id: &str) {
+        if self.visit.is_some() {
+            return;
+        }
         if let Some(wins) = self.data["layout"]["windows"].as_array_mut()
             && let Some(i) = wins.iter().position(|v| v["id"] == id)
             && i + 1 < wins.len()
@@ -52,7 +55,9 @@ impl Scene {
         if !array(&self.spec(id)["ids"]).iter().any(|v| v == key) {
             return;
         }
-        if let Some(win) = self.spec_mut(id) {
+        if let Some(p) = self.visit.as_mut() {
+            p.tabs.insert(id.to_owned(), key.to_owned());
+        } else if let Some(win) = self.spec_mut(id) {
             win["selectedGroupId"] = key.into();
         }
         if let Some(view) = self.views.get_mut(id) {
@@ -70,6 +75,9 @@ impl Scene {
         self.invalidate(id);
     }
     pub(super) fn browse(&mut self, group: &str, path: &str) {
+        if self.visit.is_some() {
+            return;
+        }
         if group == DESK || path.is_empty() {
             return;
         }
@@ -99,6 +107,10 @@ impl Scene {
         let item = self.item(h.key());
         let path = strval(item, "path").to_owned();
         if path.is_empty() {
+            return;
+        }
+        if self.visit.is_some() && item["isDir"] == true {
+            self.open_branch(h.clone(), true);
             return;
         }
         if item["isDir"] == true && h.group() != DESK && !self.pin(h.group()) {
@@ -175,8 +187,19 @@ impl Scene {
         if self.hover == h {
             return;
         }
-        self.hint_at =
-            matches!(&h, Some(Hit::Tool(..))).then(|| Instant::now() + Duration::from_millis(640));
+        self.item_tip = None;
+        self.hint_at = match &h {
+            Some(Hit::Tool(..)) => Some(Instant::now() + Duration::from_millis(640)),
+            Some(Hit::Item(..) | Hit::Branch(_, _, Some(_)))
+                if self.tips_enabled
+                    && !self.dragging
+                    && self.pressed.is_none()
+                    && !self.foreign =>
+            {
+                Some(Instant::now() + item_tip::DWELL)
+            }
+            _ => None,
+        };
         if let Some(old) = self.hover.take() {
             self.invalidate(old.window());
         }
@@ -186,6 +209,7 @@ impl Scene {
         self.hover = h;
     }
     fn feedback(&mut self, h: Option<Hit>) {
+        self.cancel_item_tip();
         self.rearm_fold();
         self.point_folder(h.as_ref());
         let tab = match &h {
@@ -263,8 +287,13 @@ impl Scene {
                 let Some(mut r) = p.rect else { return };
                 if matches!(p.hit, Some(Hit::Resize(_))) {
                     let m = self.screens[self.spec_screen(self.spec(&win))];
-                    r.w = (r.w + dx).clamp(m.px(380).min(m.area.w), m.area.w);
-                    r.h = (r.h + dy).clamp(m.px(206).min(m.area.h), m.area.h);
+                    let (min_w, min_h) = if crate::weather::is_widget(self.spec(&win)) {
+                        (weather::MIN_W, weather::MIN_H)
+                    } else {
+                        (380, 206)
+                    };
+                    r.w = (r.w + dx).clamp(m.px(min_w).min(m.area.w), m.area.w);
+                    r.h = (r.h + dy).clamp(m.px(min_h).min(m.area.h), m.area.h);
                     r = r.clip(m.area);
                 } else {
                     r.x += dx;
@@ -293,9 +322,9 @@ impl Scene {
                 if matches!(p.hit, Some(Hit::Branch(..))) && p.branch_source.is_none() {
                     return;
                 }
-                if !self.scoped
+                if (self.visit.is_some() || !self.scoped)
                     && files::drag::held(self.hwnd)
-                    && files::drag::outside(self.hwnd, false)
+                    && (self.visit.is_some() || files::drag::outside(self.hwnd, false))
                 {
                     if self.native_drag.is_none() {
                         let paths = p
@@ -310,12 +339,20 @@ impl Scene {
                     }
                     return;
                 }
-                self.feedback(hit);
+                if self.visit.is_none() {
+                    self.feedback(hit);
+                }
             }
             Some(Hit::Tab(..)) => {
                 self.redraw = true;
             }
             None | Some(Hit::Body(_)) => {
+                if p.hit
+                    .as_ref()
+                    .is_some_and(|h| crate::weather::is_widget(self.spec(h.window())))
+                {
+                    return;
+                }
                 let area = Rect::between(p.start, (x, y));
                 self.band = Some(area);
                 let win = p.hit.as_ref().map_or("", Hit::window);
@@ -343,6 +380,16 @@ impl Scene {
         let Some(p) = self.pressed.take() else { return };
         let moving = self.moving.take();
         let dragged = self.dragging;
+        if self.visit.is_some()
+            && dragged
+            && matches!(p.hit, Some(Hit::Item(..) | Hit::Branch(..) | Hit::Tab(..)))
+        {
+            // A release that beats asynchronous source validation must never
+            // fall through to desktop rearrangement or an internal move.
+            self.clear_drag();
+            self.reset_folders();
+            return;
+        }
         if dragged && matches!(p.hit, Some(Hit::Item(..) | Hit::Branch(..))) {
             self.finish_tabs(hit.as_ref());
         }
@@ -408,6 +455,9 @@ impl Scene {
         flags: usize,
         external: bool,
     ) {
+        if self.visit.is_some() {
+            return;
+        }
         let win = hit.as_ref().map_or("", Hit::window);
         let target = hit.as_ref().map_or("", Hit::key);
         let mut group = hit.as_ref().map_or("", Hit::group);
@@ -601,7 +651,7 @@ impl Scene {
         if flags & REPEAT != 0 && !matches!(k, VK_UP | VK_DOWN | VK_LEFT | VK_RIGHT | VK_BACK) {
             return;
         }
-        if self.branch_key(k, ctrl) {
+        if self.weather_key(k, ctrl) || self.branch_key(k, ctrl) {
             return;
         }
         let focus = self.focus.clone();
@@ -747,6 +797,9 @@ impl Scene {
         }
     }
     pub(super) fn input(&mut self, msg: u32, flags: usize, pt: isize, delta: i16) {
+        if !matches!(msg, WM_MOUSEMOVE | WM_MOUSELEAVE) {
+            self.cancel_item_tip();
+        }
         let x = pt as i16 as i32;
         let y = (pt >> 16) as i16 as i32;
         if msg == WM_KEYDOWN {
@@ -829,13 +882,19 @@ impl Scene {
             self.release_keyboard();
             self.set_hover(hit.clone());
         }
+        if matches!(
+            msg,
+            WM_MOUSEWHEEL | WM_MOUSEHWHEEL | WM_RBUTTONUP | WM_LBUTTONUP | WM_LBUTTONDBLCLK
+        ) {
+            self.cancel_item_tip();
+        }
         match msg {
             WM_LBUTTONDBLCLK => {
                 self.clear_drag();
                 if let Some(h) = hit {
                     if matches!(h, Hit::Branch(..)) {
                         self.choose_branch(&h, true);
-                    } else if matches!(h, Hit::Header(_)) {
+                    } else if matches!(h, Hit::Header(_)) && self.visit.is_none() {
                         self.toggle_fold(&win);
                     } else if !h.key().is_empty() {
                         if flags & SHIFT != 0 && self.item(h.key())["isDir"] == true {
@@ -848,7 +907,8 @@ impl Scene {
                             self.open(&h)
                         }
                     }
-                } else if self.data["layout"]["hideOnDoubleClick"] != false {
+                } else if self.visit.is_none() && self.data["layout"]["hideOnDoubleClick"] != false
+                {
                     self.toggle()
                 }
             }
@@ -944,7 +1004,16 @@ impl Scene {
                 if self.folded(&win) {
                     return;
                 }
-                if matches!(hit, Some(Hit::Tab(..))) {
+                if crate::weather::is_widget(self.spec(&win)) {
+                    self.weather_scroll(
+                        &win,
+                        if msg == WM_MOUSEHWHEEL {
+                            -i32::from(delta)
+                        } else {
+                            i32::from(delta)
+                        },
+                    );
+                } else if matches!(hit, Some(Hit::Tab(..))) {
                     self.tool(&win, if delta > 0 { "prev" } else { "next" });
                 } else {
                     let metric = self.screens[self.spec_screen(self.spec(&win))];

@@ -1,4 +1,5 @@
 mod native;
+pub(crate) use native::shortcut_target;
 pub(crate) fn linked_directory(path: &std::path::Path) -> Option<String> {
     let link = native::shortcut(path).ok()?;
     let props = link["properties"].as_array()?;

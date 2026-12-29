@@ -116,6 +116,12 @@ pub(crate) fn saved_language(storage: &Path) -> Option<&'static str> {
     let state = read(&storage.join(SETTINGS_FILE)).ok()??;
     crate::i18n::supported_preference(state["prefs"]["language"].as_str()?)
 }
+pub(crate) fn saved_tips(storage: &Path) -> bool {
+    read(&storage.join(SETTINGS_FILE))
+        .ok()
+        .flatten()
+        .is_none_or(|s| s["prefs"]["showTips"] != false)
+}
 
 // A background setting belongs to the profile, not to a particular tab
 // snapshot. The GUI merge preserves this top-level field across windows.

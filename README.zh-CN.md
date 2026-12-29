@@ -2,15 +2,41 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[下载 FileSkiff.exe · Windows x64 · 29.13 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.146/FileSkiff.exe) · [2.0.0-preview.146 发布说明](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.146) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.146/SHA256SUMS.txt)
+[下载 FileSkiff.exe · Windows x64 · 29.46 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.149/FileSkiff.exe) · [2.0.0-preview.149 发布说明](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.149) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.149/SHA256SUMS.txt)
 
 青屿把文件搜索、预览和整理放在同一个 Windows 窗口里。按 **Ctrl+F** 找文件，按 **空格** 看内容，用 **F3** 把散落在不同目录的项目放到暂存栏，最后选好目标文件夹再一起复制。
 
-## 本次更新 · 2.0.0-preview.146
+## 本次更新 · 2.0.0-preview.149
+
+### 在其他应用里直接取文件
+
+写邮件要附上地图和指南时，可以留在写信窗口。先按 **F10** 启用「青屿桌面」，右键桌面空白处选择「添加组件 → 映射文件夹」。回到「青屿桌面 → 临时唤出桌面组件」，点选 **Ctrl+Alt+Space** 或设置自己的组合键。初次使用时快捷键留空。
+
+按下快捷键，选中地图和指南，一起拖进邮件。拖出后面板自动收起。只想看一眼时，按 **Esc** 返回原应用。按 **Ctrl+Shift+← / →** 可以切换组件。
+
+![临时面板里选中了地图和指南，底部显示已选 2 项和收起方式](docs/screenshots/zh-desktop-summon-149.png)
+
+### 看出发地和目的地的天气
+
+右键桌面空白处，选「添加组件 → 天气…」。输入城市或区县，按 **Enter** 搜索，核对地点后再按 **Enter**。也可以输入经纬度。新组件默认保持展开，需要时可单独开启「自动折叠」。
+
+![杭州逐小时预报显示气温与降水概率，东京七天预报显示每日高低温](docs/screenshots/zh-desktop-weather-149.png)
+
+逐小时预报可翻看未来 24 小时，切到「7 天」可对照每天的高低温。预报时间按当地时间显示。青屿不按 IP 推断位置，提交地名才会搜索，查询预报时发送所选地点的坐标。[刷新与隐私说明](docs/weather.zh-CN.md)
+
+[Open-Meteo](https://open-meteo.com/) 提供天气预报，[GeoNames](https://www.geonames.org/) 提供地点数据。预报数值经过舍入，按所在地时间显示。 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) · [公共接口使用条款](https://open-meteo.com/en/terms)
+
+### 看清被截断的文件名
+
+鼠标在桌面或组件里的文件上停约半秒，就能查看完整名称、类型、大小、修改时间和所在位置。可解析的本地快捷方式还会显示目标路径。想关闭提示，取消勾选「设置 → 文件与预览 → 显示悬停提示」。
+
+![鼠标停在海岛漫游 PDF 上，提示卡显示完整文件名和所在文件夹](docs/screenshots/zh-desktop-file-tip-149.png)
+
+## 映射文件夹与固定搜索
 
 ### 收起桌面组件，拖着文件逐层找目录
 
-按 **F10**，在「青屿桌面」里启用桌面。右键桌面空白处，选择「映射文件夹」。组件默认展开。点标题栏的上箭头或双击标题栏空白处，可以为这个组件开启「自动折叠」。鼠标停在标题栏上时展开，移开后收回。
+按 **F10**，在「青屿桌面」里启用桌面。右键桌面空白处，选择「添加组件 → 映射文件夹」。组件默认展开。点标题栏的上箭头或双击标题栏空白处，可以为这个组件开启「自动折叠」。鼠标停在标题栏上时展开，移开后收回。
 
 把文件拖到「活动」上稍停，再沿「春日市集 → 定稿」逐层展开。松手即可放入目标文件夹，按 **Esc** 取消。上方折叠的「下载」仍显示 **+2**，表示有两个新项目。
 
@@ -107,9 +133,9 @@
 2. 此预览版未签名，Windows 可能提示「未知发布者」。可用 PowerShell 运行 `Get-FileHash .\FileSkiff.exe -Algorithm SHA256`，与下方校验值核对。
 3. 首次向导可选择启用青屿桌面、将 `fileskiff` 加入用户 PATH。也可以先跳过，之后点侧栏底部的「设置」或按 **F10**。语言默认跟随系统，支持简体中文、繁体中文、英语、日语和韩语。
 
-**2.0.0-preview.146 · SHA-256**
+**2.0.0-preview.149 · SHA-256**
 
-`bfe1ed754dc33f00b515436d5b21fd14338f59f3c479f0e6fbf33ce8fb2f255e`
+`ecd4eeeff8ac3c76e922f8e879dd57b0b8a8186a33f08eff61f75da7e9e6a219`
 
 ## 文件夹监控
 
@@ -249,11 +275,11 @@
 
 预览窗口在前台时，按 **← / →** 切换文件，按 **空格** 或 **Esc** 关闭预览。桌面上原先选中的项目仍会保留。
 
-在「设置 → 青屿桌面」启用后，右键桌面空白处选择「映射文件夹」。用 **＋** 添加标签，把文件拖到标签上并停留即可切换目标。桌面内跨目录拖放时，同卷默认移动，跨卷默认复制。可按 **Ctrl** 强制复制或 **Shift** 强制移动。
+在「设置 → 青屿桌面」启用后，右键桌面空白处选择「添加组件 → 映射文件夹」。用 **＋** 添加标签，把文件拖到标签上并停留即可切换目标。桌面内跨目录拖放时，同卷默认移动，跨卷默认复制。可按 **Ctrl** 强制复制或 **Shift** 强制移动。
 
 组件映射到实际文件夹，重命名和删除会作用于原文件。关闭标签只移除映射。双击空白处可隐藏或显示图标和组件。切换到「恢复 Windows 桌面」后，在桌面空白处或托盘图标上右键选择「恢复青屿桌面」即可返回。Windows 11 可能需先点「显示更多选项」。
 
-- 每个组件的「…」菜单都能单独切换「自动折叠」和「悬停展开文件夹」。选中文件夹按 **Ctrl+→** 也能展开。快览最多 8 层，每层最多 256 项。点浮层标题可打开完整目录。
+- 文件夹组件的「…」菜单都能单独切换「自动折叠」和「悬停展开文件夹」。选中文件夹按 **Ctrl+→** 也能展开。快览最多 8 层，每层最多 256 项。点浮层标题可打开完整目录。
 - 映射目录中的 **↓** 表示近期有临时下载写入，**+** 表示新增项目。查看对应标签页的内容后标记会消失，也可以选「全部标为已读」。标记限当前会话。
 - 最多固定 16 个搜索，每页 500 项。固定的是搜索条件，自动推荐的模糊结果不计入。列表模式显示来源目录。从搜索组件拖出默认复制，需要重命名、剪切或删除时请先打开所在位置。
 
@@ -290,7 +316,7 @@ fileskiff --query active --json
 在 Windows x64 安装 [Rust stable MSVC](https://rustup.rs/)、Visual Studio Build Tools 的「使用 C++ 的桌面开发」工作负载及 Windows SDK，在开发者 PowerShell 中运行以下命令。
 
 ```powershell
-git clone --branch v2.0.0-preview.146 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.149 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1

@@ -419,10 +419,15 @@ impl Frame {
         dirty
     }
     pub fn render(&self, dst: &mut [u32], width: i32, dirty: Box2) {
+        self.render_on(dst, width, dirty, CLEAR)
+    }
+    // The temporary window must pass *all* pixels outside the widget
+    // through to the app below. Only the Explorer child needs alpha 1.
+    pub(super) fn render_on(&self, dst: &mut [u32], width: i32, dirty: Box2, clear: u32) {
         let stride = width as usize;
         for y in dirty.top..dirty.bottom {
             let start = y as usize * stride;
-            dst[start + dirty.left as usize..start + dirty.right as usize].fill(CLEAR);
+            dst[start + dirty.left as usize..start + dirty.right as usize].fill(clear);
         }
         for layer in &self.layers {
             let Some(r) = layer.bounds.clip(dirty) else {

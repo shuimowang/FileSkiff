@@ -41,6 +41,8 @@ mod thumbnails;
 mod uninstall;
 mod update;
 mod user_registry;
+mod weather;
+mod widget_shortcut;
 mod window_context;
 
 use base64::Engine;

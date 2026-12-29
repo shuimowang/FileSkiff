@@ -109,7 +109,7 @@ def fixture(work, exe):
     return scope, store, paths
 
 
-def start(stack, desktop, work, exe, scope):
+def start(stack, desktop, work, exe, scope, *, widgets=False, weather=False):
     job = create_job(None, None)
     check(job, "Cannot create an isolated process job")
     def cleanup():
@@ -134,6 +134,10 @@ def start(stack, desktop, work, exe, scope):
     env = {k: v for k, v in os.environ.items() if not k.upper().startswith("FILESKIFF_")}
     env.update(FILESKIFF_DESKTOP_QA="1", LOCALAPPDATA=str(work / "Local"),
                APPDATA=str(work / "Roaming"), TEMP=str(work / "Temp"), TMP=str(work / "Temp"))
+    if widgets:
+        env["FILESKIFF_WIDGET_QA"] = "1"
+    if weather:
+        env["FILESKIFF_WEATHER_QA"] = "online"
     block = c.create_unicode_buffer("\0".join(f"{k}={v}" for k, v in sorted(env.items())) + "\0")
     cmd = c.create_unicode_buffer(subprocess.list2cmdline([str(exe), "--standby", "--index-root", str(scope)]))
     si, pi = Startup(), Process()
@@ -172,7 +176,7 @@ def gui(hwnd):
 
 
 class Desktop:
-    def __init__(self, stack, work, exe, scope, store):
+    def __init__(self, stack, work, exe, scope, store, *, widgets=False, weather=False):
         self.exe, self.store, self.counter = exe, store, 0
         name = "FileSkiffPeek-" + uuid.uuid4().hex
         thread = kernel.GetCurrentThreadId()
@@ -184,7 +188,7 @@ class Desktop:
         stack.callback(set_desktop, original)
         check(thread_desktop(thread) != original, "Refusing the input desktop")
         check(user.SetThreadDpiAwarenessContext(P(-4)), "Per-monitor DPI context required")
-        self.job, self.process = start(stack, name, work, exe, scope)
+        self.job, self.process = start(stack, name, work, exe, scope, widgets=widgets, weather=weather)
         self.standby = wait(lambda: next((h for h in self.windows()
                             if identity(h)[1] == self.process.pid and
                             class_name(h).startswith("FileSkiff.Standby.1.")), None), "standby")
@@ -236,11 +240,11 @@ class Desktop:
             self.send(self.standby, 0x10)
         check(kernel.WaitForSingleObject(H(self.process.process), 4500) == 0, "Standby failed to exit")
 
-    def frame(self):
+    def frame(self, hwnd=None):
         self.counter += 1
         path = self.store / f"desktop-frame-{self.counter}.json"
         check(not path.exists(), "Stale diagnostic frame")
-        self.send(self.canvas, 0x8000 + 291, 0, self.counter)
+        self.send(self.canvas if hwnd is None else hwnd, 0x8000 + 291, 0, self.counter)
 
         def read():
             try:

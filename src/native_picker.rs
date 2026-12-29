@@ -56,6 +56,7 @@ use std::{
     sync::{Arc, OnceLock},
     time::Duration,
 };
+pub(crate) use view::item_tip_fields;
 
 fn spawn_window(path: &str, roots: &[String], native: bool) -> Result<(), String> {
     spawn_target(path, roots, native, false)

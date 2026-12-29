@@ -503,6 +503,13 @@ impl Keymap {
             .collect::<Vec<_>>()
             .join(" · ")
     }
+    /// A Windows hotkey preempts every window, even when the same chord is
+    /// otherwise valid in independent contexts (e.g. the image viewer).
+    pub(crate) fn uses_chord(&self, candidate: &str) -> bool {
+        !candidate.is_empty()
+            && slots()
+                .any(|(scope, name)| self.bindings(scope, name).any(|bound| bound == candidate))
+    }
     pub(crate) fn conflict(
         &self,
         scope: Scope,
@@ -903,6 +910,20 @@ mod tests {
             Keymap::default()
                 .edit(Preview, "Ctrl+S", Some("Ctrl+V"))
                 .is_err()
+        );
+    }
+    #[test]
+    fn global_widget_shortcuts_account_for_non_browser_bindings() {
+        let shortcut = crate::widget_shortcut::RECOMMENDED;
+        assert_eq!(record(&event(shortcut)).unwrap().as_deref(), Some(shortcut));
+        let m = Keymap::default();
+        assert!(!m.uses_chord(shortcut));
+        let m = m.edit(Preview, "Ctrl+F", Some(shortcut)).unwrap();
+        assert!(m.uses_chord(shortcut));
+        assert!(
+            !m.edit(Preview, "Ctrl+F", None)
+                .unwrap()
+                .uses_chord(shortcut)
         );
     }
     #[test]

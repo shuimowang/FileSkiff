@@ -4,6 +4,7 @@
 mod drop_target;
 pub(crate) mod native;
 mod pixels;
+mod popup;
 use crate::i18n::t;
 use pixels::{Box2, Frame};
 use serde_json::Value;
@@ -43,8 +44,11 @@ const ALT: usize = 4;
 const LEFT: usize = 8;
 const REPEAT: usize = 16;
 thread_local! {
-    static HELD:Cell<bool>=const{ Cell::new(false) };
-    static TRACKING:Cell<bool>=const{ Cell::new(false) };
+    static HELD:Cell<HWND>=const{ Cell::new(null_mut()) };
+    static TRACKING:Cell<HWND>=const{ Cell::new(null_mut()) };
+}
+fn is_popup(h: HWND) -> bool {
+    unsafe { GetWindowLongPtrW(h, GWLP_USERDATA) == h as isize }
 }
 fn forward(h: HWND, msg: u32, payload: LPARAM, flags: usize) {
     unsafe {
@@ -120,7 +124,23 @@ unsafe extern "system" fn receive(h: HWND, msg: u32, key: WPARAM, point: LPARAM)
                 0
             }
             WM_DESTROY => {
-                drop_target::detach(h);
+                if !is_popup(h) {
+                    drop_target::detach(h);
+                }
+                if TRACKING.get() == h {
+                    TRACKING.set(null_mut())
+                }
+                if HELD.get() == h {
+                    HELD.set(null_mut())
+                }
+                DefWindowProcW(h, msg, key, point)
+            }
+            WM_CLOSE | WM_DISPLAYCHANGE | WM_DPICHANGED if is_popup(h) => {
+                forward(h, WM_CLOSE, 0, 0);
+                0
+            }
+            WM_ACTIVATE if is_popup(h) && key & 65535 == WA_INACTIVE as usize => {
+                forward(h, WM_ACTIVATE, point, 0);
                 DefWindowProcW(h, msg, key, point)
             }
             WM_MBUTTONUP => {
@@ -132,19 +152,21 @@ unsafe extern "system" fn receive(h: HWND, msg: u32, key: WPARAM, point: LPARAM)
                 0
             }
             WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_LBUTTONUP | WM_MOUSEMOVE | WM_RBUTTONUP => {
-                if msg == WM_MOUSEMOVE && !TRACKING.get() {
+                if msg == WM_MOUSEMOVE && TRACKING.get() != h {
                     let mut track = TRACKMOUSEEVENT {
                         cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
                         dwFlags: TME_LEAVE,
                         hwndTrack: h,
                         dwHoverTime: 0,
                     };
-                    TRACKING.set(TrackMouseEvent(&mut track) != 0);
+                    if TrackMouseEvent(&mut track) != 0 {
+                        TRACKING.set(h);
+                    }
                 }
                 if msg == WM_LBUTTONDOWN || msg == WM_LBUTTONDBLCLK {
                     SetFocus(h);
                     SetCapture(h);
-                    HELD.set(true);
+                    HELD.set(h);
                 }
                 let mut flags = modifiers() & ALT;
                 if key & 8 != 0 {
@@ -158,7 +180,9 @@ unsafe extern "system" fn receive(h: HWND, msg: u32, key: WPARAM, point: LPARAM)
                 }
                 forward(h, msg, point, flags);
                 if msg == WM_LBUTTONUP {
-                    HELD.set(false);
+                    if HELD.get() == h {
+                        HELD.set(null_mut());
+                    }
                     if GetCapture() == h {
                         ReleaseCapture();
                     }
@@ -166,18 +190,23 @@ unsafe extern "system" fn receive(h: HWND, msg: u32, key: WPARAM, point: LPARAM)
                 0
             }
             WM_MOUSELEAVE => {
-                TRACKING.set(false);
+                if TRACKING.get() == h {
+                    TRACKING.set(null_mut());
+                }
                 forward(h, msg, 0, 0);
                 0
             }
             WM_CAPTURECHANGED => {
-                if HELD.replace(false) {
+                if HELD.get() == h {
+                    HELD.set(null_mut());
                     forward(h, WM_CANCELMODE, 0, 0);
                 }
                 0
             }
             WM_KILLFOCUS | WM_CANCELMODE => {
-                HELD.set(false);
+                if HELD.get() == h {
+                    HELD.set(null_mut());
+                }
                 if GetCapture() == h {
                     ReleaseCapture();
                 }
@@ -296,7 +325,11 @@ impl Buffer {
                 self.ptr,
                 self.size.cx as usize * self.size.cy as usize,
             );
-            frame.render(pixels, self.size.cx, clip);
+            if is_popup(h) {
+                frame.render_on(pixels, self.size.cx, clip, 0);
+            } else {
+                frame.render(pixels, self.size.cx, clip);
+            }
             if UpdateLayeredWindowIndirect(h, &info) == 0
                 && UpdateLayeredWindow(
                     h,
@@ -500,7 +533,9 @@ impl Drop for Canvas {
     fn drop(&mut self) {
         unsafe {
             if IsWindow(self.input) != 0 {
-                drop_target::detach(self.input);
+                if self.content != self.input {
+                    drop_target::detach(self.input);
+                }
                 DestroyWindow(self.input);
             }
         }

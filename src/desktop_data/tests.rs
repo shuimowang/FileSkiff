@@ -259,6 +259,68 @@ fn settings_preserve_mapped_windows_and_reject_stale_writes_from_either_side() {
 }
 
 #[test]
+fn weather_is_neither_a_folder_mapping_nor_a_hidden_group() {
+    let f = Fixture::new();
+    let folder = f.profile.join("Mapped");
+    fs::create_dir(&folder).unwrap();
+    let g = f.change(json!({"action":"addGroup","path":folder}));
+    let normal = json!({"id":"board","ids":[g["addedId"]],"selectedGroupId":g["addedId"]});
+    let place = json!({"name":"海淀","area":"北京","latitude":39.98,"longitude":116.3});
+    let mut weather =
+        json!({"kind":"weather","id":"desk-w","place":place,"ids":[],"autoFold":true});
+    let a = f.change(json!({"action":"save","layout":{"windows":[normal,weather]}}));
+    assert_eq!(a["layout"]["windows"][1], weather);
+    assert_eq!(mapping_windows(&f.profile).unwrap().len(), 1);
+    assert_eq!(
+        layout::opened_ids(&load(&f.file()).unwrap().desktop.layout).len(),
+        1
+    );
+    let before = fs::read(f.file()).unwrap();
+    weather["place"]["latitude"] = 999.into();
+    assert!(
+        request(
+            &f.profile,
+            &json!({"action":"save","revision":a["revision"],"layout":{"windows":[normal,weather]}})
+        )
+        .is_err()
+    );
+    assert_eq!(before, fs::read(f.file()).unwrap());
+    let b = f.change(json!({"action":"save","layout":{"windows":[normal]}}));
+    assert_eq!(b["layout"]["windows"].as_array().unwrap().len(), 1);
+}
+#[test]
+fn widget_shortcut_uses_the_desktop_revision_without_changing_its_layout() {
+    let f = Fixture::new();
+    let patch = |rev: u64, k: &str| {
+        preferences(
+            &f.profile,
+            &json!({"action":"set","revision":rev,"widgetShortcut":k}),
+        )
+    };
+    let saved = preferences(
+        &f.profile,
+        &json!({"action":"set","revision":0,"hidden":true,"desktopSize":"small"}),
+    )
+    .unwrap();
+    let selected = patch(1, crate::widget_shortcut::RECOMMENDED).unwrap();
+    assert_eq!(selected["widgetShortcut"], "Ctrl+Alt+Space");
+    let before = fs::read(f.file()).unwrap();
+    assert!(patch(1, "Ctrl+Alt+B").is_err());
+    assert!(patch(2, "Ctrl+V").is_err());
+    assert!(patch(2, "Ctrl+Shift+O").is_err());
+    assert_eq!(fs::read(f.file()).unwrap(), before);
+    assert_eq!(
+        patch(2, "Alt+Shift+F9").unwrap()["widgetShortcut"],
+        "Alt+Shift+F9"
+    );
+    let cleared = patch(3, "").unwrap();
+    assert_eq!(cleared["revision"], 4);
+    assert_eq!(cleared["widgetShortcut"], "");
+    assert_eq!(cleared["hidden"], saved["hidden"]);
+    assert_eq!(cleared["desktopSize"], saved["desktopSize"]);
+}
+
+#[test]
 fn settings_reject_invalid_fields_or_another_installation() {
     let f = Fixture::new();
     for req in [

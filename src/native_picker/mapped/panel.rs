@@ -354,7 +354,6 @@ impl Board {
     fn tile(&self, item: &Item, pos: usize, p: Palette, cx: &mut Context<Self>) -> Stateful<Div> {
         let selected = self.selected.contains(&item.path);
         let full = SharedString::from(item.path.clone());
-        let tip = full.clone();
         let size = match self.mode {
             2 => 23.,
             1 => 36.,
@@ -378,7 +377,9 @@ impl Board {
             })
             .when(selected, |d| d.bg(p.soft))
             .hover(move |d| d.bg(if selected { p.soft } else { p.over }))
-            .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx));
+            .when(self.tips, |d| {
+                d.tooltip(super::super::view::mapped_item_tip(item.row(), p))
+            });
         let icon = div()
             .flex_none()
             .flex()

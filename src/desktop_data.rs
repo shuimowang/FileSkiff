@@ -396,7 +396,7 @@ fn transact(
     Ok((desktop, added))
 }
 
-// Settings can patch only these three fields. Do not enumerate folders or
+// Settings can patch only the whitelisted fields. Do not enumerate folders or
 // send their contents, paths or icon positions to the settings window.
 pub(crate) fn preferences(storage: &Path, args: &Value) -> Result<Value> {
     let context = listing::Sources::new(storage);
@@ -409,6 +409,11 @@ pub(crate) fn preferences(storage: &Path, args: &Value) -> Result<Value> {
                 match key.as_str() {
                     "action" | "revision" => (),
                     "hidden" => patch["hidden"] = value.clone(),
+                    "widgetShortcut" => {
+                        let raw = value.as_str().ok_or_else(invalid)?;
+                        crate::widget_shortcut::parse(raw)?;
+                        patch["layout"][key] = raw.into();
+                    }
                     "desktopSize" | "hideOnDoubleClick" => patch["layout"][key] = value.clone(),
                     _ => return Err(invalid()),
                 }
@@ -418,13 +423,17 @@ pub(crate) fn preferences(storage: &Path, args: &Value) -> Result<Value> {
         _ => return Err(invalid()),
     };
     let layout = layout::take_visible(&mut desktop, &context);
-    Ok(json!({
+    let mut status = json!({
         "revision": desktop.revision,
         "desktopSize": layout.get("desktopSize").and_then(Value::as_str).unwrap_or("medium"),
         "hidden": desktop.desktop.hidden,
         "hideOnDoubleClick": layout.get("hideOnDoubleClick").and_then(Value::as_bool).unwrap_or(true),
         "windowCount": layout.get("windows").and_then(Value::as_array).map_or(0, Vec::len),
-    }))
+    });
+    if let Some(key) = layout.get("widgetShortcut").and_then(Value::as_str) {
+        status["widgetShortcut"] = key.into();
+    }
+    Ok(status)
 }
 
 // The GPUI mapping host needs layout only. Avoid enumerating the user's

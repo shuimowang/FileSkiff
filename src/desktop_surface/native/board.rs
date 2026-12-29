@@ -8,6 +8,8 @@ use crate::{
 };
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
+mod weather;
+pub(super) use weather::render_weather;
 
 pub(super) const MINT: u32 = 0xff75e4c7;
 pub(super) const INK: u32 = 0xfff9fbff;
@@ -226,6 +228,43 @@ fn filtered(group: &Value, words: &[&str]) -> Vec<usize> {
         .collect()
 }
 
+fn group_grid(spec: &Value, group: &Value, d: Dpi, area: i32) -> Grid {
+    let mode = spec["view"]
+        .as_str()
+        .or_else(|| group["view"].as_str())
+        .unwrap_or("large");
+    let mut grid = Grid::new(d, area, text(spec, "density"), mode);
+    if grid.list && group["kind"] == "search" {
+        grid.row += d.px(13);
+    }
+    grid
+}
+
+// Measure all tabs once on entry, before the first frame. Filtering, a tab
+// change or an incoming file must never move a tile under the pointer.
+pub(super) fn visit_height(spec: &Value, groups: &[&Value], scale: f32, width: i32) -> i32 {
+    let d = Dpi(scale);
+    if groups.is_empty() {
+        return d.px(138);
+    }
+    let metrics = frame(groups, "", "", d, rect(0, 0, width, 1));
+    let body = groups
+        .iter()
+        .map(|g| {
+            let grid = group_grid(spec, g, d, metrics.area.w);
+            let height = grid.height(items(g).len());
+            if subfolder(g) {
+                height.saturating_add(d.px(30))
+            } else {
+                height
+            }
+        })
+        .max()
+        .unwrap_or(0)
+        .max(d.px(104));
+    (metrics.area.y + d.px(8) + d.px(11) + d.px(1) + d.px(34)).saturating_add(body)
+}
+
 fn sections<'a>(
     spec: &Value,
     groups: &[&'a Value],
@@ -246,14 +285,7 @@ fn sections<'a>(
         if matches.as_ref().is_some_and(Vec::is_empty) {
             continue;
         }
-        let mode = spec["view"]
-            .as_str()
-            .or_else(|| group["view"].as_str())
-            .unwrap_or("large");
-        let mut grid = Grid::new(d, area, text(spec, "density"), mode);
-        if grid.list && group["kind"] == "search" {
-            grid.row += d.px(13);
-        }
+        let grid = group_grid(spec, group, d, area);
         let head = if !words.is_empty() || subfolder(group) {
             d.px(30)
         } else {
@@ -333,6 +365,13 @@ fn frame(groups: &[&Value], active: &str, query: &str, d: Dpi, bounds: Rect) -> 
     }
 }
 
+fn content_bounds(spec: &Value, d: Dpi, mut r: Rect) -> Rect {
+    if spec["temporary"] == true {
+        r.h = (r.h - d.px(34)).max(1)
+    }
+    r
+}
+
 pub(super) fn order<'a>(
     groups: &[&'a Value],
     spec: &Value,
@@ -341,8 +380,13 @@ pub(super) fn order<'a>(
     scale: f32,
 ) -> Order<'a> {
     let d = Dpi(scale.clamp(0.5, 8.));
-    let Frame { current, area, .. } =
-        frame(groups, text(spec, "selectedGroupId"), query, d, bounds);
+    let Frame { current, area, .. } = frame(
+        groups,
+        text(spec, "selectedGroupId"),
+        query,
+        d,
+        content_bounds(spec, d, bounds),
+    );
     let (parts, height) = sections(spec, groups, current, query, d, area.w);
     let mut items = Vec::with_capacity(parts.iter().map(Section::len).sum());
     for section in &parts {
@@ -483,7 +527,9 @@ impl Board<'_> {
             self.box_fill(frame, 13, 0x1643dbaf);
         }
         self.edge(frame, 13, if dropping { MINT } else { HAIRLINE });
-        self.box_fill(rect(0, bar - 1, w, 1), 0, 0x24ffffff);
+        if h > bar {
+            self.box_fill(rect(0, bar - 1, w, 1), 0, 0x24ffffff);
+        }
         self.mark(frame, body);
         self.mark(rect(0, 0, w, bar), Hit::Header(self.id.to_owned()));
     }
@@ -499,6 +545,7 @@ impl Board<'_> {
         let d = self.d;
         let width = self.bounds.w;
         let small = width < d.px(460);
+        let temporary = spec["temporary"] == true;
         let pinned = matches!(groups,[only] if only["kind"]=="search");
         let mut x = width - d.px(8);
         let step = d
@@ -526,6 +573,9 @@ impl Board<'_> {
                 spec["autoFold"] == true,
             ),
         ] {
+            if temporary && matches!(key, "fold" | "add" | "settings" | "more") {
+                continue;
+            }
             x -= step;
             self.tool(
                 rect(x, (bar - step) / 2, step, step),
@@ -675,7 +725,7 @@ impl Board<'_> {
         } else {
             self.p.measure(&count, d.px(11), false) + d.px(10)
         };
-        if locked {
+        if locked && !temporary {
             self.glyph(rect(left, 0, d.px(16), bar), 11, SUB, "\u{e72e}");
             left += d.px(18);
         }
@@ -1117,6 +1167,77 @@ impl Board<'_> {
         );
         self.mark(track, hit);
     }
+    fn visit_footer(&mut self, spec: &Value, selected: usize) {
+        let d = self.d;
+        let h = d.px(34);
+        let w = self.bounds.w;
+        let y = self.bounds.h - h;
+        let pad = d.px(14);
+        let size = d.px(26);
+        self.box_fill(rect(0, y, w, 1), 0, HAIRLINE);
+        let mut end = w - pad;
+        let count = spec["widgetCount"].as_u64().unwrap_or_default();
+        if count > 1 {
+            let index = spec["widgetIndex"].as_u64().unwrap_or_default() + 1;
+            let label = format!("{index} / {count}");
+            let width = self.p.measure(&label, d.px(12), false) + d.px(14);
+            let top = y + (h - size) / 2;
+            end -= size;
+            self.tool(
+                rect(end, top, size, size),
+                "next-widget",
+                "\u{e76c}",
+                12,
+                false,
+            );
+            end -= width;
+            self.label(rect(end, y, width, h), 12, INK, &label, false, true);
+            end -= size;
+            self.tool(
+                rect(end, top, size, size),
+                "back-widget",
+                "\u{e76b}",
+                12,
+                false,
+            );
+            end -= d.px(10);
+        } else {
+            let esc = self.p.measure("Esc", d.px(11), false) + d.px(16);
+            end -= esc;
+            self.edge(rect(end, y + d.px(7), esc, h - d.px(14)), 5, HAIRLINE);
+            self.label(rect(end, y, esc, h), 11, SUB, "Esc", false, true);
+            end -= d.px(8);
+        }
+        if spec["kind"] == "weather" {
+            self.label(
+                rect(pad, y, end - pad, h),
+                12,
+                SUB,
+                t("用 ← → 切换预报", "Use ← → to switch forecasts"),
+                false,
+                false,
+            );
+            return;
+        }
+        let mut x = pad;
+        if selected > 0 {
+            let label = crate::i18n::fmt!("已选 {selected} 项","{selected} selected";selected);
+            let width = self.p.measure(&label, d.px(12), false) + d.px(6);
+            self.label(rect(x, y, width, h), 12, MINT, &label, false, false);
+            x += width + d.px(7)
+        } else {
+            self.glyph(rect(x, y, d.px(15), h), 13, MINT, "\u{e8da}");
+            x += d.px(22)
+        }
+        self.label(
+            rect(x, y, end - x, h),
+            12,
+            SUB,
+            t("拖出文件后自动收起", "Drag files out to dismiss"),
+            false,
+            false,
+        );
+    }
     fn resize(&mut self) {
         let d = self.d;
         let w = self.bounds.w;
@@ -1179,7 +1300,7 @@ pub(super) fn render(
         bar,
         tabs,
         area,
-    } = frame(groups, active, query, d, bounds);
+    } = frame(groups, active, query, d, content_bounds(spec, d, bounds));
     let locked = spec["windowLocked"] == true;
     if bounds.h <= bar {
         board.shell(spec["opacity"].as_f64().unwrap_or(0.32), bar, 0);
@@ -1214,6 +1335,9 @@ pub(super) fn render(
     let scroll = scroll.clamp(0, max_scroll);
     board.body(area, &sections, search, selected, icons, scroll);
     board.scrollbar(area, scroll, max_scroll);
+    if spec["temporary"] == true {
+        board.visit_footer(spec, selected.len());
+    }
     if !locked {
         board.resize();
     }

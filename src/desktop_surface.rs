@@ -29,11 +29,13 @@ type Result<T> = std::result::Result<T, String>;
 type Proxy = EventLoopProxy<Signal>;
 
 enum Signal {
+    Weather(Box<crate::weather::schedule::Response>),
     Matches(searches::Page),
     BinProgress(files::bin::Progress),
     Reply(Value),
     Toggle,
-    Background(usize, isize),
+    Background(isize, usize, isize),
+    Summon(isize, isize),
     Reload,
     Dirty,
     Drop(Value),
@@ -266,10 +268,10 @@ fn queue(root: PathBuf, roots: Vec<String>, proxy: Proxy) -> mpsc::SyncSender<Va
                     &roots,
                     args["windowId"].as_str(),
                 )),
-                "hoverFolder" | "prompt" | "choose" | "run" | "icons" | "copy" | "drag"
-                | "folder" | "transfer" | "rename" | "newFolder" | "paste" | "recycle"
-                | "binStatus" | "openBin" | "preview" | "binPrepare" | "binCommit"
-                | "binDiscard" => {
+                "hoverFolder" | "shortcutHint" | "prompt" | "choose" | "run" | "icons" | "copy"
+                | "drag" | "weatherSource" | "folder" | "transfer" | "rename" | "newFolder"
+                | "paste" | "recycle" | "binStatus" | "openBin" | "preview" | "binPrepare"
+                | "binCommit" | "binDiscard" => {
                     let feed = (cmd == "preview").then(|| {
                         let (tx, rx) = async_channel::bounded(1);
                         preview = Some(tx);
@@ -283,7 +285,17 @@ fn queue(root: PathBuf, roots: Vec<String>, proxy: Proxy) -> mpsc::SyncSender<Va
                         .spawn(move || {
                             let response = match cmd.as_str() {
                                 "hoverFolder" => desktop_data::hover_folder(&args),
+                                "shortcutHint" => Ok(args["path"]
+                                    .as_str()
+                                    .and_then(crate::infotip::shortcut_target)
+                                    .map(Value::String)
+                                    .unwrap_or_default()),
                                 "prompt" => native::prompt(&args),
+                                "weatherSource" => files::shell_open(
+                                    std::ffi::OsStr::new(crate::weather::PROVIDER.url()),
+                                    None,
+                                )
+                                .map(|_| Value::Null),
                                 "choose" => native::choose(&args, &roots),
                                 "run" => invoke(&args, &roots),
                                 "transfer" => drop_files(&args),
@@ -387,7 +399,14 @@ pub(crate) fn run(args: Vec<String>) -> Result<()> {
     builder.with_msg_hook(move |message| {
         let msg = unsafe { &*message.cast::<windows_sys::Win32::UI::WindowsAndMessaging::MSG>() };
         let command = match msg.message {
-            crate::desktop_canvas::BLANK => Signal::Background(msg.wParam, msg.lParam),
+            crate::desktop_canvas::BLANK => {
+                Signal::Background(msg.hwnd as isize, msg.wParam, msg.lParam)
+            }
+            windows_sys::Win32::UI::WindowsAndMessaging::WM_HOTKEY
+                if msg.wParam == crate::widget_shortcut::ID as usize =>
+            {
+                Signal::Summon(msg.hwnd as isize, msg.lParam)
+            }
             surface::TOGGLE => Signal::Toggle,
             surface::RELOAD => Signal::Reload,
             _ => return false,

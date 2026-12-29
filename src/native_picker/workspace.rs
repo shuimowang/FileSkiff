@@ -1013,12 +1013,16 @@ impl Workspace {
         let current = self.current();
         let pane = current.read(cx);
         let preview_changed = pane.session.options.preview != options.preview;
-        if pane.session.options.language != options.language && pane.session.roots.is_empty() {
+        if (pane.session.options.language != options.language
+            || pane.session.options.tips != options.tips)
+            && pane.session.roots.is_empty()
+        {
             let storage = pane.session.storage.clone();
             cx.background_executor()
                 .spawn(async move {
                     let target = crate::packages::desktop::launcher(None);
-                    crate::background::Profile::new(storage, vec![], target).language_changed();
+                    crate::background::Profile::new(storage, vec![], target)
+                        .display_preferences_changed();
                 })
                 .detach();
         }

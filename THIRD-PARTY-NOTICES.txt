@@ -1,4 +1,4 @@
-FileSkiff 2.0.0-preview.142
+FileSkiff 2.0.0-preview.149
 Third-party licenses and notices for Windows x64
 =================================================
 
@@ -46520,3 +46520,10 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
+
+Weather data and city search
+Forecasts by Open-Meteo (https://open-meteo.com/).
+Place data by GeoNames (https://www.geonames.org/).
+Data are displayed in a shortened format. Times are shown for the forecast location.
+Open-Meteo weather data: CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/).
+See https://open-meteo.com/en/terms for hosted API usage and attribution.
