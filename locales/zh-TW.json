@@ -1,4 +1,12 @@
 {
+  "Undoing…": "正在復原…",
+  "Redoing…": "正在重做…",
+  "“{}” is in use. No names were changed. Close the app using it and try again.": "「{}」正在使用中，整批項目均未重新命名。請先關閉使用該項目的程式再試。",
+  "An item or its folder changed. No names were changed.": "項目或所在資料夾已變更，未重新命名。",
+  "Batch rename stopped": "已停止批次重新命名",
+  "This batch cannot be undone safely": "無法安全地復原這批操作",
+  "Not reversible": "無法復原",
+  "Undo verified renames and same-drive moves in this window. Batch renames undo as one.": "在此視窗可復原已核實的重新命名和同磁碟移動。批次重新命名會整批復原。",
   "Show rules": "展開規則",
   "Hide rules": "收起規則",
   "Enter a rule or click a row to edit one name.": "輸入規則，或按一下某列單獨改名。",

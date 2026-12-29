@@ -6,14 +6,14 @@ use super::{
     identity::{Identity, canonical, identify, inspect, local, open, stable},
     move_handle_no_replace, path_key,
 };
-use crate::i18n::t;
+use crate::{batch_rename::Receipt as RenameReceipt, i18n::t};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
     collections::VecDeque,
     fs, io,
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{Arc, Mutex},
     time::{SystemTime, UNIX_EPOCH},
 };
 use windows_sys::Win32::Storage::FileSystem::{
@@ -21,6 +21,33 @@ use windows_sys::Win32::Storage::FileSystem::{
 };
 
 const LIMIT: usize = 100;
+// Keep a large batch as one unit. Older receipts may be dropped, but never
+// retain just some names of an operation or expose the filename list in status.
+const RENAME_BUDGET: usize = 16 * 1024 * 1024;
+
+#[derive(Clone)]
+enum Reversible {
+    Single(Step),
+    Batch(Arc<RenameReceipt>),
+}
+pub(crate) type Changes = Vec<(String, String)>;
+
+impl Reversible {
+    fn replay(&self, redo: bool) -> Result<Changes, String> {
+        match self {
+            Self::Batch(batch) => batch.replay(redo),
+            Self::Single(step) => {
+                step.replay(redo)?;
+                let (from, to) = if redo {
+                    (&step.from, &step.to)
+                } else {
+                    (&step.to, &step.from)
+                };
+                Ok(vec![(crate::clean_path(from), crate::clean_path(to))])
+            }
+        }
+    }
+}
 
 fn changed() -> String {
     t(
@@ -150,12 +177,12 @@ pub(super) struct Entry {
     #[serde(skip)]
     pub(super) noop: bool,
     #[serde(skip)]
-    step: Option<Step>,
+    step: Option<Reversible>,
 }
 
 impl Entry {
     pub(super) fn prepare(&mut self, source: &Path, target: &Path) {
-        self.step = Step::capture(source, target);
+        self.step = Step::capture(source, target).map(Reversible::Single);
     }
 
     fn finish(&mut self, error: Option<&String>) {
@@ -164,7 +191,11 @@ impl Entry {
             .unwrap_or_default()
             .as_millis() as u64;
         self.completed = self.completed.min(self.count);
-        self.state = if error.is_none() && !self.cancelled && self.completed == self.count {
+        self.state = if error.is_none()
+            && self.error.is_empty()
+            && !self.cancelled
+            && self.completed == self.count
+        {
             "done"
         } else if self.completed > 0 {
             "partial"
@@ -176,11 +207,11 @@ impl Entry {
         if let Some(error) = error {
             self.error.clone_from(error);
         }
+        // Batches have already verified the locked handles at commit. Single
+        // shell operations must still prove the returned path matches.
         if self.state != "done"
-            || !self
-                .step
-                .as_ref()
-                .is_some_and(|step| step.confirmed(&self.target))
+            || matches!(self.step.as_ref(),
+              Some(Reversible::Single(step)) if !step.confirmed(&self.target))
         {
             self.step = None;
         }
@@ -227,6 +258,19 @@ impl History {
         id
     }
 
+    fn trim_batches(&mut self) {
+        let mut used = 0usize;
+        for item in self.items.iter_mut().rev() {
+            if let Some(Reversible::Batch(batch)) = &item.step {
+                let more_recent = used != 0;
+                used = used.saturating_add(batch.storage_bytes());
+                if more_recent && used > RENAME_BUDGET {
+                    item.step = None;
+                }
+            }
+        }
+    }
+
     fn next_step(&self, redo: bool) -> Option<&Entry> {
         let mut steps = self
             .items
@@ -243,7 +287,19 @@ impl History {
         let busy = self.replaying || self.active > 0;
         let undo = self.next_step(false).map(|e| e.id);
         let redo = self.next_step(true).map(|e| e.id);
-        json!({"items":self.items.iter().rev().collect::<Vec<_>>(),
+        let items = self
+            .items
+            .iter()
+            .rev()
+            .map(|entry| {
+                let mut value = json!(entry);
+                if entry.kind == "batchRename" {
+                    value["reversible"] = entry.step.is_some().into();
+                }
+                value
+            })
+            .collect::<Vec<_>>();
+        json!({"items":items,
             "canUndo":!busy && undo.is_some(),"canRedo":!busy && redo.is_some(),
             "undoId":undo,"redoId":redo,"busy":busy})
     }
@@ -284,7 +340,11 @@ pub(super) fn track<T>(
         entry.id = history.reserve_id();
         let trim = entry.recovery.is_some();
         let review = (trim && entry.copy_failures > 0 && !entry.cancelled).then_some(entry.id);
+        let batch = matches!(&entry.step, Some(Reversible::Batch(_)));
         history.items.push_back(entry);
+        if batch {
+            history.trim_batches();
+        }
         if trim {
             let mut remaining = 8 * 1024 * 1024;
             for item in history.items.iter_mut().rev() {
@@ -299,6 +359,27 @@ pub(super) fn track<T>(
         }
     }
     outcome
+}
+
+/// Keep the normal operation gate held from the first file lock through the
+/// last publish. A failed or partial rollback must never enable undo of a subset.
+pub(crate) fn track_batch_rename(
+    source: &str,
+    target: &str,
+    count: usize,
+    action: impl FnOnce() -> Result<(Value, Option<RenameReceipt>), String>,
+) -> Result<Value, String> {
+    track("batchRename", source, target, count, |entry| {
+        let (out, receipt) = action()?;
+        if out["applied"] == true {
+            entry.completed = count;
+            entry.step = receipt.map(|r| Reversible::Batch(Arc::new(r)));
+        } else {
+            entry.completed = out["failures"].as_array().map_or(0, Vec::len);
+            entry.error = crate::batch_rename::failure_message(&out);
+        }
+        Ok(out)
+    })
 }
 
 pub(crate) fn can_review_copy(id: u64) -> bool {
@@ -497,19 +578,32 @@ pub fn operations(args: &Value) -> Result<Value, String> {
     if action == "dismiss" {
         return forget(Some(args["id"].as_u64().ok_or_else(stale)?));
     }
-    let mut journal = history();
-    if journal.replaying || journal.active != 0 {
-        return Err(busy());
-    }
     let redo = match action {
         "undo" => false,
         "redo" => true,
         _ => return Err(t("未知记录操作。", "Unknown history action.").into()),
     };
+    let requested = args
+        .get("id")
+        .map(|v| v.as_u64().ok_or_else(stale))
+        .transpose()?;
+    replay_history(redo, requested).map(|(state, _)| state)
+}
+
+/// Return exact path pairs only to the caller performing the replay, not to
+/// readers of history or UI snapshots.
+pub(crate) fn replay_history(
+    redo: bool,
+    requested: Option<u64>,
+) -> Result<(Value, Changes), String> {
+    let mut journal = history();
+    if journal.replaying || journal.active != 0 {
+        return Err(busy());
+    }
     let entry = journal
         .next_step(redo)
         .ok_or_else(|| t("没有可恢复的操作。", "No reversible operation."))?;
-    if args.get("id").is_some_and(|v| v.as_u64() != Some(entry.id)) {
+    if requested.is_some_and(|v| v != entry.id) {
         return Err(t(
             "操作记录已变化，请刷新后重试。",
             "History changed. Refresh and try again.",
@@ -526,11 +620,14 @@ pub fn operations(args: &Value) -> Result<Value, String> {
     let outcome = step.replay(redo);
     let mut journal = history();
     journal.replaying = false;
-    outcome?;
-    if let Some(entry) = journal.items.iter_mut().find(|e| e.id == id) {
-        entry.undone = !redo;
-    }
-    Ok(journal.status())
+    let changes = outcome?;
+    let entry = journal
+        .items
+        .iter_mut()
+        .find(|e| e.id == id)
+        .ok_or_else(stale)?;
+    entry.undone = !redo;
+    Ok((journal.status(), changes))
 }
 
 #[cfg(test)]

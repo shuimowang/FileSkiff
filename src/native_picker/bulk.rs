@@ -219,30 +219,23 @@ fn inspect(paths: Vec<String>, dissolve: bool, mut request: Value) -> Result<Rep
 struct Applied {
     paths: Vec<String>,
     renamed: Vec<usize>,
+    undoable: bool,
 }
 fn execute(plan: Plan) -> Result<Applied, String> {
     match plan {
         Plan::Dissolve(c) => c.apply().map(|paths| Applied {
             paths,
             renamed: vec![],
+            undoable: false,
         }),
         Plan::Rename(args) => {
             let out = crate::batch_rename::apply(&args)?;
             if out["applied"] != true {
-                let mut error = out["message"].as_str().unwrap_or_default().to_owned();
-                for path in out["failures"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|f| f["actualPath"].as_str())
-                {
-                    error.push('\n');
-                    error.push_str(path);
-                }
-                return Err(error);
+                return Err(crate::batch_rename::failure_message(&out));
             }
             Ok(Applied {
                 paths: crate::strings(&out, "paths")?,
+                undoable: out["undoable"] == true,
                 renamed: serde_json::from_value(out["sourceIndices"].clone()).unwrap_or_default(),
             })
         }
@@ -480,7 +473,11 @@ impl Browser {
             let _ = this.update_in(cx, |b, w, cx| {
                 b.bulk.running = false;
                 match result {
-                    Ok(Applied { paths, renamed }) => {
+                    Ok(Applied {
+                        paths,
+                        renamed,
+                        undoable,
+                    }) => {
                         if b.source == "search"
                             && !renamed.is_empty()
                             && renamed.len() == paths.len()
@@ -490,8 +487,29 @@ impl Browser {
                                 |(&idx, path)| Some((original.get(idx)?.as_str(), path.as_str())),
                             ));
                         }
+                        let is_batch = !b.bulk.dissolve;
+                        let text = if is_batch {
+                            let n = paths.len();
+                            let mut text = if n == 1 && crate::i18n::tag() == "en" {
+                                "Renamed 1 item".to_owned()
+                            } else {
+                                crate::i18n::fmt!("已重命名 {n} 项","Renamed {n} items";n)
+                            };
+                            if undoable {
+                                journal::replay_hint(&mut text, false, cx);
+                            } else {
+                                text.push_str("  ·  ");
+                                text.push_str(t(
+                                    "此批次无法安全撤销",
+                                    "This batch cannot be undone safely",
+                                ));
+                            }
+                            text
+                        } else {
+                            t("完成", "Done").to_owned()
+                        };
                         b.close_bulk(w, cx);
-                        b.notify_operation(t("完成", "Done").into(), false, cx);
+                        b.notify_operation(text, is_batch && !undoable, cx);
                         if paths.is_empty() {
                             cx.emit(PaneEvent::Refresh);
                         } else {
@@ -733,7 +751,7 @@ impl Browser {
 
 #[cfg(test)]
 mod tests {
-    use super::{Contents, execute, fs, inspect};
+    use super::{Contents, execute, files, fs, inspect};
     use serde_json::json;
     #[test]
     fn dissolve_reveals_only_verified_destinations_and_never_rescans_for_replacements() {
@@ -794,6 +812,9 @@ mod tests {
     }
     #[test]
     fn rename_conflict_disables_the_apply_action() {
+        let _serial = files::HISTORY_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let r = tempfile::tempdir().unwrap();
         let a = r.path().join("a.txt");
         let b = r.path().join("b.txt");

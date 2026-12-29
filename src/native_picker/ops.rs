@@ -263,6 +263,7 @@ impl Browser {
     fn can_perform(&self, op: Op) -> bool {
         if self.session.mode != Mode::Browse
             || self.other_modal()
+            || self.journal.active()
             || self.creating
             || self.ops.active()
             || self.ops.rename.is_some()
@@ -964,6 +965,7 @@ impl Browser {
     ) {
         if self.session.mode != Mode::Browse
             || self.other_modal()
+            || self.journal.active()
             || self.creating
             || self.ops.active()
             || self.ops.rename.is_some()
@@ -1265,7 +1267,8 @@ impl Browser {
                     .into_any_element(),
             );
         }
-        let (message, error) = if let Some(label) = self.ops.pending {
+        let pending = self.ops.active() || self.journal.active();
+        let (message, error) = if let Some(label) = self.journal.progress().or(self.ops.pending) {
             (label.to_owned(), false)
         } else {
             self.ops.notice.clone()?
@@ -1286,13 +1289,13 @@ impl Browser {
             .text_color(if error { p.danger } else { p.ink })
             .child(glyph(if error {
                 "\u{e7ba}"
-            } else if self.ops.active() {
+            } else if pending {
                 "\u{e823}"
             } else {
                 "\u{e73e}"
             }))
             .child(div().min_w_0().child(message))
-            .when(!self.ops.active(), |d| {
+            .when(!pending, |d| {
                 d.child(
                     icon_button("close-toast", "\u{e711}", p)
                         .tooltip(super::view::hint(t("关闭", "Close"), "Esc"))

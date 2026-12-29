@@ -1,4 +1,12 @@
 {
+  "Undoing…": "실행 취소 중…",
+  "Redoing…": "다시 실행 중…",
+  "“{}” is in use. No names were changed. Close the app using it and try again.": "‘{}’ 항목이 사용 중이라 이름을 변경하지 않았습니다. 사용 중인 앱을 닫고 다시 시도하세요.",
+  "An item or its folder changed. No names were changed.": "항목이나 폴더가 바뀌어 이름을 변경하지 않았습니다.",
+  "Batch rename stopped": "이름 일괄 변경을 중지했습니다",
+  "This batch cannot be undone safely": "이 작업은 안전하게 실행 취소할 수 없습니다",
+  "Not reversible": "실행 취소 불가",
+  "Undo verified renames and same-drive moves in this window. Batch renames undo as one.": "이 창에서 확인된 이름 변경과 같은 드라이브 내 이동을 취소할 수 있습니다. 일괄 변경은 한 번에 취소됩니다.",
   "Show rules": "규칙 펼치기",
   "Hide rules": "규칙 접기",
   "Enter a rule or click a row to edit one name.": "규칙을 입력하거나 행을 클릭해 이름을 개별 편집하세요.",

@@ -18,7 +18,7 @@ pub use copying::{cancel_copies, copies_active, set_copy_storage};
 pub use dissolve::dissolve;
 #[cfg(test)]
 pub(crate) use history::TEST_LOCK as HISTORY_TEST_LOCK;
-pub(crate) use history::can_review_copy;
+pub(crate) use history::{can_review_copy, replay_history, track_batch_rename};
 pub use history::{copy_failures, copy_retry, operations};
 use std::{
     cmp::Ordering,

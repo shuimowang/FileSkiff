@@ -26,6 +26,14 @@ impl State {
     pub(super) fn active(&self) -> bool {
         self.applying
     }
+    pub(super) fn progress(&self) -> Option<&str> {
+        self.applying.then_some(self.feedback.as_str())
+    }
+    // File history owns immutable receipts. A finished replay can refresh
+    // the directory behind it; a copy-retry review still owns its snapshot.
+    pub(super) fn holds_listing(&self, ordinary_folder: bool) -> bool {
+        self.applying || (self.open && (!ordinary_folder || self.loading || self.review.is_some()))
+    }
 }
 
 fn items(s: &Value) -> impl Iterator<Item = &Value> {
@@ -98,8 +106,40 @@ fn leaf(name: &str) -> &str {
         .and_then(|n| n.to_str())
         .unwrap_or(name)
 }
+pub(super) fn replay_hint(text: &mut String, redo: bool, cx: &App) {
+    let (slot, label) = if redo {
+        ("Ctrl+Y", t("重做", "Redo"))
+    } else {
+        ("Ctrl+Z", t("撤销", "Undo"))
+    };
+    let key = keys::label(cx, keys::Scope::Main, slot);
+    if !key.is_empty() {
+        text.push_str(&format!("  ·  {key} {label}"));
+    }
+}
+
+fn direction(e: &KeyDownEvent) -> Option<bool> {
+    let m = e.keystroke.modifiers;
+    if !m.control || m.alt || m.shift || m.platform {
+        return None;
+    }
+    match e.keystroke.key.as_str() {
+        "z" => Some(false),
+        "y" => Some(true),
+        _ => None,
+    }
+}
+
+fn batch_title(count: usize) -> String {
+    format!(
+        "{} · {}",
+        t("批量重命名", "Batch rename"),
+        view::item_count(count)
+    )
+}
 fn describe(row: &Value) -> (&'static str, &'static str) {
     match row["kind"].as_str() {
+        Some("batchRename") => (t("批量重命名", "Batch rename"), "\u{e8ac}"),
         Some("rename") => (t("重命名", "Rename"), "\u{e8ac}"),
         Some("move") => (t("移动", "Move"), "\u{e8b0}"),
         Some("paste") => (t("粘贴", "Paste"), "\u{e77f}"),
@@ -119,7 +159,8 @@ struct ResultView {
     feedback: String,
     warning: bool,
     show: bool,
-    reveal: Option<String>,
+    changes: Vec<(String, String)>,
+    renamed: bool,
     refresh: bool,
 }
 
@@ -168,22 +209,26 @@ fn run(action: Option<(bool, Option<u64>)>) -> ResultView {
         return report;
     };
     let to = route(item, if redo { "target" } else { "source" });
-    let verb = if redo { "redo" } else { "undo" };
-    // The backend rechecks this ID, permissions, source identity and collision
-    // safety under its journal lock. Never replay by path or call clear.
+    let batch = item["kind"] == "batchRename";
+    report.renamed = batch || item["kind"] == "rename";
     report.refresh = true;
-    match files::operations(&json!({"action":verb,"id":id})) {
-        Ok(updated) => {
+    // A single ID covers the entire reviewed operation. Only paths returned
+    // from a successful commit are eligible for reselection.
+    match files::replay_history(redo, Some(id)) {
+        Ok((updated, changes)) => {
             report.snapshot = updated;
             let label = if redo {
                 t("已重做", "Redone")
             } else {
                 t("已撤销", "Undone")
             };
-            report.feedback = format!("{label} · {}", leaf(&to));
-            if Path::new(&to).is_absolute() {
-                report.reveal = Some(to);
-            }
+            let detail = if batch {
+                batch_title(changes.len())
+            } else {
+                leaf(&to).to_owned()
+            };
+            report.feedback = format!("{label} · {detail}");
+            report.changes = changes;
         }
         Err(err) => {
             report.snapshot = status().unwrap_or_default();
@@ -218,7 +263,11 @@ impl Browser {
         }
         self.journal.loading = action.is_none();
         self.journal.applying = action.is_some();
-        self.journal.feedback.clear();
+        self.journal.feedback = match action {
+            Some((true, _)) => t("正在重做…", "Redoing…").to_owned(),
+            Some((false, _)) => t("正在撤销…", "Undoing…").to_owned(),
+            None => String::new(),
+        };
         self.journal.warning = false;
         cx.notify();
         let job = cx.background_executor().spawn(async move { run(action) });
@@ -248,10 +297,25 @@ impl Browser {
                         }
                     }
                 } else if !report.feedback.is_empty() {
-                    s.notify_operation(report.feedback, report.warning, cx);
+                    let mut text = report.feedback;
+                    if let Some((redo, _)) = action
+                        && report.renamed
+                        && !report.warning
+                        && !report.changes.is_empty()
+                    {
+                        replay_hint(&mut text, !redo, cx);
+                    }
+                    s.notify_operation(text, report.warning, cx);
                 }
-                if let Some(path) = report.reveal {
-                    cx.emit(PaneEvent::Reveal(vec![path]));
+                if !report.changes.is_empty() {
+                    if report.renamed {
+                        s.committed_search_renames(
+                            report.changes.iter().map(|(a, b)| (a.as_str(), b.as_str())),
+                        );
+                    }
+                    cx.emit(PaneEvent::Reveal(
+                        report.changes.into_iter().map(|(_, to)| to).collect(),
+                    ));
                 } else if report.refresh {
                     cx.emit(PaneEvent::Refresh);
                 }
@@ -287,18 +351,28 @@ impl Browser {
                 } else {
                     self.close_journal(w, cx);
                 }
+            } else if self.journal.review.is_none()
+                && !self.journal.loading
+                && !self.journal.applying
+                && !e.is_held
+                && let Some(stroke) = keys::route(e, cx, |scope, slot| {
+                    scope == keys::Scope::Main && matches!(slot, "Ctrl+Z" | "Ctrl+Y")
+                })
+                && let Some(redo) = direction(&stroke)
+                && let Some(id) =
+                    available(&self.journal.snapshot, redo).and_then(|r| r["id"].as_u64())
+            {
+                self.journal_run(Some((redo, Some(id))), cx);
             }
+            w.prevent_default();
             cx.stop_propagation();
             return true;
         }
-        let m = e.keystroke.modifiers;
-        if !(m.control && !m.alt && !m.shift && self.focus.is_focused(w)) {
+        if !self.focus.is_focused(w) {
             return false;
         }
-        let redo = match e.keystroke.key.as_str() {
-            "z" => false,
-            "y" => true,
-            _ => return false,
+        let Some(redo) = direction(e) else {
+            return false;
         };
         if !e.is_held && !self.saving && !self.creating && !self.ops.modal() && !self.ops.active() {
             self.journal_run(Some((redo, None)), cx);
@@ -357,12 +431,19 @@ impl Browser {
             let path = candidate
                 .map(|row| route(row, if redo { "source" } else { "target" }))
                 .unwrap_or_default();
-            let name = if path.is_empty() {
+            let name = if let Some(row) = candidate.filter(|v| v["kind"] == "batchRename") {
+                batch_title(row["count"].as_u64().unwrap_or_default() as usize)
+            } else if path.is_empty() {
                 t("暂无可用操作", "Nothing available").to_string()
             } else {
                 leaf(&path).to_owned()
             };
             let enabled = id.is_some() && !locked;
+            let shortcut = keys::label(
+                cx,
+                keys::Scope::Main,
+                if redo { "Ctrl+Y" } else { "Ctrl+Z" },
+            );
             actions = actions.child(
                 div()
                     .id(key)
@@ -387,6 +468,16 @@ impl Browser {
                             .text_color(if enabled { p.ink } else { p.dim })
                             .child(name),
                     )
+                    .when(enabled && !shortcut.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .text_size(px(META))
+                                .text_color(p.dim)
+                                .max_w(px(96.))
+                                .truncate()
+                                .child(shortcut),
+                        )
+                    })
                     .when(enabled, |d| {
                         d.cursor_pointer()
                             .hover(move |d| d.bg(p.over))
@@ -459,7 +550,24 @@ impl Browser {
                 }
             };
             let count = row["count"].as_u64().unwrap_or(0);
-            let result = if count > 1 {
+            let example = if row["kind"] == "batchRename" {
+                let more = if count > 1 { "  …" } else { "" };
+                format!("{} → {}{more}", leaf(&src), leaf(&target))
+            } else {
+                route
+            };
+            let title = if row["kind"] == "batchRename" {
+                batch_title(count as usize)
+            } else {
+                format!("{kind}  ·  {}", leaf(&src))
+            };
+            let result = if row["kind"] == "batchRename" && row["state"] == "done" {
+                if row["reversible"] == false {
+                    t("不可撤销", "Not reversible").to_owned()
+                } else {
+                    status.to_owned()
+                }
+            } else if count > 1 {
                 format!("{} / {count}  {status}", row["completed"])
             } else {
                 status.to_owned()
@@ -482,13 +590,13 @@ impl Browser {
                             .min_w_0()
                             .flex_1()
                             .gap_1()
-                            .child(div().truncate().child(format!("{kind}  ·  {}", leaf(&src))))
+                            .child(div().truncate().child(title))
                             .child(
                                 div()
                                     .text_size(px(META))
                                     .text_color(if failure.is_some() { p.danger } else { p.dim })
                                     .truncate()
-                                    .child(failure.map(String::from).unwrap_or(route)),
+                                    .child(failure.map(String::from).unwrap_or(example)),
                             ),
                     )
                     .child(
@@ -533,7 +641,9 @@ impl Browser {
                     .tooltip(move |w, cx| Tooltip::new(note.clone()).build(w, cx)),
             );
         }
-        let hint = if locked {
+        let hint = if let Some(text) = state.progress() {
+            text
+        } else if locked {
             t("正在读取…", "Loading…")
         } else if !state.feedback.is_empty() {
             &state.feedback
@@ -544,8 +654,8 @@ impl Browser {
             )
         } else {
             t(
-                "单项重命名和经核验的同盘移动可撤销。",
-                "Undo is available for single renames and verified moves on the same drive.",
+                "本窗口支持撤销可核验的重命名和同盘移动。批量重命名按整批撤销。",
+                "Undo verified renames and same-drive moves in this window. Batch renames undo as one.",
             )
         };
         let details = hint.to_owned();

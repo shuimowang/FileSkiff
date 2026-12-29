@@ -1,4 +1,12 @@
 {
+  "Undoing…": "元に戻しています…",
+  "Redoing…": "やり直しています…",
+  "“{}” is in use. No names were changed. Close the app using it and try again.": "「{}」は使用中です。名前は変更されていません。使用中のアプリを閉じてから再試行してください。",
+  "An item or its folder changed. No names were changed.": "項目またはフォルダーが変更されたため、名前は変更されませんでした。",
+  "Batch rename stopped": "名前の一括変更を中止しました",
+  "This batch cannot be undone safely": "この一括変更は安全に元に戻せません",
+  "Not reversible": "元に戻せません",
+  "Undo verified renames and same-drive moves in this window. Batch renames undo as one.": "このウィンドウで確認できる名前変更と同一ドライブ内の移動を元に戻せます。一括変更はまとめて戻します。",
   "Show rules": "ルールを表示",
   "Hide rules": "ルールを隠す",
   "Enter a rule or click a row to edit one name.": "ルールを入力するか、行をクリックして個別に編集します。",

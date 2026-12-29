@@ -1,5 +1,9 @@
+mod replay;
+#[cfg(test)]
+mod undo_tests;
 use crate::files::move_handle_no_replace as move_handle;
 use crate::i18n::t;
+pub(crate) use replay::Receipt;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -607,14 +611,33 @@ fn rollback(changes: &mut [Change<'_>]) -> Vec<Value> {
     failures
 }
 
-pub fn apply(args: &Value) -> Result<Value, String> {
-    let request = parse(args)?;
-    let _guard = RUNNING.try_lock().map_err(|_| {
+fn lock_batch() -> Result<std::sync::MutexGuard<'static, ()>, String> {
+    RUNNING.try_lock().map_err(|_| {
         t(
             "已有批量更名正在执行。",
             "A batch rename is already in progress.",
         )
-    })?;
+        .to_owned()
+    })
+}
+
+pub(crate) fn failure_message(out: &Value) -> String {
+    let mut message = out["message"].as_str().unwrap_or_default().to_owned();
+    for path in out["failures"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v["actualPath"].as_str())
+    {
+        message.push('\n');
+        message.push_str(path);
+    }
+    message
+}
+
+pub fn apply(args: &Value) -> Result<Value, String> {
+    let request = parse(args)?;
+    let _guard = lock_batch()?;
     let plan = plan(&request);
     if !plan.ready() || request.token.as_deref() != Some(plan.token().as_str()) {
         return Err(t(
@@ -623,6 +646,20 @@ pub fn apply(args: &Value) -> Result<Value, String> {
         )
         .to_owned());
     }
+    let mut changed = plan.rows.iter().filter(|row| row.changed);
+    let first = changed.next().expect("ready plan has a changed row");
+    let target = crate::clean_path(first.destination.as_ref().expect("ready target"));
+    crate::files::track_batch_rename(&first.original_path, &target, 1 + changed.count(), || {
+        commit(&plan, None)
+    })
+}
+
+// Forward, undo and redo share exactly the same locks, two-phase rename,
+// no-replace move and rollback. A replay never registers another history row.
+fn commit(
+    plan: &Plan,
+    replay: Option<(&Receipt, bool)>,
+) -> Result<(Value, Option<Receipt>), String> {
     let mut parents = BTreeMap::new();
     let mut changes = Vec::new();
     for (index, row) in plan.rows.iter().enumerate().filter(|(_, row)| row.changed) {
@@ -646,6 +683,13 @@ pub fn apply(args: &Value) -> Result<Value, String> {
             entry.insert(handle);
         }
         let file = open(&source.path, true).map_err(|error| {
+            if matches!(error.raw_os_error(), Some(32 | 33)) {
+                return crate::i18n::fmt!(
+                    "“{}”正在使用，整批未改名。关闭占用它的程序后重试。",
+                    "“{}” is in use. No names were changed. Close the app using it and try again.",
+                    row.old_name
+                );
+            }
             crate::i18n::fmt!(
                 "无法打开“{}”以重命名：{error}",
                 "Could not open “{}” for renaming: {error}",
@@ -666,6 +710,10 @@ pub fn apply(args: &Value) -> Result<Value, String> {
             file,
             location: Location::Original,
         });
+    }
+    let receipt = Receipt::capture(&changes, &parents);
+    if let Some((expected, redo)) = replay {
+        expected.verify(receipt.as_ref(), redo)?;
     }
     let result = (|| {
         for change in &mut changes {
@@ -688,26 +736,32 @@ pub fn apply(args: &Value) -> Result<Value, String> {
                 recovery.len()
             )
         };
-        return Ok(json!({
-            "applied": false, "changed": 0, "failures": recovery,
-            "message": crate::i18n::fmt!("“{}”更名失败：{error}。{suffix}", "Could not rename “{}”: {error}. {suffix}",plan.rows[index].old_name; error, suffix),
-        }));
+        return Ok((
+            json!({
+                "applied": false, "changed": 0, "failures": recovery,
+                "message": crate::i18n::fmt!("“{}”更名失败：{error}。{suffix}", "Could not rename “{}”: {error}. {suffix}",plan.rows[index].old_name; error, suffix),
+            }),
+            None,
+        ));
     }
-    Ok(json!({
-        "applied": true, "changed": changes.len(),
-        // Only changed rows are committed. Keep their request indices next
-        // to their verified destinations, including swaps and case changes.
-        "sourceIndices": changes.iter().map(|change| change.index).collect::<Vec<_>>(),
-        "paths": changes.iter().map(|change| crate::clean_path(change.destination)).collect::<Vec<_>>(),
-    }))
+    Ok((
+        json!({
+            "applied": true, "undoable":receipt.is_some(), "changed": changes.len(),
+            // Only changed rows are committed. Keep their request indices next
+            // to their verified destinations, including swaps and case changes.
+            "sourceIndices": changes.iter().map(|change| change.index).collect::<Vec<_>>(),
+            "paths": changes.iter().map(|change| crate::clean_path(change.destination)).collect::<Vec<_>>(),
+        }),
+        receipt,
+    ))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    // These tests exercise the same process-wide nonblocking rename guard.
-    static APPLY_TEST: Mutex<()> = Mutex::new(());
+    // Batch commits now share the window's history with single-file actions.
+    use crate::files::HISTORY_TEST_LOCK as APPLY_TEST;
 
     #[test]
     fn rules_preserve_extension_and_do_unicode_case_insensitive_replacement() {
@@ -728,7 +782,7 @@ mod tests {
 
     #[test]
     fn partial_rename_records_indices_of_committed_destinations_only() {
-        let _serial = APPLY_TEST.lock().unwrap();
+        let _serial = APPLY_TEST.lock().unwrap_or_else(|p| p.into_inner());
         let temp = tempfile::tempdir().unwrap();
         let paths = ["keep.txt", "was-a.txt", "also-keep.txt", "was-b.txt"].map(|name| {
             let child = temp.path().join(name);
@@ -752,7 +806,7 @@ mod tests {
 
     #[test]
     fn applies_swap_and_case_only_rename_without_overwrite() {
-        let _serial = APPLY_TEST.lock().unwrap();
+        let _serial = APPLY_TEST.lock().unwrap_or_else(|p| p.into_inner());
         let temp = tempfile::tempdir().unwrap();
         let one = temp.path().join("甲.TXT");
         let two = temp.path().join("乙.TXT");
@@ -787,7 +841,7 @@ mod tests {
 
     #[test]
     fn blocks_collisions_and_a_stale_source_without_moving_either_file() {
-        let _serial = APPLY_TEST.lock().unwrap();
+        let _serial = APPLY_TEST.lock().unwrap_or_else(|p| p.into_inner());
         let temp = tempfile::tempdir().unwrap();
         let src = temp.path().join("源.txt");
         let conflict = temp.path().join("占用.txt");
