@@ -2,11 +2,27 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[下载 FileSkiff.exe · Windows x64 · 28.91 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.144/FileSkiff.exe) · [2.0.0-preview.144 发布说明](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.144) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.144/SHA256SUMS.txt)
+[下载 FileSkiff.exe · Windows x64 · 28.94 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.145/FileSkiff.exe) · [2.0.0-preview.145 发布说明](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.145) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.145/SHA256SUMS.txt)
 
 青屿把文件搜索、预览和整理放在同一个 Windows 窗口里。按 **Ctrl+F** 找文件，按 **空格** 看内容，用 **F3** 把散落在不同目录的项目放到暂存栏，最后选好目标文件夹再一起复制。
 
-## 本次更新 · 2.0.0-preview.144
+## 本次更新 · 2.0.0-preview.145
+
+### 一次撤销整批重命名
+
+如果给 500 个文件加错了前缀，不用再写一条反向规则。回到同一窗口的文件列表，按一次 **Ctrl+Z**，这一批实际改过的名称就会一起恢复。想重新应用这批名称，按 **Ctrl+Y**。光标在输入框中时，撤销只作用于文字。
+
+**按 Ctrl+Z 后**，示例中的「海岛纪行_001.jpg」恢复为「IMG_001.jpg」。「操作记录」显示「已撤销」，可以重做这一批。
+
+![撤销 500 项批量重命名后的操作记录，右侧重做按钮可用](docs/screenshots/zh-rename-undo-145.png)
+
+**按 Ctrl+Y 后**，500 个文件再次使用新名称。记录显示「完成」，左侧可以再次撤销。
+
+![重做同一批 500 项重命名后的操作记录，左侧撤销按钮可用](docs/screenshots/zh-rename-redo-145.png)
+
+撤销只恢复名称，保留同一文件后续写入的内容。原名被占用、文件缺失、被替换或无法锁定时，青屿会停止整批操作，处理冲突后可重试。撤销记录仅在当前窗口内有效，关闭窗口或清空记录后失效。只有整批都能核验的本地 NTFS 或 ReFS 项目才支持撤销。
+
+## 常用操作示例
 
 ### 批量重命名，先看清每一处变化
 
@@ -19,7 +35,6 @@
 - **只查冲突。** 勾选「只看冲突」，按 **F3** 或 **Shift+F3** 前后跳转。列表保留原序号，冲突原因显示在拟用名称下方。
 - **跨目录改名。** 从全盘搜索选中不同文件夹里的同名文件时，原名下方会显示所在目录。改名后仍在本页的匹配项会保持选中。
 
-## 常用操作示例
 
 *以下两张实机图拍摄于 preview.136。*
 
@@ -75,9 +90,9 @@
 2. 此预览版未签名，Windows 可能提示「未知发布者」。可用 PowerShell 运行 `Get-FileHash .\FileSkiff.exe -Algorithm SHA256`，与下方校验值核对。
 3. 首次向导可选择启用青屿桌面、将 `fileskiff` 加入用户 PATH。也可以先跳过，之后点侧栏底部的「设置」或按 **F10**。语言默认跟随系统，支持简体中文、繁体中文、英语、日语和韩语。
 
-**2.0.0-preview.144 · SHA-256**
+**2.0.0-preview.145 · SHA-256**
 
-`c517d570da1a10f059e6fcea034afae2f34215c0e6d317d05fbeee070368482f`
+`4aaf4c9437297ddfcf291d86d20f80d7a09b2667c31c482bdc7824cc19c37542`
 
 ## 文件夹监控
 
@@ -199,6 +214,7 @@
 | 双栏与暂存 | **F9** 打开双栏，**F6** 切换焦点。**F3** 切换暂存栏。拖入暂存只添加引用。跨栏拖放默认复制，按住 **Shift** 移动。 |
 | 视图与排序 | **F7** 切换五种视图。点「类型」按扩展名排序，再点一次反向排列。 |
 | 批量重命名 | 多选后按 **F2**，可添加前后缀、查找替换或连续编号。核对预览后点「重命名」，或按 **Ctrl+Enter**。 |
+| 撤销和重做批量改名 | 在文件列表或「操作记录」中按 **Ctrl+Z** 撤销整批，按 **Ctrl+Y** 重做。 |
 | 解散文件夹 | 右键选「解散文件夹」，将内容移到上一级并移除空文件夹。 |
 | 文件操作 | **F12** 查看复制、移动、压缩和解压任务。在「操作记录」中可查看未完成的复制项并选择重试。 |
 | 目录比较 | 打开两个目录后，在「互传 → 目录比较」核对差异，勾选项目并预览同步计划，最后确认写入。 |
@@ -252,7 +268,7 @@ fileskiff --query active --json
 在 Windows x64 安装 [Rust stable MSVC](https://rustup.rs/)、Visual Studio Build Tools 的「使用 C++ 的桌面开发」工作负载及 Windows SDK，在开发者 PowerShell 中运行以下命令。
 
 ```powershell
-git clone --branch v2.0.0-preview.144 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.145 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1

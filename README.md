@@ -2,11 +2,27 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[Download FileSkiff.exe · Windows x64 · 28.91 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.144/FileSkiff.exe) · [2.0.0-preview.144 release notes](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.144) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.144/SHA256SUMS.txt)
+[Download FileSkiff.exe · Windows x64 · 28.94 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.145/FileSkiff.exe) · [2.0.0-preview.145 release notes](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.145) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.145/SHA256SUMS.txt)
 
 FileSkiff is a Windows file manager built with Rust and GPUI. Find a file with **Ctrl+F**, press **Space** to check its contents, then drag it onto the **F3** shelf. Collect files from several folders before choosing where to copy them.
 
-## What’s new in 2.0.0-preview.144
+## What’s new in 2.0.0-preview.145
+
+### Undo a batch rename in one step
+
+Added the wrong prefix to 500 files? Return to the file list in the same window and press **Ctrl+Z** once. FileSkiff restores the original names of just the items that changed. Press **Ctrl+Y** to redo the batch. In a text field, undo applies to the text.
+
+**After Ctrl+Z**, Island trip_001.jpg is back to IMG_001.jpg. File history shows the batch as **Undone** and enables **Redo**.
+
+![File history after undoing a 500-item batch rename, with Redo available on the right](docs/screenshots/en-rename-undo-145.png)
+
+**After Ctrl+Y**, all 500 files have their new names again. The entry shows **Done** and **Undo** is available again.
+
+![File history after redoing the same 500-item batch, with Undo available on the left](docs/screenshots/en-rename-redo-145.png)
+
+Undo changes names only. Later edits to the same file stay intact. If an original name is taken or an item is missing, replaced or locked, FileSkiff stops the batch. Resolve the conflict and try again. Undo requires verifiable identities for every affected item on local NTFS or ReFS volumes. Closing the window or clearing its history removes the undo record.
+
+## Everyday workflows
 
 ### Review a batch rename side by side
 
@@ -19,7 +35,6 @@ Select multiple files and press **F2**. To mark eight drafts as final, enter **D
 - **Review conflicts.** Turn on **Conflicts only** and use **F3** or **Shift+F3** to move between issues. Rows keep their original numbers, with an explanation under each proposed name.
 - **Work across folders.** When a search spans several folders, the preview shows each folder under the original name. Renamed items stay selected if they still match the search and remain on the current page.
 
-## Everyday workflows
 
 *The next two screenshots show preview.136.*
 
@@ -75,9 +90,9 @@ To browse an archive on double-click, choose FileSkiff for its format in **Windo
 2. This preview build is **unsigned**. Windows may identify the publisher as unknown. Run `Get-FileHash .\FileSkiff.exe -Algorithm SHA256` in PowerShell and compare the result with the checksum below.
 3. The first-run wizard offers FileSkiff Desktop and a `fileskiff` command on your user PATH. Both are optional. Open Settings at the bottom of the sidebar or press **F10** to revisit them. The interface follows Windows by default and supports English, Simplified Chinese, Traditional Chinese, Japanese and Korean.
 
-**SHA-256 for FileSkiff.exe · 2.0.0-preview.144**
+**SHA-256 for FileSkiff.exe · 2.0.0-preview.145**
 
-`c517d570da1a10f059e6fcea034afae2f34215c0e6d317d05fbeee070368482f`
+`4aaf4c9437297ddfcf291d86d20f80d7a09b2667c31c482bdc7824cc19c37542`
 
 ## Folder monitoring
 
@@ -199,6 +214,7 @@ Totals use logical file lengths, including hidden files. Disk space actually use
 | Organize | **F9** toggles dual panes. **F6** switches sides. **F3** opens the shelf, which holds references to files. Dragging between panes copies by default. Hold **Shift** to move. |
 | Change views | **F7** cycles through five layouts. Click **Type** to sort by extension and click again to reverse the order. |
 | Rename several items | Press **F2** to add a prefix, replace text or number files in sequence. Review the preview, then choose **Rename** or press **Ctrl+Enter**. |
+| Undo or redo a batch rename | In the file list or File history, press **Ctrl+Z** to undo the batch or **Ctrl+Y** to redo it. |
 | Dissolve a folder | Use the folder’s context menu to move its contents up one level and remove the empty folder. |
 | Manage operations | **F12** opens the task queue for copies, moves and archive jobs. In File history, review failed copy items and choose which to retry. |
 | Compare folders | Open two directories and choose **LAN transfer → Compare folders**. Review differences, select entries and preview the plan before confirming changes. |
@@ -252,7 +268,7 @@ Closing the last window leaves FileSkiff in the tray so monitoring can continue.
 On Windows x64, install [stable Rust with the MSVC toolchain](https://rustup.rs/), the Visual Studio Build Tools **Desktop development with C++** workload and the Windows SDK. Run these commands in Developer PowerShell.
 
 ```powershell
-git clone --branch v2.0.0-preview.144 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.145 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1

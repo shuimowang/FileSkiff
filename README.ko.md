@@ -2,11 +2,27 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[FileSkiff.exe 다운로드 · Windows x64 · 28.91 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.144/FileSkiff.exe) · [2.0.0-preview.144 릴리스 노트](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.144) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.144/SHA256SUMS.txt)
+[FileSkiff.exe 다운로드 · Windows x64 · 28.94 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.145/FileSkiff.exe) · [2.0.0-preview.145 릴리스 노트](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.145) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.145/SHA256SUMS.txt)
 
 FileSkiff는 Rust와 GPUI로 만든 Windows 파일 관리자입니다. **Ctrl+F**로 파일을 찾고 **스페이스바**로 내용을 확인하세요. 여러 폴더에 흩어진 파일은 **F3**으로 연 임시 목록에 모아 두었다가 대상 폴더를 정한 뒤 한꺼번에 복사할 수 있습니다.
 
-## 2.0.0-preview.144의 주요 변경 사항
+## 2.0.0-preview.145의 주요 변경 사항
+
+### 한 번에 원래 이름으로 되돌리기
+
+여러 파일에 잘못된 접두사를 붙였다면 같은 창의 파일 목록으로 돌아가 **Ctrl+Z**를 한 번 누르세요. 이번 작업에서 이름이 바뀐 항목만 원래 이름으로 돌아갑니다. **Ctrl+Y**를 누르면 변경을 다시 적용합니다. 입력란에 커서가 있을 때는 텍스트 편집만 취소됩니다.
+
+**Ctrl+Z를 누르면** 예시의 ‘섬 여행_001.jpg’가 ‘IMG_001.jpg’로 돌아갑니다. 파일 작업 기록에 ‘실행 취소됨’이 표시되고 오른쪽의 ‘다시 실행’ 버튼이 활성화됩니다.
+
+![파일 8개의 이름 일괄 변경을 취소한 후 다시 실행 버튼이 활성화된 화면](docs/screenshots/ko-rename-undo-145.png)
+
+**Ctrl+Y를 누르면** 파일 8개에 새 이름이 다시 적용됩니다. 작업 상태가 ‘완료’로 바뀌고 왼쪽에서 다시 실행 취소할 수 있습니다.
+
+![같은 8개 항목의 이름 변경을 다시 실행한 뒤 실행 취소 버튼이 활성화된 화면](docs/screenshots/ko-rename-redo-145.png)
+
+이름만 복원되며 같은 파일에 나중에 저장한 내용은 유지됩니다. 원래 이름이 이미 사용 중이거나 파일이 사라지거나 교체되거나 잠긴 경우에는 전체 작업을 중단합니다. 문제를 해결한 뒤 다시 시도하세요. 로컬 NTFS 또는 ReFS 드라이브에서 변경 대상 전체의 파일 ID를 확인할 수 있어야 합니다. 창을 닫거나 작업 기록을 지우면 실행 취소 기록도 사라집니다.
+
+## 자주 쓰는 기능
 
 ### 이름을 일괄 변경하기 전에 원래 이름과 비교하기
 
@@ -19,7 +35,6 @@ FileSkiff는 Rust와 GPUI로 만든 Windows 파일 관리자입니다. **Ctrl+F*
 - **충돌 확인하기.** **충돌만 표시**를 켜면 원래 행 번호가 유지되고 새 이름 아래에 이유가 표시됩니다. **F3**과 **Shift+F3**으로 다음 충돌과 이전 충돌로 이동할 수 있습니다.
 - **여러 폴더에서 이름 바꾸기.** 검색 결과에서 서로 다른 폴더의 파일을 선택하면 원래 이름 아래에 폴더 경로가 표시됩니다. 이름이 바뀌어도 검색 조건에 맞고 현재 페이지에 남아 있는 항목은 선택 상태가 유지됩니다.
 
-## 자주 쓰는 기능
 
 *다음 두 화면은 preview.136에서 캡처했습니다.*
 
@@ -75,9 +90,9 @@ FileSkiff를 종료한 뒤에도 바로 열기 설정은 유지됩니다. 스위
 2. 이 미리 보기 버전은 **디지털 서명이 없습니다**. Windows에서 게시자를 알 수 없다는 메시지가 표시될 수 있습니다. PowerShell에서 `Get-FileHash .\FileSkiff.exe -Algorithm SHA256`을 실행하고 아래 해시와 비교하세요.
 3. 처음 시작할 때 FileSkiff 바탕 화면을 켜거나 사용자 PATH에 `fileskiff`를 추가할 수 있습니다. 두 설정 모두 나중에 사이드바 아래의 설정 또는 **F10**으로 변경할 수 있습니다. 표시 언어는 기본적으로 시스템을 따르며 한국어, 영어, 일본어, 중국어 간체와 번체를 지원합니다.
 
-**FileSkiff.exe 2.0.0-preview.144의 SHA-256**
+**FileSkiff.exe 2.0.0-preview.145의 SHA-256**
 
-`c517d570da1a10f059e6fcea034afae2f34215c0e6d317d05fbeee070368482f`
+`4aaf4c9437297ddfcf291d86d20f80d7a09b2667c31c482bdc7824cc19c37542`
 
 ## 폴더 감시
 
@@ -199,6 +214,7 @@ FileSkiff를 종료한 뒤에도 바로 열기 설정은 유지됩니다. 스위
 | 파일 정리 | **F9**로 두 창 보기를 켜고 **F6**으로 활성 창을 바꿉니다. **F3**으로 여는 임시 목록에는 파일 참조만 추가됩니다. 창 사이로 드래그하면 복사하고, **Shift**를 누른 채 드래그하면 이동합니다. |
 | 보기와 정렬 | **F7**로 다섯 가지 보기 방식을 전환합니다. **유형**을 클릭하면 확장자별로 정렬하고 다시 클릭하면 순서가 반대로 바뀝니다. |
 | 이름 일괄 변경 | 여러 항목을 선택하고 **F2**를 눌러 접두사 추가, 문자열 바꾸기, 번호 매기기 등을 설정하세요. 미리 보기를 확인한 뒤 **이름 바꾸기** 또는 **Ctrl+Enter**로 적용합니다. |
+| 이름 일괄 변경 취소 및 다시 실행 | 파일 목록이나 파일 작업 기록에서 **Ctrl+Z**로 전체 작업을 취소하고 **Ctrl+Y**로 다시 실행합니다. |
 | 폴더 내용 꺼내기 | 폴더의 오른쪽 클릭 메뉴에서 내용을 한 단계 위로 옮기고 빈 폴더를 제거할 수 있습니다. |
 | 파일 작업 관리 | **F12**로 복사, 이동, 압축, 압축 풀기 작업을 확인합니다. **파일 작업 기록**에서 복사에 실패한 항목을 선택해 다시 시도할 수 있습니다. |
 | 폴더 비교 | 두 폴더를 열고 **LAN 파일 전송 → 폴더 비교**에서 차이점을 확인합니다. 항목을 선택하고 동기화 계획을 검토한 후 실행하세요. |
@@ -252,7 +268,7 @@ fileskiff --query active --json
 Windows x64에 [Rust stable MSVC](https://rustup.rs/), Visual Studio Build Tools의 **C++를 사용한 데스크톱 개발** 워크로드와 Windows SDK를 설치합니다. 개발자 PowerShell에서 다음 명령을 실행하세요.
 
 ```powershell
-git clone --branch v2.0.0-preview.144 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.145 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1

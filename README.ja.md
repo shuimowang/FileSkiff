@@ -2,11 +2,27 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[FileSkiff.exe をダウンロード · Windows x64 · 28.91 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.144/FileSkiff.exe) · [2.0.0-preview.144 リリースノート](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.144) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.144/SHA256SUMS.txt)
+[FileSkiff.exe をダウンロード · Windows x64 · 28.94 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.145/FileSkiff.exe) · [2.0.0-preview.145 リリースノート](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.145) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.145/SHA256SUMS.txt)
 
 FileSkiff は Rust と GPUI で開発した Windows 向けファイルマネージャーです。**Ctrl+F** でファイルを探し、**スペースキー** で中身を確認できます。別々のフォルダーからファイルを集めるときは、**F3** で開く一時リストにドラッグしておき、保存先を決めてからまとめてコピーできます。
 
-## 2.0.0-preview.144 の主な変更
+## 2.0.0-preview.145 の主な変更
+
+### 一括変更した名前をまとめて元に戻す
+
+500 件のファイルに間違った接頭辞を付けてしまったら、同じウィンドウのファイル一覧で **Ctrl+Z** を 1 回押します。実際に変更した名前だけが元に戻ります。**Ctrl+Y** で同じ変更をやり直せます。入力欄にカーソルがある場合は、文字の編集が取り消されます。
+
+**Ctrl+Z を押した後**は「島めぐり_001.jpg」が「IMG_001.jpg」に戻ります。「ファイル操作の履歴」には「取り消し済み」と表示され、右側の「やり直し」が使えます。
+
+![500 件の一括変更を取り消した後の履歴。右側のやり直しボタンが有効になっています。](docs/screenshots/ja-rename-undo-145.png)
+
+**Ctrl+Y を押した後**は 500 件に再び新しい名前が付きます。履歴は「完了」に変わり、もう一度元に戻せます。
+
+![500 件の一括変更をやり直した後の履歴。左側の元に戻すボタンが有効になっています。](docs/screenshots/ja-rename-redo-145.png)
+
+元に戻すのは名前だけです。同じファイルに後から書き込んだ内容は残ります。元の名前が使用中の場合や、対象が見つからない、別のファイルに置き換わった、ロックされているといった場合は、処理を中止します。原因を解消してから再試行してください。対象のすべてを識別できるローカルの NTFS または ReFS で利用できます。ウィンドウを閉じるか履歴を消去すると、元に戻せなくなります。
+
+## よく使う操作の例
 
 ### 変更前と変更後のファイル名を並べて確認
 
@@ -19,7 +35,6 @@ FileSkiff は Rust と GPUI で開発した Windows 向けファイルマネー�
 - **競合を確認する。** 「競合のみ」をオンにすると、元の行番号を保ったまま、変更後の名前の下に理由が表示されます。**F3** で次の競合、**Shift+F3** で前の競合に移動できます。
 - **複数のフォルダーをまとめて扱う。** 検索結果から選んだファイルの保存先が異なる場合、元の名前の下にフォルダーが表示されます。変更後も検索条件に一致し、同じページに残る項目は選択されたままです。
 
-## よく使う操作の例
 
 *以下の 2 枚は preview.136 の画面です。*
 
@@ -75,9 +90,9 @@ FileSkiff の終了後もこの設定は有効です。元の動作に戻すに�
 2. このプレビュー版は**未署名**です。Windows で発行元が不明と表示されることがあります。PowerShell で `Get-FileHash .\FileSkiff.exe -Algorithm SHA256` を実行し、次のハッシュ値と照合できます。
 3. 初回起動時に FileSkiff デスクトップを有効にしたり、`fileskiff` をユーザーの PATH に追加したりできます。どちらも任意です。後からサイドバー下部の「設定」または **F10** で変更できます。表示言語は既定でシステムに従い、日本語、英語、簡体字中国語、繁体字中国語、韓国語に対応しています。
 
-**FileSkiff.exe 2.0.0-preview.144 の SHA-256**
+**FileSkiff.exe 2.0.0-preview.145 の SHA-256**
 
-`c517d570da1a10f059e6fcea034afae2f34215c0e6d317d05fbeee070368482f`
+`4aaf4c9437297ddfcf291d86d20f80d7a09b2667c31c482bdc7824cc19c37542`
 
 ## フォルダー監視
 
@@ -199,6 +214,7 @@ FileSkiff の終了後もこの設定は有効です。元の動作に戻すに�
 | ファイルをまとめる | **F9** で 2 ペイン表示、**F6** で左右を切り替えます。**F3** で開く一時リストには参照だけを追加します。ペイン間のドラッグでコピー、**Shift** を押しながらドラッグすると移動します。 |
 | 表示を変える | **F7** で 5 種類の表示を切り替えます。「種類」をクリックすると拡張子順に並び、もう一度クリックすると逆順になります。 |
 | 名前を一括変更する | 複数の項目を選んで **F2** を押し、接頭辞の追加、文字列の置換、連番の設定などを行います。プレビューを確認して「名前の変更」または **Ctrl+Enter** で適用します。 |
+| 一括変更を取り消す・やり直す | ファイル一覧または「ファイル操作の履歴」で **Ctrl+Z** を押すと元に戻り、**Ctrl+Y** を押すとやり直せます。 |
 | フォルダーの中身を上の階層に移す | 右クリックメニューから中身を 1 つ上の階層へ移し、空になったフォルダーを削除できます。 |
 | 進捗を確認する | **F12** でコピー、移動、圧縮、展開の状況を確認できます。「ファイル操作の履歴」からコピーに失敗した項目を選んで再試行できます。 |
 | フォルダーを比較する | 2 つのフォルダーを開き、「LAN 内でファイルを送受信 → フォルダーの比較」で差分を確認します。対象を選び、同期内容をプレビューしてから実行します。 |
@@ -252,7 +268,7 @@ fileskiff --query active --json
 Windows x64 に [Rust stable MSVC](https://rustup.rs/)、Visual Studio Build Tools の「C++ によるデスクトップ開発」ワークロードと Windows SDK をインストールし、開発者用 PowerShell で次のコマンドを実行してください。
 
 ```powershell
-git clone --branch v2.0.0-preview.144 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.145 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1
