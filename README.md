@@ -2,17 +2,22 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[Download FileSkiff.exe · Windows x64 · 28.84 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.143/FileSkiff.exe) · [2.0.0-preview.143 release notes](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.143) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.143/SHA256SUMS.txt)
+[Download FileSkiff.exe · Windows x64 · 28.91 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.144/FileSkiff.exe) · [2.0.0-preview.144 release notes](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.144) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.144/SHA256SUMS.txt)
 
 FileSkiff is a Windows file manager built with Rust and GPUI. Find a file with **Ctrl+F**, press **Space** to check its contents, then drag it onto the **F3** shelf. Collect files from several folders before choosing where to copy them.
 
-## What’s new in 2.0.0-preview.143
+## What’s new in 2.0.0-preview.144
 
-- **Rename and archive the files you selected.** Select several items and press **F2**. Click the conflict count or press **F3** to jump to the next conflict and **Shift+F3** to go back. Single-item renames and undo now handle long paths. FileSkiff stops and explains when a trailing space or period could make Windows target a different item.
-- **Check your selection after search results change.** Sorting keeps selected items that remain on the page. If new results push files onto another page, choose **Review missing** before deciding which files to keep selected. Narrow panes leave more room for results.
-- **Retry only the copies that failed.** In the main window, press **F12** and choose **Review incomplete items** on a recoverable copy task. Release any file locks, then select the items to retry. Completed copies stay in place.
-- **Resume a preview or switch files.** Select another file on the desktop or in a mapped folder and press **Space** to show it in the same window. An unchanged selection preserves your reading position. FileSkiff prompts before discarding edits. Pressing **F8** with a local image selected opens the preview pane faster.
-- **Less waiting in large folders.** After dissolving a folder, FileSkiff verifies only the items it moved. Changing desktop pages also clears the old anchor so Shift-click no longer includes files from the previous page.
+### Review a batch rename side by side
+
+Select multiple files and press **F2**. To mark eight drafts as final, enter **Draft** in **Find** and **Final** in **Replace with**. FileSkiff highlights the changed text next to each original name. Long names wrap by default so you can see the extension.
+
+![FileSkiff previews eight file names side by side. Draft changes to Final, long names wrap and the original extensions stay intact.](docs/screenshots/en-rename-144.png)
+
+- **See more rows.** Choose **Hide rules** and press **F11** to expand the preview. Press **F11** again to restore it.
+- **Make an exception.** Click a row and watch the proposed name change as you type. **Enter** updates that row’s preview. **Esc** discards the edit. Choose **Rename** when the whole batch looks right.
+- **Review conflicts.** Turn on **Conflicts only** and use **F3** or **Shift+F3** to move between issues. Rows keep their original numbers, with an explanation under each proposed name.
+- **Work across folders.** When a search spans several folders, the preview shows each folder under the original name. Renamed items stay selected if they still match the search and remain on the current page.
 
 ## Everyday workflows
 
@@ -70,9 +75,9 @@ To browse an archive on double-click, choose FileSkiff for its format in **Windo
 2. This preview build is **unsigned**. Windows may identify the publisher as unknown. Run `Get-FileHash .\FileSkiff.exe -Algorithm SHA256` in PowerShell and compare the result with the checksum below.
 3. The first-run wizard offers FileSkiff Desktop and a `fileskiff` command on your user PATH. Both are optional. Open Settings at the bottom of the sidebar or press **F10** to revisit them. The interface follows Windows by default and supports English, Simplified Chinese, Traditional Chinese, Japanese and Korean.
 
-**SHA-256 for FileSkiff.exe · 2.0.0-preview.143**
+**SHA-256 for FileSkiff.exe · 2.0.0-preview.144**
 
-`accc307317375c5a89630b1e238ef2ca54beb51ab98559d509dd64875797260b`
+`c517d570da1a10f059e6fcea034afae2f34215c0e6d317d05fbeee070368482f`
 
 ## Folder monitoring
 
@@ -193,7 +198,8 @@ Totals use logical file lengths, including hidden files. Disk space actually use
 | Preview | **F8** toggles the preview pane. Press **Space** for a larger view, **Left / Right** to browse and **Esc** to return. Select multiple files to limit browsing to the selection. |
 | Organize | **F9** toggles dual panes. **F6** switches sides. **F3** opens the shelf, which holds references to files. Dragging between panes copies by default. Hold **Shift** to move. |
 | Change views | **F7** cycles through five layouts. Click **Type** to sort by extension and click again to reverse the order. |
-| Rename or unpack a folder | Select several items and press **F2** to review a batch rename. The folder context menu can move a folder’s contents up one level and remove the empty folder. |
+| Rename several items | Press **F2** to add a prefix, replace text or number files in sequence. Review the preview, then choose **Rename** or press **Ctrl+Enter**. |
+| Dissolve a folder | Use the folder’s context menu to move its contents up one level and remove the empty folder. |
 | Manage operations | **F12** opens the task queue for copies, moves and archive jobs. In File history, review failed copy items and choose which to retry. |
 | Compare folders | Open two directories and choose **LAN transfer → Compare folders**. Review differences, select entries and preview the plan before confirming changes. |
 
@@ -246,7 +252,7 @@ Closing the last window leaves FileSkiff in the tray so monitoring can continue.
 On Windows x64, install [stable Rust with the MSVC toolchain](https://rustup.rs/), the Visual Studio Build Tools **Desktop development with C++** workload and the Windows SDK. Run these commands in Developer PowerShell.
 
 ```powershell
-git clone --branch v2.0.0-preview.143 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.144 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1

@@ -2,17 +2,22 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[下載 FileSkiff.exe · Windows x64 · 28.84 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.143/FileSkiff.exe) · [2.0.0-preview.143 版本說明](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.143) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.143/SHA256SUMS.txt)
+[下載 FileSkiff.exe · Windows x64 · 28.91 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.144/FileSkiff.exe) · [2.0.0-preview.144 版本說明](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.144) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.144/SHA256SUMS.txt)
 
 青嶼是以 Rust 和 GPUI 開發的 Windows 檔案管理器。按 **Ctrl+F** 尋找檔案，按 **空白鍵** 確認內容，再用 **F3** 開啟暫存欄。先收集散落在各資料夾的檔案，選好目的地後再一起複製。
 
-## 本次更新 · 2.0.0-preview.143
+## 本次更新 · 2.0.0-preview.144
 
-- **重新命名與壓縮更安心。** 選取多個檔案後按 **F2**，點衝突數量或按 **F3** 跳至下一處，按 **Shift+F3** 回到上一處。修正了長路徑下單一項目重新命名與復原失敗的問題。若檔名結尾的空格或句點可能讓 Windows 誤用其他項目，青嶼會停止操作並說明原因。
-- **搜尋結果更新時核對選取項目。** 排序後仍在本頁的檔案會保持選取。如果新增的結果把已選檔案推至其他頁，請按「查看缺項」核對路徑，再決定是否保留目前的選取範圍。窄視窗也會為搜尋結果保留空間。
-- **只重試未完成的複製。** 在主視窗按 **F12**，對可復原的複製工作按「檢視未完成項目」。關閉占用檔案的程式後，只勾選需要重試的項目。已複製的檔案會保留。
-- **在原視窗預覽新檔案。** 在桌面或對應的資料夾中改選檔案，再按 **空白鍵**。選取項目沒變時會保留閱讀進度，有未儲存的編輯時會先提示。選取本機圖片後按 **F8**，預覽窗格也會更快顯示圖片。
-- **整理大型資料夾更俐落。** 解散資料夾後，只核對實際移出的項目。修正了桌面換頁後用 Shift 多選可能包含上一頁檔案的問題。
+### 批次重新命名，先比對再套用
+
+選取多個檔案後按 **F2**。要把 8 份資料的「初稿」改為「定版」，在「尋找文字」輸入「初稿」，再於「取代為」輸入「定版」。原名稱和新名稱並排顯示，變動的文字會醒目標示，長檔名預設自動換行。
+
+![青嶼批次重新命名畫面。8 個檔名的「初稿」改為「定版」，長檔名自動換行並保留副檔名。](docs/screenshots/tw-rename-144.png)
+
+- **一次檢視更多檔案。** 按「收起規則」，再按 **F11** 展開預覽區。再按一次即可還原。
+- **個別調整檔名。** 點選一列即可編輯，輸入時會即時預覽。**Enter** 更新該列預覽，**Esc** 放棄這次編輯。確認整批結果後按「重新命名」。
+- **檢查衝突。** 勾選「僅看衝突」，按 **F3** 或 **Shift+F3** 前後切換。清單會保留原始編號，新名稱下方會顯示衝突原因。
+- **跨資料夾重新命名。** 從全碟搜尋選取不同資料夾的同名檔案時，原名稱下方會顯示所在路徑。重新命名後仍在本頁且符合條件的項目會保持選取。
 
 ## 常用操作範例
 
@@ -70,9 +75,9 @@
 2. 此預覽版**尚未簽署**，Windows 可能顯示「未知的發行者」。在 PowerShell 執行 `Get-FileHash .\FileSkiff.exe -Algorithm SHA256`，即可與下方的雜湊值比對。
 3. 初次啟動時，可選擇啟用青嶼桌面，或將 `fileskiff` 加入使用者 PATH。之後可按側邊欄底部的「設定」或按 **F10** 調整。語言預設跟隨系統，支援繁體中文、簡體中文、英文、日文和韓文。
 
-**FileSkiff.exe 2.0.0-preview.143 的 SHA-256**
+**FileSkiff.exe 2.0.0-preview.144 的 SHA-256**
 
-`accc307317375c5a89630b1e238ef2ca54beb51ab98559d509dd64875797260b`
+`c517d570da1a10f059e6fcea034afae2f34215c0e6d317d05fbeee070368482f`
 
 ## 資料夾監看
 
@@ -193,7 +198,8 @@
 | 預覽 | **F8** 切換右側預覽。按 **空白鍵** 放大預覽，**← / →** 切換檔案，**Esc** 返回。多選時只瀏覽選取的項目。 |
 | 雙欄與暫存 | **F9** 切換雙欄，**F6** 切換焦點。**F3** 開啟暫存欄，拖入只會加入參照。跨欄拖曳預設複製，按住 **Shift** 移動。 |
 | 檢視與排序 | **F7** 切換五種檢視。按「類型」依副檔名排序，再按一次可反向排列。 |
-| 批次重新命名 | 多選後按 **F2** 核對新舊檔名，再按確認。資料夾的右鍵選單也能將內容移至上一層並移除空資料夾。 |
+| 批次重新命名 | 選取多個項目後按 **F2**，可加上前後置字串、取代文字或依序編號。核對預覽後按「重新命名」或 **Ctrl+Enter**。 |
+| 解散資料夾 | 從右鍵選單將內容移至上一層，並移除空資料夾。 |
 | 工作與記錄 | **F12** 查看複製、移動、壓縮和解壓縮工作。在「檔案操作記錄」可檢視未完成的複製項目並選擇重試。 |
 | 比較目錄 | 開啟兩個目錄後，從「區域網路互傳 → 資料夾比較」核對差異，選取項目並預覽同步計畫，最後再確認寫入。 |
 
@@ -246,7 +252,7 @@ fileskiff --query active --json
 請在 Windows x64 安裝 [Rust stable MSVC](https://rustup.rs/)、Visual Studio Build Tools 的「使用 C++ 的桌面開發」工作負載和 Windows SDK，然後在開發人員 PowerShell 執行以下命令。
 
 ```powershell
-git clone --branch v2.0.0-preview.143 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.144 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1

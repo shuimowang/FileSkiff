@@ -2,17 +2,22 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[下载 FileSkiff.exe · Windows x64 · 28.84 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.143/FileSkiff.exe) · [2.0.0-preview.143 发布说明](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.143) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.143/SHA256SUMS.txt)
+[下载 FileSkiff.exe · Windows x64 · 28.91 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.144/FileSkiff.exe) · [2.0.0-preview.144 发布说明](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.144) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.144/SHA256SUMS.txt)
 
 青屿把文件搜索、预览和整理放在同一个 Windows 窗口里。按 **Ctrl+F** 找文件，按 **空格** 看内容，用 **F3** 把散落在不同目录的项目放到暂存栏，最后选好目标文件夹再一起复制。
 
-## 本次更新 · 2.0.0-preview.143
+## 本次更新 · 2.0.0-preview.144
 
-- **重命名和压缩更稳妥。** 选中多个文件按 **F2**，点冲突数量或按 **F3** 跳到下一处冲突，按 **Shift+F3** 返回上一处。修复了长路径下单项改名和撤销失败的问题。遇到末尾带空格或句点、可能被 Windows 当成另一项的名称时，青屿会停止操作并提示原因。
-- **搜索刷新后核对选区。** 排序时保留仍在本页的选择。如果新结果把已选文件挤到了别页，点「查看缺项」核对路径，再决定重新选择还是只保留当前选区。窄窗口会给结果列表留出更多空间。
-- **只重试没复制成功的文件。** 在主窗口按 **F12**。可恢复的复制任务会显示「查看未完成项」。解除文件占用后，只勾选需要重试的项目，已完成的副本会保留。
-- **预览跟随选择。** 桌面或映射组件改选文件后，按 **空格** 在原预览窗口查看新文件。选区没变时保留阅读进度，未保存的编辑会先提示。选中本地图片后按 **F8**，侧边预览响应更快。
-- **整理大目录少等待。** 解散文件夹后，青屿只核对实际移出的项目。修复了桌面翻页后 Shift 多选可能包含上一页文件的问题。
+### 批量重命名，先看清每一处变化
+
+选中多个文件按 **F2**。例如，把 8 份资料从「初稿」改成「终版」，只需在「查找」填入“初稿”，在「替换为」填入“终版”。两列并排显示原名和新名，改动的文字会高亮，长文件名默认换行。
+
+![青屿批量重命名实机图。8 个文件名中的“初稿”变为“终版”，长名称换行显示，保留原扩展名。](docs/screenshots/zh-rename-144.png)
+
+- **多看几行。** 点击「收起规则」，再按 **F11** 展开对照表。再次按 **F11** 还原。
+- **单独改一项。** 点击一行，输入时即可看见新名称。**Enter** 更新该行预览，**Esc** 放弃这次编辑。核对整批结果后，再点「重命名」。
+- **只查冲突。** 勾选「只看冲突」，按 **F3** 或 **Shift+F3** 前后跳转。列表保留原序号，冲突原因显示在拟用名称下方。
+- **跨目录改名。** 从全盘搜索选中不同文件夹里的同名文件时，原名下方会显示所在目录。改名后仍在本页的匹配项会保持选中。
 
 ## 常用操作示例
 
@@ -70,9 +75,9 @@
 2. 此预览版未签名，Windows 可能提示「未知发布者」。可用 PowerShell 运行 `Get-FileHash .\FileSkiff.exe -Algorithm SHA256`，与下方校验值核对。
 3. 首次向导可选择启用青屿桌面、将 `fileskiff` 加入用户 PATH。也可以先跳过，之后点侧栏底部的「设置」或按 **F10**。语言默认跟随系统，支持简体中文、繁体中文、英语、日语和韩语。
 
-**2.0.0-preview.143 · SHA-256**
+**2.0.0-preview.144 · SHA-256**
 
-`accc307317375c5a89630b1e238ef2ca54beb51ab98559d509dd64875797260b`
+`c517d570da1a10f059e6fcea034afae2f34215c0e6d317d05fbeee070368482f`
 
 ## 文件夹监控
 
@@ -193,7 +198,8 @@
 | 预览 | **F8** 切换右侧预览。选中文件按 **空格**，用 **← / →** 切换，按 **Esc** 返回。预览多选时只在选区内切换。 |
 | 双栏与暂存 | **F9** 打开双栏，**F6** 切换焦点。**F3** 切换暂存栏。拖入暂存只添加引用。跨栏拖放默认复制，按住 **Shift** 移动。 |
 | 视图与排序 | **F7** 切换五种视图。点「类型」按扩展名排序，再点一次反向排列。 |
-| 批量改名 | 多选后按 **F2**，核对新旧文件名，再确认。右键「解散文件夹」会把内容移到上一级并移除空文件夹。 |
+| 批量重命名 | 多选后按 **F2**，可添加前后缀、查找替换或连续编号。核对预览后点「重命名」，或按 **Ctrl+Enter**。 |
+| 解散文件夹 | 右键选「解散文件夹」，将内容移到上一级并移除空文件夹。 |
 | 文件操作 | **F12** 查看复制、移动、压缩和解压任务。在「操作记录」中可查看未完成的复制项并选择重试。 |
 | 目录比较 | 打开两个目录后，在「互传 → 目录比较」核对差异，勾选项目并预览同步计划，最后确认写入。 |
 
@@ -246,7 +252,7 @@ fileskiff --query active --json
 在 Windows x64 安装 [Rust stable MSVC](https://rustup.rs/)、Visual Studio Build Tools 的「使用 C++ 的桌面开发」工作负载及 Windows SDK，在开发者 PowerShell 中运行以下命令。
 
 ```powershell
-git clone --branch v2.0.0-preview.143 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.144 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1
