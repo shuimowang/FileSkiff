@@ -2,11 +2,29 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[下載 FileSkiff.exe · Windows x64 · 28.94 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.145/FileSkiff.exe) · [2.0.0-preview.145 版本說明](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.145) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.145/SHA256SUMS.txt)
+[下載 FileSkiff.exe · Windows x64 · 29.13 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.146/FileSkiff.exe) · [2.0.0-preview.146 版本說明](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.146) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.146/SHA256SUMS.txt)
 
 青嶼是以 Rust 和 GPUI 開發的 Windows 檔案管理器。按 **Ctrl+F** 尋找檔案，按 **空白鍵** 確認內容，再用 **F3** 開啟暫存欄。先收集散落在各資料夾的檔案，選好目的地後再一起複製。
 
-## 本次更新 · 2.0.0-preview.145
+## 本次更新 · 2.0.0-preview.146
+
+### 收起桌面元件，逐層瀏覽資料夾
+
+按 **F10**，在「青嶼桌面」啟用桌面。以滑鼠右鍵按一下桌面空白處，選擇「對應資料夾」。元件預設展開。按標題列的向上箭頭，或按兩下標題列空白處，即可為這個元件開啟「自動摺疊」。滑鼠停留時展開，移開後收起。
+
+將檔案拖到「活動」上方稍候，再沿著「春日市集 → 定稿」逐層展開，放開滑鼠就能放入目標資料夾。按 **Esc** 取消。上方收起的「下載」仍會顯示 **+2**，表示有兩個新增項目。
+
+![下載元件已摺疊並顯示兩個新增項目，下方依序展開活動、春日市集和定稿](docs/screenshots/tw-desktop-hover-146.png)
+
+### 把常用搜尋釘選到桌面
+
+按 **Ctrl+F**，輸入「旅行」，選擇「檔案」和「近 7 天」，按「釘選到桌面」或 **Ctrl+Shift+P**。右側元件會隨本機索引和日期更新。按 × 取消釘選，原始檔案仍留在各自的資料夾。
+
+![左側標記兩個新下載的檔案，右側是釘選的旅行搜尋，列出近 7 天的 8 個項目](docs/screenshots/tw-desktop-pin-146.png)
+
+只想查看標記時，在元件的「…」選單保留「標記新增項目」。若已有監控規則，可在編輯規則時開啟「僅記錄變化」，繼續記錄變更並暫停通知與動作。
+
+## 常用操作範例
 
 ### 一次復原整批檔名
 
@@ -22,7 +40,6 @@
 
 復原只會還原名稱，保留同一檔案後續寫入的內容。若原名已被占用、檔案遺失、遭替換或無法鎖定，青嶼會停止整批操作。排除問題後可再試一次。記錄只在目前視窗有效，關閉視窗或清除記錄後即失效。只有整批都能核實的本機 NTFS 或 ReFS 項目才可復原。
 
-## 常用操作範例
 
 ### 批次重新命名，先比對再套用
 
@@ -90,9 +107,9 @@
 2. 此預覽版**尚未簽署**，Windows 可能顯示「未知的發行者」。在 PowerShell 執行 `Get-FileHash .\FileSkiff.exe -Algorithm SHA256`，即可與下方的雜湊值比對。
 3. 初次啟動時，可選擇啟用青嶼桌面，或將 `fileskiff` 加入使用者 PATH。之後可按側邊欄底部的「設定」或按 **F10** 調整。語言預設跟隨系統，支援繁體中文、簡體中文、英文、日文和韓文。
 
-**FileSkiff.exe 2.0.0-preview.145 的 SHA-256**
+**FileSkiff.exe 2.0.0-preview.146 的 SHA-256**
 
-`4aaf4c9437297ddfcf291d86d20f80d7a09b2667c31c482bdc7824cc19c37542`
+`bfe1ed754dc33f00b515436d5b21fd14338f59f3c479f0e6fbf33ce8fb2f255e`
 
 ## 資料夾監看
 
@@ -215,6 +232,7 @@
 | 檢視與排序 | **F7** 切換五種檢視。按「類型」依副檔名排序，再按一次可反向排列。 |
 | 批次重新命名 | 選取多個項目後按 **F2**，可加上前後置字串、取代文字或依序編號。核對預覽後按「重新命名」或 **Ctrl+Enter**。 |
 | 復原與重做批次重新命名 | 在檔案清單或「檔案操作記錄」按 **Ctrl+Z** 復原整批，按 **Ctrl+Y** 重做。 |
+| 釘選搜尋到桌面 | 在搜尋結果按 **Ctrl+Shift+P**。在元件中按 **Ctrl+PageDown** 或 **Ctrl+PageUp** 翻頁。 |
 | 解散資料夾 | 從右鍵選單將內容移至上一層，並移除空資料夾。 |
 | 工作與記錄 | **F12** 查看複製、移動、壓縮和解壓縮工作。在「檔案操作記錄」可檢視未完成的複製項目並選擇重試。 |
 | 比較目錄 | 開啟兩個目錄後，從「區域網路互傳 → 資料夾比較」核對差異，選取項目並預覽同步計畫，最後再確認寫入。 |
@@ -234,6 +252,10 @@
 從「設定 → 青嶼桌面」啟用後，在桌面空白處按右鍵，選擇「對應資料夾」。按 **＋** 新增分頁，拖曳檔案時停留在分頁上即可切換。在青嶼桌面的資料夾間拖曳時，同一磁碟區預設移動，跨磁碟區預設複製。按住 **Ctrl** 複製或 **Shift** 移動。
 
 元件會直接顯示實際檔案。關閉分頁只會移除對應，重新命名和刪除則會改動原始檔案。按兩下空白處可隱藏或顯示圖示和元件。選取「恢復 Windows 桌面」後，在桌面空白處或通知區域圖示上按右鍵並選取「恢復青嶼桌面」即可返回。Windows 11 可能需要先選取「顯示其他選項」。
+
+- 每個元件均可從「…」選單切換「自動摺疊」與「滑鼠停留時展開資料夾」。選取資料夾後也可按 **Ctrl+→** 展開。預覽最多 8 層，每層最多 256 項，按浮動清單的標題可開啟完整目錄。
+- 對應資料夾中的 **↓** 表示近期有暫存下載檔寫入，**+** 表示新增項目。查看該分頁的內容後標記會消失，也可選「全部標示為已讀」。標記僅在本次執行期間有效。
+- 最多釘選 16 個搜尋，每頁 500 項。儲存的搜尋條件不包含自動建議的模糊結果。清單檢視會顯示來源資料夾。從搜尋元件拖出預設為複製，若要重新命名、剪下或刪除，請先開啟檔案所在位置。
 
 ## 與其他應用程式整合
 
@@ -268,7 +290,7 @@ fileskiff --query active --json
 請在 Windows x64 安裝 [Rust stable MSVC](https://rustup.rs/)、Visual Studio Build Tools 的「使用 C++ 的桌面開發」工作負載和 Windows SDK，然後在開發人員 PowerShell 執行以下命令。
 
 ```powershell
-git clone --branch v2.0.0-preview.145 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.146 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1

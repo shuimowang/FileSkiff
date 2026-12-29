@@ -2,11 +2,29 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[FileSkiff.exe 다운로드 · Windows x64 · 28.94 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.145/FileSkiff.exe) · [2.0.0-preview.145 릴리스 노트](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.145) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.145/SHA256SUMS.txt)
+[FileSkiff.exe 다운로드 · Windows x64 · 29.13 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.146/FileSkiff.exe) · [2.0.0-preview.146 릴리스 노트](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.146) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.146/SHA256SUMS.txt)
 
 FileSkiff는 Rust와 GPUI로 만든 Windows 파일 관리자입니다. **Ctrl+F**로 파일을 찾고 **스페이스바**로 내용을 확인하세요. 여러 폴더에 흩어진 파일은 **F3**으로 연 임시 목록에 모아 두었다가 대상 폴더를 정한 뒤 한꺼번에 복사할 수 있습니다.
 
-## 2.0.0-preview.145의 주요 변경 사항
+## 2.0.0-preview.146의 주요 변경 사항
+
+### 위젯을 접고 하위 폴더까지 바로 찾아가기
+
+**F10**을 눌러 설정에서 **FileSkiff 바탕 화면**을 켭니다. 바탕 화면의 빈 곳을 마우스 오른쪽 단추로 클릭하고 **폴더 연결**을 선택하세요. 위젯은 처음에 펼쳐져 있습니다. 제목 표시줄의 위쪽 화살표를 누르거나 빈 곳을 두 번 클릭하면 해당 위젯에만 **자동 접기**가 적용됩니다. 제목에 마우스를 올리면 펼쳐지고 벗어나면 다시 접힙니다.
+
+파일을 ‘행사’ 위로 끌어 잠시 기다린 다음 ‘봄 축제 → 최종본’으로 이동해 놓으세요. **Esc**로 취소할 수 있습니다. 위쪽의 다운로드 위젯은 접혀 있어도 새 항목 두 개를 **+2**로 표시합니다.
+
+![다운로드 위젯의 새 항목 두 개와 업무 자료 위젯에서 행사, 봄 축제, 최종본 폴더를 차례로 펼친 모습](docs/screenshots/ko-desktop-hover-146.png)
+
+### 자주 쓰는 검색을 바탕 화면에 고정하기
+
+**Ctrl+F**로 ‘여행’을 검색하고 **파일**과 **최근 7일**을 선택하세요. **바탕 화면에 고정**을 클릭하거나 **Ctrl+Shift+P**를 누르면 오른쪽 위젯이 생깁니다. 날짜가 바뀌거나 로컬 색인이 갱신되면 검색 결과도 달라집니다. ×를 눌러 고정을 해제해도 원본 파일은 그대로 남습니다.
+
+![왼쪽 다운로드 위젯의 새 파일 두 개와 오른쪽 위젯의 최근 7일 여행 검색 결과 8개](docs/screenshots/ko-desktop-pin-146.png)
+
+위젯의 더 보기 메뉴에서 **새 항목 강조 표시**를 켜 두세요. 폴더에 모니터링 규칙이 있다면 **기록만 남기기**를 켜서 알림과 동작을 일시 중지하고 변경 기록만 보관할 수 있습니다.
+
+## 자주 쓰는 기능
 
 ### 한 번에 원래 이름으로 되돌리기
 
@@ -22,7 +40,6 @@ FileSkiff는 Rust와 GPUI로 만든 Windows 파일 관리자입니다. **Ctrl+F*
 
 이름만 복원되며 같은 파일에 나중에 저장한 내용은 유지됩니다. 원래 이름이 이미 사용 중이거나 파일이 사라지거나 교체되거나 잠긴 경우에는 전체 작업을 중단합니다. 문제를 해결한 뒤 다시 시도하세요. 로컬 NTFS 또는 ReFS 드라이브에서 변경 대상 전체의 파일 ID를 확인할 수 있어야 합니다. 창을 닫거나 작업 기록을 지우면 실행 취소 기록도 사라집니다.
 
-## 자주 쓰는 기능
 
 ### 이름을 일괄 변경하기 전에 원래 이름과 비교하기
 
@@ -90,9 +107,9 @@ FileSkiff를 종료한 뒤에도 바로 열기 설정은 유지됩니다. 스위
 2. 이 미리 보기 버전은 **디지털 서명이 없습니다**. Windows에서 게시자를 알 수 없다는 메시지가 표시될 수 있습니다. PowerShell에서 `Get-FileHash .\FileSkiff.exe -Algorithm SHA256`을 실행하고 아래 해시와 비교하세요.
 3. 처음 시작할 때 FileSkiff 바탕 화면을 켜거나 사용자 PATH에 `fileskiff`를 추가할 수 있습니다. 두 설정 모두 나중에 사이드바 아래의 설정 또는 **F10**으로 변경할 수 있습니다. 표시 언어는 기본적으로 시스템을 따르며 한국어, 영어, 일본어, 중국어 간체와 번체를 지원합니다.
 
-**FileSkiff.exe 2.0.0-preview.145의 SHA-256**
+**FileSkiff.exe 2.0.0-preview.146의 SHA-256**
 
-`4aaf4c9437297ddfcf291d86d20f80d7a09b2667c31c482bdc7824cc19c37542`
+`bfe1ed754dc33f00b515436d5b21fd14338f59f3c479f0e6fbf33ce8fb2f255e`
 
 ## 폴더 감시
 
@@ -215,6 +232,7 @@ FileSkiff를 종료한 뒤에도 바로 열기 설정은 유지됩니다. 스위
 | 보기와 정렬 | **F7**로 다섯 가지 보기 방식을 전환합니다. **유형**을 클릭하면 확장자별로 정렬하고 다시 클릭하면 순서가 반대로 바뀝니다. |
 | 이름 일괄 변경 | 여러 항목을 선택하고 **F2**를 눌러 접두사 추가, 문자열 바꾸기, 번호 매기기 등을 설정하세요. 미리 보기를 확인한 뒤 **이름 바꾸기** 또는 **Ctrl+Enter**로 적용합니다. |
 | 이름 일괄 변경 취소 및 다시 실행 | 파일 목록이나 파일 작업 기록에서 **Ctrl+Z**로 전체 작업을 취소하고 **Ctrl+Y**로 다시 실행합니다. |
+| 검색을 바탕 화면에 고정 | 검색 결과에서 **Ctrl+Shift+P**를 누르세요. 위젯에서는 **Ctrl+PageDown**과 **Ctrl+PageUp**으로 페이지를 이동합니다. |
 | 폴더 내용 꺼내기 | 폴더의 오른쪽 클릭 메뉴에서 내용을 한 단계 위로 옮기고 빈 폴더를 제거할 수 있습니다. |
 | 파일 작업 관리 | **F12**로 복사, 이동, 압축, 압축 풀기 작업을 확인합니다. **파일 작업 기록**에서 복사에 실패한 항목을 선택해 다시 시도할 수 있습니다. |
 | 폴더 비교 | 두 폴더를 열고 **LAN 파일 전송 → 폴더 비교**에서 차이점을 확인합니다. 항목을 선택하고 동기화 계획을 검토한 후 실행하세요. |
@@ -234,6 +252,10 @@ FileSkiff를 종료한 뒤에도 바로 열기 설정은 유지됩니다. 스위
 **설정 → FileSkiff 바탕 화면**에서 기능을 켜고 바탕 화면의 빈 공간을 마우스 오른쪽 단추로 클릭해 **폴더 연결**을 선택하세요. **＋**로 탭을 추가하고 파일을 드래그할 때 탭 위에 잠시 머무르면 해당 폴더로 전환됩니다. 바탕 화면의 폴더 사이에서 드래그하면 같은 볼륨에서는 이동하고 다른 볼륨에서는 복사합니다. **Ctrl**로 복사, **Shift**로 이동을 지정할 수 있습니다.
 
 탭을 닫으면 연결만 해제됩니다. 이름 변경과 삭제는 실제 파일에 적용됩니다. 빈 공간을 두 번 클릭하면 아이콘과 위젯을 숨기거나 다시 표시할 수 있습니다. **Windows 바탕 화면 복원**을 선택했다면 바탕 화면이나 트레이 아이콘의 오른쪽 클릭 메뉴에서 **FileSkiff 바탕 화면 복원**을 선택하세요. Windows 11에서는 먼저 **추가 옵션 표시**를 선택해야 할 수 있습니다.
+
+- 위젯마다 더 보기 메뉴에서 **자동 접기**와 **마우스를 올리면 폴더 펼치기**를 설정할 수 있습니다. 폴더를 선택하고 **Ctrl+→**를 눌러도 펼쳐집니다. 최대 8단계까지, 각 단계에서 256개까지 표시합니다. 목록 제목을 클릭하면 전체 폴더가 열립니다.
+- **↓**는 다운로드 임시 파일에 최근 쓰기 작업이 있었음을, **+**는 새 항목 수를 나타냅니다. 탭 내용을 보거나 **모두 읽음으로 표시**를 선택하면 표시가 사라집니다. 표시는 현재 세션에만 유지됩니다.
+- 검색은 최대 16개까지 고정할 수 있으며 페이지당 500개를 표시합니다. 저장한 조건을 사용하며 자동으로 제안되는 유사 검색 결과는 제외합니다. 목록에서는 상위 폴더를 확인할 수 있습니다. 검색 위젯에서 끌어내면 기본적으로 복사됩니다. 이름 변경, 잘라내기, 삭제는 먼저 파일 위치를 열고 진행하세요.
 
 ## 다른 프로그램과 연동
 
@@ -268,7 +290,7 @@ fileskiff --query active --json
 Windows x64에 [Rust stable MSVC](https://rustup.rs/), Visual Studio Build Tools의 **C++를 사용한 데스크톱 개발** 워크로드와 Windows SDK를 설치합니다. 개발자 PowerShell에서 다음 명령을 실행하세요.
 
 ```powershell
-git clone --branch v2.0.0-preview.145 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.146 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1

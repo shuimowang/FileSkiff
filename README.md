@@ -2,11 +2,29 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[Download FileSkiff.exe · Windows x64 · 28.94 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.145/FileSkiff.exe) · [2.0.0-preview.145 release notes](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.145) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.145/SHA256SUMS.txt)
+[Download FileSkiff.exe · Windows x64 · 29.13 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.146/FileSkiff.exe) · [2.0.0-preview.146 release notes](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.146) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.146/SHA256SUMS.txt)
 
 FileSkiff is a Windows file manager built with Rust and GPUI. Find a file with **Ctrl+F**, press **Space** to check its contents, then drag it onto the **F3** shelf. Collect files from several folders before choosing where to copy them.
 
-## What’s new in 2.0.0-preview.145
+## What’s new in 2.0.0-preview.146
+
+### Collapse a desktop widget and browse nested folders
+
+Press **F10**, enable **FileSkiff Desktop**, then right-click an empty part of the desktop and choose **Map folder**. Widgets start expanded. Click the up arrow or double-click a blank spot on a widget’s title bar to turn on **Auto-collapse** for that widget. Hover over the title to expand it and move away to collapse it.
+
+To file a document, drag it over **Events**, pause, then follow **Spring Fair → Final**. Release to drop it there or press **Esc** to cancel. The collapsed Downloads widget above still shows **+2** for two new items.
+
+![Downloads collapsed to its title bar with two new items, above a workspace showing Events, Spring Fair and Final in three cascading lists](docs/screenshots/en-desktop-hover-146.png)
+
+### Keep a saved search on your desktop
+
+Press **Ctrl+F**, search for “Trip”, choose **Files** and **Last 7 days**, then click **Pin to desktop** or press **Ctrl+Shift+P**. The widget on the right updates as the local index changes and the date range rolls forward. Click × to unpin the search. The original files stay where they are.
+
+![Two new downloads marked with dots on the left and eight results for Trip from the last seven days on the right](docs/screenshots/en-desktop-pin-146.png)
+
+For quiet updates, leave **Highlight new items** on in the widget’s **…** menu. If the folder already has a monitoring rule, enable **Log only** in that rule to pause notifications and actions while keeping the change log.
+
+## Everyday workflows
 
 ### Undo a batch rename in one step
 
@@ -22,7 +40,6 @@ Added the wrong prefix to 500 files? Return to the file list in the same window 
 
 Undo changes names only. Later edits to the same file stay intact. If an original name is taken or an item is missing, replaced or locked, FileSkiff stops the batch. Resolve the conflict and try again. Undo requires verifiable identities for every affected item on local NTFS or ReFS volumes. Closing the window or clearing its history removes the undo record.
 
-## Everyday workflows
 
 ### Review a batch rename side by side
 
@@ -90,9 +107,9 @@ To browse an archive on double-click, choose FileSkiff for its format in **Windo
 2. This preview build is **unsigned**. Windows may identify the publisher as unknown. Run `Get-FileHash .\FileSkiff.exe -Algorithm SHA256` in PowerShell and compare the result with the checksum below.
 3. The first-run wizard offers FileSkiff Desktop and a `fileskiff` command on your user PATH. Both are optional. Open Settings at the bottom of the sidebar or press **F10** to revisit them. The interface follows Windows by default and supports English, Simplified Chinese, Traditional Chinese, Japanese and Korean.
 
-**SHA-256 for FileSkiff.exe · 2.0.0-preview.145**
+**SHA-256 for FileSkiff.exe · 2.0.0-preview.146**
 
-`4aaf4c9437297ddfcf291d86d20f80d7a09b2667c31c482bdc7824cc19c37542`
+`bfe1ed754dc33f00b515436d5b21fd14338f59f3c479f0e6fbf33ce8fb2f255e`
 
 ## Folder monitoring
 
@@ -215,6 +232,7 @@ Totals use logical file lengths, including hidden files. Disk space actually use
 | Change views | **F7** cycles through five layouts. Click **Type** to sort by extension and click again to reverse the order. |
 | Rename several items | Press **F2** to add a prefix, replace text or number files in sequence. Review the preview, then choose **Rename** or press **Ctrl+Enter**. |
 | Undo or redo a batch rename | In the file list or File history, press **Ctrl+Z** to undo the batch or **Ctrl+Y** to redo it. |
+| Pin a search | Press **Ctrl+Shift+P** in search results. Use **Ctrl+PageDown** and **Ctrl+PageUp** to change pages in the widget. |
 | Dissolve a folder | Use the folder’s context menu to move its contents up one level and remove the empty folder. |
 | Manage operations | **F12** opens the task queue for copies, moves and archive jobs. In File history, review failed copy items and choose which to retry. |
 | Compare folders | Open two directories and choose **LAN transfer → Compare folders**. Review differences, select entries and preview the plan before confirming changes. |
@@ -234,6 +252,10 @@ With the preview in front, use **← / →** to browse files. Press **Space** or
 Enable **Settings → FileSkiff Desktop**, right-click an empty area of the desktop and choose **Map folder**. Use **+** to add a tab. While dragging files, hover over a tab to switch folders. On the desktop, dragging between folders moves on the same volume and copies across volumes. Hold **Ctrl** to copy or **Shift** to move.
 
 Mapped folders show real files. Closing a tab removes its mapping. Renaming or deleting an item changes the original. Double-click empty space to hide or show desktop icons and widgets. After choosing **Restore Windows desktop**, right-click the desktop or tray icon and select **Restore FileSkiff desktop** to return. On Windows 11, look under **Show more options**.
+
+- Set **Auto-collapse** and **Expand folders on hover** independently in each widget’s **…** menu. You can also select a folder and press **Ctrl+→**. Cascading lists show up to eight levels and 256 entries per level. Click a list header to open the full folder.
+- In mapped folders, **↓** marks recent writes to temporary downloads. **+** counts new arrivals. View the tab’s contents to clear its markers or choose **Mark all as read**. Markers last for the current session.
+- Pin up to 16 searches with 500 items per page. Each widget uses the saved criteria and excludes automatic fuzzy suggestions. List view shows each item’s parent folder. Dragging out of a search widget copies by default. Open the file location first to rename, cut or delete an item.
 
 ## Working with other apps
 
@@ -268,7 +290,7 @@ Closing the last window leaves FileSkiff in the tray so monitoring can continue.
 On Windows x64, install [stable Rust with the MSVC toolchain](https://rustup.rs/), the Visual Studio Build Tools **Desktop development with C++** workload and the Windows SDK. Run these commands in Developer PowerShell.
 
 ```powershell
-git clone --branch v2.0.0-preview.145 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.146 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1

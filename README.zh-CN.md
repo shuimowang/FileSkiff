@@ -2,11 +2,29 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[下载 FileSkiff.exe · Windows x64 · 28.94 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.145/FileSkiff.exe) · [2.0.0-preview.145 发布说明](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.145) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.145/SHA256SUMS.txt)
+[下载 FileSkiff.exe · Windows x64 · 29.13 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.146/FileSkiff.exe) · [2.0.0-preview.146 发布说明](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.146) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.146/SHA256SUMS.txt)
 
 青屿把文件搜索、预览和整理放在同一个 Windows 窗口里。按 **Ctrl+F** 找文件，按 **空格** 看内容，用 **F3** 把散落在不同目录的项目放到暂存栏，最后选好目标文件夹再一起复制。
 
-## 本次更新 · 2.0.0-preview.145
+## 本次更新 · 2.0.0-preview.146
+
+### 收起桌面组件，拖着文件逐层找目录
+
+按 **F10**，在「青屿桌面」里启用桌面。右键桌面空白处，选择「映射文件夹」。组件默认展开。点标题栏的上箭头或双击标题栏空白处，可以为这个组件开启「自动折叠」。鼠标停在标题栏上时展开，移开后收回。
+
+把文件拖到「活动」上稍停，再沿「春日市集 → 定稿」逐层展开。松手即可放入目标文件夹，按 **Esc** 取消。上方折叠的「下载」仍显示 **+2**，表示有两个新项目。
+
+![下载组件收成标题栏并显示两个新项目，工作资料组件逐层展开活动、春日市集和定稿](docs/screenshots/zh-desktop-hover-146.png)
+
+### 把经常用的搜索固定到桌面
+
+按 **Ctrl+F**，输入「旅行」，选择「文件」和「近 7 天」，点「固定到桌面」或按 **Ctrl+Shift+P**。右侧组件会随本机索引和日期变化更新。点 × 取消固定，原文件留在各自的目录里。
+
+![左侧下载组件用圆点标记新到的两个文件，右侧固定搜索列出近 7 天的 8 个旅行文件](docs/screenshots/zh-desktop-pin-146.png)
+
+只想看标记时，在组件的「…」菜单保留「标记新文件」。如果这个目录已有监控规则，还可以在编辑规则时开启「静默记录」，继续记下变化，暂停通知和动作调用。
+
+## 常用操作示例
 
 ### 一次撤销整批重命名
 
@@ -22,7 +40,6 @@
 
 撤销只恢复名称，保留同一文件后续写入的内容。原名被占用、文件缺失、被替换或无法锁定时，青屿会停止整批操作，处理冲突后可重试。撤销记录仅在当前窗口内有效，关闭窗口或清空记录后失效。只有整批都能核验的本地 NTFS 或 ReFS 项目才支持撤销。
 
-## 常用操作示例
 
 ### 批量重命名，先看清每一处变化
 
@@ -90,9 +107,9 @@
 2. 此预览版未签名，Windows 可能提示「未知发布者」。可用 PowerShell 运行 `Get-FileHash .\FileSkiff.exe -Algorithm SHA256`，与下方校验值核对。
 3. 首次向导可选择启用青屿桌面、将 `fileskiff` 加入用户 PATH。也可以先跳过，之后点侧栏底部的「设置」或按 **F10**。语言默认跟随系统，支持简体中文、繁体中文、英语、日语和韩语。
 
-**2.0.0-preview.145 · SHA-256**
+**2.0.0-preview.146 · SHA-256**
 
-`4aaf4c9437297ddfcf291d86d20f80d7a09b2667c31c482bdc7824cc19c37542`
+`bfe1ed754dc33f00b515436d5b21fd14338f59f3c479f0e6fbf33ce8fb2f255e`
 
 ## 文件夹监控
 
@@ -215,6 +232,7 @@
 | 视图与排序 | **F7** 切换五种视图。点「类型」按扩展名排序，再点一次反向排列。 |
 | 批量重命名 | 多选后按 **F2**，可添加前后缀、查找替换或连续编号。核对预览后点「重命名」，或按 **Ctrl+Enter**。 |
 | 撤销和重做批量改名 | 在文件列表或「操作记录」中按 **Ctrl+Z** 撤销整批，按 **Ctrl+Y** 重做。 |
+| 固定搜索到桌面 | 在搜索结果中按 **Ctrl+Shift+P**。在组件内按 **Ctrl+PageDown** 或 **Ctrl+PageUp** 翻页。 |
 | 解散文件夹 | 右键选「解散文件夹」，将内容移到上一级并移除空文件夹。 |
 | 文件操作 | **F12** 查看复制、移动、压缩和解压任务。在「操作记录」中可查看未完成的复制项并选择重试。 |
 | 目录比较 | 打开两个目录后，在「互传 → 目录比较」核对差异，勾选项目并预览同步计划，最后确认写入。 |
@@ -234,6 +252,10 @@
 在「设置 → 青屿桌面」启用后，右键桌面空白处选择「映射文件夹」。用 **＋** 添加标签，把文件拖到标签上并停留即可切换目标。桌面内跨目录拖放时，同卷默认移动，跨卷默认复制。可按 **Ctrl** 强制复制或 **Shift** 强制移动。
 
 组件映射到实际文件夹，重命名和删除会作用于原文件。关闭标签只移除映射。双击空白处可隐藏或显示图标和组件。切换到「恢复 Windows 桌面」后，在桌面空白处或托盘图标上右键选择「恢复青屿桌面」即可返回。Windows 11 可能需先点「显示更多选项」。
+
+- 每个组件的「…」菜单都能单独切换「自动折叠」和「悬停展开文件夹」。选中文件夹按 **Ctrl+→** 也能展开。快览最多 8 层，每层最多 256 项。点浮层标题可打开完整目录。
+- 映射目录中的 **↓** 表示近期有临时下载写入，**+** 表示新增项目。查看对应标签页的内容后标记会消失，也可以选「全部标为已读」。标记限当前会话。
+- 最多固定 16 个搜索，每页 500 项。固定的是搜索条件，自动推荐的模糊结果不计入。列表模式显示来源目录。从搜索组件拖出默认复制，需要重命名、剪切或删除时请先打开所在位置。
 
 ## 与其他应用协作
 
@@ -268,7 +290,7 @@ fileskiff --query active --json
 在 Windows x64 安装 [Rust stable MSVC](https://rustup.rs/)、Visual Studio Build Tools 的「使用 C++ 的桌面开发」工作负载及 Windows SDK，在开发者 PowerShell 中运行以下命令。
 
 ```powershell
-git clone --branch v2.0.0-preview.145 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.146 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1
