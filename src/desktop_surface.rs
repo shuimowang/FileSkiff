@@ -3,6 +3,7 @@
 mod empty;
 mod initial;
 mod native;
+mod searches;
 use crate::{
     background::surface,
     desktop_data, desktop_host, files,
@@ -28,6 +29,7 @@ type Result<T> = std::result::Result<T, String>;
 type Proxy = EventLoopProxy<Signal>;
 
 enum Signal {
+    Matches(searches::Page),
     BinProgress(files::bin::Progress),
     Reply(Value),
     Toggle,
@@ -168,8 +170,11 @@ impl Watches {
                         return;
                     }
                 }
-                dirty.store(true, std::sync::atomic::Ordering::Release);
-                let _ = proxy.send_event(Signal::Dirty);
+                // One pending wake-up per listing, even if a downloader
+                // writes the file in thousands of small chunks.
+                if !dirty.swap(true, std::sync::atomic::Ordering::AcqRel) {
+                    let _ = proxy.send_event(Signal::Dirty);
+                }
             })
             .ok();
         if let Some(w) = &mut watcher {
@@ -204,9 +209,9 @@ impl Watches {
         for path in self.paths.difference(&next) {
             let _ = w.unwatch(path);
         }
-        for path in next.difference(&self.paths) {
-            let _ = w.watch(path, RecursiveMode::NonRecursive);
-        }
+        next.retain(|path| {
+            self.paths.contains(path) || w.watch(path, RecursiveMode::NonRecursive).is_ok()
+        });
         self.paths = next;
     }
 }
@@ -215,6 +220,7 @@ fn queue(root: PathBuf, roots: Vec<String>, proxy: Proxy) -> mpsc::SyncSender<Va
     let (tx, rx) = mpsc::sync_channel::<Value>(48);
     thread::spawn(move || {
         let mut watch = Watches::new(&root, proxy.clone());
+        let mut pins = searches::Pins::default();
         let mut prepared = initial::prepare(&root, &mut watch);
         let recycle = Arc::new(empty::EmptyBin::default());
         let mut preview: Option<async_channel::Sender<Value>> = None;
@@ -230,29 +236,40 @@ fn queue(root: PathBuf, roots: Vec<String>, proxy: Proxy) -> mpsc::SyncSender<Va
             }
             let event = match cmd.as_str() {
                 "data" => {
+                    // Reset before I/O so a write during enumeration always
+                    // gets a subsequent pass. An ack-only save is not a pass.
+                    let dirty = args["action"] == "list"
+                        && watch
+                            .changed
+                            .swap(false, std::sync::atomic::Ordering::AcqRel);
                     let result = match prepared.take() {
-                        Some(state)
-                            if args["action"] == "list"
-                                && !watch.changed.load(std::sync::atomic::Ordering::Acquire) =>
-                        {
-                            Ok(state)
-                        }
+                        Some(state) if args["action"] == "list" && !dirty => Ok(state),
                         _ => desktop_data::request(&root, &args),
                     };
                     if let Ok(value) = &result
                         && value["groups"].is_array()
                     {
                         watch.update(value);
+                        pins.update(value, &roots, &proxy);
                     }
                     reply(result)
+                }
+                "refreshSearches" => {
+                    pins.refresh();
+                    continue;
+                }
+                "turnSearch" => {
+                    pins.turn(&args);
+                    continue;
                 }
                 "mappingTrial" => reply(crate::native_picker::mapping_trial(
                     &roots,
                     args["windowId"].as_str(),
                 )),
-                "prompt" | "choose" | "run" | "icons" | "copy" | "drag" | "folder" | "transfer"
-                | "rename" | "newFolder" | "paste" | "recycle" | "binStatus" | "openBin"
-                | "preview" | "binPrepare" | "binCommit" | "binDiscard" => {
+                "hoverFolder" | "prompt" | "choose" | "run" | "icons" | "copy" | "drag"
+                | "folder" | "transfer" | "rename" | "newFolder" | "paste" | "recycle"
+                | "binStatus" | "openBin" | "preview" | "binPrepare" | "binCommit"
+                | "binDiscard" => {
                     let feed = (cmd == "preview").then(|| {
                         let (tx, rx) = async_channel::bounded(1);
                         preview = Some(tx);
@@ -265,6 +282,7 @@ fn queue(root: PathBuf, roots: Vec<String>, proxy: Proxy) -> mpsc::SyncSender<Va
                         .name("fileskiff-desktop-item".into())
                         .spawn(move || {
                             let response = match cmd.as_str() {
+                                "hoverFolder" => desktop_data::hover_folder(&args),
                                 "prompt" => native::prompt(&args),
                                 "choose" => native::choose(&args, &roots),
                                 "run" => invoke(&args, &roots),

@@ -410,7 +410,7 @@ impl Slot {
                 self.recent.remove(old);
             }
         }
-        if self.rule.action.is_some() {
+        if self.rule.trigger().is_some() {
             if self.action_waiting.is_empty() && self.rule.clipboard() {
                 // A copy often arrives as Create + Write on adjacent watcher ticks.
                 // Bound the wait from the first event, even during a continuous copy.
@@ -858,7 +858,7 @@ impl Worker {
 
     fn observe(&mut self, index: usize, change: Change, now: Instant) {
         let slot = &mut self.slots[index];
-        if slot.rule.action.is_some() && !slot.rule.clipboard() {
+        if slot.rule.trigger().is_some() && !slot.rule.clipboard() {
             self.record(index, change, now);
         } else {
             slot.activity.push(change, now, slot.rule.recursive);
@@ -870,7 +870,7 @@ impl Worker {
         if !slot.accept(&change, now) {
             return;
         }
-        if slot.rule.notify && !slot.rule.clipboard() {
+        if slot.rule.sends_notice() && !slot.rule.clipboard() {
             self.notifications.0 += 1;
             if self.notifications.0 == 1 {
                 self.notifications.1 = change.summary();
@@ -887,7 +887,7 @@ impl Worker {
         if !self
             .slots
             .iter()
-            .any(|slot| slot.rule.enabled && slot.rule.notify)
+            .any(|slot| slot.rule.enabled && slot.rule.sends_notice())
         {
             self.notifications = Default::default();
             return;
@@ -926,14 +926,14 @@ impl Worker {
         if slot.action_running || slot.action_after > now || slot.action_waiting.is_empty() {
             return;
         }
-        let Some(action) = slot.rule.action.clone() else {
+        let Some(action) = slot.rule.trigger().map(str::to_owned) else {
             return;
         };
         let folder = slot.rule.folder.clone();
         let id = slot.id;
         let events = std::mem::take(&mut slot.action_waiting);
         let omitted = std::mem::take(&mut slot.action_omitted);
-        if slot.rule.notify && slot.rule.clipboard() {
+        if slot.rule.sends_notice() && slot.rule.clipboard() {
             slot.action_fallback = Some((events.len() + omitted, events[0].summary()));
         }
         let alive = Arc::clone(&slot.live);
@@ -1064,6 +1064,21 @@ mod tests {
         assert_eq!(fs::read_to_string(&config).unwrap(), "<broken>");
     }
 
+    #[test]
+    fn quiet_rule_keeps_events_but_never_queues_a_launch() {
+        let dir = tempfile::tempdir().unwrap();
+        for action in [CLIPBOARD_ACTION, "25c75893-81c6-4a54-a5fa-486cabbd42ef"] {
+            let rule = Rule::from_request(
+                &json!({"folder":dir.path(),"events":15,"quiet":true,"actionId":action}),
+                None,
+            )
+            .unwrap();
+            let mut slot = Slot::new(1, rule);
+            let e = Change::new(ChangeType::Created, dir.path().join("demo.txt"), None);
+            assert!(slot.accept(&e, Instant::now()));
+            assert!(slot.action_waiting.is_empty() && !slot.rule.sends_notice());
+        }
+    }
     fn status(monitor: &Monitor) -> Value {
         monitor.request(&json!({"action": "status"})).unwrap()
     }

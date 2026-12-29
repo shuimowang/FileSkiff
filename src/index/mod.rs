@@ -1,6 +1,8 @@
 use crate::i18n::t;
+pub(crate) mod calendar;
 mod coverage;
 mod prefetch;
+mod priority;
 use coverage::Coverage;
 mod phonetic;
 mod scan;
@@ -154,6 +156,35 @@ impl Filters {
     }
 }
 
+// Pinned searches are data, not a general index command channel. Fail closed
+// on an unknown field or a missing filter instead of widening the query.
+pub(crate) fn valid_desktop_query(value: &Value) -> bool {
+    if !value.as_object().is_some_and(|o| {
+        o.keys().all(|key| {
+            matches!(
+                key.as_str(),
+                "query"
+                    | "showHidden"
+                    | "showProtected"
+                    | "matchMode"
+                    | "filters"
+                    | "order"
+                    | "descending"
+                    | "scope"
+            )
+        })
+    }) {
+        return false;
+    }
+    let Ok(q) = serde_json::from_value::<Request>(value.clone()) else {
+        return false;
+    };
+    q.query.encode_utf16().count() <= 4096
+        && !q.query.contains('\0')
+        && q.scope.as_ref().is_none_or(|path| path.is_absolute())
+        && (!q.query.trim().is_empty() || q.filters != Filters::default())
+}
+
 struct Retry {
     scope: Option<PathBuf>,
     drives: Vec<String>,
@@ -245,6 +276,7 @@ struct Shared {
 }
 
 pub struct IndexService {
+    _foreground: Option<std::os::windows::io::OwnedHandle>,
     database: PathBuf,
     scopes: Vec<PathBuf>,
     reader: Mutex<Option<Store>>,
@@ -254,11 +286,47 @@ pub struct IndexService {
 }
 
 impl IndexService {
+    // A desktop pin shares the writer lease with the main windows. Sampling
+    // this stamp never scans files, opens a DB reader or requests a count.
+    pub(crate) fn desktop_stamp(&self) -> (u64, u64, bool, Option<String>) {
+        let state = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
+        (
+            state.version,
+            state.count,
+            state.building,
+            state.error.clone(),
+        )
+    }
     pub fn new(database: PathBuf, scopes: Vec<PathBuf>, excluded: PathBuf) -> Self {
         Self::with_mode(database, scopes, excluded, Mode::Auto)
     }
 
     fn with_mode(database: PathBuf, scopes: Vec<PathBuf>, excluded: PathBuf, mode: Mode) -> Self {
+        Self::start(database, scopes, excluded, mode, None)
+    }
+    pub(crate) fn foreground_open(database: &Path) -> bool {
+        priority::active(database)
+    }
+    pub(crate) fn for_desktop(
+        database: PathBuf,
+        scopes: Vec<PathBuf>,
+        excluded: PathBuf,
+        read_only: bool,
+    ) -> Self {
+        Self::start(database, scopes, excluded, Mode::Auto, Some(read_only))
+    }
+    fn start(
+        database: PathBuf,
+        scopes: Vec<PathBuf>,
+        excluded: PathBuf,
+        mode: Mode,
+        desktop: Option<bool>,
+    ) -> Self {
+        let foreground = if desktop.is_none() {
+            priority::announce(&database)
+        } else {
+            None
+        };
         let (send, receive) = mpsc::sync_channel(1);
         let shared = Arc::new(Shared {
             request_pinyin: AtomicBool::new(false),
@@ -267,6 +335,7 @@ impl IndexService {
             state: Mutex::new(State::default()),
         });
         let start = Worker {
+            passive_only: desktop == Some(true),
             mode,
             database: database.clone(),
             private_files: private_files(&database),
@@ -289,6 +358,7 @@ impl IndexService {
             ));
         }
         Self {
+            _foreground: foreground,
             database,
             scopes,
             reader: Mutex::new(None),
@@ -540,6 +610,7 @@ impl Drop for IndexService {
 }
 
 struct Worker {
+    passive_only: bool,
     mode: Mode,
     database: PathBuf,
     private_files: Vec<PathBuf>,
@@ -787,7 +858,7 @@ impl Worker {
         let mut next_read = Instant::now();
         let mut last_stamp = None;
         while !self.stop() {
-            if handle.try_lock().is_ok() {
+            if !self.passive_only && handle.try_lock().is_ok() {
                 self.set_state(|s| {
                     s.passive = false;
                     s.building = true;

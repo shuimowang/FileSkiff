@@ -345,6 +345,83 @@ mod tests {
     }
 
     #[test]
+    fn hover_does_not_follow_a_late_reply_or_navigate_the_mapped_tab() {
+        let (mut scene, rx) = sample();
+        scene.loading = false;
+        scene.data["groups"][1]["root"] = json!(r"D:\Work");
+        scene.data["groups"][1]["items"][0]["path"] = json!(r"D:\Work\notes");
+        scene.data["groups"][1]["items"][0]["isDir"] = true.into();
+        let screen = Rect {
+            x: 0,
+            y: 0,
+            w: 950,
+            h: 700,
+        };
+        scene.screens = vec![Monitor {
+            area: screen,
+            scale: 1.25,
+        }];
+        let source = Hit::Item("w".into(), "a".into(), "a1".into());
+        scene.hits.push((
+            Rect {
+                x: 65,
+                y: 72,
+                w: 80,
+                h: 88,
+            },
+            source.clone(),
+        ));
+        let original = scene.data.clone();
+        scene.point_folder(Some(&source));
+        scene.tick_folders(Instant::now() + Duration::from_secs(1));
+        assert_eq!(scene.cascade.len(), 1);
+        let queued = rx.try_recv().unwrap();
+        assert_eq!(queued["op"], "hoverFolder");
+        scene.input(WM_KEYDOWN, 0, VK_ESCAPE as isize, 0);
+        scene.receive(json!({"id":queued["id_"],"data":{"items":[{"name":"late"}]}}));
+        assert_eq!(scene.cascade.len(), 0);
+        assert_eq!(scene.data, original);
+        scene.data["layout"]["windows"][0]["expandFolders"] = false.into();
+        scene.point_folder(Some(&source));
+        scene.tick_folders(Instant::now() + Duration::from_secs(1));
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn pinned_pages_do_not_accept_implicit_edits_or_surprise_a_drag() {
+        let (mut scene, rx) = sample();
+        scene.loading = false;
+        scene.data["groups"][1]["kind"] = "search".into();
+        scene.views.get_mut("w").unwrap().query.clear();
+        scene.select(Hit::Item("w".into(), "a".into(), "a1".into()), 0);
+        for (key, mods) in [
+            (VK_DELETE, 0),
+            (VK_F2, 0),
+            (VK_X, CTRL),
+            (VK_V, CTRL),
+            (VK_N, CTRL | SHIFT),
+        ] {
+            scene.input(WM_KEYDOWN, mods, key as isize, 0);
+            assert!(rx.try_recv().is_err());
+        }
+        scene.incoming.insert(
+            "a".into(),
+            searches::Page {
+                id: "a".into(),
+                rows: vec![],
+                offset: 0,
+                more: false,
+                message: String::new(),
+            },
+        );
+        scene.dragging = true;
+        scene.apply_search_pages();
+        assert_eq!(scene.list_paths(), ["A1"]);
+        scene.dragging = false;
+        scene.apply_search_pages();
+        assert!(scene.selected.is_empty() && scene.anchor.is_none());
+    }
+    #[test]
     fn page_change_drops_old_range_and_keyboard_target_only_on_a_real_turn() {
         let (mut scene, rx) = sample();
         scene.grid.pages = 2;

@@ -92,6 +92,7 @@ impl Desktop {
             .to_owned();
         let id = new_id()?;
         self.groups.push(Group {
+            search: None,
             id: id.clone(),
             title,
             path,

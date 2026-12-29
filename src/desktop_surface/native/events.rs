@@ -3,6 +3,7 @@ use windows_sys::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 pub(super) struct Press {
     pub(super) hit: Option<Hit>,
+    branch_source: Option<String>,
     start: (i32, i32),
     prior: HashSet<String>,
     flags: usize,
@@ -25,6 +26,7 @@ impl Scene {
             .unwrap_or(0)
     }
     pub(super) fn toggle(&mut self) {
+        self.reset_folders();
         self.cancel_gesture();
         self.focus = None;
         self.anchor = None;
@@ -45,6 +47,7 @@ impl Scene {
         }
     }
     pub(super) fn switch(&mut self, id: &str, key: &str, persist: bool) {
+        self.reset_folders();
         let old = self.active(id).to_owned();
         if !array(&self.spec(id)["ids"]).iter().any(|v| v == key) {
             return;
@@ -98,7 +101,7 @@ impl Scene {
         if path.is_empty() {
             return;
         }
-        if item["isDir"] == true && h.group() != DESK {
+        if item["isDir"] == true && h.group() != DESK && !self.pin(h.group()) {
             self.browse(h.group(), &path);
             return;
         }
@@ -166,9 +169,14 @@ impl Scene {
         }
     }
     fn set_hover(&mut self, h: Option<Hit>) {
+        if !self.dragging && !self.foreign && self.pressed.is_none() {
+            self.point_folder(h.as_ref());
+        }
         if self.hover == h {
             return;
         }
+        self.hint_at =
+            matches!(&h, Some(Hit::Tool(..))).then(|| Instant::now() + Duration::from_millis(640));
         if let Some(old) = self.hover.take() {
             self.invalidate(old.window());
         }
@@ -178,6 +186,8 @@ impl Scene {
         self.hover = h;
     }
     fn feedback(&mut self, h: Option<Hit>) {
+        self.rearm_fold();
+        self.point_folder(h.as_ref());
         let tab = match &h {
             Some(Hit::Tab(win, g)) if self.active(win) != g => h.clone(),
             _ => None,
@@ -227,6 +237,7 @@ impl Scene {
         self.redraw = true;
     }
     fn cancel_gesture(&mut self) {
+        self.reset_folders();
         if let Some(p) = &self.pressed
             && self.band.is_some()
         {
@@ -278,13 +289,19 @@ impl Scene {
                 self.views.get_mut(&win).unwrap().scroll = target;
                 self.invalidate(&win);
             }
-            Some(Hit::Item(..)) => {
+            Some(Hit::Item(..)) | Some(Hit::Branch(..)) => {
+                if matches!(p.hit, Some(Hit::Branch(..))) && p.branch_source.is_none() {
+                    return;
+                }
                 if !self.scoped
                     && files::drag::held(self.hwnd)
                     && files::drag::outside(self.hwnd, false)
                 {
                     if self.native_drag.is_none() {
-                        let paths = self.list_paths();
+                        let paths = p
+                            .branch_source
+                            .as_ref()
+                            .map_or_else(|| self.list_paths(), |path| vec![path.clone()]);
                         if !paths.is_empty()
                             && self.send(json!({"op":"drag","paths":paths}), Reply::NativeDrag)
                         {
@@ -326,7 +343,7 @@ impl Scene {
         let Some(p) = self.pressed.take() else { return };
         let moving = self.moving.take();
         let dragged = self.dragging;
-        if dragged && matches!(p.hit, Some(Hit::Item(..))) {
+        if dragged && matches!(p.hit, Some(Hit::Item(..) | Hit::Branch(..))) {
             self.finish_tabs(hit.as_ref());
         }
         self.clear_drag();
@@ -342,8 +359,15 @@ impl Scene {
         }
         if dragged {
             match &p.hit {
-                Some(Hit::Item(..)) => {
-                    self.deliver(p.hit.as_ref(), hit, self.list_paths(), flags, false)
+                Some(Hit::Item(..) | Hit::Branch(..)) => {
+                    if matches!(p.hit, Some(Hit::Item(..))) || p.branch_source.is_some() {
+                        let paths = p
+                            .branch_source
+                            .map_or_else(|| self.list_paths(), |path| vec![path]);
+                        self.deliver(p.hit.as_ref(), hit, paths, flags, false);
+                    }
+                    self.reset_folders();
+                    self.set_hover(None);
                 }
                 Some(Hit::Tab(w, g)) => {
                     if let Some(Hit::Tab(dest, b)) = hit
@@ -370,6 +394,7 @@ impl Scene {
         }
         match hit {
             Some(Hit::Tool(win, name)) => self.tool(&win, name),
+            Some(h @ Hit::Branch(..)) => self.choose_branch(&h, false),
             Some(Hit::Tab(win, id)) => self.switch(&win, &id, true),
             Some(h @ Hit::Item(..)) if p.collapse => self.select(h, 0),
             _ => {}
@@ -396,6 +421,19 @@ impl Scene {
         if group.is_empty() {
             return;
         }
+        let from_pin =
+            origin.is_some_and(|src| self.pin(src.group()) || self.pin(self.active(src.window())));
+        if self.pin(group)
+            && !matches!(hit, Some(Hit::Branch(..)))
+            && (target.is_empty() || self.item(target)["isDir"] != true)
+        {
+            self.note(t("请拖到实际文件夹中。", "Drop onto a folder."));
+            return;
+        }
+        if from_pin && target == BIN {
+            self.note(t("请先打开文件所在位置。", "Open the file location first."));
+            return;
+        }
         if target == BIN && origin.is_none_or(|o| o.key() != BIN) {
             if !paths.is_empty() && (!external || self.confirm_drop(paths.len())) {
                 self.send(json!({"op":"recycle","paths":paths}), Reply::Files);
@@ -408,6 +446,7 @@ impl Scene {
         if let Some(src) = origin
             && src.group() == group
             && !folder
+            && !matches!(hit, Some(Hit::Branch(..)))
             && flags & CTRL == 0
         {
             if group == DESK {
@@ -430,16 +469,20 @@ impl Scene {
         if paths.is_empty() {
             return;
         }
-        let dir = if folder {
-            strval(self.item(target), "path")
+        let dir = if let Some(h @ Hit::Branch(..)) = hit.as_ref() {
+            let Some(to) = self.cascade.destination(h) else {
+                return;
+            };
+            to
+        } else if folder {
+            strval(self.item(target), "path").to_owned()
         } else {
-            strval(self.group(group), "path")
-        }
-        .to_owned();
+            strval(self.group(group), "path").to_owned()
+        };
         if dir.is_empty() || paths.iter().any(|p| data_key(p) == data_key(&dir)) {
             return;
         }
-        let mode = if flags & CTRL != 0 {
+        let mode = if flags & CTRL != 0 || from_pin {
             "copy"
         } else if flags & SHIFT != 0 {
             "move"
@@ -532,8 +575,14 @@ impl Scene {
                 self.finish_tabs(h.as_ref());
                 self.clear_drag();
                 self.deliver(None, h, paths, flags, true);
+                self.reset_folders();
+                self.set_hover(None);
             }
-            _ => self.clear_drag(),
+            _ => {
+                self.clear_drag();
+                self.reset_folders();
+                self.set_hover(None);
+            }
         }
     }
 }
@@ -552,6 +601,9 @@ impl Scene {
         if flags & REPEAT != 0 && !matches!(k, VK_UP | VK_DOWN | VK_LEFT | VK_RIGHT | VK_BACK) {
             return;
         }
+        if self.branch_key(k, ctrl) {
+            return;
+        }
         let focus = self.focus.clone();
         let win = focus.as_ref().map_or("", Hit::window).to_string();
         let group = if win.is_empty() {
@@ -561,8 +613,20 @@ impl Scene {
         }
         .to_owned();
         let folder = strval(self.group(&group), "path").to_string();
+        if self.pin(&group)
+            && ((k == VK_DELETE && !self.views.get(&win).is_some_and(|v| !v.query.is_empty()))
+                || k == VK_F2
+                || (ctrl && matches!(k, VK_X | VK_V | VK_N)))
+        {
+            self.note(t("请先打开文件所在位置。", "Open the file location first."));
+            return;
+        }
         if k == VK_F5 {
             self.refresh_icons();
+            return;
+        }
+        if self.pin(&group) && ctrl && matches!(k, VK_PRIOR | VK_NEXT) {
+            self.turn_search(&win, k == VK_NEXT);
             return;
         }
         if self.views.get(&win).is_some_and(|v| !v.query.is_empty()) {
@@ -687,6 +751,26 @@ impl Scene {
         let y = (pt >> 16) as i16 as i32;
         if msg == WM_KEYDOWN {
             if !self.hidden() {
+                if let Some(ref h) = self.focus {
+                    let win = h.window().to_owned();
+                    if matches!(
+                        pt as u16,
+                        VK_RETURN
+                            | VK_DOWN
+                            | VK_UP
+                            | VK_LEFT
+                            | VK_RIGHT
+                            | VK_TAB
+                            | VK_HOME
+                            | VK_END
+                            | VK_F
+                    ) {
+                        self.reveal_for_key(&win);
+                    }
+                    if pt as u16 == VK_ESCAPE {
+                        self.release_keyboard();
+                    }
+                }
                 self.key(pt as u16, flags);
             }
             return;
@@ -705,6 +789,11 @@ impl Scene {
             return;
         }
         if msg == WM_CANCELMODE {
+            self.release_keyboard();
+            self.set_hover(None);
+            if !self.foreign {
+                self.reset_folders()
+            }
             if self.pressed.is_some() {
                 self.cancel_gesture();
             }
@@ -714,14 +803,41 @@ impl Scene {
             self.set_hover(None);
             return;
         }
+        if msg == WM_MOUSEMOVE && self.mouse != (x, y) {
+            self.rearm_fold()
+        }
         self.mouse = (x, y);
         let hit = if self.hidden() { None } else { self.hit(x, y) };
         let win = hit.as_ref().map_or("", Hit::window).to_string();
+        if matches!(
+            msg,
+            WM_LBUTTONDOWN | WM_RBUTTONUP | WM_LBUTTONDBLCLK | WM_MOUSEWHEEL | WM_MOUSEHWHEEL
+        ) && !matches!(hit, Some(Hit::Branch(..)))
+        {
+            self.reset_folders()
+        }
+        if matches!(
+            msg,
+            WM_LBUTTONDOWN
+                | WM_LBUTTONUP
+                | WM_LBUTTONDBLCLK
+                | WM_RBUTTONUP
+                | WM_MOUSEMOVE
+                | WM_MOUSEWHEEL
+        ) && flags & LEFT == 0
+        {
+            self.release_keyboard();
+            self.set_hover(hit.clone());
+        }
         match msg {
             WM_LBUTTONDBLCLK => {
                 self.clear_drag();
                 if let Some(h) = hit {
-                    if !h.key().is_empty() {
+                    if matches!(h, Hit::Branch(..)) {
+                        self.choose_branch(&h, true);
+                    } else if matches!(h, Hit::Header(_)) {
+                        self.toggle_fold(&win);
+                    } else if !h.key().is_empty() {
                         if flags & SHIFT != 0 && self.item(h.key())["isDir"] == true {
                             let path = strval(self.item(h.key()), "path").to_owned();
                             self.send(
@@ -741,7 +857,12 @@ impl Scene {
                 let prior = self.selected.clone();
                 let mut collapse = false;
                 self.raise(&win);
-                if let Some(h) = hit.as_ref().filter(|h| !h.key().is_empty()) {
+                let mut branch_source = None;
+                if let Some(h @ Hit::Branch(_, _, row)) = hit.as_ref() {
+                    if row.is_some() {
+                        branch_source = self.cascade.entry(h).map(|(p, _)| p.to_owned())
+                    }
+                } else if let Some(h) = hit.as_ref().filter(|h| !h.key().is_empty()) {
                     if flags & (CTRL | SHIFT) != 0 || !self.selected.contains(h.key()) {
                         self.select(h.clone(), flags);
                     } else {
@@ -756,10 +877,11 @@ impl Scene {
                         self.invalidate_all();
                     }
                 }
-                let rect = self.views.get(&win).map(|v| v.bounds);
+                let rect = self.full_bounds(&win);
                 let scroll = self.views.get(&win).map_or(0, |v| v.scroll);
                 self.pressed = Some(Press {
                     hit,
+                    branch_source,
                     start: (x, y),
                     prior,
                     flags,
@@ -780,7 +902,7 @@ impl Scene {
                     && self.dragging
                     && matches!(
                         self.pressed.as_ref().and_then(|p| p.hit.as_ref()),
-                        Some(Hit::Item(..))
+                        Some(Hit::Item(..) | Hit::Branch(..))
                     )
                     && !files::drag::drop_here(self.hwnd, x, y)
                 {
@@ -791,6 +913,10 @@ impl Scene {
             }
             WM_RBUTTONUP => {
                 self.clear_drag();
+                if matches!(hit, Some(Hit::Branch(..))) {
+                    self.reset_folders();
+                    return;
+                }
                 if let Some(h) = &hit
                     && !h.key().is_empty()
                 {
@@ -811,6 +937,13 @@ impl Scene {
                 }
             }
             WM_MOUSEWHEEL | WM_MOUSEHWHEEL if !win.is_empty() => {
+                if let Some(Hit::Branch(_, token, _)) = hit {
+                    self.wheel_branch(token, delta);
+                    return;
+                }
+                if self.folded(&win) {
+                    return;
+                }
                 if matches!(hit, Some(Hit::Tab(..))) {
                     self.tool(&win, if delta > 0 { "prev" } else { "next" });
                 } else {

@@ -60,6 +60,7 @@ fn signature(item: &Value, epoch: u64) -> String {
 }
 impl Scene {
     pub(super) fn refresh_icons(&mut self) {
+        let _ = self.tx.try_send(json!({"op":"refreshSearches"}));
         self.icons.epoch = self.icons.epoch.wrapping_add(1);
         self.icons.failed.clear();
         self.reindex_art();

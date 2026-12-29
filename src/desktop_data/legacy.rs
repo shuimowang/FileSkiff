@@ -173,6 +173,7 @@ pub(super) fn merge(doc: &mut Desktop, folder: &Path) -> Result<()> {
     let mut groups = vec![];
     for old in source["Groups"].as_array().ok_or_else(invalid)? {
         groups.push(Group {
+            search: None,
             id: id(text(old, "Id")),
             title: text(old, "Title").trim().into(),
             path: text(old, "MappedFolderPath").trim().into(),

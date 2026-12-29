@@ -55,7 +55,7 @@ impl Scope {
         }
     }
 
-    fn caption(&self, path: &str, query: &str) -> String {
+    pub(super) fn caption(&self, path: &str, query: &str) -> String {
         let scope = match self {
             Self::All => t("全盘", "All drives").to_owned(),
             Self::Folder => Path::new(path)

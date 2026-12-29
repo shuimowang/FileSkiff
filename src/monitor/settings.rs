@@ -22,10 +22,17 @@ pub(super) struct Rule {
     pub enabled: bool,
     pub recursive: bool,
     pub notify: bool,
+    pub quiet: bool,
     pub action: Option<String>,
 }
 
 impl Rule {
+    pub fn sends_notice(&self) -> bool {
+        self.notify && !self.quiet
+    }
+    pub fn trigger(&self) -> Option<&str> {
+        self.action.as_deref().filter(|_| !self.quiet)
+    }
     pub fn clipboard(&self) -> bool {
         self.action
             .as_deref()
@@ -51,7 +58,12 @@ impl Rule {
                 "请至少勾选一种文件变化。",
                 "Select at least one type of file change.",
             ))? as u8;
-        let notify = args["notify"].as_bool().unwrap_or(true);
+        let notify = args["notify"]
+            .as_bool()
+            .unwrap_or_else(|| previous.is_none_or(|p| p.notify));
+        let quiet = args["quiet"]
+            .as_bool()
+            .unwrap_or_else(|| previous.is_some_and(|p| p.quiet));
         // A cleared ID is intentional. Only an omitted ID on a new notification
         // rule opts into the default. Never repopulate a saved blank field.
         let action = args
@@ -79,6 +91,7 @@ impl Rule {
             enabled: args["enabled"].as_bool().unwrap_or(true),
             recursive: args["recursive"].as_bool().unwrap_or(false),
             notify,
+            quiet,
         })
     }
 
@@ -86,7 +99,7 @@ impl Rule {
         json!({
             "key": self.key(), "folder": self.folder.to_string_lossy(), "events": self.events,
             "enabled": self.enabled, "recursive": self.recursive, "notify": self.notify,
-            "actionId": self.action, "state": state
+            "actionId": self.action, "state": state,"quiet":self.quiet,
         })
     }
 }
@@ -214,6 +227,7 @@ pub(super) fn read(path: &Path) -> Result<Vec<Rule>, String> {
 fn read_rule(tag: &BytesStart<'_>) -> Result<Option<Rule>, String> {
     let (mut plain, mut encoded, mut flags, mut action) = (None, None, 0, None);
     let (mut enabled, mut recursive, mut notify) = (false, false, false);
+    let mut quiet = false;
     for item in tag.attributes() {
         let item = item.map_err(|error| error.to_string())?;
         let value = item
@@ -227,6 +241,7 @@ fn read_rule(tag: &BytesStart<'_>) -> Result<Option<Rule>, String> {
             b"enabled" => enabled = value == "1",
             b"recursive" => recursive = value == "1",
             b"notify" => notify = value == "1",
+            b"quiet" => quiet = value == "1",
             _ => {}
         }
     }
@@ -244,6 +259,7 @@ fn read_rule(tag: &BytesStart<'_>) -> Result<Option<Rule>, String> {
         enabled,
         recursive,
         notify,
+        quiet,
         action,
     }))
 }
@@ -257,9 +273,10 @@ pub(super) fn save(path: &Path, rules: &[Rule]) -> Result<(), String> {
             .action
             .as_ref()
             .map_or(String::new(), |id| format!(" action=\"{id}\""));
+        let quiet = if rule.quiet { r#" quiet="1""# } else { "" };
         // Base64 paths and validated GUIDs cannot inject XML attributes.
         content.push_str(&format!(
-            "  <folder path64=\"{path}\" events=\"{}\" enabled=\"{}\" recursive=\"{}\" notify=\"{}\"{action} />\n",
+            "  <folder path64=\"{path}\" events=\"{}\" enabled=\"{}\" recursive=\"{}\" notify=\"{}\"{action}{quiet} />\n",
             rule.events, u8::from(rule.enabled), u8::from(rule.recursive), u8::from(rule.notify)
         ));
     }
@@ -309,6 +326,26 @@ pub(super) fn save(path: &Path, rules: &[Rule]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn quiet_survives_reopening_without_losing_the_notification_setup() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("monitors.xml");
+        let mut args = json!({"folder":dir.path(),"events":15,"quiet":true,"notify":true});
+        let suppressed = Rule::from_request(&args, None).unwrap();
+        assert!(
+            suppressed.clipboard() && !suppressed.sends_notice() && suppressed.trigger().is_none()
+        );
+        save(&config, std::slice::from_ref(&suppressed)).unwrap();
+        let saved = read(&config).unwrap().pop().unwrap();
+        assert_eq!(saved, suppressed);
+        assert_eq!(saved.view("running")["quiet"], true);
+        args["quiet"] = false.into();
+        let restored = Rule::from_request(&args, Some(&saved)).unwrap();
+        assert!(
+            restored.sends_notice() && restored.trigger() == Some(super::super::CLIPBOARD_ACTION)
+        )
+    }
 
     #[test]
     fn default_notification_respects_clearing_editing_and_silent_rules() {

@@ -1417,6 +1417,11 @@ mod tests {
     }
     #[test]
     fn stale_rename_cannot_rename_a_replacement() {
+        // Even a rejected rename records a history entry. Serialize with
+        // the transfer and recycling tests that inspect this same journal.
+        let _history = crate::files::HISTORY_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
         let root = tempfile::tempdir().unwrap();
         let source = root.path().join("original.txt");
         std::fs::write(&source, b"original").unwrap();

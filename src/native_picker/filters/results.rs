@@ -399,6 +399,18 @@ impl Browser {
     ) -> bool {
         let key = e.keystroke.key.as_str();
         let m = e.keystroke.modifiers;
+        if self.session.mode == Mode::Browse
+            && m.control
+            && m.shift
+            && !m.alt
+            && !m.platform
+            && key.eq_ignore_ascii_case("p")
+        {
+            if !e.is_held {
+                self.pin_to_desktop(cx)
+            }
+            return true;
+        }
         if m.alt && matches!(key, "pageup" | "pagedown") {
             let next = key == "pagedown";
             if !self.busy

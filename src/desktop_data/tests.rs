@@ -1,6 +1,34 @@
 use super::*;
 
 #[test]
+fn hover_listing_is_bounded_and_never_descends_beyond_the_root() {
+    let root = tempfile::tempdir().unwrap();
+    let folder = root.path().join("files");
+    let other = root.path().join("sibling");
+    fs::create_dir(&folder).unwrap();
+    fs::create_dir(&other).unwrap();
+    for i in 0..258 {
+        fs::write(folder.join(format!("p{i}.txt")), b"x").unwrap();
+    }
+    let page = hover_folder(&json!({"root":root.path(),"path":folder})).unwrap();
+    let entries = page["items"].as_array().unwrap();
+    assert_eq!(entries.len(), 256);
+    assert_eq!(page["more"], true);
+    let number = |item: &Value| {
+        item["name"]
+            .as_str()
+            .unwrap()
+            .trim_start_matches('p')
+            .trim_end_matches(".txt")
+            .parse::<usize>()
+            .unwrap()
+    };
+    assert!(entries.windows(2).all(|r| number(&r[0]) < number(&r[1])));
+    assert!(hover_folder(&json!({"root":folder,"path":other})).is_err());
+    assert!(hover_folder(&json!({"root":folder,"path":folder.join(r"..\sibling")})).is_err());
+}
+
+#[test]
 fn widget_title_preserves_explicit_names_and_single_folder_labels() {
     let default = t("桌面组件", "Desktop widget");
     assert_eq!(widget_title(None, None), default);

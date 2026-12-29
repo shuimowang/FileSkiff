@@ -1,12 +1,16 @@
 //! The only window attached to Explorer is the supervised, clipped content
 //! child plus its per-pixel sibling. A detached host exists only for an
 //! explicitly scoped profile. No browser, HTML renderer, or full-screen popup.
+mod activity;
 mod board;
+mod cascade;
 mod draw;
 mod events;
+mod fold;
 mod icons;
 mod layout;
 mod menu;
+mod pinned;
 mod selection;
 mod tiles;
 use super::*;
@@ -61,6 +65,7 @@ enum Hit {
     Tab(String, String),
     Item(String, String, String),
     Tool(String, &'static str),
+    Branch(String, u64, Option<usize>),
 }
 impl Hit {
     fn window(&self) -> &str {
@@ -70,6 +75,7 @@ impl Hit {
             | Self::Resize(w)
             | Self::Tab(w, _)
             | Self::Item(w, _, _)
+            | Self::Branch(w, _, _)
             | Self::Tool(w, _) => w,
         }
     }
@@ -89,6 +95,7 @@ impl Hit {
 }
 #[derive(Default)]
 struct View {
+    reveal: fold::Reveal,
     query: String,
     surrogate: Option<u16>,
     scroll: i32,
@@ -111,6 +118,7 @@ struct Icons {
     requests: usize,
 }
 enum Reply {
+    Children,
     Listing,
     Save,
     Edit,
@@ -145,6 +153,9 @@ struct Scene {
     writing: bool,
     loading: bool,
     views: HashMap<String, View>,
+    activity: activity::Activity,
+    cascade: cascade::Cascade,
+    incoming: HashMap<String, searches::Page>,
     screens: Vec<Monitor>,
     size: (i32, i32),
     grid: Grid,
@@ -158,6 +169,7 @@ struct Scene {
     selected: HashSet<String>,
     focus: Option<Hit>,
     hover: Option<Hit>,
+    hint_at: Option<Instant>,
     anchor: Option<Hit>,
     pressed: Option<events::Press>,
     drop: Option<Hit>,
@@ -198,6 +210,9 @@ impl Scene {
             writing: false,
             loading: false,
             views: Default::default(),
+            activity: Default::default(),
+            cascade: Default::default(),
+            incoming: Default::default(),
             screens: vec![],
             size: (0, 0),
             grid: Grid::new(&[], vec![], &Value::Null, "", 0),
@@ -211,6 +226,7 @@ impl Scene {
             selected: Default::default(),
             focus: None,
             hover: None,
+            hint_at: None,
             anchor: None,
             pressed: None,
             drop: None,
@@ -392,6 +408,7 @@ impl Scene {
         if state["layout"].get("windows").is_none() {
             state["layout"]["windows"] = json!([]);
         }
+        self.keep_search_pages(&mut state);
         if self.data == state {
             return;
         }
@@ -407,6 +424,7 @@ impl Scene {
                 .iter()
                 .any(|v| v["id"] == *id)
         });
+        self.activity.adopt(&self.data, &state, Instant::now());
         self.data = state;
         self.reconcile_selection();
         self.reindex_art();
@@ -419,6 +437,10 @@ impl Scene {
         };
         let err = message["error"].as_str().map(str::to_owned);
         let mut data = message["data"].take();
+        if matches!(reply, Reply::Children) {
+            self.folder_ready(id, data, err);
+            return;
+        }
         if matches!(reply, Reply::NativeDrag) && self.native_drag == Some(id) {
             self.native_drag = None;
         }
@@ -523,6 +545,14 @@ impl Scene {
         self.flush();
     }
     fn tick(&mut self, now: Instant) {
+        if self.hint_at.is_some_and(|by| now >= by) {
+            self.hint_at = None;
+            self.redraw = true;
+        }
+        self.apply_search_pages();
+        self.tick_fold(now);
+        self.tick_folders(now);
+        self.tick_arrivals(now);
         if self.icons.retry_at.is_some_and(|t| now >= t) {
             self.icons.retry_at = None;
             if !self.hidden() {
@@ -631,12 +661,15 @@ impl Scene {
     }
     fn panel_bounds(&self, spec: &Value) -> (Rect, f32) {
         let m = self.screens[self.spec_screen(spec)];
-        if let Some((id, r)) = &self.moving
-            && spec["id"] == *id
-        {
-            return (*r, m.scale);
+        let mut bounds = self
+            .moving
+            .as_ref()
+            .filter(|(id, _)| spec["id"] == *id)
+            .map_or_else(|| m.panel(spec), |(_, r)| *r);
+        if self.folded(strval(spec, "id")) {
+            bounds.h = bounds.h.min(board::header_height(m.scale));
         }
-        (m.panel(spec), m.scale)
+        (bounds, m.scale)
     }
     fn resize(&mut self, g: &Value) -> Result<()> {
         let monitors = layout::displays(g, self.hwnd);
@@ -650,6 +683,7 @@ impl Scene {
         if self.size != size || self.screens != monitors {
             self.size = size;
             self.screens = monitors;
+            self.reset_folders();
             self.moving = None;
             self.tiles.clear();
             self.invalidate_all();
@@ -671,15 +705,19 @@ impl Scene {
             return;
         }
         let hits:Vec<_>=self.hits.iter().map(|(r,h)|{
-            let kind=match h{Hit::Header(_)=>"header", Hit::Body(_)=>"body",Hit::Resize(_)=>"resize",Hit::Item(..)=>"item",Hit::Tool(..)=>"tool",Hit::Tab(..)=>"tab"};
+            let kind=match h{Hit::Header(_)=>"header", Hit::Body(_)=>"body",Hit::Resize(_)=>"resize",Hit::Item(..)=>"item",Hit::Tool(..)=>"tool",Hit::Tab(..)=>"tab",Hit::Branch(_,_,None)=>"flyout",Hit::Branch(_,_,Some(_))=>"child"};
             json!({"x":r.x,"y":r.y,"w":r.w,"h":r.h,"kind":kind,"window":h.window(),"group":h.group(),"id":h.key(),"tool":if let Hit::Tool(_,tool)=h{*tool}else{""}})
         }).collect();
         let windows:Vec<_>=self.windows().iter().map(|s|{
             let (b,_)=self.panel_bounds(s);
             let id=strval(s,"id");
-            json!({"id":id,"x":b.x,"y":b.y,"w":b.w,"h":b.h,"active":self.active(id),"scroll":self.views.get(id).map(|v|v.scroll)})
+            json!({"id":id,"x":b.x,"y":b.y,"w":b.w,"h":b.h,"active":self.active(id),"scroll":self.views.get(id).map(|v|v.scroll),
+                "folded":self.folded(id),"new":array(&s["ids"]).iter().filter_map(Value::as_str).map(|k|self.activity.count(k)).sum::<usize>(),
+                "downloading":array(&s["ids"]).iter().filter_map(Value::as_str).map(|k|self.activity.downloads(k)).sum::<usize>()})
         }).collect();
         let info = json!({"hits":hits,"windows":windows,"width":self.size.0,"height":self.size.1,"scale":self.screens[0].scale,
+            "depth":self.cascade.len(),"isHover":self.hover.is_some(),
+            "pins":array(&self.data["groups"]).iter().filter(|g|g["kind"]=="search").map(|g|json!({"id":g["id"],"loaded":g["loaded"],"count":array(&g["items"]).len(),"more":g["more"]})).collect::<Vec<_>>(),
             "hidden":self.hidden(),"selected":self.selected,"revision":self.data["revision"],
             "boardItems":self.board_items,"boardResolved":self.board_resolved,
             "desktopItems":if self.hidden(){0}else{self.grid.assigned.len()},"desktopResolved":self.desk_resolved});
@@ -798,6 +836,9 @@ pub(super) fn run(
                     ..
                 } => next = now,
                 Event::UserEvent(signal) => match signal {
+                    Signal::Matches(page) => {
+                        s.incoming.insert(page.id.clone(), page);
+                    }
                     Signal::Background(message, pt) => {
                         let msg = (message & 65535) as u32;
                         if msg == WM_APP + 291 {
@@ -916,6 +957,10 @@ pub(super) fn run(
             return;
         }
         let wake = [
+            s.hint_at,
+            s.cascade.deadline(),
+            s.fold_deadline(),
+            s.activity.deadline(),
             s.refresh,
             s.icons.retry_at,
             s.notice.as_ref().map(|t| t.1),

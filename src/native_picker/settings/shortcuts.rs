@@ -187,6 +187,12 @@ fn bindings() -> Vec<Binding> {
     add(
         Scope::Main,
         nav,
+        t("固定搜索到桌面", "Pin search to desktop"),
+        &["Ctrl+Shift+P"],
+    );
+    add(
+        Scope::Main,
+        nav,
         t("收藏或取消收藏当前目录", "Toggle favorite"),
         &["Ctrl+D"],
     );

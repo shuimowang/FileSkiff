@@ -46,6 +46,10 @@ enum Action {
     Remove,
     Close,
     ToggleLock,
+    AutoFold,
+    HoverFolders,
+    Arrivals,
+    MarkRead,
     ToggleOrder,
     ResetWindow,
     Size(&'static str),
@@ -86,6 +90,10 @@ impl Action {
             Self::Close => "\u{e711}",
             // Leave Windows' checkmark column free for choices.
             Self::ToggleLock
+            | Self::AutoFold
+            | Self::HoverFolders
+            | Self::Arrivals
+            | Self::MarkRead
             | Self::ToggleOrder
             | Self::Size(_)
             | Self::View(_)
@@ -417,6 +425,54 @@ fn window_menu(
     let mut menu = Popup::new()?;
     menu.add(
         list,
+        t("自动折叠", "Auto-collapse"),
+        Action::AutoFold,
+        spec["autoFold"] == true,
+    );
+    menu.add(
+        list,
+        t("悬停展开文件夹", "Expand folders on hover"),
+        Action::HoverFolders,
+        spec["expandFolders"] != false,
+    );
+    if s.pin(group) {
+        menu.add(list, t("刷新", "Refresh"), Action::Refresh, false);
+        menu.add(list, t("组件名称", "Widget name"), Action::Title, false);
+        menu.group(
+            t("布局与外观", "Layout and appearance"),
+            "\u{e713}",
+            appearance(&s.effective_spec(spec), list),
+        );
+        menu.line();
+        menu.add(
+            list,
+            t("取消固定搜索", "Unpin search"),
+            Action::Close,
+            false,
+        );
+        return Some(menu);
+    }
+    menu.add(
+        list,
+        t("标记新文件", "Highlight new items"),
+        Action::Arrivals,
+        spec["showArrivals"] != false,
+    );
+    if ids
+        .iter()
+        .filter_map(Value::as_str)
+        .any(|k| s.activity.count(k) > 0)
+    {
+        menu.add(
+            list,
+            t("全部标为已读", "Mark all as read"),
+            Action::MarkRead,
+            false,
+        );
+    }
+    menu.line();
+    menu.add(
+        list,
         t("用青屿打开此目录", "Open in FileSkiff"),
         Action::OpenFolder,
         false,
@@ -506,18 +562,23 @@ fn item_menu(s: &Scene, key: &str, list: &mut Vec<Action>) -> Option<Popup> {
         false,
     );
     menu.line();
-    menu.add(list, t("剪切", "Cut"), Action::Cut, false);
+    let pinned = s.focus.as_ref().is_some_and(|h| s.pin(h.group()));
+    if !pinned {
+        menu.add(list, t("剪切", "Cut"), Action::Cut, false);
+    }
     menu.add(list, t("复制", "Copy"), Action::Copy, false);
     menu.add(list, t("复制路径", "Copy path"), Action::Path, false);
-    if s.selected.len() == 1 {
+    if !pinned && s.selected.len() == 1 {
         menu.add(list, t("重命名", "Rename"), Action::Rename, false);
     }
-    menu.add(
-        list,
-        t("移到回收站", "Move to Recycle Bin"),
-        Action::Recycle,
-        false,
-    );
+    if !pinned {
+        menu.add(
+            list,
+            t("移到回收站", "Move to Recycle Bin"),
+            Action::Recycle,
+            false,
+        );
+    }
     menu.line();
     menu.add(list, t("属性", "Properties"), Action::Properties, false);
     Some(menu)
@@ -673,6 +734,18 @@ impl Scene {
             }
             Action::Remove => self.close_tab(win, &group),
             Action::Close => self.close_board(win),
+            Action::AutoFold => self.toggle_fold(win),
+            Action::MarkRead | Action::Arrivals => {
+                let ids = spec["ids"].clone();
+                self.activity.clear(array(&ids));
+                if matches!(op, Action::Arrivals)
+                    && let Some(s) = self.spec_mut(win)
+                {
+                    s["showArrivals"] = json!(s["showArrivals"] == false);
+                    self.save();
+                }
+                self.invalidate(win)
+            }
             _ => {
                 let effective = self.effective_spec(self.spec(win));
                 let Some(board) = self.spec_mut(win) else {
@@ -699,6 +772,9 @@ impl Scene {
                     Action::ToggleOrder => {
                         board["itemOrderLocked"] = json!(effective["itemOrderLocked"] != true)
                     }
+                    Action::HoverFolders => {
+                        board["expandFolders"] = json!(effective["expandFolders"] == false)
+                    }
                     Action::Density(v) => board["density"] = v.into(),
                     Action::Opacity(v) => board["opacity"] = json!(f64::from(v) / 100.),
                     Action::View(v) => board["view"] = v.into(),
@@ -721,7 +797,13 @@ impl Scene {
     }
     pub(super) fn tool(&mut self, win: &str, name: &str) {
         match name {
+            "fold" => self.toggle_fold(win),
+            "refresh" => self.refresh_icons(),
+            "next-page" | "prev-page" => self.turn_search(win, name == "next-page"),
             "search" | "clear" => {
+                if self.folded(win) {
+                    self.reveal_for_key(win);
+                }
                 if let Some(view) = self.views.get_mut(win) {
                     view.query = if name == "search" && view.query.is_empty() {
                         " ".into()

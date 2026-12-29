@@ -6,6 +6,9 @@ mod layout;
 mod legacy;
 mod listing;
 mod mapping;
+mod pins;
+pub(crate) use listing::hover_folder;
+pub(crate) use pins::{MAX_RESULTS, SavedSearch, pin_search};
 #[cfg(test)]
 mod tests;
 
@@ -24,6 +27,9 @@ use windows_sys::Win32::Storage::FileSystem::{
 };
 
 pub(crate) const FILE_NAME: &str = "desktop.json";
+pub(crate) fn path_id(path: &str) -> String {
+    listing::file_id(path)
+}
 const FORMAT: &str = "FileSkiff.Desktop/1";
 const MAX_BYTES: u64 = 8 << 20;
 const DESKTOP: &str = "desktop";
@@ -121,12 +127,14 @@ struct Group {
     id: String,
     title: String,
     path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    search: Option<SavedSearch>,
 }
 impl Group {
     fn valid(&self) -> bool {
         valid_id(&self.id)
             && title_ok(&self.title)
-            && (self.path.is_empty() || valid_path(&self.path))
+            && (self.path.is_empty() || (self.search.is_none() && valid_path(&self.path)))
     }
 }
 
@@ -197,7 +205,7 @@ impl Desktop {
             if !g.valid() || !ids.insert(&g.id) {
                 return false;
             }
-            if g.path.is_empty() {
+            if g.path.is_empty() && g.search.is_none() {
                 parents.insert(&g.id);
             }
         }
@@ -217,7 +225,7 @@ impl Desktop {
             "selectTab" => {
                 let id = read("windowId")?;
                 let key = read("groupId")?;
-                if !self.groups.iter().any(|g| g.id == key && source.mapped(g)) {
+                if !self.groups.iter().any(|g| g.id == key && source.visible(g)) {
                     return Err(invalid());
                 }
                 let win = self
@@ -433,7 +441,7 @@ pub(crate) fn mapping_windows(storage: &Path) -> Result<Vec<Value>> {
         .flatten()
     {
         let tabs:Vec<_>=win["ids"].as_array().into_iter().flatten().filter_map(|id|{
-            let g=doc.groups.iter().find(|g|id.as_str()==Some(&g.id))?;
+            let g=doc.groups.iter().find(|g|g.search.is_none() && id.as_str()==Some(&g.id))?;
             Some(json!({"id":g.id,"title":g.title,"root":g.path,"path":listing::current_path(&layout,g)}))
         }).collect();
         if !tabs.is_empty() {

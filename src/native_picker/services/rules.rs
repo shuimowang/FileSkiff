@@ -63,7 +63,9 @@ fn detail(rule: &Value) -> String {
     if rule["recursive"] == true {
         names.push(t("包含子文件夹", "Include subfolders"))
     }
-    if crate::monitor::is_clipboard_action(string(rule, "actionId")) {
+    if rule["quiet"] == true {
+        names.push(t("静默记录", "Log only"))
+    } else if crate::monitor::is_clipboard_action(string(rule, "actionId")) {
         names.push(t("剪贴板通知", "Clipboard notification"))
     } else {
         if rule["notify"] == true {
@@ -146,8 +148,13 @@ impl Panel {
                 .child(caption(t("记录事件", "Events")))
                 .child(checks)
                 .child(self.rule_switch("recursive", t("包含子文件夹", "Include subfolders"), p, cx))
-                .child(self.rule_switch("enabled", t("启用", "Enable"), p, cx)))
-            .child(line()
+                .child(self.rule_switch("enabled", t("启用", "Enable"), p, cx))
+                .child(self.rule_switch("quiet", t("静默记录","Log only"),p,cx)))
+            .when(self.rule["quiet"]==true, |body|body.child(note(t(
+                "保留变化记录，暂停通知和动作。已映射的文件夹仍可在桌面标记新文件。",
+                "Keep the log and pause notifications and actions. Mapped folders can still highlight new items on the desktop."
+            ),p)))
+            .when(self.rule["quiet"]!=true, |body|body.child(line()
                 .child(input(&self.action_id, t("变化时运行 Quicker 动作（可选）", "Run a Quicker action on changes (optional)"), p))
                 .child(button("use-clipboard", t("剪贴板通知", "Clipboard notification"), p, false)
                     .on_click(cx.listener(|s, _, w, cx| {
@@ -162,7 +169,7 @@ impl Panel {
             .child(self.rule_switch("notify", t(
                 "Windows 通知（使用剪贴板动作时仅在调用失败后提醒）",
                 "Windows notifications (only on failure for the Clipboard action)"
-            ), p, cx));
+            ), p, cx)));
         let actions = line()
             .child(
                 button("back", t("取消", "Cancel"), p, false)

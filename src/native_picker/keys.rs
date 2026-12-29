@@ -61,6 +61,7 @@ const SLOTS: &[(Scope, &str, &[&str])] = &[
             "Ctrl+R",
             "F5",
             "Ctrl+F",
+            "Ctrl+Shift+P",
             "Ctrl+D",
             "Ctrl+B",
             "Ctrl+H",
@@ -413,6 +414,7 @@ impl Keymap {
         // still go through the validation below.
         for (scope, original) in [
             (Main, "Ctrl+Shift+Enter"),
+            (Main, "Ctrl+Shift+P"),
             (Main, "Ctrl+Space"),
             (Main, "Ctrl+K"),
             (Main, "Alt+S"),
@@ -608,6 +610,9 @@ pub(crate) fn browser<'a>(
     }
     route(e, cx, |scope, slot| match scope {
         Main => {
+            if slot == "Ctrl+Shift+P" && source != "search" {
+                return false;
+            }
             if !list
                 && matches!(
                     slot,
@@ -796,6 +801,12 @@ mod tests {
         );
         assert!(Keymap::read(&serde_json::json!({"main:Delete":["Ctrl+C","F1"]})).is_default());
         assert!(Keymap::read(&serde_json::json!({"main:Delete":["F1","F1"]})).is_default());
+    }
+    #[test]
+    fn search_pin_respects_an_existing_binding() {
+        let map = Keymap::read(&serde_json::json!({"main:Ctrl+T":["Ctrl+T","Ctrl+Shift+P"]}));
+        assert_eq!(map.label(Main, "Ctrl+Shift+P"), "");
+        assert_eq!(press(&map, Main, "Ctrl+Shift+P").as_deref(), Some("Ctrl+T"));
     }
     #[test]
     fn previously_assigned_new_default_preserves_user_shortcuts() {

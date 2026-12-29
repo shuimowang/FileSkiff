@@ -28,6 +28,9 @@ pub(super) struct Sources {
     pub legacy: PathBuf,
 }
 impl Sources {
+    pub(super) fn visible(&self, group: &Group) -> bool {
+        group.search.is_some() || self.mapped(group)
+    }
     fn desktop_root(&self, path: &Path) -> bool {
         let key = files::path_key(path);
         self.folders.iter().any(|p| files::path_key(p) == key)
@@ -171,6 +174,69 @@ fn items_in(path: &str) -> Result<Vec<Value>> {
         .collect())
 }
 
+// A hover never navigates the mapping or enumerates a whole drive. Skip
+// links to other directories and cloud recall points until explicit open.
+pub(crate) fn hover_folder(args: &Value) -> Result<Value> {
+    let root = crate::text(args, "root")?;
+    let path = crate::text(args, "path")?;
+    if !inside(root, path)
+        || !fs::symlink_metadata(path)
+            .is_ok_and(|m| m.is_dir() && m.file_attributes() & 0x441400 == 0)
+    {
+        return Err(t(
+            "请打开此文件夹查看内容。",
+            "Open this folder to view its contents.",
+        )
+        .into());
+    }
+    let mut entries = Vec::new();
+    let mut more = false;
+    let dir = fs::read_dir(path).map_err(|e| read_error(path, e))?;
+    for (pos, row) in dir.enumerate() {
+        if pos >= 1024 || entries.len() >= 256 {
+            more = true;
+            break;
+        }
+        let Ok(row) = row else {
+            more = true;
+            continue;
+        };
+        let Ok(meta) = row.metadata() else {
+            more = true;
+            continue;
+        };
+        let flags = meta.file_attributes();
+        if flags & 6 != 0 {
+            continue;
+        }
+        let Ok(name) = row.file_name().into_string() else {
+            continue;
+        };
+        if name.eq_ignore_ascii_case("desktop.ini") {
+            continue;
+        }
+        let Ok(full) = row.path().into_os_string().into_string() else {
+            continue;
+        };
+        let folder = meta.is_dir();
+        entries.push((
+            !folder,
+            name.to_lowercase(),
+            file_item(files::Entry {
+                name,
+                path: full,
+                is_dir: folder,
+                size: (!folder).then_some(meta.len()),
+                attributes: flags,
+                modified: meta.modified().ok().and_then(files::timestamp_millis),
+                extension: String::new(),
+            }),
+        ));
+    }
+    entries.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| files::natural(&a.1, &b.1)));
+    Ok(json!({"more":more,"items":entries.into_iter().map(|v|v.2).collect::<Vec<_>>()}))
+}
+
 pub(super) fn current_path<'a>(layout: &'a Layout, group: &'a Group) -> &'a str {
     layout
         .get("directories")
@@ -288,13 +354,21 @@ pub(super) fn groups(doc: &Desktop, source: &Sources, layout: &Layout) -> Value 
         .and_then(|d| d.to_str())
         .unwrap_or("");
     let desktop = Group {
+        search: None,
         id: DESKTOP.into(),
         title: t("桌面", "Desktop").into(),
         path: directory.into(),
     };
     let mut groups = vec![render(layout, &desktop, &source.folders, directory, true)];
     let opened = layout::opened_ids(layout);
-    for group in doc.groups.iter().filter(|g| source.mapped(g)) {
+    for group in doc.groups.iter().filter(|g| source.visible(g)) {
+        if let Some(search) = &group.search {
+            if opened.contains(group.id.as_str()) {
+                groups.push(json!({"id":group.id,"title":group.title,"kind":"search","root":"","path":"","view":"list",
+                    "items":[],"search":search,"error":t("正在搜索…","Searching…")}));
+            }
+            continue;
+        }
         // An old mapping might be on an offline drive. Never touch the
         // filesystem for an unopened window, even to validate its subfolder.
         let open = opened.contains(group.id.as_str());

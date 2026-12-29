@@ -139,7 +139,7 @@ pub(super) fn take_visible(doc: &mut Desktop, source: &listing::Sources) -> Layo
     let mapped = doc
         .groups
         .iter()
-        .filter(|g| source.mapped(g))
+        .filter(|g| source.visible(g))
         .map(|g| g.id.as_str())
         .collect();
     windows(&mut layout, &mapped);
@@ -201,7 +201,7 @@ pub(super) fn apply(doc: &mut Desktop, source: &listing::Sources, incoming: &Lay
         let mapped = doc
             .groups
             .iter()
-            .filter(|g| source.mapped(g))
+            .filter(|g| source.visible(g))
             .map(|g| g.id.as_str())
             .collect();
         windows(&mut patch, &mapped);
@@ -220,12 +220,22 @@ pub(super) fn apply(doc: &mut Desktop, source: &listing::Sources, incoming: &Lay
                 .flatten()
                 .filter_map(Value::as_str)
             {
-                if !seen.insert(mapping::key(roots[id])) {
+                let identity = if roots[id].is_empty() {
+                    format!("search:{id}")
+                } else {
+                    mapping::key(roots[id])
+                };
+                if !seen.insert(identity) {
                     return Err(mapping::duplicate());
                 }
             }
         }
         retain_other_groups(&doc.desktop.layout, &mut patch, &mapped);
+        // Closing a search forgets only its rule. There is no filesystem
+        // target to delete and no result path is ever stored in desktop.json.
+        let open = opened_ids(&patch);
+        doc.groups
+            .retain(|g| g.search.is_none() || open.contains(g.id.as_str()));
     }
     doc.desktop.layout.extend(patch);
     Ok(())

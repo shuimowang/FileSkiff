@@ -2,6 +2,7 @@
 //! Push restrictions into the index, before counting and pagination.
 mod coverage;
 mod location;
+mod pin;
 mod results;
 use location::Scope;
 
@@ -10,19 +11,14 @@ use super::{
     view::{Palette, field, glyph, icon_button},
 };
 use crate::i18n::t;
+use crate::index::calendar::{midnight, time_range};
 use gpui::{prelude::*, *};
 use gpui_component::tooltip::Tooltip;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::sync::Arc;
-use windows_sys::Win32::{
-    Foundation::{FILETIME, SYSTEMTIME},
-    System::{
-        SystemInformation::GetLocalTime,
-        Time::{FileTimeToSystemTime, SystemTimeToFileTime, TzSpecificLocalTimeToSystemTimeEx},
-    },
-};
+use windows_sys::Win32::Foundation::SYSTEMTIME;
 
 const LIMIT: usize = 500;
 const MIB: u64 = 1024 * 1024;
@@ -84,60 +80,6 @@ fn size_range(id: usize) -> (Option<u64>, Option<u64>) {
         6 => (Some(1024 * MIB), None),
         _ => (None, None),
     }
-}
-// Shift calendar days before converting local midnights to UTC. A day at a
-// daylight-saving change is not necessarily 24 hours in UTC.
-fn midnight(mut date: SYSTEMTIME, delta: i64) -> Option<i64> {
-    const DAY: i64 = 864_000_000_000;
-    date.wHour = 0;
-    date.wMinute = 0;
-    date.wSecond = 0;
-    date.wMilliseconds = 0;
-    unsafe {
-        let mut ft = FILETIME::default();
-        if SystemTimeToFileTime(&date, &mut ft) == 0 {
-            return None;
-        }
-        let ticks = (i64::from(ft.dwHighDateTime) << 32) | i64::from(ft.dwLowDateTime);
-        let shift = ticks.checked_add(DAY.checked_mul(delta)?)?;
-        ft.dwHighDateTime = (shift >> 32) as u32;
-        ft.dwLowDateTime = shift as u32;
-        let mut utc = SYSTEMTIME::default();
-        if FileTimeToSystemTime(&ft, &mut date) == 0
-            || TzSpecificLocalTimeToSystemTimeEx(std::ptr::null(), &date, &mut utc) == 0
-            || SystemTimeToFileTime(&utc, &mut ft) == 0
-        {
-            return None;
-        }
-        Some(
-            ((i64::from(ft.dwHighDateTime) << 32) | i64::from(ft.dwLowDateTime)) / 10_000
-                - 11_644_473_600_000,
-        )
-    }
-}
-fn time_range(id: usize) -> Option<(i64, i64)> {
-    let mut d = SYSTEMTIME::default();
-    unsafe {
-        GetLocalTime(&mut d);
-    }
-    let end = midnight(d, if id == 2 { 0 } else { 1 })?;
-    let delta = match id {
-        1 => 0,
-        2 => -1,
-        3 => -6,
-        4 => -29,
-        5 => {
-            d.wDay = 1;
-            0
-        }
-        6 => {
-            d.wDay = 1;
-            d.wMonth = 1;
-            0
-        }
-        _ => return None,
-    };
-    Some((midnight(d, delta)?, end))
 }
 fn tokens(text: &str) -> impl Iterator<Item = &str> {
     text.split(|ch: char| ch.is_whitespace() || ",，;；|".contains(ch))
@@ -391,6 +333,7 @@ impl SelectionChange {
 }
 
 pub(super) struct Search {
+    pinning: bool,
     pub(super) change: SelectionChange,
     layout: FilterSpace,
     cancelled: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
@@ -468,6 +411,7 @@ impl Search {
         }
         Self {
             change: Default::default(),
+            pinning: false,
             layout: Default::default(),
             last: None,
             cancelled: None,
@@ -886,7 +830,14 @@ impl Browser {
                 s.filter_click(row, col, w, cx);
             }))
         };
-        let condensed = self.pane_width < 402.;
+        // Keep the pin and close commands on the same baseline. Kind and
+        // reset controls already have a second home in the filter body.
+        let condensed = self.pane_width
+            < match crate::i18n::tag() {
+                "en" => 735.,
+                "ja" | "ko" => 675.,
+                _ => 580.,
+            };
         let all = t("全盘", "All drives");
         let here = t("当前目录及子目录", "Current folder and subfolders");
         let filter_label = t("筛选", "Filters");
@@ -965,6 +916,9 @@ impl Browser {
             )
             .when(!condensed, |row| {
                 row.child(button(8, 0, t("重置", "Reset"), false))
+            })
+            .when(self.session.mode == super::Mode::Browse, |row| {
+                row.child(self.pin_control(&q, p, cx))
             })
             .child(
                 icon_button("end-search", "\u{e711}", p)

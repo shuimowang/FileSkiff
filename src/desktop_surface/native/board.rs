@@ -9,13 +9,13 @@ use crate::{
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 
-const MINT: u32 = 0xff75e4c7;
-const INK: u32 = 0xfff9fbff;
-const SUB: u32 = 0xffcddae5;
-const HAIRLINE: u32 = 0x35ffffff;
-const DEEP: u32 = 0x00101722;
-const HOVER: u32 = 0x21eef8ff;
-const SELECT: u32 = 0x3874e8c8;
+pub(super) const MINT: u32 = 0xff75e4c7;
+pub(super) const INK: u32 = 0xfff9fbff;
+pub(super) const SUB: u32 = 0xffcddae5;
+pub(super) const HAIRLINE: u32 = 0x35ffffff;
+pub(super) const DEEP: u32 = 0x00101722;
+pub(super) const HOVER: u32 = 0x21eef8ff;
+pub(super) const SELECT: u32 = 0x3874e8c8;
 const SEL_EDGE: u32 = 0xa68bead3;
 const DROP: u32 = 0x7744b594;
 
@@ -52,6 +52,49 @@ fn alpha(f: f64) -> u32 {
 }
 fn subfolder(g: &Value) -> bool {
     !text(g, "path").is_empty() && !text(g, "path").eq_ignore_ascii_case(text(g, "root"))
+}
+
+// Search hits often have the same filename and a long shared path prefix.
+// Preserve the nearest parent and, when possible, the drive as well.
+fn location(path: &str, fits: impl Fn(&str) -> bool) -> String {
+    if path.len() <= 512 && fits(path) {
+        return path.into();
+    }
+    let drive = path.split_once('\\').map_or("", |p| p.0);
+    let prefix = if drive.len() == 2 {
+        format!("{drive}\\…\\")
+    } else {
+        "…\\".into()
+    };
+    let mut tail = String::new();
+    for part in path.rsplit('\\').take(24) {
+        if part.is_empty() || part == drive || part.len() > 510 {
+            break;
+        }
+        let next = if tail.is_empty() {
+            part.to_owned()
+        } else {
+            format!("{part}\\{tail}")
+        };
+        if next.len() > 512 || !fits(&format!("{prefix}{next}")) {
+            break;
+        }
+        tail = next;
+    }
+    if !tail.is_empty() {
+        return format!("{prefix}{tail}");
+    }
+    let last = path.rsplit('\\').next().unwrap_or(path);
+    let mut result = "…".to_owned();
+    for ch in last.chars().rev().take(76) {
+        let mut next = result.clone();
+        next.insert('…'.len_utf8(), ch);
+        if !fits(&next) {
+            break;
+        }
+        result = next;
+    }
+    result
 }
 
 #[derive(Clone, Copy)]
@@ -207,7 +250,10 @@ fn sections<'a>(
             .as_str()
             .or_else(|| group["view"].as_str())
             .unwrap_or("large");
-        let grid = Grid::new(d, area, text(spec, "density"), mode);
+        let mut grid = Grid::new(d, area, text(spec, "density"), mode);
+        if grid.list && group["kind"] == "search" {
+            grid.row += d.px(13);
+        }
         let head = if !words.is_empty() || subfolder(group) {
             d.px(30)
         } else {
@@ -326,7 +372,12 @@ pub(super) fn order<'a>(
 
 // The painter is local to the window. Only the final hit regions are
 // translated into the desktop's virtual coordinate space.
+pub(super) fn header_height(scale: f32) -> i32 {
+    Dpi(scale.clamp(0.5, 8.)).px(40)
+}
+
 struct Board<'a> {
+    activity: &'a super::activity::Activity,
     p: Painter,
     id: &'a str,
     bounds: Rect,
@@ -448,17 +499,32 @@ impl Board<'_> {
         let d = self.d;
         let width = self.bounds.w;
         let small = width < d.px(460);
+        let pinned = matches!(groups,[only] if only["kind"]=="search");
         let mut x = width - d.px(8);
         let step = d
             .px(if small { 27 } else { 30 })
-            .min((width - d.px(40)).max(0) / 5);
+            .min((width - d.px(40)).max(0) / 6);
         let gap = d.px(if small { 1 } else { 3 });
         for (key, value, size, accent) in [
             ("close", "\u{e711}", 13, false),
             ("more", "\u{e712}", 16, false),
             ("settings", "\u{e713}", 15, false),
-            ("add", "\u{e710}", 16, true),
+            if pinned {
+                ("refresh", "\u{e72c}", 15, false)
+            } else {
+                ("add", "\u{e710}", 16, true)
+            },
             ("search", "\u{e721}", 15, !query.is_empty()),
+            (
+                "fold",
+                if spec["autoFold"] == true {
+                    "\u{e718}"
+                } else {
+                    "\u{e70e}"
+                },
+                14,
+                spec["autoFold"] == true,
+            ),
         ] {
             x -= step;
             self.tool(
@@ -470,26 +536,49 @@ impl Board<'_> {
             );
             x -= gap;
         }
+        if let [g] = groups
+            && pinned
+            && query.is_empty()
+        {
+            for (enabled, key, symbol) in [
+                (g["more"] == true, "next-page", "\u{e76c}"),
+                (
+                    g["offset"].as_u64().unwrap_or(0) > 0,
+                    "prev-page",
+                    "\u{e76b}",
+                ),
+            ] {
+                if enabled {
+                    x -= step;
+                    self.tool(rect(x, (bar - step) / 2, step, step), key, symbol, 13, true);
+                    x -= gap;
+                }
+            }
+        }
         let left = d.px(if small { 9 } else { 13 });
         let gap = d.px(2);
         let mark = d.px(15);
         let dot = (mark - gap) / 2;
-        for (col, row, color) in [
-            (0, 0, MINT),
-            (1, 0, 0x8b75e4c7),
-            (0, 1, 0x8b75e4c7),
-            (1, 1, MINT),
-        ] {
-            self.box_fill(
-                rect(
-                    left + col * (dot + gap),
-                    (bar - mark) / 2 + row * (dot + gap),
-                    dot,
-                    dot,
-                ),
-                2,
-                color,
-            );
+        if pinned {
+            self.glyph(rect(left, 0, mark, bar), 14, MINT, "\u{e718}");
+        } else {
+            for (col, row, color) in [
+                (0, 0, MINT),
+                (1, 0, 0x8b75e4c7),
+                (0, 1, 0x8b75e4c7),
+                (1, 1, MINT),
+            ] {
+                self.box_fill(
+                    rect(
+                        left + col * (dot + gap),
+                        (bar - mark) / 2 + row * (dot + gap),
+                        dot,
+                        dot,
+                    ),
+                    2,
+                    color,
+                );
+            }
         }
         let mut left = left + mark + d.px(8);
         if !query.is_empty() {
@@ -553,8 +642,31 @@ impl Board<'_> {
                 _ => None,
             },
         );
-        let count = if let [g] = groups {
-            items(g).len().to_string()
+        let fresh = groups
+            .iter()
+            .map(|g| self.activity.count(text(g, "id")))
+            .sum::<usize>();
+        let writing = groups
+            .iter()
+            .map(|g| self.activity.downloads(text(g, "id")))
+            .sum::<usize>();
+        let count = if writing > 0 {
+            if fresh > 0 {
+                format!("+{fresh}  ↓{writing}")
+            } else {
+                format!("↓{writing}")
+            }
+        } else if fresh > 0 {
+            format!("+{fresh}")
+        } else if let [g] = groups {
+            let offset = g["offset"].as_u64().unwrap_or_default();
+            if offset > 0 && !items(g).is_empty() {
+                format!("{}–{}", offset + 1, offset + items(g).len() as u64)
+            } else if g["more"] == true {
+                format!("{}+", items(g).len())
+            } else {
+                items(g).len().to_string()
+            }
         } else {
             String::new()
         };
@@ -574,7 +686,7 @@ impl Board<'_> {
             self.label(
                 rect(left + len, 0, badge, bar),
                 11,
-                SUB,
+                if fresh > 0 || writing > 0 { MINT } else { SUB },
                 &count,
                 false,
                 true,
@@ -639,7 +751,15 @@ impl Board<'_> {
                 self.box_fill(r, 7, 0x1af6fffe);
             }
             self.mark(r, hit);
-            let count = items(g).len().to_string();
+            let fresh = self.activity.count(text(g, "id"));
+            let writing = self.activity.downloads(text(g, "id"));
+            let count = if fresh > 0 {
+                format!("+{fresh}")
+            } else if writing > 0 {
+                format!("↓{writing}")
+            } else {
+                items(g).len().to_string()
+            };
             let count_w = self.p.measure(&count, d.px(11), false) + d.px(2);
             let icon_w = d.px(15);
             let reserve = d.px(10) + icon_w + count_w + gap * 2;
@@ -675,7 +795,13 @@ impl Board<'_> {
             self.label(
                 rect(left + w + gap, r.y, count_w, r.h),
                 11,
-                if on { 0xffccf0e6 } else { SUB },
+                if fresh > 0 || writing > 0 {
+                    MINT
+                } else if on {
+                    0xffccf0e6
+                } else {
+                    SUB
+                },
                 &count,
                 false,
                 true,
@@ -824,8 +950,53 @@ impl Board<'_> {
                 true,
             );
         }
+        if self.activity.writing(text(g, "id"), key) {
+            let size = d.px(16);
+            let spot = rect(
+                icon.x + edge - size / 2,
+                icon.y + if grid.list { 0 } else { d.px(1) },
+                size,
+                size,
+            );
+            self.box_fill(spot, 8, 0xff183533);
+            self.glyph(spot, 11, MINT, "\u{e896}");
+        } else if self.activity.new_item(text(g, "id"), key) {
+            let size = d.px(9);
+            let spot = rect(
+                icon.x + edge - size / 2,
+                icon.y + if grid.list { 0 } else { d.px(1) },
+                size,
+                size,
+            );
+            self.box_fill(spot, 5, MINT);
+            self.edge(spot, 5, 0xff183533);
+        }
         if grid.list {
             let left = icon.x + edge + d.px(11);
+            if g["kind"] == "search" {
+                let width = r.x + r.w - left - d.px(5);
+                let top = r.y + (r.h - d.px(34)) / 2;
+                self.label(
+                    rect(left, top, width, d.px(18)),
+                    13,
+                    INK,
+                    name,
+                    false,
+                    false,
+                );
+                let path = location(text(item, "parent"), |s| {
+                    self.p.measure(s, d.px(11), false) + d.px(2) <= width
+                });
+                self.label(
+                    rect(left, top + d.px(18), width, d.px(16)),
+                    11,
+                    SUB,
+                    &path,
+                    false,
+                    false,
+                );
+                return;
+            }
             self.label(
                 rect(left, r.y, r.x + r.w - left - d.px(5), r.h),
                 13,
@@ -981,6 +1152,7 @@ pub(super) fn render(
     hover: Option<&Hit>,
     drop: Option<&Hit>,
     icons: &HashMap<String, Bitmap>,
+    activity: &super::activity::Activity,
 ) -> Option<Output> {
     if !scale.is_finite() || scale <= 0.0 || bounds.w <= 0 || bounds.h <= 0 {
         return None;
@@ -989,6 +1161,7 @@ pub(super) fn render(
     let id = spec["id"].as_str()?;
     let p = Painter::new(bounds.w, bounds.h)?;
     let mut board = Board {
+        activity,
         p,
         id,
         bounds,
@@ -1008,6 +1181,17 @@ pub(super) fn render(
         area,
     } = frame(groups, active, query, d, bounds);
     let locked = spec["windowLocked"] == true;
+    if bounds.h <= bar {
+        board.shell(spec["opacity"].as_f64().unwrap_or(0.32), bar, 0);
+        board.header(spec, groups, bar, "", locked, (0, 0));
+        return Some(Output {
+            bitmap: board.p.finish(),
+            hits: board.hits,
+            max_scroll: 0,
+            visible: vec![],
+            resolved: 0,
+        });
+    }
     board.shell(spec["opacity"].as_f64().unwrap_or(0.32), bar, tabs);
     let (sections, height) = sections(spec, groups, current, query, d, area.w);
     let mut counts = (0, 0);
@@ -1047,6 +1231,52 @@ mod tests {
     use super::{Dpi, Grid, Hit, rect, render, sections};
     use serde_json::json;
     use std::collections::{HashMap, HashSet};
+    #[test]
+    fn compact_result_paths_distinguish_identical_names() {
+        for name in ["下载", "桌面", "Screenshots"] {
+            let text = format!(r"E:\a-very-long-parent\work\{name}");
+            let value = super::location(&text, |s| s.chars().count() <= 20);
+            assert!(value.starts_with("E:\\") && value.ends_with(name));
+        }
+        assert_eq!(super::location(r"C:\Images", |_| true), r"C:\Images");
+        assert!(super::location(r"C:\very-long-folder", |s| s.len() < 9).ends_with("older"));
+    }
+    #[test]
+    fn folded_bitmap_and_hit_regions_have_identical_height() {
+        let group = json!({"id":"g","title":"Files","items":[{"id":"x","path":"x","title":"x"}]});
+        for scale in [1., 1.25, 1.5, 2.] {
+            let height = super::header_height(scale);
+            let spec = json!({"id":"b","autoFold":true});
+            let f = render(
+                &spec,
+                &[&group],
+                rect(50, 100, super::Dpi(scale).px(380), height),
+                scale,
+                "g",
+                123,
+                "",
+                &HashSet::new(),
+                None,
+                None,
+                &HashMap::new(),
+                &Default::default(),
+            )
+            .unwrap();
+            assert!(f.visible.is_empty());
+            assert!(f.hits.iter().all(|(r, h)| r.y >= 100
+                && r.y + r.h <= 100 + height
+                && matches!(h, Hit::Header(_) | Hit::Body(_) | Hit::Tool(..))));
+            let tools = f
+                .hits
+                .iter()
+                .filter(|(_, h)| matches!(h, Hit::Tool(..)))
+                .collect::<Vec<_>>();
+            assert_eq!(tools.len(), 6);
+            for pair in tools.windows(2) {
+                assert!(!pair[0].0.intersects(pair[1].0))
+            }
+        }
+    }
     #[test]
     fn display_layout_rounding_and_virtual_rows() {
         for scale in [1., 1.25, 1.5, 1.75, 2.] {
@@ -1107,6 +1337,7 @@ mod tests {
                 None,
                 None,
                 &HashMap::new(),
+                &Default::default(),
             )
             .unwrap()
         };

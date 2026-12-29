@@ -289,8 +289,8 @@ impl SystemSettings {
                     .child(sizes),
             );
         let tip=div().flex().items_start().gap_2().child(glyph("\u{e8b7}").text_color(p.active))
-            .child(note(t("在桌面空白处右键选择「映射文件夹」，用标签页整理多个文件夹。选中文件后按空格预览。",
-                "Right-click the desktop and choose Map folder to organize folders in tabs. Select a file and press Space to preview it."),p).min_w_0().flex_1());
+            .child(note(t("右键桌面空白处映射文件夹。在组件的「…」菜单中设置自动折叠、悬停展开和新文件标记。在全盘搜索中点「固定到桌面」可保存搜索条件。",
+                "Right-click the desktop to map a folder. In a widget’s More menu, choose auto-collapse, folder previews on hover and new item highlights. In Search, use Pin to desktop to save the filters."),p).min_w_0().flex_1());
         div()
             .flex()
             .flex_col()

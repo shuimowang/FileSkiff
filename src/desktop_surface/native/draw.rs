@@ -131,6 +131,58 @@ fn drag_label(screen: Monitor, mouse: (i32, i32), count: usize, accepted: bool) 
     Some(Layer::new(x.max(a.x), y.max(a.y), p.finish(), true))
 }
 impl Scene {
+    fn tool_hint(&self, win: &str, key: &str, anchor: Rect, screen: Monitor) -> Option<Layer> {
+        let pin = self.pin(self.active(win));
+        let text = match key {
+            "fold" if self.spec(win)["autoFold"] == true => t("保持展开", "Keep expanded"),
+            "fold" => t("自动折叠", "Auto-collapse"),
+            "next-page" => t("下一页", "Next page"),
+            "prev-page" => t("上一页", "Previous page"),
+            "more" => t("更多", "More"),
+            "close" if pin => t("取消固定搜索", "Unpin search"),
+            "close" => t("关闭组件", "Close widget"),
+            "search" if pin => t("筛选当前页", "Filter this page"),
+            "search" => t("搜索当前组件", "Search this widget"),
+            "settings" => t("布局与外观", "Layout and appearance"),
+            "add" => t("添加文件夹标签页", "Add folder tab"),
+            "refresh" => t("刷新", "Refresh"),
+            _ => return None,
+        };
+        let key = match key {
+            "next-page" => "Ctrl+PgDn",
+            "prev-page" => "Ctrl+PgUp",
+            "refresh" => "F5",
+            "search" => "Ctrl+F",
+            _ => "",
+        };
+        let text = if key.is_empty() {
+            text.into()
+        } else {
+            format!("{text}   {key}")
+        };
+        let h = screen.px(30);
+        let font = screen.px(12);
+        let w =
+            (Painter::new(1, 1)?.measure(&text, font, false) + screen.px(22)).min(screen.area.w);
+        let gap = screen.px(4);
+        let y = if anchor.y + anchor.h + gap + h <= screen.area.y + screen.area.h {
+            anchor.y + anchor.h + gap
+        } else {
+            anchor.y - gap - h
+        };
+        let r = Rect {
+            x: anchor.x + (anchor.w - w) / 2,
+            y,
+            w,
+            h,
+        }
+        .clip(screen.area);
+        let mut p = Painter::new(r.w, r.h)?;
+        p.round(0, 0, r.w, r.h, screen.px(7), 0xff000000 | board::DEEP);
+        p.outline(0, 0, r.w, r.h, screen.px(7), board::HAIRLINE);
+        p.text(0, 0, r.w, r.h, font, board::INK, &text, false, true);
+        Some(Layer::new(r.x, r.y, p.finish(), true))
+    }
     pub(super) fn paint(&mut self, canvas: &Canvas) -> Result<()> {
         if self.hidden() || self.screens.is_empty() || self.data.is_null() {
             canvas.paint_native(vec![], 0, 0, 0, None)?;
@@ -244,9 +296,12 @@ impl Scene {
                     self.hover.as_ref(),
                     self.drop.as_ref(),
                     &self.icons.images,
+                    &self.activity,
                 )
                 .ok_or_else(msg_error)?;
-                v.scroll = v.scroll.clamp(0, out.max_scroll);
+                if bounds.h > board::header_height(scale) {
+                    v.scroll = v.scroll.clamp(0, out.max_scroll);
+                }
                 v.art = Some(out);
                 v.bounds = bounds;
             }
@@ -262,12 +317,23 @@ impl Scene {
             hits.extend(out.hits.iter().cloned());
             layers.push(Layer::new(bounds.x, bounds.y, out.bitmap.clone(), true));
         }
+        self.paint_folders(&mut layers, &mut hits)?;
         let screen = self
             .screens
             .iter()
             .find(|s| s.area.contains(self.mouse.0, self.mouse.1))
             .copied()
             .unwrap_or(self.screens[0]);
+        if let Some(h @ Hit::Tool(win, tool)) = self.hover.as_ref()
+            && self.hint_at.is_none()
+            && !self.dragging
+            && !self.foreign
+            && self.pressed.is_none()
+            && let Some((anchor, _)) = hits.iter().find(|(_, hit)| hit == h)
+            && let Some(layer) = self.tool_hint(win, tool, *anchor, screen)
+        {
+            layers.push(layer)
+        }
         if let Some((message, deadline)) = &self.notice
             && Instant::now() < *deadline
             && let Some(layer) = notice(screen, message)
@@ -278,10 +344,22 @@ impl Scene {
             && self.band.is_none()
             && matches!(
                 self.pressed.as_ref().and_then(|p| p.hit.as_ref()),
-                Some(Hit::Item(..))
+                Some(Hit::Item(..) | Hit::Branch(..))
             )
-            && let Some(layer) =
-                drag_label(screen, self.mouse, self.selected.len(), self.drop.is_some())
+            && let Some(layer) = drag_label(
+                screen,
+                self.mouse,
+                if self
+                    .pressed
+                    .as_ref()
+                    .is_some_and(|p| matches!(p.hit, Some(Hit::Branch(..))))
+                {
+                    1
+                } else {
+                    self.selected.len()
+                },
+                self.drop.is_some(),
+            )
         {
             layers.push(layer);
         }
