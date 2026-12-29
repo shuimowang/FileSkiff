@@ -208,6 +208,7 @@ impl Row {
         json!({
             "index": index, "path": self.original_path, "oldName": self.old_name,
             "newName": self.new_name, "changed": self.changed,
+            "directory": self.source.as_ref().is_some_and(|s| s.identity.directory),
             "newPath": self.destination.as_deref().map(crate::clean_path),
             "error": self.error,
         })
@@ -694,6 +695,9 @@ pub fn apply(args: &Value) -> Result<Value, String> {
     }
     Ok(json!({
         "applied": true, "changed": changes.len(),
+        // Only changed rows are committed. Keep their request indices next
+        // to their verified destinations, including swaps and case changes.
+        "sourceIndices": changes.iter().map(|change| change.index).collect::<Vec<_>>(),
         "paths": changes.iter().map(|change| crate::clean_path(change.destination)).collect::<Vec<_>>(),
     }))
 }
@@ -720,6 +724,30 @@ mod tests {
         assert_eq!(rules.name("été.JPG", false, 0), "照片-夏季_007-校验.JPG");
         assert_eq!(rules.name("été.JPG", true, 1), "照片-夏季.JPG_008-校验");
         assert_eq!(rules.name(".été", false, 2), "照片-.夏季_009-校验");
+    }
+
+    #[test]
+    fn partial_rename_records_indices_of_committed_destinations_only() {
+        let _serial = APPLY_TEST.lock().unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let paths = ["keep.txt", "was-a.txt", "also-keep.txt", "was-b.txt"].map(|name| {
+            let child = temp.path().join(name);
+            fs::write(&child, name).unwrap();
+            child
+        });
+        let mut args = json!({"paths":paths,"rules":{"find":"was-","replace":"now-"}});
+        args["token"] = preview(&args).unwrap()["token"].clone();
+        let applied = apply(&args).unwrap();
+        assert_eq!(applied["sourceIndices"], json!([1, 3]));
+        assert_eq!(
+            applied["paths"],
+            json!([temp.path().join("now-a.txt"), temp.path().join("now-b.txt")])
+        );
+        assert_eq!(
+            fs::read(temp.path().join("now-b.txt")).unwrap(),
+            b"was-b.txt"
+        );
+        assert_eq!(fs::read(&paths[2]).unwrap(), b"also-keep.txt");
     }
 
     #[test]

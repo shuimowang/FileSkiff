@@ -1,4 +1,5 @@
 //! Immutable review sheets. A stale response cannot enable the Apply button.
+mod rename;
 use super::{
     appearance::{BODY, LINE, META},
     view::{Palette, action, field as input_field, glyph},
@@ -129,13 +130,11 @@ enum Plan {
     Rename(Value),
     Dissolve(Contents),
 }
-#[derive(Clone)]
 struct Line {
     old: String,
-    new: String,
     proposed: String,
-    issue: bool,
-    detail: String,
+    dir: bool,
+    issue: Option<String>,
 }
 struct Report {
     lines: Vec<Line>,
@@ -153,7 +152,7 @@ impl Report {
                     (cursor.map_or(0, |v| v + 1) + step) % n
                 }
             })
-            .find(|&i| self.lines[i].issue)
+            .find(|&i| self.lines[i].issue.is_some())
     }
 }
 fn inspect(paths: Vec<String>, dissolve: bool, mut request: Value) -> Result<Report, String> {
@@ -169,13 +168,9 @@ fn inspect(paths: Vec<String>, dissolve: bool, mut request: Value) -> Result<Rep
             .map(|(name, _, conflict)| Line {
                 old: name.clone(),
                 proposed: String::new(),
-                new: if *conflict {
-                    t("同名，自动编号", "Numbered to avoid a conflict").to_string()
-                } else {
-                    name.clone()
-                },
-                issue: *conflict,
-                detail: name.clone(),
+                dir: false,
+                issue: conflict
+                    .then(|| t("同名，自动编号", "Numbered to avoid a conflict").to_owned()),
             })
             .collect();
         let summary = format!(
@@ -195,16 +190,11 @@ fn inspect(paths: Vec<String>, dissolve: bool, mut request: Value) -> Result<Rep
     let preview = crate::batch_rename::preview(&request)?;
     let mut lines = Vec::new();
     for row in preview["rows"].as_array().ok_or_else(changed)? {
-        let issue = row["error"].as_str();
-        let text = issue
-            .or_else(|| row["newName"].as_str())
-            .unwrap_or_default();
         lines.push(Line {
             old: row["oldName"].as_str().unwrap_or_default().to_owned(),
+            dir: row["directory"].as_bool().unwrap_or(false),
             proposed: row["newName"].as_str().unwrap_or_default().to_owned(),
-            new: text.to_owned(),
-            issue: issue.is_some(),
-            detail: format!("{}\n{}", row["path"].as_str().unwrap_or_default(), text),
+            issue: row["error"].as_str().map(str::to_owned),
         });
     }
     let plan = if preview["token"].is_string() {
@@ -226,9 +216,16 @@ fn inspect(paths: Vec<String>, dissolve: bool, mut request: Value) -> Result<Rep
         summary,
     })
 }
-fn execute(plan: Plan) -> Result<Vec<String>, String> {
+struct Applied {
+    paths: Vec<String>,
+    renamed: Vec<usize>,
+}
+fn execute(plan: Plan) -> Result<Applied, String> {
     match plan {
-        Plan::Dissolve(c) => c.apply(),
+        Plan::Dissolve(c) => c.apply().map(|paths| Applied {
+            paths,
+            renamed: vec![],
+        }),
         Plan::Rename(args) => {
             let out = crate::batch_rename::apply(&args)?;
             if out["applied"] != true {
@@ -244,7 +241,10 @@ fn execute(plan: Plan) -> Result<Vec<String>, String> {
                 }
                 return Err(error);
             }
-            crate::strings(&out, "paths")
+            Ok(Applied {
+                paths: crate::strings(&out, "paths")?,
+                renamed: serde_json::from_value(out["sourceIndices"].clone()).unwrap_or_default(),
+            })
         }
     }
 }
@@ -255,6 +255,7 @@ pub(super) struct State {
     edit: Option<(usize, Entity<InputState>)>,
     paths: Vec<String>,
     serial: u64,
+    check: Option<Task<()>>,
     preview: Option<Report>,
     error: String,
     running: bool,
@@ -263,30 +264,43 @@ pub(super) struct State {
     preserve: bool,
     sensitive: bool,
     scroll: UniformListScrollHandle,
-    issue: Option<usize>,
+    review: rename::Review,
 }
 impl State {
     fn controls(w: &mut Window, cx: &mut Context<Browser>) -> Vec<Entity<InputState>> {
-        (0..6)
-            .map(|_| {
-                let input = cx.new(|cx| InputState::new(w, cx));
-                cx.subscribe_in(&input, w, |s, _, ev: &InputEvent, _, cx| {
-                    if matches!(ev, InputEvent::Change) && s.bulk.modal() && !s.bulk.running {
-                        s.inspect_bulk(cx);
-                    }
-                })
-                .detach();
-                input
+        [
+            t("添加到开头", "Add at the start"),
+            t("添加到末尾", "Add at the end"),
+            t("要查找的文字", "Text to find"),
+            t("留空则删除", "Leave blank to remove"),
+            "",
+            "",
+        ]
+        .into_iter()
+        .map(|hint| {
+            let input = cx.new(|cx| InputState::new(w, cx).placeholder(hint));
+            cx.subscribe_in(&input, w, |s, _, ev: &InputEvent, _, cx| {
+                if matches!(ev, InputEvent::Change)
+                    && s.bulk.modal()
+                    && !s.bulk.running
+                    && !s.bulk.dissolve
+                {
+                    s.inspect_bulk(cx);
+                }
             })
-            .collect()
+            .detach();
+            input
+        })
+        .collect()
     }
-    pub(super) fn new(_: &mut Window, _: &mut Context<Browser>) -> Self {
+    pub(super) fn new(_: &mut Window, cx: &mut Context<Browser>) -> Self {
         Self {
             fields: vec![],
             exceptions: BTreeMap::new(),
             edit: None,
             paths: vec![],
             serial: 0,
+            check: None,
             preview: None,
             error: String::new(),
             running: false,
@@ -295,7 +309,7 @@ impl State {
             preserve: true,
             sensitive: false,
             scroll: UniformListScrollHandle::new(),
-            issue: None,
+            review: rename::Review::new(cx),
         }
     }
     pub(super) fn modal(&self) -> bool {
@@ -360,7 +374,8 @@ impl Browser {
         }
         self.bulk.paths = paths;
         self.bulk.scroll = UniformListScrollHandle::new();
-        self.bulk.issue = None;
+        self.bulk.review = rename::Review::new(cx);
+        self.bulk.review.configure(&self.bulk.paths);
         self.bulk.dissolve = dissolve;
         self.bulk.numbering = 0;
         self.bulk.preserve = true;
@@ -376,12 +391,23 @@ impl Browser {
         if !self.bulk.modal() || self.bulk.running {
             return;
         }
-        self.bulk.preview = None;
+        // Keep the last reviewed names on screen while typing. Invalidate the
+        // commit token immediately, including throughout the debounce period.
+        if self.bulk.dissolve {
+            self.bulk.preview = None;
+        } else {
+            self.bulk.review.pending = true;
+            if let Some(report) = &mut self.bulk.preview {
+                report.plan = None;
+            }
+        }
         self.bulk.error.clear();
         self.bulk.serial = self.bulk.serial.wrapping_add(1);
         let serial = self.bulk.serial;
         cx.notify();
-        cx.spawn(async move |this, cx| {
+        // Drop superseded debounce timers. A check already in progress is
+        // also guarded by the serial and can never publish an obsolete plan.
+        self.bulk.check = Some(cx.spawn(async move |this, cx| {
             cx.background_executor()
                 .timer(Duration::from_millis(130))
                 .await;
@@ -399,16 +425,11 @@ impl Browser {
                 if !b.bulk.modal() || b.bulk.serial != serial {
                     return;
                 }
+                b.bulk.review.pending = false;
                 match result {
                     Ok(report) => {
-                        // A recheck must not lose the row being examined.
-                        if let Some(index) = b.bulk.issue {
-                            if !report.lines.get(index).is_some_and(|line| line.issue) {
-                                b.bulk.issue = report.next_issue(Some(index), false);
-                            }
-                            if let Some(next) = b.bulk.issue {
-                                b.bulk.scroll.scroll_to_item(next, ScrollStrategy::Nearest);
-                            }
+                        if !dissolve {
+                            b.bulk.review.refresh(&report);
                         }
                         b.bulk.preview = Some(report);
                     }
@@ -416,14 +437,15 @@ impl Browser {
                 }
                 cx.notify();
             });
-        })
-        .detach();
+        }));
     }
     fn close_bulk(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if self.bulk.running {
             return;
         }
+        self.bulk.check = None;
         self.bulk.paths.clear();
+        self.bulk.review = rename::Review::new(cx);
         self.bulk.fields.clear();
         self.bulk.exceptions.clear();
         self.bulk.edit = None;
@@ -433,7 +455,7 @@ impl Browser {
         cx.notify();
     }
     fn apply_bulk(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if self.bulk.running || self.bulk.edit.is_some() {
+        if self.bulk.running || self.bulk.edit.is_some() || self.bulk.review.pending {
             return;
         }
         let Ok(now) = self.bulk.rules(cx) else {
@@ -458,7 +480,16 @@ impl Browser {
             let _ = this.update_in(cx, |b, w, cx| {
                 b.bulk.running = false;
                 match result {
-                    Ok(paths) => {
+                    Ok(Applied { paths, renamed }) => {
+                        if b.source == "search"
+                            && !renamed.is_empty()
+                            && renamed.len() == paths.len()
+                        {
+                            let original = std::mem::take(&mut b.bulk.paths);
+                            b.committed_search_renames(renamed.iter().zip(&paths).filter_map(
+                                |(&idx, path)| Some((original.get(idx)?.as_str(), path.as_str())),
+                            ));
+                        }
                         b.close_bulk(w, cx);
                         b.notify_operation(t("完成", "Done").into(), false, cx);
                         if paths.is_empty() {
@@ -486,371 +517,112 @@ impl Browser {
         if !self.bulk.modal() {
             return false;
         }
-        if e.keystroke.key == "f3"
-            && !self.bulk.dissolve
-            && !self.bulk.running
-            && self.bulk.edit.is_none()
-        {
-            if !e.is_held {
-                self.jump_conflict(e.keystroke.modifiers.shift, cx);
-            }
-            w.prevent_default();
-            cx.stop_propagation();
+        if !self.bulk.dissolve {
+            self.rename_key(e, w, cx);
         } else if e.keystroke.key == "escape" {
-            if self.bulk.edit.take().is_some() {
-                self.focus.focus(w, cx);
-                cx.notify();
-            } else {
-                self.close_bulk(w, cx);
-            }
+            self.close_bulk(w, cx);
             cx.stop_propagation();
-        } else if self.bulk.running
-            || (e.keystroke.key == "enter" && (self.bulk.edit.is_none() || e.is_held))
-        {
+        } else if self.bulk.running || e.keystroke.key == "enter" {
             cx.stop_propagation();
         }
         true
     }
-    fn jump_conflict(&mut self, reverse: bool, cx: &mut Context<Self>) {
-        if let Some(report) = self.bulk.preview.as_ref()
-            && let Some(index) = report.next_issue(self.bulk.issue, reverse)
-        {
-            self.bulk.issue = Some(index);
-            self.bulk
-                .scroll
-                .scroll_to_item_strict(index, ScrollStrategy::Center);
-            cx.notify();
-        }
-    }
-
-    fn bulk_rules(&self, p: Palette, cx: &mut Context<Self>) -> Div {
-        let mut form = div().flex().flex_col().gap_2().flex_shrink_0();
-        let mut inputs = div().flex().gap_2();
-        for (i, label) in [
-            t("前缀", "Prefix"),
-            t("后缀", "Suffix"),
-            t("查找", "Find"),
-            t("替换为", "Replace with"),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            inputs = inputs.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .min_w_0()
-                    .flex_1()
-                    .text_color(p.dim)
-                    .child(label)
-                    .child(input_field(
-                        Input::new(&self.bulk.fields[i]).disabled(self.bulk.running),
-                        p,
-                    )),
-            );
-        }
-        form = form.child(inputs);
-        let mut sequence = div()
-            .flex()
-            .items_center()
-            .gap_1()
-            .h(px(32.))
-            .child(div().mr_1().text_color(p.dim).child(t("编号", "Numbering")));
-        for (i, label) in [
-            t("关闭", "Off"),
-            t("追加编号", "Append to name"),
-            t("替换名称", "Replace name"),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            sequence = sequence.child(
-                div()
-                    .id(("number", i))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .px_2()
-                    .h(px(28.))
-                    .rounded_md()
-                    .when(self.bulk.running, |d| d.opacity(0.5))
-                    .when(i == self.bulk.numbering, |d| {
-                        d.bg(p.soft).text_color(p.active)
-                    })
-                    .when(i != self.bulk.numbering && !self.bulk.running, |d| {
-                        d.hover(move |d| d.bg(p.over))
-                    })
-                    .child(label)
-                    .on_click(cx.listener(move |b, _, _, cx| {
-                        if !b.bulk.running {
-                            b.bulk.numbering = i;
-                            b.inspect_bulk(cx);
-                        }
-                    })),
-            );
-        }
-        for (i, label) in [(4, t("起始编号", "Start at")), (5, t("位数", "Digits"))] {
-            sequence = sequence
-                .child(div().ml_2().text_color(p.dim).child(label))
-                .child(
-                    div()
-                        .w(px(if i == 4 { 78. } else { 48. }))
-                        .child(input_field(
-                            Input::new(&self.bulk.fields[i])
-                                .disabled(self.bulk.running || self.bulk.numbering == 0),
-                            p,
-                        )),
-                );
-        }
-        form = form.child(sequence);
-        let mut toggles = div().h(px(20.)).flex().gap_4().items_center();
-        for (id, title, on) in [
-            (
-                "keep",
-                t("保留扩展名", "Keep extensions"),
-                self.bulk.preserve,
-            ),
-            ("case", t("区分大小写", "Match case"), self.bulk.sensitive),
-        ] {
-            toggles = toggles.child(
-                div()
-                    .id(id)
-                    .flex()
-                    .gap_1()
-                    .items_center()
-                    .when(self.bulk.running, |d| d.opacity(0.5))
-                    .when(!self.bulk.running, |d| {
-                        d.hover(move |d| d.text_color(p.active))
-                    })
-                    .child(
-                        glyph(if on { "\u{e73a}" } else { "\u{e739}" }).text_color(if on {
-                            p.active
-                        } else {
-                            p.dim
-                        }),
-                    )
-                    .child(title)
-                    .on_click(cx.listener(move |s, _, _, cx| {
-                        if s.bulk.running {
-                            return;
-                        }
-                        if id == "keep" {
-                            s.bulk.preserve = !s.bulk.preserve;
-                        } else {
-                            s.bulk.sensitive = !s.bulk.sensitive;
-                        }
-                        s.inspect_bulk(cx);
-                    })),
-            );
-        }
-        if !self.bulk.exceptions.is_empty() {
-            toggles = toggles.child(
-                div()
-                    .id("bulk-reset-overrides")
-                    .cursor_pointer()
-                    .text_color(p.active)
-                    .child(t("重置手动修改", "Reset manual edits"))
-                    .on_click(cx.listener(|b, _, _, cx| {
-                        if !b.bulk.running {
-                            b.bulk.exceptions.clear();
-                            b.inspect_bulk(cx);
-                        }
-                    })),
-            );
-        }
-        form.child(toggles)
-    }
-
     fn edit_exception(&mut self, index: usize, w: &mut Window, cx: &mut Context<Self>) {
-        if self.bulk.running || self.bulk.dissolve || self.bulk.edit.is_some() {
+        if self.bulk.running
+            || self.bulk.dissolve
+            || self.bulk.edit.is_some()
+            || self.bulk.review.pending
+            || !self.bulk.error.is_empty()
+        {
             return;
         }
         let Some(line) = self.bulk.preview.as_ref().and_then(|r| r.lines.get(index)) else {
             return;
         };
         let proposed = line.proposed.clone();
+        let end = ops::name_parts(&proposed, line.dir || !self.bulk.preserve);
+        self.bulk.review.select(index);
         let field = cx.new(|cx| InputState::new(w, cx).default_value(proposed));
-        cx.subscribe_in(&field, w, |s, _, event: &InputEvent, w, cx| {
-            if matches!(event, InputEvent::PressEnter { .. }) {
-                s.finish_exception(false, w, cx);
+        cx.subscribe_in(&field, w, |s, _, event: &InputEvent, w, cx| match event {
+            InputEvent::PressEnter { .. } => s.finish_exception(false, w, cx),
+            InputEvent::Change => {
+                if let Some((index, _)) = &s.bulk.edit {
+                    s.bulk.review.invalidate_row(*index);
+                }
+                cx.notify();
             }
+            _ => {}
         })
         .detach();
-        self.focus_input(&field, w, cx);
+        field.update(cx, |input, cx| {
+            input.focus(w, cx);
+            input.set_selected_range(0..end, cx);
+        });
         self.bulk.edit = Some((index, field));
         cx.notify();
     }
+    fn edit_error(&self, cx: &App) -> Option<String> {
+        let (index, field) = self.bulk.edit.as_ref()?;
+        let parent = Path::new(self.bulk.paths.get(*index)?).parent()?;
+        files::child_path(parent, &field.read(cx).value()).err()
+    }
     fn finish_exception(&mut self, reset: bool, w: &mut Window, cx: &mut Context<Self>) {
+        if !reset && self.edit_error(cx).is_some() {
+            return;
+        }
         let Some((index, field)) = self.bulk.edit.take() else {
             return;
         };
         if reset {
             self.bulk.exceptions.remove(&index);
         } else {
-            self.bulk
-                .exceptions
-                .insert(index, field.read(cx).value().to_string());
+            let value = field.read(cx).value().to_string();
+            if self
+                .bulk
+                .preview
+                .as_ref()
+                .and_then(|r| r.lines.get(index))
+                .is_some_and(|line| line.proposed == value)
+            {
+                // Confirming an untouched row must not pin it to outdated rules.
+                self.bulk.review.list_focus.focus(w, cx);
+                cx.notify();
+                return;
+            }
+            self.bulk.exceptions.insert(index, value);
         }
-        self.focus.focus(w, cx);
+        self.bulk.review.list_focus.focus(w, cx);
         self.inspect_bulk(cx);
     }
-    fn edit_layer(&self, p: Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let (index, field) = self.bulk.edit.as_ref()?;
-        let line = self.bulk.preview.as_ref()?.lines.get(*index)?;
-        let form = div()
-            .flex()
-            .flex_col()
-            .w(px(448.))
-            .rounded_lg()
-            .shadow_lg()
-            .p_4()
-            .gap_3()
-            .bg(p.bg)
-            .text_color(p.ink)
-            .text_size(px(BODY))
-            .line_height(px(LINE))
-            .child(
-                div()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .truncate()
-                    .child(line.old.clone()),
-            )
-            .child(input_field(Input::new(field), p))
-            .child(
-                div()
-                    .flex()
-                    .justify_end()
-                    .gap_2()
-                    .child(
-                        action("restore-name", t("使用规则", "Use rule"), p, false)
-                            .on_click(cx.listener(|s, _, w, cx| s.finish_exception(true, w, cx))),
-                    )
-                    .child(
-                        action("discard-name", t("取消", "Cancel"), p, false).on_click(
-                            cx.listener(|s, _, w, cx| {
-                                s.bulk.edit = None;
-                                s.focus.focus(w, cx);
-                                cx.notify();
-                            }),
-                        ),
-                    )
-                    .child(
-                        action("set-name", t("更新预览", "Update preview"), p, true)
-                            .on_click(cx.listener(|s, _, w, cx| s.finish_exception(false, w, cx))),
-                    ),
-            );
-        Some(
-            div()
-                .absolute()
-                .inset_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .bg(rgba(0x00000065))
-                .occlude()
-                .child(form)
-                .into_any_element(),
-        )
-    }
-
     pub(super) fn bulk_overlay(
         &mut self,
-        _: &mut Window,
+        w: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         if !self.bulk.modal() {
             return None;
         }
         let p = Palette::new(self.session.dark);
-        let dissolve = self.bulk.dissolve;
+        if !self.bulk.dissolve {
+            return Some(self.rename_overlay(p, w, cx));
+        }
         let active = self.bulk.running;
         let ready = !active && self.bulk.preview.as_ref().is_some_and(|r| r.plan.is_some());
-        let conflicts = !active
-            && !dissolve
-            && self
-                .bulk
-                .preview
-                .as_ref()
-                .is_some_and(|r| r.lines.iter().any(|l| l.issue));
-        let mut panel = div()
-            .w(px(640.))
-            .h(px(396.))
-            .p_4()
-            .gap_2()
-            .flex()
-            .flex_col()
-            .bg(p.bg)
-            .text_color(p.ink)
-            .text_size(px(META))
-            .line_height(px(18.))
-            .rounded_lg()
-            .shadow_lg()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        div()
-                            .text_size(px(16.))
-                            .line_height(px(22.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(if dissolve {
-                                t("解散文件夹", "Dissolve folder")
-                            } else {
-                                t("批量重命名", "Batch rename")
-                            }),
-                    )
-                    .child(
-                        div()
-                            .id("bulk-conflicts")
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .text_color(p.dim)
-                            .when(conflicts, |d| {
-                                d.cursor_pointer()
-                                    .tab_index(0)
-                                    .role(Role::Button)
-                                    .text_color(p.danger)
-                                    .hover(move |d| d.bg(p.soft))
-                                    .focus_visible(move |d| d.bg(p.soft))
-                                    .tooltip(|w, cx| {
-                                        Tooltip::new(t(
-                                            "下一处冲突  F3  ·  上一处  Shift+F3",
-                                            "Next conflict  F3  ·  Previous  Shift+F3",
-                                        ))
-                                        .build(w, cx)
-                                    })
-                                    .on_click(cx.listener(|s, _, _, cx| s.jump_conflict(false, cx)))
-                            })
-                            .child(
-                                self.bulk
-                                    .preview
-                                    .as_ref()
-                                    .map(|r| r.summary.clone())
-                                    .unwrap_or_default(),
-                            )
-                            .when(conflicts, |d| {
-                                d.child(glyph("\u{e76c}").text_size(px(10.)))
-                                    .child(div().text_size(px(11.)).text_color(p.dim).child("F3"))
-                            }),
-                    ),
-            );
-        if dissolve {
-            let path = self.bulk.paths.first().cloned().unwrap_or_default();
-            let parent = Path::new(&path)
-                .parent()
-                .map(|p| p.display().to_string())
-                .unwrap_or_default();
-            panel=panel.child(div().text_color(p.dim).truncate().child(path))
-                .child(div().rounded_md().bg(p.group).p_2().flex().flex_col().gap_1()
-                    .child(t("全部内容将移到上一级，包括隐藏项目。重名时自动编号，清空后移除原文件夹。","Move all contents, including hidden items, up one level. Duplicates are numbered. The empty folder is then removed."))
-                    .child(div().text_color(p.active).truncate().child(format!("→ {parent}"))));
-        } else {
-            panel = panel.child(self.bulk_rules(p, cx));
-        }
+        let path = self.bulk.paths.first().cloned().unwrap_or_default();
+        let parent = Path::new(&path)
+            .parent()
+            .map(|p| p.display().to_string())
+            .unwrap_or_default();
+        let mut panel = div().w(px(640.)).h(px(396.)).p_4().gap_2().flex().flex_col()
+            .bg(p.bg).text_color(p.ink).text_size(px(META)).line_height(px(18.)).rounded_lg().shadow_lg()
+            .child(div().flex().items_center().justify_between()
+                .child(div().text_size(px(16.)).line_height(px(22.)).font_weight(FontWeight::SEMIBOLD)
+                    .child(t("解散文件夹","Dissolve folder")))
+                .child(div().text_color(p.dim).child(self.bulk.preview.as_ref().map(|r| r.summary.clone()).unwrap_or_default())))
+            .child(div().text_color(p.dim).truncate().child(path))
+            .child(div().rounded_md().bg(p.group).p_2().flex().flex_col().gap_1()
+                .child(t("全部内容将移到上一级，包括隐藏项目。重名时自动编号，清空后移除原文件夹。","Move all contents, including hidden items, up one level. Duplicates are numbered. The empty folder is then removed."))
+                .child(div().text_color(p.active).truncate().child(format!("→ {parent}"))));
         let title = div()
             .px_2()
             .flex()
@@ -858,16 +630,8 @@ impl Browser {
             .items_center()
             .text_color(p.dim)
             .bg(p.chrome)
-            .child(div().flex_1().child(if dissolve {
-                t("内容", "Contents")
-            } else {
-                t("原名称", "Original name")
-            }))
-            .child(div().flex_1().child(if dissolve {
-                t("状态", "Status")
-            } else {
-                t("新名称", "New name")
-            }));
+            .child(div().flex_1().child(t("内容", "Contents")))
+            .child(div().flex_1().child(t("状态", "Status")));
         let mut list = div()
             .flex_1()
             .min_h_0()
@@ -900,20 +664,11 @@ impl Browser {
             let rows = uniform_list(
                 "bulk-list",
                 count,
-                cx.processor(move |s, range: std::ops::Range<usize>, _, cx| {
+                cx.processor(move |s, range: std::ops::Range<usize>, _, _| {
                     range
                         .filter_map(|index| {
                             let line = s.bulk.preview.as_ref()?.lines.get(index)?;
-                            let detail = line.detail.clone();
-                            let color = if line.issue && !dissolve {
-                                p.danger
-                            } else if line.issue {
-                                p.warning
-                            } else if line.old == line.new {
-                                p.dim
-                            } else {
-                                p.active
-                            };
+                            let detail = line.old.clone();
                             Some(
                                 div()
                                     .id(("bulk-entry", index))
@@ -924,8 +679,6 @@ impl Browser {
                                     .text_size(px(BODY))
                                     .line_height(px(LINE))
                                     .w_full()
-                                    .when(s.bulk.issue == Some(index), |d| d.bg(p.soft))
-                                    .when(!dissolve && !active, |d| d.hover(move |d| d.bg(p.over)))
                                     .child(
                                         div()
                                             .flex_1()
@@ -939,27 +692,15 @@ impl Browser {
                                             .flex_1()
                                             .min_w_0()
                                             .truncate()
-                                            .text_color(color)
-                                            .child(line.new.clone()),
-                                    )
-                                    .when(!dissolve && !active, |d| {
-                                        d.cursor_pointer()
+                                            .text_color(if line.issue.is_some() {
+                                                p.warning
+                                            } else {
+                                                p.dim
+                                            })
                                             .child(
-                                                glyph("\u{e70f}")
-                                                    .ml_2()
-                                                    .text_size(px(12.))
-                                                    .text_color(
-                                                        if s.bulk.exceptions.contains_key(&index) {
-                                                            p.active
-                                                        } else {
-                                                            p.dim
-                                                        },
-                                                    ),
-                                            )
-                                            .on_click(cx.listener(move |s, _, w, cx| {
-                                                s.edit_exception(index, w, cx)
-                                            }))
-                                    })
+                                                line.issue.as_ref().unwrap_or(&line.old).clone(),
+                                            ),
+                                    )
                                     .tooltip(move |w, cx| {
                                         Tooltip::new(detail.clone()).build(w, cx)
                                     }),
@@ -974,62 +715,7 @@ impl Browser {
             .track_scroll(&self.bulk.scroll);
             list = list.child(rows);
         }
-        panel = panel.child(list);
-        let status = if active {
-            t("加载中…", "Loading…").to_string()
-        } else {
-            self.bulk.error.clone()
-        };
-        let details = status.clone();
-        panel = panel.child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .flex_shrink_0()
-                .h(px(34.))
-                .child(
-                    div()
-                        .id("bulk-status")
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_color(if active { p.dim } else { p.danger })
-                        .child(status)
-                        .tooltip(move |w, cx| Tooltip::new(details.clone()).build(w, cx)),
-                )
-                .child(
-                    action("bulk-review", t("重新检查", "Recheck"), p, false)
-                        .when(active, |d| d.opacity(0.45).cursor_default())
-                        .when(!active, |d| {
-                            d.on_click(cx.listener(|s, _, _, cx| s.inspect_bulk(cx)))
-                        }),
-                )
-                .child(
-                    action("bulk-cancel", t("取消", "Cancel"), p, false)
-                        .when(active, |d| d.opacity(0.45).cursor_default())
-                        .when(!active, |d| {
-                            d.on_click(cx.listener(|s, _, w, cx| s.close_bulk(w, cx)))
-                        }),
-                )
-                .child(
-                    action(
-                        "bulk-apply",
-                        if dissolve {
-                            t("解散", "Dissolve")
-                        } else {
-                            t("应用", "Apply")
-                        },
-                        p,
-                        true,
-                    )
-                    .min_w(px(96.))
-                    .when(!ready, |d| d.opacity(0.4).cursor_default())
-                    .when(ready, |d| {
-                        d.on_click(cx.listener(|s, _, w, cx| s.apply_bulk(w, cx)))
-                    }),
-                ),
-        );
+        panel = panel.child(list).child(self.bulk_footer(p, ready, cx));
         Some(
             div()
                 .absolute()
@@ -1040,7 +726,6 @@ impl Browser {
                 .bg(rgba(0x00000065))
                 .occlude()
                 .child(panel)
-                .children(self.edit_layer(p, cx))
                 .into_any_element(),
         )
     }
@@ -1082,7 +767,13 @@ mod tests {
         let prefix = "x".repeat(252);
         let report = inspect(paths.to_vec(), false, json!({"rules":{"prefix":prefix}})).unwrap();
         assert!(report.plan.is_none());
-        assert!(report.lines[0].new.contains("257/255"));
+        assert!(
+            report.lines[0]
+                .issue
+                .as_deref()
+                .unwrap()
+                .contains("257/255")
+        );
         assert_eq!(report.next_issue(None, false), Some(0));
         assert_eq!(report.next_issue(Some(0), false), Some(2));
         assert_eq!(report.next_issue(Some(2), false), Some(0));
@@ -1131,5 +822,30 @@ mod tests {
         std::fs::write(r.path().join("交付-a.txt"), b"unrelated").unwrap();
         assert!(execute(plan).is_err());
         assert_eq!(std::fs::read(a).unwrap(), b"a");
+    }
+
+    #[test]
+    fn review_retains_full_suggestion_error_and_directory_identity() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("Images.2026");
+        let file = dir.path().join("report.txt");
+        fs::create_dir(&folder).unwrap();
+        fs::write(&file, b"original").unwrap();
+        let names = [&folder, &file].map(|p| p.display().to_string());
+        let report = inspect(names.to_vec(), false, json!({"rules":{"suffix":"-v2"}})).unwrap();
+        assert!(report.lines[0].dir);
+        assert!(!report.lines[1].dir);
+        assert_eq!(report.lines[0].proposed, "Images.2026-v2");
+        assert_eq!(report.lines[1].proposed, "report-v2.txt");
+        let report = inspect(
+            names.to_vec(),
+            false,
+            json!({"overrides":{"1":"Images.2026"}}),
+        )
+        .unwrap();
+        assert!(report.plan.is_none());
+        assert!(report.lines[1].issue.is_some());
+        assert_eq!(report.lines[1].proposed, "Images.2026");
+        assert_eq!(fs::read(file).unwrap(), b"original");
     }
 }

@@ -162,7 +162,7 @@ impl State {
     }
 }
 
-fn name_parts(name: &str, dir: bool) -> usize {
+pub(super) fn name_parts(name: &str, dir: bool) -> usize {
     if dir {
         return name.len();
     }
@@ -172,7 +172,11 @@ fn name_parts(name: &str, dir: bool) -> usize {
         .map_or(name.len(), str::len)
 }
 
-fn rename_range(name: &str, dir: bool, current: std::ops::Range<usize>) -> std::ops::Range<usize> {
+pub(super) fn rename_range(
+    name: &str,
+    dir: bool,
+    current: std::ops::Range<usize>,
+) -> std::ops::Range<usize> {
     let stem = name_parts(name, dir);
     if stem + 1 >= name.len() {
         return 0..name.len();
@@ -514,7 +518,9 @@ impl Browser {
                 s.ops.pending = None;
                 match result {
                     Ok(path) => {
-                        s.ops.rename = None;
+                        if let Some(original) = s.ops.rename.take() {
+                            s.committed_search_renames([(original.path.as_str(), path.as_str())]);
+                        }
                         s.focus.focus(w, cx);
                         s.notify_operation(t("完成", "Done").to_owned(), false, cx);
                         cx.emit(PaneEvent::Reveal(vec![path]));

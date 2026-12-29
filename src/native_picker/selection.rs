@@ -192,7 +192,38 @@ impl Pending {
     }
 }
 
+// Update the selected rows once, by exact source path, after a successful
+// commit. No retained aliases: a later file reusing an old name is unrelated.
+// Keep the existing row IDs and scroll anchor until the index sorts the page.
+fn remap_renamed_rows<'a>(
+    rows: &mut [Row],
+    selected: &std::collections::BTreeSet<usize>,
+    changes: impl IntoIterator<Item = (&'a str, &'a str)>,
+) -> bool {
+    let mapping: std::collections::HashMap<_, _> = changes.into_iter().collect();
+    let mut changed = false;
+    for &index in selected {
+        if let Some(row) = rows.get_mut(index)
+            && let Some(&path) = mapping.get(row.path.as_str())
+        {
+            row.name = super::data::label(path).to_owned();
+            row.path = path.to_owned();
+            changed = true;
+        }
+    }
+    changed
+}
+
 impl Browser {
+    pub(super) fn committed_search_renames<'a>(
+        &mut self,
+        changes: impl IntoIterator<Item = (&'a str, &'a str)>,
+    ) {
+        if self.source == "search" && remap_renamed_rows(&mut self.rows, &self.selected, changes) {
+            self.published_selection.changed();
+        }
+    }
+
     // Sorting and removing a filter only change the displayed order. Keep
     // stable row IDs here, without allocating or matching any paths.
     pub(super) fn keep_row_positions(&mut self, reorder: impl FnOnce(&mut Self)) {
@@ -226,6 +257,34 @@ impl Browser {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn confirmed_search_renames_respect_swaps_folders_and_later_row_choices() {
+        let names = [
+            r"C:\A\x.txt",
+            r"C:\A\y.txt",
+            r"D:\B\x.txt",
+            r"C:\A\X.txt",
+            r"C:\A\z.txt",
+        ];
+        let mut rows = names.map(|p| Row::folder(p.to_owned()));
+        let selected = [0, 1, 2, 3].into_iter().collect();
+        assert!(remap_renamed_rows(
+            &mut rows,
+            &selected,
+            [
+                (names[0], names[1]),
+                (names[1], names[0]),
+                (names[2], r"D:\B\X.txt"),
+                (names[4], r"C:\A\changed.txt")
+            ]
+        ));
+        assert_eq!(rows[0].name, "y.txt");
+        assert_eq!(rows[1].path, names[0]);
+        assert_eq!(rows[2].path, r"D:\B\X.txt");
+        assert_eq!(rows[3].path, names[3]);
+        assert_eq!(rows[4].path, names[4]);
+    }
+
     #[test]
     fn exact_match_has_no_selection_threshold_and_consumes_each_request_once() {
         let first = "İ.txt".to_owned();
