@@ -25,7 +25,8 @@ use std::{
 };
 pub(crate) use transport::{Host, startup};
 pub(crate) use windows::{
-    close_windows, current_folder, focused, open_folders, shown, summon, unregister,
+    close_windows, current_folder, current_selection, focused, open_folders, shown, summon,
+    unregister,
 };
 
 pub(crate) const LIMIT: usize = 8 * 1024 * 1024;

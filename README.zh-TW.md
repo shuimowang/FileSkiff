@@ -2,11 +2,38 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[下載 FileSkiff.exe · Windows x64 · 29.54 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.151/FileSkiff.exe) · [2.0.0-preview.151 版本說明](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.151) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.151/SHA256SUMS.txt)
+[下載 FileSkiff.exe · Windows x64 · 29.77 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.153/FileSkiff.exe) · [2.0.0-preview.153 版本說明](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.153) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.153/SHA256SUMS.txt)
 
 青嶼是以 Rust 和 GPUI 開發的 Windows 檔案管理器。按 **Ctrl+F** 尋找檔案，按 **空白鍵** 確認內容，再用 **F3** 開啟暫存欄。先收集散落在各資料夾的檔案，選好目的地後再一起複製。
 
-## 本次更新 · 2.0.0-preview.151
+## 本次更新 · 2.0.0-preview.153
+
+### 從多個資料夾挑選檔案
+
+剛在青嶼中選好一個 ZIP？開啟檔案選擇器，頂端的「青嶼已選」會顯示主視窗作用中欄位裡符合格式的單一本機檔案。核對資料夾和大小後，按 **F8** 填入路徑，再按 **Enter** 確認。按兩下候選檔案可直接確認。
+
+要從不同資料夾收集檔案，可在 EXE 所在目錄開啟 PowerShell，啟動獨立多選視窗。
+
+```powershell
+.\FileSkiff.exe --pick-file --multiple --json
+```
+
+1. 從一般資料夾、「暫存」或「最近下載」選取檔案，按 **Alt+A** 加入本次清單。「最近下載」依修改時間從新到舊列出下載資料夾中的檔案。
+2. 切換資料夾繼續加入。按 **Alt+B** 展開清單，核對路徑、前往原始位置或移除單一項目。焦點在清單時，按 **Ctrl+Z** 復原清單操作。
+3. 按「開啟清單」以 JSON 傳回路徑。若要一併傳回剛選取的檔案，按「加入並開啟」。關閉視窗後清單自動清除，原始檔案與暫存內容保持不變。
+
+本次清單支援本機 NTFS、ReFS 上的一般檔案。不同資料夾中的同名檔案分別保留，指向同一檔案的硬式連結只計一次。
+
+**接管其他應用程式的檔案對話方塊時，青嶼一次只傳回一個項目。** 需要多選時，按 **F11** 嘗試在系統視窗繼續瀏覽目前的資料夾，或按 **F12** 回到系統視窗原來的位置。
+
+### 尋找、預覽與另存新檔
+
+- 目前資料夾中沒有符合的項目時，按 **Ctrl+F** 沿用關鍵字和檔案類型搜尋所有磁碟。按 **Esc** 返回原先的篩選結果。
+- 可將檔案拖入清單，也可按「名稱」旁的圖示切換縮圖。按**空白鍵**預覽圖片和影片，用 **← / →** 連續瀏覽，原本的選取項目不變。
+- 另存新檔時預設只選取檔名主體，重新命名可保留 `.tar.gz` 等相符的副檔名。接管另存視窗時，青嶼依呼叫視窗與檔案類型分開記錄本次工作階段中最近選過的最多三個資料夾，可隨時清除。
+- 選擇資料夾時，貼上檔案路徑會先進入該檔案所在的資料夾，確認後才傳回資料夾。
+
+## 檔案操作進度
 
 ### 查看大型檔案的複製與移動進度
 
@@ -155,9 +182,9 @@
 2. 此預覽版**尚未簽署**，Windows 可能顯示「未知的發行者」。在 PowerShell 執行 `Get-FileHash .\FileSkiff.exe -Algorithm SHA256`，即可與下方的雜湊值比對。
 3. 初次啟動時，可選擇啟用青嶼桌面，或將 `fileskiff` 加入使用者 PATH。之後可按側邊欄底部的「設定」或按 **F10** 調整。語言預設跟隨系統，支援繁體中文、簡體中文、英文、日文和韓文。
 
-**FileSkiff.exe 2.0.0-preview.151 的 SHA-256**
+**FileSkiff.exe 2.0.0-preview.153 的 SHA-256**
 
-`bff3a6e60598116ffe231c4ba9436079f833fa12c8ecde13d3afff8be6b1be91`
+`60145fca4f8530212a50a3a00e57858aa2c09fbc5826ba7effd15eed24380b62`
 
 ## 資料夾監看
 
@@ -308,7 +335,7 @@
 ## 與其他應用程式整合
 
 - **Win+E** 可單獨啟用，按下即可叫出青嶼。此功能需要青嶼在背景執行，從系統匣結束後會恢復 Windows 原本的行為。
-- **開啟與另存。** 「設定 → 系統整合 → 用青嶼選擇檔案」預設關閉。啟用後，青嶼可處理一般權限應用程式的標準「開啟」「另存新檔」及「選擇資料夾」視窗。確認後，選取結果會直接交給原應用程式，網頁可能立即開始上傳。覆寫確認與權限提示仍由原應用程式處理。按 **Esc** 取消，按 **F12** 切回系統視窗。自訂視窗和系統管理員權限應用程式的檔案對話方塊可能不適用。
+- **開啟與另存。** 「設定 → 系統整合 → 用青嶼選擇檔案」預設關閉。啟用後，青嶼可處理一般權限應用程式的標準「開啟」「另存新檔」及「選擇資料夾」視窗。確認後，選取結果會直接交給原應用程式，網頁可能立即開始上傳。覆寫確認與權限提示仍由原應用程式處理。有篩選條件時，按 **Esc** 先清除篩選。按 **F11** 嘗試帶著目前的資料夾回到系統視窗，按 **F12** 保留系統視窗原來的位置。自訂視窗和系統管理員權限應用程式的檔案對話方塊可能不適用。
 - **區域網路互傳。** 按一下右上角的「區域網路互傳」。兩台 Windows 電腦可直接傳送檔案。接收端先啟用接收，再核對檔案清單。Android 手機可選用 [Quicker Link](https://github.com/shuimowang/QuickerLink/releases) 或自訂的 Quicker 動作。
 - **Quicker 動作**　可透過 [青嶼動作](https://getquicker.net/Sharedaction?code=8203df46-3205-4466-a393-944edd208461) 啟動。V2 動作首次使用時會顯示檔案大小，接著下載並驗證程式。獨立版的本機搜尋和電腦間互傳均可單獨使用。
 - **隱私權**　相同 Windows 帳戶與登入工作階段中的其他本機程式可透過唯讀介面查詢目錄、分頁和選取路徑。分享記錄前請檢查是否含私人路徑。
@@ -338,7 +365,7 @@ fileskiff --query active --json
 請在 Windows x64 安裝 [Rust stable MSVC](https://rustup.rs/)、Visual Studio Build Tools 的「使用 C++ 的桌面開發」工作負載和 Windows SDK，然後在開發人員 PowerShell 執行以下命令。
 
 ```powershell
-git clone --branch v2.0.0-preview.151 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.153 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1

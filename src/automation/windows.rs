@@ -202,6 +202,12 @@ pub(crate) fn current_folder(roots: &[String]) -> Option<String> {
     })
 }
 
+/// Read only the most recently active window. An empty, unready or
+/// multi-selection there must never expose a file from an older window.
+pub(crate) fn current_selection(roots: &[String]) -> Option<Value> {
+    list(roots, true).first()?.snapshot().ok()
+}
+
 pub(crate) fn open_folders(roots: &[String]) -> Vec<String> {
     let mut folders = Vec::new();
     let mut keys = std::collections::HashSet::new();

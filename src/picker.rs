@@ -52,6 +52,7 @@ pub(crate) struct Picker {
     // Leading dots anchor the match at an extension boundary, including .tar.gz.
     suffixes: Vec<String>,
     pending: Mutex<Option<Existing>>,
+    save_places: Vec<String>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -231,10 +232,25 @@ pub(crate) fn parse(args: &[String]) -> Result<Option<Arc<Picker>>> {
         initial,
         suffixes,
         pending: Mutex::new(None),
+        save_places: take_save_places(mode),
     })))
 }
 
 impl Picker {
+    pub(crate) fn save_places(&self) -> &[String] {
+        if CLEAR_SAVE_PLACES.load(Ordering::Acquire) {
+            &[]
+        } else {
+            &self.save_places
+        }
+    }
+
+    pub(crate) fn clear_save_places(&self) {
+        if !self.save_places.is_empty() {
+            CLEAR_SAVE_PLACES.store(true, Ordering::Release);
+        }
+    }
+
     pub(crate) fn launch(&self) -> launch::Launch {
         launch::Launch {
             roots: self.initial.roots.clone(),
@@ -340,13 +356,51 @@ impl Picker {
         Ok(())
     }
 
+    // The host's suggestion is immutable. Recover its original spelling, even
+    // when Unicode case folding changes byte offsets (e.g. İ -> i + dot).
+    fn declared_suffix<'a>(&self, name: &'a str) -> Option<&'a str> {
+        let folded = name.to_lowercase();
+        let suffix = self
+            .suffixes
+            .iter()
+            .filter(|s| folded.ends_with(s.as_str()))
+            .max_by_key(|s| s.len())?;
+        let dots = suffix.matches('.').count();
+        let (start, _) = name.rmatch_indices('.').nth(dots - 1)?;
+        Some(&name[start..])
+    }
+
+    // GPUI selection ranges use UTF-8 bytes. A dotfile or an incompatible
+    // suggestion should be replaceable in one keystroke.
+    pub(crate) fn save_stem(&self, text: &str) -> std::ops::Range<usize> {
+        let Some(name) = Path::new(text)
+            .file_name()
+            .and_then(|v| v.to_str())
+            .filter(|v| text.ends_with(*v))
+        else {
+            return 0..text.len();
+        };
+        let start = text.len() - name.len();
+        let end = if self.suffixes.is_empty() {
+            Path::new(name)
+                .file_stem()
+                .and_then(|v| v.to_str())
+                .map(str::len)
+        } else {
+            self.declared_suffix(name).map(|s| name.len() - s.len())
+        };
+        start..start + end.filter(|n| *n > 0).unwrap_or(name.len())
+    }
+
     // Share one rule between the preview line and the returned path. A
     // dotfile such as ".txt" already matches "*.txt" despite extension() == None.
     pub(crate) fn save_suffix(&self, path: &Path) -> Option<&str> {
-        let ext = self.suffixes.first()?;
+        let first = self.suffixes.first()?;
         let name = path.file_name()?.to_str()?;
-        (self.mode == Mode::Save && path.extension().is_none() && !self.matches(name))
-            .then_some(ext)
+        if self.mode != Mode::Save || path.extension().is_some() || self.matches(name) {
+            return None;
+        }
+        Some(self.declared_suffix(&self.name).unwrap_or(first))
     }
 
     fn save(&self, args: &Value) -> Result<Value> {
@@ -447,11 +501,23 @@ impl Picker {
         }
         let _sources = crate::shelf::hold(args, &requested)?;
         let mut paths = Vec::with_capacity(requested.len());
-        let mut seen = HashSet::new();
+        let mut seen = std::collections::HashMap::<String, usize>::new();
+        let by_id = self.multiple && requested.len() > 1;
+        let mut identities = HashSet::new();
         for raw in requested {
             let path = absolute(&raw)?;
-            if !seen.insert(files::path_key(&path)) {
-                continue;
+            // Case-sensitive directories can contain two distinct entries
+            // whose folded keys match. Never silently drop one of them.
+            let key = files::path_key(&path);
+            if let Some(&i) = seen.get(&key) {
+                let previous: &PathBuf = &paths[i];
+                if previous == &path
+                    || files::identity::inspect(&path)
+                        .is_some_and(|id| files::identity::inspect(previous) == Some(id))
+                {
+                    continue;
+                }
+                return Err(files::ambiguous_selection());
             }
             if self.mode == Mode::Folder {
                 directory(&path)?;
@@ -466,6 +532,21 @@ impl Picker {
                     .into());
                 }
             }
+            if by_id && files::identity::local(&path) {
+                use windows_sys::Win32::Storage::FileSystem::{
+                    FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+                };
+                if let Ok(file) = files::identity::open(
+                    &path,
+                    0,
+                    FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                ) && let Some(id) = files::identity::picker_id(&file)
+                    && !identities.insert(id.fingerprint())
+                {
+                    continue;
+                }
+            }
+            seen.insert(key, paths.len());
             paths.push(path);
         }
         Ok(json!({"paths":paths}))
@@ -482,6 +563,26 @@ fn single() -> String {
 // would wait for our own exit. A missing identity must never block closing.
 static RESIDENT: OnceLock<Option<u32>> = OnceLock::new();
 static DISMISSING: AtomicBool = AtomicBool::new(false);
+static CLEAR_SAVE_PLACES: AtomicBool = AtomicBool::new(false);
+
+fn take_save_places(mode: Mode) -> Vec<String> {
+    const KEY: &str = "FILESKIFF_DIALOG_SAVE_PLACES";
+    let Ok(raw) = std::env::var(KEY) else {
+        return Vec::new();
+    };
+    // SAFETY: This binary targets Windows. Remove only our private child
+    // process variable before launching GPUI, preview workers or shell tools.
+    unsafe { std::env::remove_var(KEY) };
+    if mode != Mode::Save || handoff_pid().is_none() || !direct_dialog() || raw.len() > 12_288 {
+        return Vec::new();
+    }
+    serde_json::from_str::<Vec<String>>(&raw)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|p| p.as_bytes().get(1) == Some(&b':') && absolute(p).is_ok())
+        .take(3)
+        .collect()
+}
 
 fn handoff_pid() -> Option<u32> {
     RESIDENT.get().copied().flatten()
@@ -550,7 +651,10 @@ fn exit(body: Value, code: i32) -> ! {
     }
     write_result(body, code)
 }
-fn write_result(body: Value, code: i32) -> ! {
+fn write_result(mut body: Value, code: i32) -> ! {
+    if direct_dialog() && CLEAR_SAVE_PLACES.load(Ordering::Acquire) {
+        body["clearSavePlaces"] = true.into();
+    }
     let mut out = io::stdout().lock();
     if writeln!(out, "{body}").and_then(|_| out.flush()).is_err() {
         std::process::exit(8);
@@ -600,6 +704,20 @@ pub(crate) fn return_native() -> ! {
         3,
     )
 }
+
+/// A distinct handoff, never a file selection or a request to press OK.
+/// The resident owns the original dialog and validates the destination.
+pub(crate) fn continue_native(folder: &str, name: Option<&str>) -> ! {
+    if !direct_dialog() {
+        cancel();
+    }
+    exit(
+        json!({"ok":false,"cancelled":false,"error":"continue_in_system_dialog",
+               "paths":[],"folder":folder,"name":name}),
+        3,
+    )
+}
+
 pub(crate) fn cancel() -> ! {
     exit(
         json!({"ok":false,"cancelled":true,"error":"cancelled","paths":[]}),
@@ -845,6 +963,12 @@ mod tests {
         assert!(p.matches("a.Tar.GZ"));
         assert!(!p.matches("a.gz"));
         assert!(!p.matches("notzip"));
+        let link = dir.join("other.zip");
+        fs::hard_link(&a, &link).unwrap();
+        assert_eq!(
+            p.submit(&json!({"paths":[a,link,b]})).unwrap()["paths"],
+            json!([a, b])
+        );
         let input = json!({"paths":[a,b,a]});
         assert_eq!(p.submit(&input).unwrap()["paths"], json!([a, b]));
         assert!(p.submit(&json!({"paths":[a,c]})).is_err());
@@ -926,6 +1050,80 @@ mod tests {
             picker(&["--save-file", "--filter", "*.tar.gz"]).save_suffix(Path::new("base")),
             Some(".tar.gz")
         );
+    }
+
+    #[test]
+    fn save_stem_and_result_keep_the_longest_legal_suggested_suffix() {
+        let dir = tempfile::tempdir().unwrap();
+        let other = dir.path().join("另一个目录");
+        fs::create_dir(&other).unwrap();
+        for (stem, suffix, filter) in [
+            ("旅行照片", ".jpg", "*.png;*.jpg"),
+            ("旅行资料", ".7z", "*.zip;*.7z"),
+            ("旅行资料", ".tar.gz", "*.zip;*.tar.gz"),
+            ("资料 🧳.v2", ".TAR.Gz", "*.gz;*.tar.gz;*.zip"),
+            ("长名字", ".İ", "*.txt;*.i\u{307}"),
+        ] {
+            let name = format!("{stem}{suffix}");
+            let p = picker(&["--save-file", "--filter", filter, "--name", &name]);
+            assert_eq!(&name[p.save_stem(&name)], stem);
+            let absolute = other.join(&name);
+            let absolute = absolute.to_str().unwrap();
+            assert_eq!(&absolute[p.save_stem(absolute)], stem);
+            assert_eq!(p.save_suffix(Path::new("111")), Some(suffix));
+            let target = other.join(format!("111{suffix}"));
+            for args in [
+                json!({"directory":other, "name":"111"}),
+                json!({"paths":[other.join("111")]}),
+                json!({"paths":[target]}),
+            ] {
+                assert_eq!(p.submit(&args).unwrap()["paths"], json!([target]));
+            }
+            assert!(!target.exists());
+        }
+    }
+
+    #[test]
+    fn save_explicit_extension_wins_and_confirmation_tracks_the_actual_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = picker(&[
+            "--save-file",
+            "--name",
+            "原图.jpg",
+            "--filter",
+            "*.png;*.jpg",
+        ]);
+        let jpg = dir.path().join("111.jpg");
+        let png = dir.path().join("111.png");
+        fs::write(&jpg, b"jpg").unwrap();
+        fs::write(&png, b"png").unwrap();
+        let implicit = json!({"paths":[dir.path().join("111")],"overwrite":true});
+        let explicit = json!({"paths":[png],"overwrite":true});
+        assert_eq!(p.submit(&implicit).unwrap()["confirmOverwrite"], json!(jpg));
+        assert_eq!(p.submit(&explicit).unwrap()["confirmOverwrite"], json!(png));
+        assert_eq!(p.submit(&explicit).unwrap()["paths"], json!([png]));
+        assert_eq!(p.submit(&implicit).unwrap()["confirmOverwrite"], json!(jpg));
+        assert_eq!(p.submit(&implicit).unwrap()["paths"], json!([jpg]));
+        assert_eq!(fs::read(&jpg).unwrap(), b"jpg");
+        assert_eq!(fs::read(&png).unwrap(), b"png");
+        assert!(
+            p.submit(&json!({"paths":[dir.path().join("111.exe")]}))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn save_stem_respects_dotfiles_unrestricted_names_and_changed_filter() {
+        let p = picker(&["--save-file", "--name", "photo.jpg", "--filter", "*.png"]);
+        assert_eq!(p.save_stem("photo.jpg"), 0..9);
+        assert_eq!(p.save_suffix(Path::new("111")), Some(".png"));
+        assert_eq!(p.save_stem(".png"), 0..4);
+        let all = picker(&["--save-file", "--name", "photo.jpg", "--filter", "*.*"]);
+        assert_eq!(all.save_stem("photo.jpg"), 0..5);
+        assert_eq!(all.save_stem(".gitignore"), 0..10);
+        assert_eq!(all.save_suffix(Path::new("README")), None);
+        let open = picker(&["--pick-file", "--name", "photo.jpg", "--filter", "*.jpg"]);
+        assert_eq!(open.save_suffix(Path::new("111")), None);
     }
 
     #[test]

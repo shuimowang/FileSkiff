@@ -195,21 +195,20 @@ fn list(
     let file = std::fs::metadata(&path).map_err(address_error)?.is_file();
     let mut reveal = vec![];
     let folder = if file {
-        if mode == Mode::Folder {
-            return Err(t("请选择文件夹。", "Choose a folder.").into());
+        if mode != Mode::Folder {
+            let name = path
+                .file_name()
+                .and_then(|s| s.to_str())
+                .ok_or_else(invalid)?;
+            if picker.is_some_and(|p| !p.matches(name)) {
+                return Err(t(
+                    "文件类型不符合当前筛选条件。",
+                    "The file type does not match the current filter.",
+                )
+                .into());
+            }
+            reveal.push(path.to_str().ok_or_else(invalid)?.to_string());
         }
-        let name = path
-            .file_name()
-            .and_then(|s| s.to_str())
-            .ok_or_else(invalid)?;
-        if picker.is_some_and(|p| !p.matches(name)) {
-            return Err(t(
-                "文件类型不符合当前筛选条件。",
-                "The file type does not match the current filter.",
-            )
-            .into());
-        }
-        reveal.push(path.to_str().ok_or_else(invalid)?.to_string());
         path.parent().ok_or_else(invalid)?
     } else {
         path.as_path()

@@ -533,8 +533,32 @@ fn bindings() -> Vec<Binding> {
     add(
         Scope::Picker,
         picker,
-        t("使用系统窗口", "Use system dialog"),
+        t("取用青屿已选文件", "Use the file selected in FileSkiff"),
+        &["F8"],
+    );
+    add(
+        Scope::Picker,
+        picker,
+        t("在系统窗口继续此目录", "Continue here in Windows"),
+        &["F11"],
+    );
+    add(
+        Scope::Picker,
+        picker,
+        t("在系统窗口继续", "Continue in Windows"),
         &["F12"],
+    );
+    add(
+        Scope::Picker,
+        picker,
+        t("加入本次已选", "Add to this selection"),
+        &["Alt+A"],
+    );
+    add(
+        Scope::Picker,
+        picker,
+        t("查看本次已选", "Review this selection"),
+        &["Alt+B"],
     );
     add(Scope::Picker, picker, t("取消", "Cancel"), &["Esc"]);
     let order = [tabs, nav, layout, file, review, bin, picker];

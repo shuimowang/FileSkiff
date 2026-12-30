@@ -473,8 +473,8 @@ impl SystemSettings {
         let keys = t("在文件窗口中使用快捷键", "Use shortcuts in file dialogs");
         let auto_hint = if state["dialogAuto"] == true {
             t(
-                "点「取消」结束本次选择。按 F12 或点「使用系统窗口」可切回 Windows。",
-                "Cancel ends the selection. Press F12 or choose “Use system dialog” to switch back to Windows.",
+                "点「取消」结束本次选择。按 F12 或点「在系统窗口继续」可切回 Windows。",
+                "Cancel ends the selection. Press F12 or choose “Continue in Windows” to switch back to Windows.",
             )
         } else {
             t(
@@ -486,8 +486,8 @@ impl SystemSettings {
             crate::native_picker::keys::label(cx, crate::native_picker::keys::Scope::Picker, "F12");
         let auto_hint = if back.is_empty() {
             let switch = t(
-                "点「使用系统窗口」可切回 Windows。",
-                "Choose “Use system dialog” to switch back to Windows.",
+                "点「在系统窗口继续」可切回 Windows。",
+                "Choose “Continue in Windows” to switch back to Windows.",
             );
             if state["dialogAuto"] == true {
                 switch.to_string()

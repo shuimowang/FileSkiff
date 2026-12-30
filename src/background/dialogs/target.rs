@@ -52,6 +52,94 @@ pub(super) struct PickOptions<'a> {
     pub filter: Option<&'a str>,
 }
 
+/// F11 navigates the original dialog. The address bar is asynchronous:
+/// send the request once, then read its breadcrumb on later resident ticks.
+/// No confirming or cancelling button is involved.
+#[derive(Debug, PartialEq)]
+pub(super) struct Continuation {
+    folder: String,
+    name: Option<String>,
+    navigating: bool,
+}
+
+impl Continuation {
+    pub(super) fn new(kind: Kind, folder: &str, name: Option<&str>) -> Option<Self> {
+        // Match pick_options' drive paths. Shell address bars may expand
+        // environment tokens or interpret device paths as commands.
+        if folder.as_bytes().get(1) != Some(&b':') || folder.matches('%').count() > 1 {
+            return None;
+        }
+        let path = crate::picker::absolute(folder).ok()?;
+        if !path.is_dir() {
+            return None;
+        }
+        if let Some(name) = name {
+            if kind != Kind::Save || name.trim() != name {
+                return None;
+            }
+            crate::files::child_path(&path, name).ok()?;
+        }
+        Some(Self {
+            folder: path.to_str()?.to_owned(),
+            name: name.map(str::to_owned),
+            navigating: false,
+        })
+    }
+
+    // true keeps the existing veil for another bounded tick. Any mismatch,
+    // expiry or loss of activation releases it without touching another HWND.
+    pub(super) fn waiting(
+        &mut self,
+        before: &Snapshot,
+        config: &Config,
+        fresh: impl Fn() -> bool,
+        caller: Option<Identity>,
+    ) -> bool {
+        let target = before.target;
+        let matches_owner = || (target.owner == 0 || caller.is_some()) && target.caller() == caller;
+        if !fresh() || !target.active() || !matches_owner() {
+            return false;
+        }
+        let Some(current) = target.snapshot(config) else {
+            return false;
+        };
+        if (!self.navigating && current != *before)
+            || current.filter_caption != before.filter_caption
+            || !fresh()
+        {
+            return false;
+        }
+        let arrived = current.folder.as_deref().is_some_and(|path| {
+            crate::files::path_key(Path::new(path))
+                == crate::files::path_key(Path::new(&self.folder))
+        });
+        if !arrived {
+            if self.navigating {
+                return current.folder.is_none() || current.folder == before.folder;
+            }
+            self.navigating = true;
+            return target.navigate(&self.folder).is_some();
+        }
+        if let Some(name) = self.name.as_deref()
+            && current.text == before.text
+            && current.text != name
+            && current.filter.as_deref().is_none_or(|filter| {
+                let lower = name.to_lowercase();
+                filter
+                    .split(';')
+                    .any(|mask| lower.ends_with(mask.trim_start_matches('*')))
+            })
+            && matches_owner()
+            && fresh()
+        {
+            // fill reads back the edit. Even on failure leave it to the
+            // user and host dialog to decide what to do next.
+            target.fill(name);
+        }
+        false
+    }
+}
+
 impl Snapshot {
     // Keep a virtual location, an unsupported mask, or a quoted group of
     // files in the original dialog. None of them means "use the Desktop".
@@ -392,6 +480,16 @@ pub(super) struct Identity {
 }
 
 impl Identity {
+    #[cfg(test)]
+    pub(super) fn fixture(hwnd: isize) -> Self {
+        Self {
+            hwnd,
+            pid: 101,
+            tid: 202,
+            created: 303,
+        }
+    }
+
     // A brokered file dialog (e.g. Chrome) can belong to another process.
     // Pin the actual owner, never a process name or whichever browser is open.
     pub(super) fn capture(hwnd: HWND) -> Option<Self> {
@@ -710,6 +808,9 @@ impl Target {
             || !self.active()
             || !fresh()
         {
+            return false;
+        }
+        if self.kind == Kind::Save && caller.is_some() && self.caller() != caller {
             return false;
         }
         let focus = caller.and_then(|owner| super::focus::prepare(self, owner));

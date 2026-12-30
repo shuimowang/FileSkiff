@@ -132,6 +132,7 @@ fn accepts(picker: Option<&Picker>, dir: bool, name: &str) -> bool {
     dir || picker.is_none_or(|p| p.matches(name))
 }
 
+#[cfg(test)]
 pub(super) fn list(
     path: &str,
     picker: Option<&Picker>,
@@ -218,6 +219,18 @@ fn verified_aliases(
     Ok(aliases)
 }
 
+fn disk_row(e: files::DiskEntry) -> Row {
+    Row {
+        name: e.name,
+        path: e.path,
+        dir: e.is_dir,
+        bytes: e.size.unwrap_or_default(),
+        size_known: e.size.is_some(),
+        modified: ModifiedTime(e.write_ticks),
+        shelf: None,
+    }
+}
+
 pub(super) fn list_files(
     path: &str,
     picker: Option<&Picker>,
@@ -236,19 +249,7 @@ pub(super) fn list_files(
         |dir, name, path| accepts(picker, dir, name) && !files::staging::writing(path),
         &cancelled,
     )?;
-    let rows: Vec<_> = listing
-        .entries
-        .into_iter()
-        .map(|e| Row {
-            name: e.name,
-            path: e.path,
-            dir: e.is_dir,
-            bytes: e.size.unwrap_or_default(),
-            size_known: e.size.is_some(),
-            modified: ModifiedTime(e.write_ticks),
-            shelf: None,
-        })
-        .collect();
+    let rows: Vec<_> = listing.entries.into_iter().map(disk_row).collect();
     let aliases = verified_aliases(&rows, revealed, cancelled)?;
     Ok(Listing {
         rows,
@@ -357,8 +358,7 @@ pub(super) fn downloads(_storage: &Path, roots: &[String]) -> Option<String> {
                     .map(|p| Path::new(p).join("Downloads"))
                     .find(|p| p.is_dir())
                     .and_then(|p| p.into_os_string().into_string().ok())
-            })
-            .or_else(|| roots.first().cloned());
+            });
     }
     files::locations()
         .into_iter()
@@ -366,12 +366,109 @@ pub(super) fn downloads(_storage: &Path, roots: &[String]) -> Option<String> {
         .map(|p| p.path)
 }
 
-pub(super) fn sources(
+fn incomplete_download(name: &str) -> bool {
+    name.starts_with("~$")
+        || name.rsplit_once('.').is_some_and(|(stem, ext)| {
+            [
+                "crdownload",
+                "opdownload",
+                "part",
+                "partial",
+                "tmp",
+                "download",
+                "downloading",
+                "td",
+                "filepart",
+                "aria2",
+                "!ut",
+                "!qb",
+            ]
+            .iter()
+            .any(|suffix| ext.eq_ignore_ascii_case(suffix))
+                || (ext.eq_ignore_ascii_case("cfg")
+                    && stem
+                        .rsplit_once('.')
+                        .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("td")))
+        })
+}
+
+// Only on explicit navigation. The picker uses the user's Windows Downloads
+// known folder (or the isolated fixture), never a browser history database.
+// Keep natural order here so the user can later switch back to Name. The
+// picker enters this source with Date modified descending.
+fn downloaded_files(
+    dir: &str,
+    roots: &[String],
+    picker: Option<&Picker>,
+    hidden: bool,
+    protected: bool,
+    cancelled: impl Fn() -> bool,
+) -> Result<Vec<Row>, String> {
+    if !in_scope(dir, roots) {
+        return Ok(Vec::new());
+    }
+    if !roots.is_empty() {
+        let actual = std::fs::canonicalize(dir).map_err(|e| e.to_string())?;
+        if !in_scope(&crate::clean_path(&actual), roots) {
+            return Ok(Vec::new());
+        }
+    }
+    // aria2 allocates the final name while the .aria2 control file still
+    // exists. Keep this check independent of the caller's extension mask.
+    let pending = std::cell::RefCell::new(HashSet::<String>::new());
+    let list = files::list_until(
+        dir,
+        hidden,
+        protected,
+        &HashSet::new(),
+        |is_dir, name, path| {
+            if is_dir {
+                return false;
+            }
+            if let Some((base, ext)) = name.rsplit_once('.')
+                && ext.eq_ignore_ascii_case("aria2")
+            {
+                pending.borrow_mut().insert(base.to_lowercase());
+                return false;
+            }
+            !incomplete_download(name)
+                && accepts(picker, false, name)
+                && !files::staging::writing(path)
+        },
+        &cancelled,
+    )?;
+    let pending = pending.into_inner();
+    if cancelled() {
+        return Err(String::new());
+    }
+    Ok(list
+        .entries
+        .into_iter()
+        .filter(|item| pending.is_empty() || !pending.contains(&item.name.to_lowercase()))
+        .map(disk_row)
+        .collect())
+}
+
+#[cfg(test)]
+fn sources(
     kind: &str,
     storage: &Path,
     roots: &[String],
     picker: Option<&Picker>,
 ) -> Result<Vec<Row>, String> {
+    sources_until(kind, storage, roots, picker, || false)
+}
+
+pub(super) fn sources_until(
+    kind: &str,
+    storage: &Path,
+    roots: &[String],
+    picker: Option<&Picker>,
+    cancelled: impl Fn() -> bool,
+) -> Result<Vec<Row>, String> {
+    if cancelled() {
+        return Err(String::new());
+    }
     match kind {
         "tabs" => Ok(automation::open_folders(roots)
             .into_iter()
@@ -389,10 +486,14 @@ pub(super) fn sources(
             let Some(dir) = downloads(storage, roots) else {
                 return Ok(Vec::new());
             };
-            list(
+            let hidden = state["prefs"]["showHidden"] == true;
+            downloaded_files(
                 &dir,
+                roots,
                 picker,
-                state["prefs"]["showHidden"].as_bool().unwrap_or(false),
+                hidden,
+                hidden && state["prefs"]["showProtected"] == true,
+                cancelled,
             )
         }
         "shelf" | "recent" => {
@@ -693,6 +794,75 @@ mod tests {
         assert_eq!(recent[0].path, files[0].path);
         assert!(recent[0].modified.is_empty());
         assert!(sources("unknown", storage, &paths, None).is_err());
+    }
+
+    #[test]
+    fn downloads_are_local_to_the_known_folder_and_exclude_transient_entries() {
+        let tmp = tempdir().unwrap();
+        let storage = tmp.path();
+        let roots = vec![storage.to_str().unwrap().to_owned()];
+        let zip = picker(&["--pick-file", "--filter", "*.zip"]);
+        fs::write(storage.join("outside.zip"), b"x").unwrap();
+        assert!(
+            sources("downloads", storage, &roots, Some(&zip))
+                .unwrap()
+                .is_empty()
+        );
+
+        let dir = storage.join("Downloads");
+        fs::create_dir_all(dir.join("sub")).unwrap();
+        fs::write(dir.join("sub").join("inside.zip"), b"x").unwrap();
+        for name in [
+            "ready.zip",
+            "complete.7z",
+            "x.CrDownload",
+            "x.PART",
+            "x.td.cfg",
+            "x.!qB",
+            "x.downloading",
+            "other.zip",
+            "other.zip.ARIA2",
+            "~$hidden.zip",
+        ] {
+            fs::write(dir.join(name), b"test").unwrap();
+        }
+        let rows = sources("downloads", storage, &roots, Some(&zip)).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].name, "ready.zip");
+        assert_eq!(rows[0].bytes, 4);
+        assert!(!rows[0].modified.is_empty());
+        assert_eq!(
+            sources("downloads", storage, &roots, None).unwrap().len(),
+            2
+        );
+        fs::remove_file(dir.join("other.zip.ARIA2")).unwrap();
+        assert_eq!(
+            sources("downloads", storage, &roots, Some(&zip))
+                .unwrap()
+                .len(),
+            2
+        );
+
+        let n = std::cell::Cell::new(0);
+        assert!(
+            sources_until("downloads", storage, &roots, None, || {
+                n.set(n.get() + 1);
+                n.get() > 3
+            })
+            .is_err()
+        );
+        assert!(
+            downloaded_files(
+                storage.to_str().unwrap(),
+                &[dir.to_str().unwrap().to_owned()],
+                None,
+                false,
+                false,
+                || false
+            )
+            .unwrap()
+            .is_empty()
+        );
     }
 
     #[test]

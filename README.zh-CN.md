@@ -2,11 +2,38 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[下载 FileSkiff.exe · Windows x64 · 29.54 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.151/FileSkiff.exe) · [2.0.0-preview.151 发布说明](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.151) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.151/SHA256SUMS.txt)
+[下载 FileSkiff.exe · Windows x64 · 29.77 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.153/FileSkiff.exe) · [2.0.0-preview.153 发布说明](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.153) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.153/SHA256SUMS.txt)
 
 青屿把文件搜索、预览和整理放在同一个 Windows 窗口里。按 **Ctrl+F** 找文件，按 **空格** 看内容，用 **F3** 把散落在不同目录的项目放到暂存栏，最后选好目标文件夹再一起复制。
 
-## 本次更新 · 2.0.0-preview.151
+## 本次更新 · 2.0.0-preview.153
+
+### 从多个目录挑选文件
+
+刚在青屿里选好一个 ZIP？打开文件选择器，顶部的「青屿已选」会显示主窗口活动栏中符合格式的单个本地文件。核对目录和大小后，按 **F8** 填入路径，再按 **Enter** 确认。双击候选可直接确认。
+
+要从不同目录收集文件，可在 EXE 所在目录打开 PowerShell，启动独立多选窗口。
+
+```powershell
+.\FileSkiff.exe --pick-file --multiple --json
+```
+
+1. 从普通目录、「暂存」或「最近下载」选择文件，按 **Alt+A** 加入本次清单。「最近下载」按修改时间从新到旧列出下载目录里的文件。
+2. 切换目录继续添加。按 **Alt+B** 展开「本次已选」，核对路径、定位原文件或移除单项。焦点在列表时，按 **Ctrl+Z** 撤销清单操作。
+3. 点「打开清单」以 JSON 返回路径。如果还有刚选中的文件，点「加入并打开」一起交付。关窗后清单自动清除，原文件和暂存内容保持不变。
+
+本次清单支持本机 NTFS、ReFS 上的普通文件。不同目录里的同名文件分别保留，指向同一文件的硬链接只计一次。
+
+**接管其他应用的文件框时，青屿一次只交付一项。** 需要多选时，按 **F11** 尝试在系统窗口继续浏览当前目录，或按 **F12** 回到系统窗口原来的位置。
+
+### 查找、预览和另存为
+
+- 当前目录筛选无结果时，按 **Ctrl+F** 用原词和相同的文件类型限制继续全盘搜索。按 **Esc** 返回原筛选。
+- 可以把文件拖入列表，也可以点「名称」旁的图标切换缩略图。按 **空格** 预览图片和视频，用 **← / →** 连续查看，原选区不变。
+- 另存为默认选中文件名主干，改名可保留 `.tar.gz` 等匹配的后缀。接管另存为窗口时，按调用窗口和文件类型分别记住本次会话中最近选过的至多三个目录，可随时清除。
+- 选择文件夹时，粘贴文件路径会先进入其所在目录，确认后才返回目录。
+
+## 文件操作进度
 
 ### 看大文件复制和移动进度
 
@@ -155,9 +182,9 @@
 2. 此预览版未签名，Windows 可能提示「未知发布者」。可用 PowerShell 运行 `Get-FileHash .\FileSkiff.exe -Algorithm SHA256`，与下方校验值核对。
 3. 首次向导可选择启用青屿桌面、将 `fileskiff` 加入用户 PATH。也可以先跳过，之后点侧栏底部的「设置」或按 **F10**。语言默认跟随系统，支持简体中文、繁体中文、英语、日语和韩语。
 
-**2.0.0-preview.151 · SHA-256**
+**2.0.0-preview.153 · SHA-256**
 
-`bff3a6e60598116ffe231c4ba9436079f833fa12c8ecde13d3afff8be6b1be91`
+`60145fca4f8530212a50a3a00e57858aa2c09fbc5826ba7effd15eed24380b62`
 
 ## 文件夹监控
 
@@ -308,7 +335,7 @@
 ## 与其他应用协作
 
 - **Win+E** 可单独启用，按下即可唤出青屿。此功能需要青屿在后台运行，从托盘退出后会恢复 Windows 原有行为。
-- **打开和保存。** 「设置 → 系统集成 → 用青屿选择文件」默认关闭。开启后，青屿可处理普通权限应用的标准「打开」「另存为」和「选择文件夹」窗口。确认后选择会直接交给原应用，网页可能立即开始上传。原应用仍负责覆盖确认和权限提示。按 **Esc** 取消，**F12** 切回系统文件框。自定义窗口和管理员应用的文件框可能不适用。
+- **打开和保存。** 「设置 → 系统集成 → 用青屿选择文件」默认关闭。开启后，青屿可处理普通权限应用的标准「打开」「另存为」和「选择文件夹」窗口。确认后选择会直接交给原应用，网页可能立即开始上传。原应用仍负责覆盖确认和权限提示。有筛选时按 **Esc** 先清除筛选。**F11** 尝试带当前目录回到系统文件框，**F12** 保留系统窗口原来的位置。自定义窗口和管理员应用的文件框可能不适用。
 - **局域网互传。** 点击右上角的「局域网互传」。两台 Windows 电脑可直接收发，接收端先开启接收，再核对文件清单。Android 手机可选用 [Quicker Link](https://github.com/shuimowang/QuickerLink/releases)，或在「局域网互传」中配置自定义 Quicker 收发动作。
 - **可选的 Quicker 接入**　可通过 [青屿动作](https://getquicker.net/Sharedaction?code=8203df46-3205-4466-a393-944edd208461) 启动。V2 动作首次运行时会提示文件大小，随后下载并校验程序。独立版可单独使用，电脑间互传和本机搜索均不要求安装 Quicker。
 - **本机信息**　同一 Windows 用户和登录会话中的本机程序可以通过只读接口获取青屿窗口的目录、标签页及选区路径。分享日志前请检查是否包含私人路径。
@@ -338,7 +365,7 @@ fileskiff --query active --json
 在 Windows x64 安装 [Rust stable MSVC](https://rustup.rs/)、Visual Studio Build Tools 的「使用 C++ 的桌面开发」工作负载及 Windows SDK，在开发者 PowerShell 中运行以下命令。
 
 ```powershell
-git clone --branch v2.0.0-preview.151 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.153 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1

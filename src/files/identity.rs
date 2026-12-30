@@ -35,12 +35,17 @@ impl Identity {
 }
 
 pub(crate) fn identify(file: &File) -> Option<Identity> {
+    read_id(file, false)
+}
+
+fn read_id(file: &File, allow_aliases: bool) -> Option<Identity> {
     let mut basic = BY_HANDLE_FILE_INFORMATION::default();
     let mut info = FILE_ID_INFO::default();
     let handle = file.as_raw_handle();
     if unsafe { GetFileInformationByHandle(handle, &mut basic) } == 0
         || basic.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0
-        || basic.nNumberOfLinks != 1
+        || basic.nNumberOfLinks == 0
+        || (!allow_aliases && basic.nNumberOfLinks != 1)
         || unsafe {
             GetFileInformationByHandleEx(
                 handle,
@@ -100,6 +105,16 @@ pub(crate) fn canonical(path: &Path) -> Option<PathBuf> {
 }
 
 pub(crate) fn stable(file: &File) -> Option<Identity> {
+    stable_id(file, false)
+}
+
+/// Read-only selection may coalesce hard links. Never authorize a write,
+/// move or delete with this identity.
+pub(crate) fn picker_id(file: &File) -> Option<Identity> {
+    stable_id(file, true)
+}
+
+fn stable_id(file: &File, allow_aliases: bool) -> Option<Identity> {
     // Avoid volumes whose file IDs are derived from directory slots.
     let mut fs_name = [0u16; 32];
     if unsafe {
@@ -121,7 +136,7 @@ pub(crate) fn stable(file: &File) -> Option<Identity> {
     if !matches!(fs_name.as_str(), "NTFS" | "ReFS") {
         return None;
     }
-    identify(file)
+    read_id(file, allow_aliases)
 }
 
 // Unlike the displayed last-write time, the file system change time also

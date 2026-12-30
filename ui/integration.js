@@ -277,8 +277,8 @@
       if (!live) return;
       auto.setAttribute('aria-checked', String(!!live.dialogAuto));
       policy.textContent = live.dialogAuto
-        ? t('点「取消」结束本次选择。按 F12 或点「使用系统窗口」可切回 Windows。',
-          'Cancel ends the selection. Press F12 or choose “Use system dialog” to switch back to Windows.')
+        ? t('点「取消」结束本次选择。按 F12 或点「在系统窗口继续」可切回 Windows。',
+          'Cancel ends the selection. Press F12 or choose “Continue in Windows” to switch back to Windows.')
         : t('先显示 Windows 窗口。按 Ctrl+Shift+O 唤起青屿，按 F12 切回。',
           'Windows opens first. Press Ctrl+Shift+O to use FileSkiff and F12 to switch back.');
       keys.setAttribute('aria-checked', String(live.dialogKeys));

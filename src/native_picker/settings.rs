@@ -22,6 +22,7 @@ mod welcome;
 pub(super) struct Options {
     pub(super) shortcuts: keys::Keymap,
     pub(super) extensions: bool,
+    pub(super) picker_selection: bool,
     pub(super) protected: bool,
     pub(super) tips: bool,
     pub(super) hidden: bool,
@@ -37,6 +38,7 @@ impl Options {
         Self {
             shortcuts: keys::Keymap::read(&p["shortcuts"]),
             extensions: p["showExtensions"] != false,
+            picker_selection: p["pickerSelection"] != false,
             tips: p["showTips"] != false,
             protected: p["showProtected"] == true,
             hidden: p["showHidden"] == true,
@@ -531,6 +533,14 @@ impl Settings {
                             "在原生窗口中，程序、脚本和快捷方式等仍会显示后缀。",
                             "The native window keeps suffixes for programs, scripts and shortcuts.",
                         ),
+                        p,
+                        cx,
+                    ))
+                    .child(self.switch(
+                        "pickerSelection",
+                        o.picker_selection,
+                        t("在文件选择器中显示「青屿已选」", "Show the FileSkiff selection in the file picker"),
+                        t("仅提示主窗口活动栏选中的单个文件，确认后才提交。", "Suggest one file from the active pane. Nothing is sent until you confirm."),
                         p,
                         cx,
                     ))

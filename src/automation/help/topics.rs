@@ -320,14 +320,17 @@ pub(super) fn groups() -> Vec<Group> {
                         "fileskiff --pick-file --filter \"*.png;*.jpg;*.jpeg\" --multiple --json",
                     ],
                     result: t(
-                        "用分号分隔 *.扩展名，忽略大小写。另存时省略扩展名会补上第一项。*.* 允许所有文件。",
-                        "Separate extension patterns with semicolons. Matching ignores case. Saving without an extension adds the first one. *.* allows all files.",
+                        "用分号分隔 *.扩展名，忽略大小写。另存时若省略扩展名，优先沿用原建议名中匹配的最长后缀，否则补上第一项。*.* 允许所有文件。",
+                        "Separate patterns with semicolons. Matching ignores case. If you omit the extension on save, FileSkiff keeps the longest matching suffix from the suggested name or uses the first pattern. *.* allows all files.",
                     ),
                 },
                 Topic {
                     name: "name",
                     args: t("<文件名>", "<filename>"),
-                    summary: t("预填打开或保存的文件名", "Suggest a file name when opening or saving"),
+                    summary: t(
+                        "预填打开或保存的文件名",
+                        "Suggest a file name when opening or saving",
+                    ),
                     aliases: &[],
                     pairs: &["--pick-file", "--save-file", "--filter", "--initial-dir"],
                     conflicts: &["--pick-folder"],

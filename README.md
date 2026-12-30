@@ -2,11 +2,38 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[Download FileSkiff.exe · Windows x64 · 29.54 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.151/FileSkiff.exe) · [2.0.0-preview.151 release notes](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.151) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.151/SHA256SUMS.txt)
+[Download FileSkiff.exe · Windows x64 · 29.77 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.153/FileSkiff.exe) · [2.0.0-preview.153 release notes](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.153) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.153/SHA256SUMS.txt)
 
 FileSkiff is a Windows file manager built with Rust and GPUI. Find a file with **Ctrl+F**, press **Space** to check its contents, then drag it onto the **F3** shelf. Collect files from several folders before choosing where to copy them.
 
-## What’s new in 2.0.0-preview.151
+## What’s new in 2.0.0-preview.153
+
+### Pick files from several folders
+
+Already selected a ZIP in FileSkiff? In the Open dialog, **FileSkiff selection** shows one matching local file from the active pane. Check its folder and size, then press **F8** to fill in the path and **Enter** to confirm. A double-click confirms immediately.
+
+To collect files across folders, start the standalone picker in PowerShell from the folder containing the EXE.
+
+```powershell
+.\FileSkiff.exe --pick-file --multiple --json
+```
+
+1. Select files in a folder, on the **Shelf** or in **Recent downloads**. Press **Alt+A** to add them to this selection. Recent downloads lists files in your Downloads folder by modification time, newest first.
+2. Switch folders and repeat. Press **Alt+B** to review paths, locate an original or remove an item. With the list focused, press **Ctrl+Z** to undo a change.
+3. Choose **Open selection** to return the paths as JSON, or **Add and open** to include the current selection too. The list lasts only until the dialog closes. It leaves the Shelf and original files untouched.
+
+The list supports regular files on local NTFS and ReFS volumes. It keeps distinct files with the same name and counts hard links to the same file once.
+
+**When another app opens the dialog**, FileSkiff hands back one item. For multiple files, press **F11** to ask Windows to continue in the current folder or **F12** to return to the original location.
+
+### Find, preview and save
+
+- If filtering finds nothing, press **Ctrl+F** to search all drives with the same text and file type. **Esc** returns to the folder filter.
+- Drop files into the list, or switch to thumbnails beside **Name**. Press **Space** to preview images and videos, then **← / →** to browse without changing the selection.
+- Save As selects the stem so renaming keeps a matching extension such as `.tar.gz`. For supported app dialogs, FileSkiff remembers up to three folders per window and file type during this session. You can clear them.
+- In the folder picker, paste a file path to visit its parent, then confirm the folder.
+
+## File operation progress
 
 ### Follow a large copy or move
 
@@ -155,9 +182,9 @@ To browse an archive on double-click, choose FileSkiff for its format in **Windo
 2. This preview build is **unsigned**. Windows may identify the publisher as unknown. Run `Get-FileHash .\FileSkiff.exe -Algorithm SHA256` in PowerShell and compare the result with the checksum below.
 3. The first-run wizard offers FileSkiff Desktop and a `fileskiff` command on your user PATH. Both are optional. Open Settings at the bottom of the sidebar or press **F10** to revisit them. The interface follows Windows by default and supports English, Simplified Chinese, Traditional Chinese, Japanese and Korean.
 
-**SHA-256 for FileSkiff.exe · 2.0.0-preview.151**
+**SHA-256 for FileSkiff.exe · 2.0.0-preview.153**
 
-`bff3a6e60598116ffe231c4ba9436079f833fa12c8ecde13d3afff8be6b1be91`
+`60145fca4f8530212a50a3a00e57858aa2c09fbc5826ba7effd15eed24380b62`
 
 ## Folder monitoring
 
@@ -308,7 +335,7 @@ Mapped folders show real files. Closing a tab removes its mapping. Renaming or d
 ## Working with other apps
 
 - **Win+E** can bring up FileSkiff while it runs in the background. Enable it separately. Quitting FileSkiff from the tray restores the Windows shortcut.
-- **Open and Save dialogs.** Turn on **Settings → Integration → Choose with FileSkiff** to use FileSkiff for supported Open, Save As and Select Folder dialogs in apps running with standard permissions. This option is off by default. Confirming sends the selection directly to the calling app. A website may start uploading immediately. The app still handles overwrite and permission prompts. **Esc** cancels and **F12** returns to the Windows dialog. Custom and elevated dialogs may not work.
+- **Open and Save dialogs.** Turn on **Settings → Integration → Choose with FileSkiff** to use FileSkiff for supported Open, Save As and Select Folder dialogs in apps running with standard permissions. This option is off by default. Confirming sends the selection directly to the calling app. A website may start uploading immediately. The app still handles overwrite and permission prompts. Press **Esc** to cancel after clearing any active filter. **F11** requests the current folder in Windows and **F12** restores the original dialog at its initial location. Custom and elevated dialogs may not work.
 - **LAN transfers.** Choose **LAN transfer** at the top right. For PC-to-PC transfers, start receiving on the destination PC and review the incoming files before accepting. Android transfers can use [Quicker Link](https://github.com/shuimowang/QuickerLink/releases) or your own Quicker actions.
 - **Quicker.** The optional [FileSkiff action](https://getquicker.net/Sharedaction?code=8203df46-3205-4466-a393-944edd208461) shows the download size on first use in Quicker V2, then downloads and verifies the executable.
 - **Privacy.** Local apps running under the same Windows account and sign-in session can query folder paths, tabs and selections through the read-only window interface. Check for private paths before sharing logs.
@@ -338,7 +365,7 @@ Closing the last window leaves FileSkiff in the tray so monitoring can continue.
 On Windows x64, install [stable Rust with the MSVC toolchain](https://rustup.rs/), the Visual Studio Build Tools **Desktop development with C++** workload and the Windows SDK. Run these commands in Developer PowerShell.
 
 ```powershell
-git clone --branch v2.0.0-preview.151 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.153 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1

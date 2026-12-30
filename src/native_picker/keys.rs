@@ -131,7 +131,11 @@ const SLOTS: &[(Scope, &str, &[&str])] = &[
     ),
     (Bin, "bin", &["Ctrl+C", "Delete", "Backspace"]),
     (Shelf, "shelf", &["Delete"]),
-    (Picker, "picker", &["Alt+N", "F12"]),
+    (
+        Picker,
+        "picker",
+        &["Alt+N", "Alt+A", "Alt+B", "F8", "F11", "F12"],
+    ),
 ];
 
 fn slots() -> impl Iterator<Item = (Scope, &'static str)> {
@@ -413,6 +417,10 @@ impl Keymap {
         // and leave just the new command unassigned. Explicit conflicts
         // still go through the validation below.
         for (scope, original) in [
+            (Picker, "Alt+A"),
+            (Picker, "Alt+B"),
+            (Picker, "F8"),
+            (Picker, "F11"),
             (Main, "Ctrl+Shift+Enter"),
             (Main, "Ctrl+Shift+P"),
             (Main, "Ctrl+Space"),
@@ -825,6 +833,16 @@ mod tests {
         assert_eq!(press(&map, Main, "F1").as_deref(), Some("Ctrl+W"));
         let saved = Keymap::read(&map.value());
         assert_eq!(press(&saved, Main, "Ctrl+K").as_deref(), Some("Ctrl+T"));
+    }
+
+    #[test]
+    fn new_picker_bindings_respect_existing_assignments() {
+        let map =
+            Keymap::read(&serde_json::json!({"main:Ctrl+A":["Ctrl+A","F11"], "picker:Alt+N":"F8"}));
+        assert_eq!(map.label(Picker, "F11"), "");
+        assert_eq!(map.label(Picker, "F8"), "");
+        assert_eq!(press(&map, Picker, "F8").as_deref(), Some("Alt+N"));
+        assert_eq!(press(&map, Main, "F11").as_deref(), Some("Ctrl+A"));
     }
 
     #[test]

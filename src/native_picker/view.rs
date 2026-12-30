@@ -383,7 +383,20 @@ impl Browser {
                                 d.child(self.breadcrumbs(p, w, cx))
                             }
                         })
-                        .when(mode != Mode::Browse, |d| d.child(self.address_field(p))),
+                        .when(mode != Mode::Browse, |d| {
+                            if self.location.read(cx).focus_handle(cx).is_focused(w) {
+                                d.child(self.address_field(p))
+                            } else {
+                                d.child(div().id("picker-path").role(Role::Button).aria_label(t("编辑地址","Edit address"))
+                                    .flex().items_center().gap_2().px_2().h(px(CONTROL))
+                                    .rounded_md().bg(p.field).border_1().border_color(p.edge)
+                                    .cursor_text().hover(move|line|line.border_color(p.dim))
+                                    .tooltip(hint(self.session.path.clone(),"Ctrl+L · Alt+D · F4"))
+                                    .child(glyph("\u{e8b7}").text_color(p.dim))
+                                    .child(div().min_w_0().flex_1().truncate().text_ellipsis_middle().child(self.session.path.clone()))
+                                    .on_click(cx.listener(|s,_,w,cx|s.focus_input(&s.location,w,cx))))
+                            }
+                        }),
                     cx,
                 ),
             )
@@ -412,7 +425,7 @@ impl Browser {
                 d.child(
                     action(
                         "system-dialog",
-                        t("使用系统窗口", "Use system dialog"),
+                        t("在系统窗口继续", "Continue in Windows"),
                         p,
                         false,
                     )
@@ -426,7 +439,7 @@ impl Browser {
                     )
                     .tooltip(hint_in(
                         keys::Scope::Picker,
-                        t("使用系统窗口", "Use system dialog"),
+                        t("回到原位置，可在系统窗口多选或更改格式。","Return to the original location for multiple selection or other formats."),
                         "F12",
                     ))
                     .on_click(cx.listener(|s, _, _, _| {
@@ -464,23 +477,34 @@ impl Browser {
             .pb_3()
             .bg(p.panel)
             .overflow_y_scroll();
-        let sources = [
-            ("search", "\u{e721}", t("全盘搜索", "Search")),
-            ("tabs", "\u{e8a7}", t("标签页", "Folder tabs")),
-            ("recent", "\u{e81c}", t("最近", "Recent")),
-            ("shelf", "\u{e7b8}", t("暂存", "Shelf")),
+        let browse = self.session.mode == Mode::Browse;
+        let search_item = ("search", "\u{e721}", t("全盘搜索", "Search"));
+        let shelf_item = ("shelf", "\u{e7b8}", t("暂存", "Shelf"));
+        let recent_item = ("recent", "\u{e81c}", t("最近", "Recent"));
+        let picker_sources = [
+            search_item,
+            shelf_item,
+            ("downloads", "\u{e896}", t("最近下载", "Recent downloads")),
+            ("tabs", "\u{e8a7}", t("已打开的文件夹", "Open folders")),
+            recent_item,
+        ];
+        let main_sources = [
+            search_item,
+            recent_item,
+            shelf_item,
             ("bin", "\u{e74d}", t("回收站", "Recycle Bin")),
         ];
+        let sources = if browse {
+            &main_sources[..]
+        } else {
+            &picker_sources[..]
+        };
         let compact = self.session.mode == Mode::Browse && self.session.roots.is_empty();
-        for (id, icon, title) in sources {
-            if compact && id != "search" {
+        for &(id, icon, title) in sources {
+            if compact && id != "search" || id == "downloads" && self.session.mode != Mode::File {
                 continue;
             }
-            if (self.session.mode == Mode::Browse && id == "tabs")
-                || (self.session.mode != Mode::Browse && id == "bin")
-            {
-                continue;
-            }
+            let count = self.source_count(id);
             let active = self.source == id || (shelf_open && id == "shelf");
             let search = id == "search";
             let key = if search && self.session.mode == Mode::Browse {
@@ -505,16 +529,28 @@ impl Browser {
                     .items_center()
                     .gap_3()
                     .px_3()
+                    .when(!browse, |item| item.gap_2().px_2())
                     .flex_shrink_0()
                     .cursor_pointer()
                     .when(active, |d| d.bg(p.soft).text_color(p.active))
                     .hover(move |d| d.bg(if active { p.soft } else { p.over }))
-                    .child(glyph(icon).text_color(if active || id == "search" {
-                        p.active
-                    } else {
-                        p.dim
+                    .child(glyph(icon).text_color(match id {
+                        "search" => p.active,
+                        _ if active => p.active,
+                        "downloads" => p.downloads,
+                        "shelf" if !browse => p.warning,
+                        _ => p.dim,
                     }))
                     .child(div().flex_1().min_w_0().truncate().child(title))
+                    .when_some(count, |v, count| {
+                        v.child(
+                            div()
+                                .flex_none()
+                                .text_size(px(META))
+                                .text_color(if active { p.active } else { p.dim })
+                                .child(count.to_string()),
+                        )
+                    })
                     .when(!key.is_empty() && key.chars().count() <= 7, |v| {
                         v.child(
                             div()
@@ -529,6 +565,20 @@ impl Browser {
                         "shelf" if self.session.mode == Mode::Browse => {
                             hint(t("切换暂存栏", "Toggle shelf"), "F3")
                         }
+                        "shelf" => hint(
+                            t(
+                                "选取暂存中的项目，不改变暂存内容。",
+                                "Choose from the shelf without changing its contents.",
+                            ),
+                            "",
+                        ),
+                        "downloads" => hint(
+                            t(
+                                "仅列出下载目录中的文件，默认按修改时间从新到旧排列。",
+                                "Files in Downloads, sorted by date modified, newest first.",
+                            ),
+                            "",
+                        ),
                         _ => hint(title, ""),
                     })
                     .on_click(cx.listener(move |s, _, w, cx| s.browse_source(id, w, cx))),
@@ -600,6 +650,26 @@ impl Browser {
             .text_size(px(META))
             .line_height(px(18.))
             .text_color(p.dim);
+        if self.session.mode == Mode::File {
+            let grid = self.tile_edge > 0;
+            let (icon, title) = if grid {
+                ("\u{e9d2}", t("详细信息", "Details"))
+            } else {
+                ("\u{e91b}", t("大图标", "Large icons"))
+            };
+            header = header.child(
+                icon_button("picker-layout", icon, p)
+                    .role(Role::Button)
+                    .aria_label(title)
+                    .size(px(26.))
+                    .tooltip(fixed_hint(title, ""))
+                    .on_click(cx.listener(move |s, _, w, cx| {
+                        cx.stop_propagation();
+                        s.change_view(if grid { 0 } else { 96 }, cx);
+                        s.focus.focus(w, cx);
+                    })),
+            );
+        }
         for (idx, (sort, title, width)) in [
             (Sort::Name, t("名称", "Name"), 0.),
             (
@@ -727,7 +797,7 @@ impl Browser {
         }
         header
     }
-    fn list_view(&mut self, p: Palette, w: &Window, cx: &mut Context<Self>) -> Div {
+    pub(super) fn list_view(&mut self, p: Palette, w: &Window, cx: &mut Context<Self>) -> Div {
         let mut body = div()
             .flex_1()
             .min_w_0()
@@ -762,9 +832,9 @@ impl Browser {
             body = body.child(self.recent_bar(p, cx));
         } else if !self.source.is_empty() {
             let title = match self.source.as_str() {
-                "tabs" => t("标签页", "Folder tabs"),
+                "tabs" => t("已打开的文件夹", "Open folders"),
                 "shelf" => t("暂存", "Shelf"),
-                "downloads" => t("下载", "Downloads"),
+                "downloads" => t("最近下载", "Recent downloads"),
                 _ => t("常用位置", "Favorites"),
             };
             body = body.child(
@@ -809,6 +879,16 @@ impl Browser {
                 t("加载中…", "Loading…")
             } else if !self.error.is_empty() {
                 ""
+            } else if self.source == "downloads" && self.rows.is_empty() {
+                t(
+                    "下载目录中没有符合条件的文件。",
+                    "No matching files in Downloads.",
+                )
+            } else if self.source == "shelf" && self.rows.is_empty() {
+                t(
+                    "暂存中没有可用的匹配项目。",
+                    "No usable items on the shelf match this filter.",
+                )
             } else if self.source == "recent" && self.rows.is_empty() {
                 t("还没有最近访问的项目", "No recent items")
             } else if let Some(message) = location_warning {
@@ -847,10 +927,24 @@ impl Browser {
                     .px_3()
                     .text_center()
                     .text_color(p.dim)
-                    .child(text),
+                    .flex_col().gap_3()
+                    .child(text)
+                    .when(self.session.mode!=Mode::Browse && !self.busy && self.source.is_empty()
+                        && self.error.is_empty() && self.picker_hidden_count()==0 && !self.filter.read(cx).value().trim().is_empty(),
+                        |d| {
+                            let term=self.filter.read(cx).value().trim().to_owned();
+                            let label=crate::i18n::fmt!("在全盘搜索「{term}」","Search all drives for “{term}”";term);
+                            d.child(div().id("expand-folder-search").role(Role::Button).aria_label(label.clone())
+                                .text_color(p.active).cursor_pointer().hover(move|b|b.bg(p.soft))
+                                .rounded_md().px_3().h(px(CONTROL)).flex().items_center().gap_2().max_w(relative(0.94))
+                                .tooltip(hint(label.clone(),"Ctrl+F"))
+                                .child(glyph("\u{e721}"))
+                                .child(div().min_w_0().truncate().text_ellipsis_middle().child(label))
+                                .on_click(cx.listener(|s,_,w,cx|s.browse_source("search",w,cx))))
+                        }),
             );
         }
-        if self.tile_edge > 0 && self.session.mode == Mode::Browse {
+        if self.tile_edge > 0 && matches!(self.session.mode, Mode::Browse | Mode::File) {
             self.schedule_sizes(0..0, cx);
             return body.child(self.grid_view(p, cx));
         }
@@ -859,6 +953,10 @@ impl Browser {
             self.shown.len(),
             cx.processor(move |s, range: std::ops::Range<usize>, window, cx| {
                 let browse = s.session.mode == Mode::Browse;
+                let thumbnails = s.session.mode == Mode::File;
+                if thumbnails {
+                    s.tiles.begin_frame();
+                }
                 let recent = s.source == "recent";
                 let cols = DetailColumns::for_view(s.pane_width, browse, recent);
                 let height = s.detail_row_height();
@@ -872,7 +970,12 @@ impl Browser {
                         let idx = s.shown[i];
                         let row = &s.rows[idx];
                         let selected = s.selected.contains(&idx);
-                        let icon = s.icons.row(row, icons::SIDE, cx);
+                        let icon = if thumbnails {
+                            s.tiles.preview(row, 28., cx)
+                        } else {
+                            None
+                        }
+                        .unwrap_or_else(|| s.icons.row(row, icons::SIDE, cx));
                         let multi = !s.source.is_empty() && s.source != "downloads";
                         let label = div()
                             .flex_1()
@@ -958,7 +1061,18 @@ impl Browser {
                                     .flex_1()
                                     .gap_2()
                                     .px_2()
-                                    .child(icon)
+                                    .child(if thumbnails {
+                                        div()
+                                            .w(px(28.))
+                                            .flex_none()
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .child(icon)
+                                            .into_any_element()
+                                    } else {
+                                        icon
+                                    })
                                     .child(label),
                             )
                             .when(cols.modified > 0., |d| {
@@ -1115,7 +1229,10 @@ impl Browser {
                                     .unwrap_or_else(|| s.icons.row(row, edge.min(64.), cx))
                             };
                             let selected = s.selected.contains(&idx);
-                            let title = display_name(row, s.session.options.extensions);
+                            let title = display_name(
+                                row,
+                                s.session.mode != Mode::Browse || s.session.options.extensions,
+                            );
                             let tip = SharedString::from(row.path.clone());
                             let item = div()
                                 .id(tip.clone())
@@ -1160,6 +1277,9 @@ impl Browser {
                                         .when(compact, |v| v.flex_1().min_w_0())
                                         .when(!compact, |v| v.w_full().text_center())
                                         .truncate()
+                                        .when(s.session.mode == Mode::File, |d| {
+                                            d.text_ellipsis_middle()
+                                        })
                                         .text_size(px(13.))
                                         .child(title),
                                 );
@@ -1227,11 +1347,21 @@ impl Browser {
             .bg(p.chrome)
             .border_t_1()
             .border_color(p.divider);
-        if !self.error.is_empty() {
+        let mismatch = t(
+            "文件类型不符合当前筛选条件。",
+            "The file type does not match the current filter.",
+        );
+        let bad_path = t("文件路径无效。", "Invalid file path.");
+        if !self.error.is_empty()
+            && (mode == Mode::Browse || (self.error != mismatch && self.error != bad_path))
+        {
             bottom = bottom.child(
                 div()
+                    .id("picker-error")
                     .text_color(p.danger)
                     .truncate()
+                    .text_ellipsis_middle()
+                    .tooltip(fixed_hint(self.error.clone(), ""))
                     .child(self.error.clone()),
             );
         }
@@ -1288,6 +1418,20 @@ impl Browser {
         let dir = self.active_dir().is_some() && !folder;
         let label = if dir {
             t("打开", "Open")
+        } else if folder && !self.typed {
+            if self.picker_selected_count() > 0 {
+                t("选择此子文件夹", "Select subfolder")
+            } else {
+                t("选择当前文件夹", "Select current folder")
+            }
+        } else if self.batch.len() > 0 {
+            if self.picker_selected_count() > 0
+                || (self.typed && !self.name.read(cx).value().trim().is_empty())
+            {
+                t("加入并打开", "Add and open")
+            } else {
+                t("打开清单", "Open selection")
+            }
         } else if self.session.recipient.is_some() {
             match mode {
                 Mode::Save => t("保存", "Save"),
@@ -1321,13 +1465,37 @@ impl Browser {
             .when(!folder, |d| {
                 d.child(
                     div()
-                        .max_w(px(105.))
-                        .truncate()
+                        .id("picker-formats")
+                        .role(Role::Button)
+                        .aria_label(filter.to_owned())
+                        .aria_expanded(self.chooser.formats)
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .h(px(CONTROL))
+                        .px_2()
+                        .rounded_md()
+                        .max_w(px(144.))
+                        .cursor_pointer()
                         .text_color(p.dim)
-                        .child(filter.to_owned()),
+                        .hover(move |line| line.bg(p.soft).text_color(p.active))
+                        .tooltip(fixed_hint(filter.to_owned(), ""))
+                        .child(div().min_w_0().truncate().child(filter.to_owned()))
+                        .child(
+                            glyph(if self.chooser.formats {
+                                "\u{e70e}"
+                            } else {
+                                "\u{e70d}"
+                            })
+                            .text_size(px(10.)),
+                        )
+                        .on_click(cx.listener(|s, _, _, cx| {
+                            s.chooser.formats = !s.chooser.formats;
+                            cx.notify();
+                        })),
                 )
             });
-        let editing = self.typed || (mode == Mode::Save && self.selected.is_empty());
+        let editing = self.typed || (mode == Mode::Save && self.picker_selected_count() == 0);
         let typed = editing.then(|| self.typed_paths(cx));
         let invalid = typed.as_ref().is_some_and(|p| p.is_err())
             && !self.name.read(cx).value().trim().is_empty();
@@ -1338,8 +1506,8 @@ impl Browser {
         let mut path = if editing {
             entries.first().cloned().unwrap_or_default()
         } else {
-            self.at()
-                .map(|r| r.path.clone())
+            self.picker_first_path()
+                .map(str::to_owned)
                 .unwrap_or_else(|| self.session.path.clone())
         };
         if mode == Mode::Save
@@ -1355,7 +1523,7 @@ impl Browser {
         }
         let missing = (self.typed || mode == Mode::Save) && path.is_empty()
             || (!self.typed
-                && self.selected.is_empty()
+                && self.picker_selected_count() == 0
                 && (mode == Mode::File || (folder && !self.source.is_empty())));
         let valid_type = dir
             || folder
@@ -1366,12 +1534,73 @@ impl Browser {
         let count = if editing {
             entries.len()
         } else {
-            self.selected.len()
+            self.picker_selected_count()
         };
         if count > 1 {
             path = format!("{} {}", count, t("项", "items"));
+        } else if self.batch.len() > 0 && count == 0 {
+            let n = self.batch.len();
+            path = crate::i18n::fmt!("将打开清单中的 {n} 个文件","Open {n} files from this selection";n);
         }
-        let ready = !missing && !self.saving && !self.address.checking();
+        let can_add =
+            !missing && !invalid && valid_type && !dir && !self.saving && !self.address.checking();
+        let ready = (!missing || self.batch.len() > 0)
+            && !invalid
+            && valid_type
+            && !self.saving
+            && !self.address.checking();
+        if self.multiple_files() {
+            bottom = bottom.child(self.batch_bar(can_add, p, cx));
+        }
+        if !folder && self.chooser.formats {
+            bottom = bottom.child(
+                div()
+                    .id("full-picker-formats")
+                    .max_h(px(78.))
+                    .overflow_y_scroll()
+                    .text_size(px(12.))
+                    .text_color(p.dim)
+                    .child(filter.replace(';', "   ")),
+            );
+        }
+        let hidden = self.picker_hidden_count();
+        if hidden > 0 {
+            let selection = crate::i18n::fmt!("已选 {count} 项，隐藏 {hidden} 项","{count} selected, {hidden} hidden";count,hidden);
+            let paths = self
+                .picker_hidden_paths()
+                .take(5)
+                .collect::<Vec<_>>()
+                .join("\n");
+            let clear = t("移除隐藏项", "Deselect hidden");
+            bottom = bottom.child(
+                div()
+                    .flex()
+                    .gap_3()
+                    .items_center()
+                    .text_size(px(12.))
+                    .child(
+                        div()
+                            .id("picker-hidden-count")
+                            .text_color(p.warning)
+                            .tooltip(fixed_hint(paths, ""))
+                            .child(selection),
+                    )
+                    .child(
+                        div()
+                            .id("picker-hidden-clear")
+                            .role(Role::Button)
+                            .aria_label(clear)
+                            .text_color(p.active)
+                            .cursor_pointer()
+                            .child(clear)
+                            .on_click(cx.listener(|s, _, w, cx| {
+                                if !s.saving {
+                                    s.clear_hidden_picker_selection(w, cx)
+                                }
+                            })),
+                    ),
+            );
+        }
         row = row
             .child(
                 action("accept", label, p, true)
@@ -1389,17 +1618,14 @@ impl Browser {
                     .on_click(|_, _, _| picker::request_cancel()),
             );
         let tip = if invalid {
-            t("文件路径无效。", "Invalid file path.").to_owned()
+            bad_path.to_owned()
         } else if !valid_type {
-            t(
-                "文件类型不符合当前筛选条件。",
-                "The file type does not match the current filter.",
-            )
-            .to_owned()
+            mismatch.to_owned()
+        } else if self.error == bad_path || self.error == mismatch {
+            self.error.clone()
         } else if let Some(app) = &self.session.recipient {
-            let key = keys::label(cx, keys::Scope::Picker, "F12");
-            if mode == Mode::File && !key.is_empty() {
-                crate::i18n::fmt!("交给 {app}  ·  多选请按 {key}","Send to {app}  ·  {key} for multiple files"; app,key)
+            if mode == Mode::File && !self.multiple_files() {
+                crate::i18n::fmt!("交给 {app}  ·  单选","Send to {app}  ·  Single file";app)
             } else {
                 crate::i18n::fmt!("交给 {app}", "Send to {app}"; app)
             }
@@ -1433,9 +1659,46 @@ impl Browser {
                         .max_w(px(390.))
                         .truncate()
                         .when(self.session.recipient.is_some(), |d| d.text_color(p.active))
-                        .when(invalid || !valid_type, |d| d.text_color(p.danger))
+                        .when(
+                            invalid
+                                || !valid_type
+                                || self.error == bad_path
+                                || self.error == mismatch,
+                            |d| d.text_color(p.danger),
+                        )
                         .child(tip),
-                ),
+                )
+                .when(self.session.recipient.is_some(), |d| {
+                    let here = t("在系统窗口继续此目录", "Continue here in Windows");
+                    let target = self.handoff_target(cx);
+                    let available = target.is_some();
+                    let help = target
+                        .map(|(path, name)| {
+                            name.map_or_else(
+                                || path.clone(),
+                                |n| Path::new(&path).join(n).display().to_string(),
+                            )
+                        })
+                        .unwrap_or_else(|| {
+                            t(
+                                "请先打开具体目录或检查文件名。",
+                                "Open a folder or check the file name first.",
+                            )
+                            .into()
+                        });
+                    d.child(
+                        div()
+                            .id("continue-current-folder")
+                            .role(Role::Button)
+                            .aria_label(here)
+                            .flex_shrink_0()
+                            .text_color(if available { p.active } else { p.subtle })
+                            .when(available, |b| b.cursor_pointer().hover(|h| h.underline()))
+                            .tooltip(hint_in(keys::Scope::Picker, help, "F11"))
+                            .child(here)
+                            .on_click(cx.listener(|s, _, _, cx| s.handoff_here(cx))),
+                    )
+                }),
         )
     }
 }
@@ -1457,29 +1720,15 @@ impl Render for Browser {
                 d.capture_key_down(cx.listener(Self::keyboard))
                     .capture_any_mouse_down(cx.listener(Self::mouse_history))
                     .child(self.toolbar(p, w, cx))
+                    .when_some(self.choice_row(p, cx), |d, row| d.child(row))
+                    .when_some(self.save_places_row(p, cx), |d, row| d.child(row))
                     .child(
                         div()
                             .flex_1()
                             .min_h_0()
                             .flex()
                             .child(self.sidebar_view(p, false, cx))
-                            .child(if self.multiple_files() {
-                                div()
-                                    .id("picker-files")
-                                    .flex_1()
-                                    .min_w_0()
-                                    .min_h_0()
-                                    .relative()
-                                    .flex()
-                                    .capture_any_mouse_down(
-                                        cx.listener(|s, e, w, cx| s.marquee_begin(e, w, cx)),
-                                    )
-                                    .child(self.list_view(p, w, cx))
-                                    .when_some(self.marquee_layer(p, cx), |d, layer| d.child(layer))
-                                    .into_any_element()
-                            } else {
-                                self.list_view(p, w, cx).into_any_element()
-                            }),
+                            .child(self.picker_file_area(p, w, cx)),
                     )
             })
             .when(

@@ -449,6 +449,12 @@ impl Search {
         });
         self.range = Some(fields);
     }
+    pub(super) fn composing(&self, cx: &App) -> bool {
+        [&self.extra, &self.exclude]
+            .into_iter()
+            .chain(self.range.iter().flatten())
+            .any(|field| field.read(cx).is_composing())
+    }
     pub(super) fn snapshot(&self, cx: &App) -> Query {
         let mut q = self.query.clone();
         q.extra = self.extra.read(cx).value().to_string();
@@ -622,7 +628,7 @@ impl Browser {
             self.restore_position = Some(super::selection::Position::capture(self));
         }
         self.search.query.offset = 0;
-        self.reload(w, cx);
+        self.reload_picker_page(w, cx);
     }
     pub(super) fn search_change_notice(&self, p: Palette, cx: &mut Context<Self>) -> Div {
         use super::view::{action, hint};
@@ -771,7 +777,7 @@ impl Browser {
                 // arrows move through it even when the query field had focus.
                 self.focus.focus(w, cx);
                 self.search.change = Default::default();
-                self.reload(w, cx);
+                self.reload_picker_page(w, cx);
                 return;
             }
             10 => {

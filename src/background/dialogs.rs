@@ -1,6 +1,7 @@
 //! FileSkiff front end for supported Windows file dialogs. A separate, low-overhead message loop
 //! keeps a blocked third-party window away from the tray and monitor threads.
 mod focus;
+mod places;
 mod target;
 mod veil;
 use super::{Options, Profile};
@@ -294,6 +295,7 @@ impl AutoGate {
 #[derive(Debug, PartialEq)]
 enum Decision {
     Choose(String),
+    Continue(target::Continuation),
     Cancel,
 }
 struct Choice {
@@ -302,9 +304,16 @@ struct Choice {
     child: u32,
     finished: Instant,
 }
-// The resident holds both until the native button has been dispatched. An
-// invalid result or a crashed child drops the guard without pressing a button.
-type Lease = OnceLock<(veil::Guard, std::process::ChildStdin)>;
+const HANDOFF_TIMEOUT: Duration = Duration::from_millis(940);
+
+// Hold the mask and lifetime pipe through the handoff. Start the deadline
+// before validating a returned path: even a mapped drive can stop responding
+// after the picker exits, and must not leave the system dialog invisible.
+#[derive(Default)]
+struct Lease {
+    pair: OnceLock<(veil::Guard, std::process::ChildStdin)>,
+    exited: OnceLock<Instant>,
+}
 struct Pending {
     // Drop closes only the pipe of the picker spawned for this request.
     // The waiter has a weak reference so a dead owner cannot strand a window.
@@ -321,8 +330,14 @@ impl Pending {
         if !original.exists()
             || self
                 .picker_lifetime
+                .pair
                 .get()
                 .is_some_and(|(guard, _)| !guard.valid())
+            || self
+                .picker_lifetime
+                .exited
+                .get()
+                .is_some_and(|end| end.elapsed() >= HANDOFF_TIMEOUT)
         {
             return false;
         }
@@ -333,10 +348,10 @@ impl Pending {
                 Err(mpsc::TryRecvError::Disconnected) => return false,
             }
         }
-        let Some(choice) = self.choice.as_ref() else {
+        let Some(choice) = self.choice.as_mut() else {
             return false;
         };
-        let fresh = || choice.finished.elapsed() < Duration::from_millis(940);
+        let fresh = || choice.finished.elapsed() < HANDOFF_TIMEOUT;
         if !fresh() {
             return false;
         }
@@ -345,11 +360,19 @@ impl Pending {
             return true;
         }
         if original.active() {
-            let selection = match &choice.decision {
+            let selection = match &mut choice.decision {
                 Decision::Choose(path) => Some(path.as_str()),
+                Decision::Continue(next) => {
+                    return next.waiting(&self.before, config, fresh, choice.caller);
+                }
                 Decision::Cancel => None,
             };
-            original.apply(&self.before, selection, config, fresh, choice.caller);
+            if original.apply(&self.before, selection, config, fresh, choice.caller)
+                && let Some(path) = selection
+            {
+                // This confirms a location choice, not an application write.
+                places::handed_off(&self.before, choice.caller, path);
+            }
             return false;
         }
         unsafe {
@@ -502,6 +525,7 @@ fn picker(
     id: usize,
     owner: Weak<Lease>,
     early: Option<veil::Guard>,
+    locations: Option<places::Request>,
 ) -> Option<Choice> {
     let options = before.pick_options()?;
     let mut cmd = Command::new(env::current_exe().ok()?);
@@ -523,6 +547,14 @@ fn picker(
     for root in roots {
         cmd.arg("--index-root").arg(root);
     }
+    let caller = before.target.caller();
+    if locations
+        .as_ref()
+        .is_some_and(|item| !item.same_owner(caller))
+    {
+        return None;
+    }
+    places::Request::prepare(locations.as_ref(), &mut cmd);
     cmd.env("FILESKIFF_DIALOG_RETURN", "1")
         .env("FILESKIFF_DIALOG_DIRECT", "1")
         .env("FILESKIFF_DIALOG_APP", before.target.application()?)
@@ -549,9 +581,9 @@ fn picker(
         let _ = child.wait();
         return None;
     };
-    owner.upgrade()?.set((guard, lease)).ok()?;
-    let caller = before.target.caller();
+    owner.upgrade()?.pair.set((guard, lease)).ok()?;
     if before.target.snapshot(&Config::default()).as_ref() != Some(before)
+        || (locations.is_some() && before.target.caller() != caller)
         || !before.target.active()
     {
         return None;
@@ -570,6 +602,12 @@ fn picker(
         .ok()?;
     let status = child.wait().ok()?;
     let finished = Instant::now();
+    if let Some(item) = locations
+        && reply.len() as u64 <= MAX_RECEIPT
+    {
+        item.clear_if_requested(&reply);
+    }
+    owner.upgrade()?.exited.set(finished).ok()?;
     if reply.len() as u64 > MAX_RECEIPT {
         return None;
     }
@@ -592,6 +630,19 @@ fn decision(code: i32, bytes: &[u8], kind: Kind) -> Option<Decision> {
         return None;
     }
     let paths = result["paths"].as_array()?;
+    if code == 3
+        && result["ok"] == false
+        && result["cancelled"] == false
+        && result["error"] == "continue_in_system_dialog"
+        && paths.is_empty()
+    {
+        let name = match result.get("name")? {
+            serde_json::Value::Null => None,
+            value => Some(value.as_str()?),
+        };
+        let folder = result["folder"].as_str()?;
+        return target::Continuation::new(kind, folder, name).map(Decision::Continue);
+    }
     if code == 1
         && result["ok"] == false
         && result["cancelled"] == true
@@ -644,14 +695,18 @@ fn launch_picker(
     before.pick_options()?;
     let (tx, reply) = mpsc::channel();
     let listener = unsafe { GetCurrentThreadId() };
-    let lifetime = Arc::new(OnceLock::new());
+    let lifetime = Arc::new(Lease::default());
     let owner = Arc::downgrade(&lifetime);
     let args = before.clone();
+    let locations = places::Request::start(&before);
     let roots = roots.to_vec();
     thread::Builder::new()
         .name("file-dialog-result".into())
         .spawn(move || {
-            if tx.send(picker(&args, &roots, id, owner, early)).is_ok() {
+            if tx
+                .send(picker(&args, &roots, id, owner, early, locations))
+                .is_ok()
+            {
                 // Complete the handoff on the owner's next message, without a timer delay.
                 unsafe {
                     PostThreadMessageW(listener, RESCAN, 0, 0);
@@ -863,6 +918,69 @@ mod receipt_tests {
             for code in [0, 1, 3] {
                 assert!(decision(code, raw, Kind::Save).is_none());
             }
+        }
+    }
+
+    #[test]
+    fn native_receipt_never_truncates_multiple_paths() {
+        let folder = tempfile::tempdir().unwrap();
+        let second = folder.path().join("other");
+        std::fs::create_dir(&second).unwrap();
+        let a = folder.path().join("a.zip");
+        std::fs::write(&a, b"a").unwrap();
+        for b in [folder.path().join("b.zip"), second.join("a.zip")] {
+            std::fs::write(&b, b"b").unwrap();
+            let body =
+                serde_json::to_vec(&json!({"ok":true,"cancelled":false,"paths":[a,b]})).unwrap();
+            assert!(decision(0, &body, Kind::Open).is_none());
+        }
+    }
+
+    #[test]
+    fn continue_receipt_never_confirms_or_cancels() {
+        let root = tempfile::tempdir().unwrap();
+        let file = root.path().join("occupied.zip");
+        std::fs::write(&file, b"existing").unwrap();
+        let mut receipt = json!({"ok":false,"cancelled":false,"error":"continue_in_system_dialog",
+            "paths":[],"folder":root.path(),"name":null});
+        let parse = |code, kind, body: &serde_json::Value| {
+            decision(code, &serde_json::to_vec(body).unwrap(), kind)
+        };
+        for kind in [Kind::Open, Kind::Folder, Kind::Save] {
+            assert!(matches!(
+                parse(3, kind, &receipt),
+                Some(Decision::Continue(_))
+            ));
+            for code in [0, 1, 2, 8, -1] {
+                assert!(parse(code, kind, &receipt).is_none());
+            }
+        }
+        receipt["name"] = json!("另存 新名称.zip");
+        assert!(matches!(
+            parse(3, Kind::Save, &receipt),
+            Some(Decision::Continue(_))
+        ));
+        for kind in [Kind::Open, Kind::Folder] {
+            assert!(parse(3, kind, &receipt).is_none());
+        }
+        for (key, invalid) in [
+            ("ok", json!(true)),
+            ("cancelled", json!(true)),
+            ("error", json!("use_system_dialog")),
+            ("paths", json!([file])),
+            ("folder", json!(file)),
+            ("folder", json!(root.path().join("missing"))),
+            ("folder", json!("shell:Desktop")),
+            ("folder", json!("..")),
+            ("name", json!("..\\foo.zip")),
+            ("name", json!("NUL.zip")),
+            ("name", json!("*.zip")),
+            ("name", json!("")),
+            ("name", json!(123)),
+        ] {
+            let mut malformed = receipt.clone();
+            malformed[key] = invalid;
+            assert!(parse(3, Kind::Save, &malformed).is_none(), "{key}");
         }
     }
 

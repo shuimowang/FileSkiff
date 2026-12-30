@@ -3,6 +3,7 @@
 mod address;
 mod archives;
 mod bulk;
+mod chosen;
 mod data;
 pub(crate) mod desktop_peek;
 pub(crate) mod desktop_prompt;
@@ -24,15 +25,20 @@ pub(crate) use mapped::trial as mapping_trial;
 mod appearance;
 pub(crate) mod media;
 mod ops;
+mod picker_basket;
+mod picker_media;
+mod picker_selection;
 mod placement;
 mod progress;
 mod quick_view;
 mod recent_items;
 mod row_metrics;
+mod save_places;
 mod selection;
 mod services;
 mod settings;
 mod shelf_panel;
+mod sources;
 mod startup;
 mod system_settings;
 mod tasks;
@@ -248,7 +254,7 @@ fn run_window(
     let first = targets.next().unwrap_or_default();
     let extra = targets.collect::<Vec<_>>();
     let mut path = first.folder;
-    let downloads = config["source"] == "downloads";
+    let downloads = mode != Mode::File && config["source"] == "downloads";
     if downloads && let Some(dir) = data::downloads(&storage, &args.roots) {
         path = dir;
     }
@@ -520,6 +526,9 @@ enum InitialRead {
 }
 
 struct Browser {
+    chooser: chosen::State,
+    batch: picker_basket::State,
+    shortcuts: sources::State,
     sizes: folder_sizes::State,
     shelf_panel: shelf_panel::State,
     archives: archives::State,
@@ -554,6 +563,9 @@ struct Browser {
     folder_input: Entity<InputState>,
     creating: bool,
     name: Entity<InputState>,
+    // Only the suffix left outside an automatic Save As selection may be
+    // replaced. Never normalise repeated extensions in a complete path.
+    retained_suffix: std::cell::Cell<Option<String>>,
     scroll: UniformListScrollHandle,
     icons: icons::Icons,
     rows: Vec<Row>,
@@ -572,6 +584,7 @@ struct Browser {
     reverse: bool,
     shelf_name_order: bool,
     selected: BTreeSet<usize>,
+    picker_hidden: picker_selection::Hidden,
     published_selection: selection::PublishedSelection,
     neighbours: Option<selection::Neighbours>,
     cursor: Option<usize>,
@@ -611,7 +624,8 @@ impl Browser {
         })
         .detach();
         let source = match session.config["source"].as_str() {
-            Some("default" | "downloads") | None => String::new(),
+            Some("default") | None => String::new(),
+            Some("downloads") if session.mode != Mode::File => String::new(),
             Some(s) => s.to_owned(),
         };
         let filter =
@@ -646,8 +660,29 @@ impl Browser {
         cx.subscribe_in(
             &name,
             window,
-            |this, _, event: &InputEvent, w, cx| match event {
+            |this, field, event: &InputEvent, w, cx| match event {
                 InputEvent::Change => {
+                    if let Some(tail) = this.retained_suffix.take()
+                        && let Some(picker) = &this.session.picker
+                    {
+                        let input = field.read(cx);
+                        let value = input.value();
+                        let caret = input.selected_range();
+                        if !input.is_composing()
+                            && caret.is_empty()
+                            && value.get(caret.end..) == Some(tail.as_str())
+                        {
+                            let prefix = &value[..caret.end];
+                            if picker.save_stem(prefix).end < prefix.len() {
+                                // Pasting or typing "new.png" over the selected
+                                // stem of "old.jpg" should yield "new.png".
+                                let name = prefix.to_owned();
+                                field.update(cx, |f, cx| f.replace_all(name, w, cx));
+                            } else {
+                                this.retained_suffix.set(Some(tail));
+                            }
+                        }
+                    }
                     this.typed = true;
                     this.reset_row_focus();
                     this.session.reveal.clear();
@@ -656,7 +691,8 @@ impl Browser {
                     cx.notify();
                 }
                 InputEvent::PressEnter { .. } => this.accept(w, cx),
-                _ => (),
+                InputEvent::Blur => this.retained_suffix.set(None),
+                InputEvent::Focus => (),
             },
         )
         .detach();
@@ -670,6 +706,8 @@ impl Browser {
                         this.query_edited(w, cx);
                     } else if this.source == "bin" {
                         this.bin_filter(cx);
+                    } else if this.multiple_files() {
+                        this.filter_picker_files(w, cx);
                     } else if this.session.mode == Mode::Browse
                         && this.source.is_empty()
                         && field.read(cx).value().is_empty()
@@ -681,7 +719,11 @@ impl Browser {
                     }
                 }
                 InputEvent::PressEnter { .. } => {
-                    if !this.shown.is_empty() {
+                    if this.multiple_files() && this.picker_selected_count() != 0 {
+                        // A filter commit should not replace a batch with
+                        // the first hit. Enter in the list confirms the batch.
+                        this.focus.focus(w, cx);
+                    } else if !this.shown.is_empty() {
                         this.select(0, false, false, w, cx);
                     } else if this.source == "search" && this.busy {
                         this.search.select_first = true;
@@ -692,6 +734,9 @@ impl Browser {
         )
         .detach();
         let mut app = Self {
+            chooser: Default::default(),
+            batch: Default::default(),
+            shortcuts: Default::default(),
             jump: Default::default(),
             name_filter: Default::default(),
             focus_only: None,
@@ -733,6 +778,7 @@ impl Browser {
             address: Default::default(),
             listing_owner: Arc::new(()),
             name,
+            retained_suffix: Default::default(),
             filter,
             folder_input,
             creating: false,
@@ -746,6 +792,7 @@ impl Browser {
             scroll: UniformListScrollHandle::new(),
             icons: icons::Icons::new(),
             selected: BTreeSet::new(),
+            picker_hidden: Default::default(),
             published_selection: Default::default(),
             neighbours: None,
             cursor: None,
@@ -764,6 +811,12 @@ impl Browser {
             index: Arc::new(OnceLock::new()),
         };
         if app.session.mode != Mode::Browse {
+            app.suggest_selection(cx);
+            app.load_picker_sources(cx);
+            if app.source == "downloads" {
+                app.sort = Sort::Time;
+                app.reverse = true;
+            }
             app.picker_watch = Some(watch::DirectoryWatch::for_view(
                 window,
                 cx,
@@ -845,7 +898,18 @@ impl Browser {
     fn focus_input(&self, field: &Entity<InputState>, w: &mut Window, cx: &mut Context<Self>) {
         field.update(cx, |f, cx| {
             f.focus(w, cx);
-            f.select_all(w, cx);
+            if self.session.mode == Mode::Save
+                && field == &self.name
+                && let Some(picker) = &self.session.picker
+            {
+                let value = f.value();
+                let stem = picker.save_stem(&value);
+                self.retained_suffix
+                    .set((stem.end < value.len()).then(|| value[stem.end..].to_owned()));
+                f.set_selected_range(stem, cx);
+            } else {
+                f.select_all(w, cx);
+            }
         });
     }
     fn reload(&mut self, w: &mut Window, cx: &mut Context<Self>) {
@@ -931,7 +995,10 @@ impl Browser {
                             || task.strong_count() == 0,
                         )
                     } else {
-                        data::sources(&source, &storage, &roots, picker.as_deref()).map(Into::into)
+                        data::sources_until(&source, &storage, &roots, picker.as_deref(), || {
+                            task.strong_count() == 0
+                        })
+                        .map(Into::into)
                     }
                 })
                 .await;
@@ -967,6 +1034,7 @@ impl Browser {
         };
         self.omitted = listing.omitted;
         self.rows = listing.rows;
+        self.remember_source_count();
         self.refilter(w, cx);
         let mut reveal = std::mem::take(&mut self.session.reveal);
         let mut position = self.restore_position.take();
@@ -1003,6 +1071,7 @@ impl Browser {
         self.neighbours = None;
         self.published_selection.changed();
         self.selected.clear();
+        self.picker_hidden.clear();
         self.focus_only = None;
         self.jump.clear();
         self.cursor = None;
@@ -1040,12 +1109,22 @@ impl Browser {
         }
     }
     fn refilter(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        // The list may have been replaced by a refresh. Only paths survive
+        // that boundary, never indices into the previous listing.
+        let hidden = std::mem::take(&mut self.picker_hidden);
         if !self.typed || !self.selected.is_empty() {
             self.clear_selection(w, cx);
         }
+        self.picker_hidden = hidden;
         if self.busy {
             return;
         }
+        self.apply_filter(cx);
+        if !self.picker_hidden.is_empty() {
+            self.restore_picker_files(w, cx);
+        }
+    }
+    fn apply_filter(&mut self, cx: &mut Context<Self>) {
         let value = self.filter.read(cx).value();
         if self.source == "recent" {
             self.recent
@@ -1165,7 +1244,7 @@ impl Browser {
             let previous = self.visit(cx);
             self.restore_position = Some(previous.position);
             self.session.reveal = previous.selection;
-            self.reload(w, cx);
+            self.reload_picker_page(w, cx);
             return;
         }
         self.dirty = false;
@@ -1296,7 +1375,9 @@ impl Browser {
         {
             self.record_visit(&v.path, true, cx);
         }
+        self.chooser.from_filter = false;
         self.session.path = v.path.clone();
+        self.enter_picker_source(&v.source);
         self.source = v.source;
         self.search.restore(v.search, w, cx);
         self.session.reveal = v.selection;
@@ -1341,6 +1422,7 @@ impl Browser {
         self.published_selection.changed();
         if !multiple || !toggle {
             self.selected.clear();
+            self.picker_hidden.clear();
         }
         if range && multiple {
             let a = self.anchor.filter(|a| *a < self.shown.len()).unwrap_or(pos);
@@ -1356,7 +1438,7 @@ impl Browser {
                 self.selected.insert(i);
             }
         }
-        if self.multiple_files() && (self.selected.len() > 1 || range) {
+        if self.multiple_files() && (self.picker_selected_count() > 1 || range) {
             self.selected.retain(|id| !self.rows[*id].dir);
         }
         self.cursor = if self.selected.contains(&i) {
@@ -1376,36 +1458,39 @@ impl Browser {
     fn sync_picker_name(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         // The file manager doesn't render the modal picker's input. Building
         // a quoted list of names on each selection there only allocates.
-        if self.session.mode == Mode::Browse {
+        if self.session.mode == Mode::Browse
+            || (self.session.mode == Mode::Save && self.selected.is_empty())
+        {
             return;
         }
+        let count = self.picker_selected_count();
         self.name_parent = if !self.source.is_empty()
-            && self.selected.len() == 1
+            && count == 1
             && matches!(self.session.mode, Mode::File | Mode::Save)
         {
-            self.at()
-                .and_then(|row| selection::result_parent(&row.path, row.dir))
+            self.picker_first_path()
+                .and_then(|path| selection::result_parent(path, self.at().is_some_and(|r| r.dir)))
         } else {
             None
         };
-        let text = if self.selected.len() > 128 {
-            format!("{} {}", self.selected.len(), t("项", "items"))
-        } else if self.selected.len() > 1 {
-            self.selected
-                .iter()
-                .map(|i| {
-                    let row = &self.rows[*i];
+        let text = if count > 128 {
+            format!("{} {}", count, t("项", "items"))
+        } else if count > 1 {
+            self.picker_items()
+                .map(|(path, _)| {
                     // Quoted names must still identify the same files when
                     // edited. A virtual list can span different parents.
                     let value = if self.source.is_empty() {
-                        &row.name
+                        data::label(path)
                     } else {
-                        &row.path
+                        path
                     };
                     format!("\"{value}\"")
                 })
                 .collect::<Vec<_>>()
                 .join(" ")
+        } else if let Some(path) = self.picker_hidden_paths().next() {
+            data::label(path).to_owned()
         } else if let Some(row) = self.at().filter(|_| !self.selected.is_empty()) {
             if row.dir && self.session.mode != Mode::Folder {
                 if self.session.mode == Mode::Save {
@@ -1418,6 +1503,7 @@ impl Browser {
         } else {
             String::new()
         };
+        self.retained_suffix.set(None);
         self.name.update(cx, |f, cx| f.set_value(text, w, cx));
     }
     fn ask_folder(&mut self, w: &mut Window, cx: &mut Context<Self>) {
@@ -1467,7 +1553,7 @@ impl Browser {
         .detach();
     }
     fn active_dir(&self) -> Option<String> {
-        if self.typed || self.selected.len() != 1 {
+        if self.typed || self.picker_selected_count() != 1 {
             return None;
         }
         let r = self.at()?;
@@ -1475,6 +1561,13 @@ impl Browser {
     }
     fn typed_paths(&self, cx: &App) -> Result<Vec<String>, String> {
         let name = self.name.read(cx).value();
+        if let Some(path) = self
+            .chosen_path(&name)
+            .or_else(|| self.batch.literal(&name))
+        {
+            // An exact selection is a literal path, not a string to expand.
+            return Ok(vec![path.to_owned()]);
+        }
         address::resolve::typed_paths(
             self.name_parent
                 .as_deref()
@@ -1486,24 +1579,15 @@ impl Browser {
     }
     fn candidate(&self, cx: &App) -> Result<Value, String> {
         if self.typed || (self.session.mode == Mode::Save && self.selected.is_empty()) {
+            if self.batch.len() > 0 && self.name.read(cx).value().trim().is_empty() {
+                return Ok(json!({"paths":[]}));
+            }
             return Ok(json!({"paths":self.typed_paths(cx)?}));
         }
         if self.selected.is_empty() && self.session.mode == Mode::Folder && self.source.is_empty() {
             return Ok(json!({"paths":[self.session.path]}));
         }
-        let paths: Vec<_> = self.selected.iter().map(|i| &self.rows[*i].path).collect();
-        let mut args = json!({"paths":paths});
-        if self.source == "shelf" && !self.selected.is_empty() {
-            let ids: Vec<_> = self
-                .selected
-                .iter()
-                .filter_map(|i| self.rows[*i].shelf.map(|s| s.0))
-                .collect();
-            if let Some((_, revision)) = self.rows[*self.selected.first().unwrap()].shelf {
-                args["shelf"] = json!({"ids":ids,"revision":revision});
-            }
-        }
-        Ok(args)
+        picker_selection::candidate(self.picker_items(), self.source == "shelf")
     }
     fn accept(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if self.saving || self.address.checking() {
@@ -1541,10 +1625,12 @@ impl Browser {
             }
         };
         let mut args = expected.clone();
-        if let Some(prompt) = self.overwrite.take() {
-            args = json!({"paths":[prompt["confirmOverwrite"]],"overwrite":true});
+        if self.overwrite.take().is_some() {
+            // Re-resolve the current name and suffix. Picker::save only accepts
+            // confirmation for the same path and unchanged file identity.
+            args["overwrite"] = true.into();
         }
-        if args["paths"][0].as_str().is_none_or(str::is_empty) {
+        if self.batch.len() == 0 && args["paths"][0].as_str().is_none_or(str::is_empty) {
             self.error = t("请选择一个项目。", "Select exactly one item.").to_owned();
             cx.notify();
             return;
@@ -1553,10 +1639,38 @@ impl Browser {
         self.error.clear();
         cx.notify();
         let revision = self.generation;
+        let chosen = self
+            .chosen_for_submission(&args)
+            .map(|offer| (offer, self.session.roots.clone(), self.session.show_hidden));
+
+        let basket = self.batch.snapshot();
+        let directory_input = self.session.mode == Mode::Folder && self.typed;
+        let roots = directory_input.then(|| self.session.roots.clone());
         let submitted = cx.background_executor().spawn(async move {
+            if let Some((offer, roots, hidden)) = chosen
+                && !offer.verify(&p, &roots, hidden)
+            {
+                return Ok(json!({"staleChoice":true}));
+            }
+            if !basket.is_empty() {
+                return picker_basket::submit(&basket, &p, &args);
+            }
+            if let Some(roots) = roots
+                && let Some(path) = args["paths"][0].as_str()
+                && Path::new(path).is_file()
+                && let Some(parent) = Path::new(path).parent().and_then(Path::to_str)
+                && data::in_scope(parent, &roots)
+            {
+                // Navigate, never confirm the parent on behalf of the caller.
+                return Ok(json!({"navigate":parent}));
+            }
+            // Match the previewed target. An existing folder named "report"
+            // must not steal a save request for "report.txt".
             if let Some(path) = args["paths"][0].as_str()
                 && args["paths"].as_array().is_some_and(|v| v.len() == 1)
-                && p.config()["mode"] != "folder"
+                && p.matches(path)
+                && p.save_suffix(Path::new(path)).is_none()
+                && args["overwrite"] != true
                 && Path::new(path).is_absolute()
                 && Path::new(path).is_dir()
             {
@@ -1573,6 +1687,14 @@ impl Browser {
                     return;
                 }
                 match result {
+                    Ok(v) if v["staleChoice"] == true => {
+                        s.dismiss_choice(w, cx);
+                        s.error = t(
+                            "主窗口选区或文件已变化，请重新选择。",
+                            "The selection or file changed. Select it again.",
+                        )
+                        .to_owned();
+                    }
                     Ok(v) if v["confirmOverwrite"].is_string() => {
                         s.overwrite = Some(v);
                         s.focus.focus(w, cx);
@@ -1581,7 +1703,10 @@ impl Browser {
                         s.go(v["navigate"].as_str().unwrap().into(), w, cx)
                     }
                     Ok(v) => picker::finish(&v["paths"]),
-                    Err(e) => s.error = e,
+                    Err(e) => {
+                        s.batch.review_failed_submission();
+                        s.error = e;
+                    }
                 }
                 cx.notify();
             });
@@ -1676,12 +1801,26 @@ impl Browser {
             self.leave_name_parent();
             self.search.restore(Default::default(), w, cx);
         }
+        let term = if kind == "search"
+            && self.session.mode != Mode::Browse
+            && self.source.is_empty()
+            && self.shown.is_empty()
+            && !self.busy
+            && self.error.is_empty()
+            && self.picker_hidden_count() == 0
+        {
+            self.filter.read(cx).value().trim().to_owned()
+        } else {
+            String::new()
+        };
+        self.chooser.from_filter = !term.is_empty();
+        self.enter_picker_source(kind);
         self.source = kind.into();
         self.user_selection(cx);
         self.session.reveal.clear();
         self.filter.update(cx, |f, cx| {
             f.set_placeholder(Self::filter_title(kind), w, cx);
-            f.set_value("", w, cx)
+            f.set_value(term, w, cx)
         });
         if kind == "search" {
             self.focus_input(&self.filter, w, cx);
@@ -1739,9 +1878,7 @@ impl Browser {
             }
             return;
         }
-        if let Some(r) = self.at() {
-            let a = json!({"items":[r.preview_item()],"index":0,
-                "source":crate::desktop_look::Source::capture(0)});
+        if let Some(a) = self.picker_preview() {
             if self.detached {
                 return;
             }
@@ -1764,6 +1901,16 @@ impl Browser {
         }
     }
     fn keyboard(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
+        if self.session.mode != Mode::Browse && e.keystroke.key == "escape" {
+            if self.picker_composing(cx) {
+                // Leave composition cancellation to the focused input/IME.
+                return;
+            }
+            if e.is_held {
+                cx.stop_propagation();
+                return;
+            }
+        }
         if self.history_menu.is_some() {
             self.history_key(e, w, cx);
             return;
@@ -1774,7 +1921,9 @@ impl Browser {
         let e = if self.session.mode != Mode::Browse && !self.creating && self.overwrite.is_none() {
             let list = self.focus.is_focused(w);
             let Some(event) = keys::route(e, cx, |scope, key| match scope {
-                keys::Scope::Picker => key != "F12" || self.session.recipient.is_some(),
+                keys::Scope::Picker => {
+                    !matches!(key, "F11" | "F12") || self.session.recipient.is_some()
+                }
                 keys::Scope::Main => {
                     keys::in_picker(key)
                         && (list || !matches!(key, "Backspace" | "Space" | "Ctrl+A"))
@@ -1843,9 +1992,13 @@ impl Browser {
             cx.notify();
             return;
         }
-        if key == "f12" && self.session.recipient.is_some() && !self.saving && !picker::dismissing()
+        if self.session.mode != Mode::Browse
+            && !self.creating
+            && self.overwrite.is_none()
+            && (self.basket_key(e, w, cx) || self.picker_shortcut(e, w, cx))
         {
-            picker::return_native();
+            cx.stop_propagation();
+            return;
         }
         if e.is_held && key == "enter" {
             cx.stop_propagation();
@@ -1938,7 +2091,18 @@ impl Browser {
             self.up(w, cx);
         } else if key == "escape" {
             if self.session.mode != Mode::Browse {
-                picker::request_cancel();
+                if self.filter.read(cx).value().is_empty() {
+                    picker::request_cancel();
+                } else {
+                    self.filter.update(cx, |f, cx| f.set_value("", w, cx));
+                    self.user_selection(cx);
+                    if self.source == "search" {
+                        self.query_edited(w, cx);
+                    } else {
+                        self.filter_picker_files(w, cx);
+                    }
+                    self.focus.focus(w, cx);
+                }
             } else if self.source.is_empty()
                 && (!edit || self.filter.read(cx).focus_handle(cx).is_focused(w))
                 && !self.filter.read(cx).value().is_empty()

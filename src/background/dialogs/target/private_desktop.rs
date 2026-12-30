@@ -1,6 +1,6 @@
 //! Live shell test. The only windows it operates on are native dialogs
 //! created on a brand new desktop. The interactive input desktop is untouched.
-use super::super::{AutoGate, Choice, Decision, Pending, veil::Guard};
+use super::super::{AutoGate, Choice, Decision, Pending, places, veil::Guard};
 use super::*;
 use std::{
     cell::RefCell,
@@ -54,9 +54,58 @@ struct Case {
     step: u8,
     failure: String,
     gate: AutoGate,
+    handoff: Option<Pending>,
     requested: Option<String>,
     early: Option<std::sync::mpsc::Receiver<(Guard, bool)>>,
 }
+const NEW_NAME: &str = "另存 新名称.zip";
+
+// A private desktop has no global foreground window, so production GPUI
+// must refuse direct presentation there. Exercise its real exit function
+// in a child, then let Pending process the receipt against a live Shell HWND.
+fn continue_picker(before: &Snapshot) -> Option<Pending> {
+    let target = before.target;
+    let mut child = std::process::Command::new(std::env::current_exe().ok()?)
+        .args(["three_shell_dialogs", "--ignored", "--nocapture"])
+        .env("FILESKIFF_TEST_CONTINUE_RECEIPT", "1")
+        .env("FILESKIFF_DIALOG_DIRECT", "1")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .ok()?;
+    let pid = child.id();
+    let pipe = child.stdin.take()?;
+    let guard = Guard::acquire(target, pid);
+    let reply = child.wait_with_output().ok()?;
+    let finished = Instant::now();
+    let guard = guard?;
+    if !hidden(target) {
+        return None;
+    }
+    let bytes = reply
+        .stdout
+        .split(|&b| b == b'\n')
+        .find(|line| line.starts_with(b"{"))?;
+    let decision = super::super::decision(reply.status.code()?, bytes, target.kind)?;
+    if !matches!(decision, Decision::Continue(_)) {
+        return None;
+    }
+    let picker_lifetime = std::sync::Arc::new(super::super::Lease::default());
+    picker_lifetime.pair.set((guard, pipe)).ok()?;
+    picker_lifetime.exited.set(finished).ok()?;
+    Some(Pending {
+        picker_lifetime,
+        before: before.clone(),
+        reply: std::sync::mpsc::channel().1,
+        choice: Some(Choice {
+            decision,
+            caller: target.caller(),
+            child: pid,
+            finished,
+        }),
+    })
+}
+
 thread_local! {static CURRENT:RefCell<Option<Case>> = const{ RefCell::new(None) };}
 
 unsafe extern "system" fn tick(_: HWND, _: u32, _: usize, _: u32) {
@@ -119,6 +168,25 @@ fn edit_guards(original: &Snapshot, cfg: &Config) -> bool {
     {
         return false;
     }
+    // A blocked path check can still own the sender after the picker exits.
+    // The resident must be able to let the user continue in the host dialog.
+    let (_sender, reply) = std::sync::mpsc::channel();
+    let mut blocked = Pending {
+        picker_lifetime: Default::default(),
+        before: changed.clone(),
+        reply,
+        choice: None,
+    };
+    if !blocked.waiting(cfg)
+        || blocked
+            .picker_lifetime
+            .exited
+            .set(now - Duration::from_secs(2))
+            .is_err()
+        || blocked.waiting(cfg)
+    {
+        return false;
+    }
     let mut stale = Pending {
         picker_lifetime: Default::default(),
         before: original.clone(),
@@ -130,8 +198,24 @@ fn edit_guards(original: &Snapshot, cfg: &Config) -> bool {
             finished: Instant::now(),
         }),
     };
-    !stale.waiting(cfg)
-        && text(edit).as_deref() == Some("user-input")
+    if stale.waiting(cfg) || text(edit).as_deref() != Some("user-input") {
+        return false;
+    }
+    let Some(parent) = original
+        .folder
+        .as_deref()
+        .and_then(|dir| Path::new(dir).parent())
+        .and_then(Path::to_str)
+    else {
+        return false;
+    };
+    let Some(mut next) = Continuation::new(target.kind, parent, None) else {
+        return false;
+    };
+    if next.waiting(original, cfg, || true, target.caller()) || next.navigating {
+        return false;
+    }
+    text(edit).as_deref() == Some("user-input")
         && target.active()
         && set_text(edit, &original.text)
         && target.snapshot(cfg).as_ref() == Some(original)
@@ -301,6 +385,42 @@ fn test_tick(case: &mut Case) {
         case.failure = format!("unexpected kind {:?}", target.kind);
         return;
     }
+    if let Some(mut pending) = case.handoff.take() {
+        if pending.waiting(&cfg) {
+            case.handoff = Some(pending);
+            return;
+        }
+        drop(pending.picker_lifetime);
+        let Some(after) = target.snapshot(&cfg) else {
+            case.failure = "dialog lost during continuation".into();
+            case.ticks = 99;
+            return;
+        };
+        if after.target != pending.before.target
+            || after.folder.as_deref() != Some(&case.root)
+            || after.filter_caption != pending.before.filter_caption
+            || (case.kind == Kind::Save && after.text != NEW_NAME)
+            || !target.active()
+            || !unmasked(target)
+            || !case.gate.handled(target)
+        {
+            case.failure = format!(
+                "continuation: folder={:?}, name={:?}, filter={:?}",
+                after.folder, after.text, after.filter_caption
+            );
+            case.ticks = 99;
+            return;
+        }
+        eprintln!(
+            "F11 {:?}: original dialog active at requested directory, not submitted",
+            case.kind
+        );
+        case.step = 3;
+        unsafe {
+            PostMessageW(current, WM_CLOSE, 0, 0);
+        }
+        return;
+    }
     let Some(snapshot) = target.snapshot(&cfg) else {
         case.failure = "snapshot failed".into();
         return;
@@ -368,7 +488,7 @@ fn test_tick(case: &mut Case) {
             case.ticks = 99;
             return;
         }
-        if !scenario("prefill") && target.navigate(&case.root).is_none() {
+        if !scenario("prefill") && !scenario("continue") && target.navigate(&case.root).is_none() {
             case.failure = "address edit failed".into();
             return;
         }
@@ -376,7 +496,12 @@ fn test_tick(case: &mut Case) {
         return;
     }
     if case.step == 1 {
-        if snapshot.folder.as_deref() != Some(&case.root) {
+        let initial = if scenario("continue") {
+            Path::new(&case.root).parent().and_then(Path::to_str)
+        } else {
+            Some(case.root.as_str())
+        };
+        if snapshot.folder.as_deref() != initial {
             case.failure = "waiting for navigation".into();
             return;
         }
@@ -422,6 +547,15 @@ fn test_tick(case: &mut Case) {
         {
             case.failure = "Expired cancellation".into();
             case.ticks = 99;
+            return;
+        }
+        if scenario("continue") {
+            case.handoff = continue_picker(&snapshot);
+            if case.handoff.is_none() {
+                case.failure = "invalid continuation receipt or mask".into();
+                case.ticks = 99;
+            }
+            case.step = 2;
             return;
         }
         let cancel = std::env::var_os("FILESKIFF_TEST_CANCEL").is_some();
@@ -512,6 +646,7 @@ fn test_tick(case: &mut Case) {
                 std::process::exit(21);
             });
         }
+        let save_session = places::Request::start(&snapshot);
         let mut pending = Pending {
             picker_lifetime: Default::default(),
             before: snapshot,
@@ -526,6 +661,32 @@ fn test_tick(case: &mut Case) {
         if pending.waiting(&cfg) {
             case.failure = "Native dialog was not ready".into();
             case.ticks = 99;
+        } else if case.kind == Kind::Save && (scenario("accept") || scenario("cancel")) {
+            // Use the production block for the next picker in this same
+            // session, without launching another GUI or mutating its env.
+            let mut command = std::process::Command::new("FileSkiff.exe");
+            places::Request::prepare(save_session.as_ref(), &mut command);
+            let places = command
+                .get_envs()
+                .find(|(k, _)| *k == "FILESKIFF_DIALOG_SAVE_PLACES")
+                .and_then(|(_, v)| v?.to_str())
+                .and_then(|s| serde_json::from_str::<Vec<String>>(s).ok())
+                .unwrap_or_default();
+            if save_session.is_none()
+                || if cancel {
+                    !places.is_empty()
+                } else {
+                    places.as_slice() != std::slice::from_ref(&case.root)
+                }
+            {
+                case.failure = "Unexpected directory suggestions after Save dialog".into();
+                case.ticks = 99;
+            } else {
+                eprintln!(
+                    "Save location memory verified: {} folders, no filename",
+                    places.len()
+                );
+            }
         }
     }
 }
@@ -589,6 +750,7 @@ fn case(kind: Kind, root: &Path) {
                 ticks: 0,
                 failure: String::new(),
                 gate: AutoGate::default(),
+                handoff: None,
                 requested: None,
                 early: if std::env::var_os("FILESKIFF_TEST_EARLY").is_some()
                     && !scenario("custom")
@@ -623,7 +785,7 @@ fn case(kind: Kind, root: &Path) {
         assert!(!overwrite, "Overwrite protection was bypassed");
         let case = CURRENT.with(|c| c.borrow_mut().take().unwrap());
         assert_eq!(case.step, 3, "premature close");
-        if std::env::var_os("FILESKIFF_TEST_CANCEL").is_some() {
+        if scenario("continue") || std::env::var_os("FILESKIFF_TEST_CANCEL").is_some() {
             assert_eq!(result.unwrap_err().code().0 as u32, 0x800704C7);
             eprintln!("{kind:?} native cancellation verified");
         } else {
@@ -733,6 +895,13 @@ fn three_shell_dialogs() {
         };
         let root = std::path::PathBuf::from(std::env::var_os("FILESKIFF_SHELL_TEST_ROOT").unwrap());
         assert_eq!(root.file_name(), Some(std::ffi::OsStr::new("Fixture")));
+        if scenario("continue") && std::env::var_os("FILESKIFF_TEST_CONTINUE_RECEIPT").is_some() {
+            println!(); // Separate the test harness banner from the JSON line.
+            crate::picker::continue_native(
+                root.to_str().unwrap(),
+                (kind == Kind::Save).then_some(NEW_NAME),
+            );
+        }
         private(kind, root);
         panic!("private run exited prematurely");
     }
@@ -746,6 +915,9 @@ fn three_shell_dialogs() {
         (Kind::Open, "accept"),
         (Kind::Save, "accept"),
         (Kind::Folder, "accept"),
+        (Kind::Open, "continue"),
+        (Kind::Save, "continue"),
+        (Kind::Folder, "continue"),
         (Kind::Open, "cancel"),
         (Kind::Open, "caption-close"),
         (Kind::Save, "system-close"),
@@ -782,7 +954,7 @@ fn three_shell_dialogs() {
             command.env("FILESKIFF_TEST_OVERWRITE", "1");
         }
         let mut timeout = 10;
-        if e2e() {
+        if e2e() && mode != "continue" {
             let source = std::env::var_os("FILESKIFF_COMMAND_TEST_EXE").unwrap();
             let profile = temp.path().join(format!("{kind:?}-{mode}-test"));
             std::fs::create_dir(&profile).unwrap();

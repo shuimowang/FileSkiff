@@ -102,6 +102,14 @@ struct Item {
 
 impl Item {
     fn capture(path: &str, id: u64, guard: Option<&mut Guard>) -> std::result::Result<Self, Issue> {
+        Self::inspect(path, id, guard, false)
+    }
+    fn inspect(
+        path: &str,
+        id: u64,
+        guard: Option<&mut Guard>,
+        picker_only: bool,
+    ) -> std::result::Result<Self, Issue> {
         let path = Path::new(path);
         if !path.is_absolute()
             || !identity::local(path)
@@ -134,7 +142,12 @@ impl Item {
             io::ErrorKind::NotFound => Issue::Missing,
             _ => Issue::Unavailable,
         })?;
-        let source = identity::stable(&file).ok_or(Issue::Unsupported)?;
+        let source = if picker_only && guard.is_none() {
+            identity::picker_id(&file)
+        } else {
+            identity::stable(&file)
+        }
+        .ok_or(Issue::Unsupported)?;
         let full = identity::canonical(path).ok_or(Issue::Unsupported)?;
         if full.parent() != Some(&parent_path) || source.volume != parent.volume {
             return Err(Issue::Parent);
@@ -176,7 +189,10 @@ impl Item {
     }
 
     fn verify(&self, guard: Option<&mut Guard>) -> Option<Issue> {
-        match Self::capture(&self.entry.path, self.id, guard) {
+        self.compare(Self::capture(&self.entry.path, self.id, guard))
+    }
+    fn compare(&self, now: std::result::Result<Self, Issue>) -> Option<Issue> {
+        match now {
             Err(issue) => Some(issue),
             Ok(now) if now.parent != self.parent => Some(Issue::Parent),
             Ok(now) if now.source != self.source || now.entry.path != self.entry.path => {
@@ -202,6 +218,39 @@ impl Item {
             value["missing"] = (issue == Issue::Missing).into();
         }
         value
+    }
+}
+
+/// A reference owned by one picker. Reuse the shelf identity checks, but
+/// never read or mutate the persistent shelf from this value.
+pub(crate) struct PickerFile(Item);
+
+impl PickerFile {
+    pub(crate) fn capture(path: &str) -> Result<Self> {
+        let item = Item::inspect(path, 0, None, true).map_err(|issue| message(path, issue))?;
+        if item.entry.is_dir {
+            return Err(t(
+                "请选择文件，或双击进入文件夹。",
+                "Select a file or double-click a folder to browse.",
+            )
+            .into());
+        }
+        Ok(Self(item))
+    }
+    pub(crate) fn key(&self) -> [u8; 32] {
+        self.0.source.fingerprint()
+    }
+    pub(crate) fn entry(&self) -> &Entry {
+        &self.0.entry
+    }
+    pub(crate) fn verify(&self) -> Result<()> {
+        match self
+            .0
+            .compare(Item::inspect(&self.0.entry.path, 0, None, true))
+        {
+            Some(issue) => Err(message(&self.0.entry.path, issue)),
+            None => Ok(()),
+        }
     }
 }
 
