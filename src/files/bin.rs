@@ -35,16 +35,47 @@ const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
-enum Phase {
+pub(crate) enum Phase {
     Checking,
     Processing,
     Verifying,
 }
 
-// Argument tuple for the originating window only. No names, paths or
-// selection tokens are published with a progress update.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-pub(crate) struct Progress(u64, Phase, usize, usize);
+// A Recycle Bin directory may not expose a size. Never traverse original
+// paths to fill in this value: they may now refer to different files.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Tally {
+    pub(crate) count: usize,
+    pub(crate) bytes: u64,
+    pub(crate) unknown: usize,
+}
+impl Tally {
+    pub(crate) fn add(&mut self, size: Option<u64>) {
+        self.count += 1;
+        if let Some(sum) = size.and_then(|n| self.bytes.checked_add(n)) {
+            self.bytes = sum;
+        } else {
+            self.unknown += 1;
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Progress {
+    pub(crate) job: u64,
+    pub(crate) phase: Phase,
+    pub(crate) position: usize,
+    pub(crate) total: usize,
+    // Accepted work is provisional. The final result is checked separately.
+    pub(crate) processed: Tally,
+}
+impl Serialize for Progress {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        // Keep the desktop event a four-number/phase tuple. No file names,
+        // locations, internal identifiers or sizes leave the task here.
+        (self.job, self.phase, self.position, self.total).serialize(serializer)
+    }
+}
 
 struct Reporter {
     job: Option<u64>,
@@ -78,7 +109,13 @@ impl Reporter {
             return None;
         }
         self.last = Some((phase, done, now));
-        Some(Progress(job, phase, done, self.total))
+        Some(Progress {
+            job,
+            phase,
+            position: done,
+            total: self.total,
+            processed: Tally::default(),
+        })
     }
 }
 
@@ -328,12 +365,14 @@ impl Bin {
         }
         let total = targets.len();
         let mut reporter = Reporter::new(args, total)?;
-        let mut report = |phase, done| {
-            if let Some(progress) = reporter.sample(phase, done, Instant::now()) {
+        let mut report = |phase, done, processed| {
+            if let Some(mut progress) = reporter.sample(phase, done, Instant::now()) {
+                progress.processed = processed;
                 notify(progress);
             }
         };
-        report(Phase::Checking, 0);
+        let mut processed = Tally::default();
+        report(Phase::Checking, 0, processed);
         let mut live = HashMap::new();
         let mut ambiguous = HashSet::new();
         visit(|item| {
@@ -343,7 +382,7 @@ impl Bin {
                 if live.insert(key, item).is_some() {
                     ambiguous.insert(key);
                 } else if live.len() < total {
-                    report(Phase::Checking, live.len());
+                    report(Phase::Checking, live.len(), processed);
                 }
             }
             !cancelled()
@@ -352,13 +391,13 @@ impl Bin {
             return Err(changed());
         }
         // Only a complete scan can classify missing and duplicate identities.
-        report(Phase::Checking, total);
+        report(Phase::Checking, total, processed);
         for id in ids {
             tickets.remove(id);
         }
         let mut attempted = HashMap::new();
         let mut failed = vec![];
-        report(Phase::Processing, 0);
+        report(Phase::Processing, 0, processed);
         for (index, (key, mut row)) in targets.into_iter().enumerate() {
             row.id.clear();
             let result = (|| {
@@ -377,16 +416,17 @@ impl Bin {
             })();
             match result {
                 Ok(()) => {
+                    processed.add(row.size);
                     attempted.insert(key, row);
                 }
                 Err(message) => failed.push(json!({"name":row.name,"message":message})),
             }
             // Attempts include failures. Only the verified reply counts successes.
-            report(Phase::Processing, index + 1);
+            report(Phase::Processing, index + 1, processed);
         }
         // Shell success can mean only that a command was accepted. Never
         // retry a mutation here: verify removal against a fresh namespace.
-        report(Phase::Verifying, 0);
+        report(Phase::Verifying, 0, processed);
         let mut remaining = HashSet::new();
         if !attempted.is_empty() {
             visit(|item| {
@@ -399,19 +439,22 @@ impl Bin {
             })
             .map_err(|_| uncertain())?;
         }
-        let mut succeeded = 0;
+        let mut verified = Tally::default();
         for (key, row) in attempted {
             if remaining.contains(&key)
                 || restore && std::fs::symlink_metadata(&row.original).is_err()
             {
                 failed.push(json!({"name":row.name,"message":uncertain()}));
             } else {
-                succeeded += 1
+                verified.add(row.size);
             }
-            report(Phase::Verifying, succeeded + failed.len());
+            report(Phase::Verifying, verified.count + failed.len(), processed);
         }
-        report(Phase::Verifying, total);
-        Ok(json!({"succeeded":succeeded,"failed":failed}))
+        report(Phase::Verifying, total, processed);
+        Ok(json!({
+            "succeeded":verified.count, "succeededBytes":verified.bytes,
+            "unknownSize":verified.unknown, "failed":failed
+        }))
     }
 }
 
@@ -482,6 +525,27 @@ fn delete_item(item: &IShellItem, hwnd: isize) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn measured_zero_is_known_and_missing_or_overflowing_sizes_are_partial() {
+        let mut tally = Tally::default();
+        tally.add(Some(0));
+        assert_eq!((tally.count, tally.unknown, tally.bytes), (1, 0, 0));
+        tally.add(None);
+        tally.add(Some(u64::MAX));
+        tally.add(Some(1));
+        assert_eq!((tally.count, tally.unknown, tally.bytes), (4, 2, u64::MAX));
+    }
+
+    #[test]
+    fn desktop_events_keep_their_format_and_never_publish_sizes() {
+        let mut event = Reporter::new(&json!({"job":17}), 3)
+            .unwrap()
+            .sample(Phase::Processing, 2, Instant::now())
+            .unwrap();
+        event.processed.add(Some(12345));
+        assert_eq!(json!(event), json!([17, "processing", 2, 3]));
+    }
 
     #[test]
     fn bin_names_are_single_components() {

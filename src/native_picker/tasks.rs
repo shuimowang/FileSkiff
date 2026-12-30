@@ -260,8 +260,8 @@ struct Running {
     job: Work,
     start: Instant,
     snapshot: Value,
-    sample: (Instant, u64),
-    speed: f64,
+    meter: progress::Meter,
+    hidden: bool,
     all: bool,
     stopped: bool,
 }
@@ -280,8 +280,8 @@ fn fraction(v: &Value) -> Option<f32> {
         (prior + current.min(1.)) / groups as f64
     } else if total > 0 {
         done as f64 / total as f64
-    } else if number(v, "count") > 1 {
-        number(v, "completed") as f64 / number(v, "count") as f64
+    } else if number(v, "count") > 1 && number(v, "count") > number(v, "skipped") {
+        number(v, "completed") as f64 / (number(v, "count") - number(v, "skipped")) as f64
     } else {
         return None;
     };
@@ -295,20 +295,11 @@ impl Running {
     fn update(&mut self) -> bool {
         let v = self.job.control.state();
         let conflict = v["conflict"].is_object() && self.snapshot["conflict"] != v["conflict"];
-        let bytes = processed(&v);
-        let elapsed = self.sample.0.elapsed().as_secs_f64();
-        if blocked(&v) || blocked(&self.snapshot) || bytes < self.sample.1 {
-            self.speed = 0.;
-            self.sample = (Instant::now(), bytes);
-        } else if elapsed >= 0.45 {
-            let speed = (bytes - self.sample.1) as f64 / elapsed;
-            self.speed = if self.speed == 0. || speed == 0. {
-                speed
-            } else {
-                self.speed * 0.55 + speed * 0.45
-            };
-            self.sample = (Instant::now(), bytes);
-        }
+        self.meter.record(
+            number(&v, "completed"),
+            processed(&v),
+            blocked(&v) || self.stopped,
+        );
         self.snapshot = v;
         if conflict {
             self.all = false;
@@ -384,6 +375,9 @@ impl Center {
         cx: &mut Context<Self>,
     ) {
         self.focus.focus(w, cx);
+        if let Some(job) = &mut self.running {
+            job.hidden = true;
+        }
         self.dark = dark;
         let section = if self.busy() || self.history.is_empty() {
             Section::Active
@@ -431,8 +425,8 @@ impl Center {
             job,
             start: now,
             snapshot: Value::Null,
-            sample: (now, 0),
-            speed: 0.,
+            meter: progress::Meter::default(),
+            hidden: false,
             all: false,
             stopped: false,
         });
@@ -458,13 +452,18 @@ impl Center {
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor()
-                    .timer(Duration::from_millis(150))
+                    .timer(Duration::from_millis(100))
                     .await;
                 if !this
                     .update(cx, |s, cx| {
                         let Some(r) = s.running.as_mut().filter(|r| r.job.info.id == id) else {
                             return false;
                         };
+                        // Pausing and resolving a conflict notify immediately in
+                        // change(). Don't invalidate the whole workspace while idle.
+                        if blocked(&r.snapshot) && !r.stopped {
+                            return true;
+                        }
                         if r.update() {
                             s.show(Section::Active);
                             cx.emit(Event::Attention);
@@ -527,7 +526,13 @@ impl Center {
             }
         };
         let warn = matches!(outcome, ResultKind::Failed | ResultKind::Partial);
-        let message = format!("{} · {}", r.job.info.kind.title(), detail);
+        let mut message = format!("{} · {}", r.job.info.kind.title(), detail);
+        if outcome == ResultKind::Complete
+            && r.job.info.kind == Kind::Copy
+            && number(&r.snapshot, "copied") > 0
+        {
+            message.push_str(&format!(" · {}", bytes(number(&r.snapshot, "copied"))));
+        }
         // A session history entry only needs a few paths for locating the
         // result. Never retain the closure, password or full source list.
         let locate = outputs.iter().take(32).cloned().collect();
@@ -620,8 +625,32 @@ impl Center {
         r.update();
         cx.notify();
     }
+    fn can_pause(&self) -> Option<usize> {
+        self.running
+            .as_ref()
+            .filter(|r| {
+                self.section == Section::Active
+                    && !r.stopped
+                    && !r.snapshot["conflict"].is_object()
+                    && r.snapshot["canPause"] == true
+            })
+            .map(|r| r.job.info.id)
+    }
     pub(super) fn key(&mut self, e: &KeyDownEvent, cx: &mut Context<Self>) {
         cx.stop_propagation();
+        let mods = e.keystroke.modifiers;
+        if e.keystroke.key == "space"
+            && !mods.control
+            && !mods.alt
+            && !mods.shift
+            && !mods.platform
+            && let Some(id) = self.can_pause()
+        {
+            if !e.is_held {
+                self.change(id, "pause", cx);
+            }
+            return;
+        }
         let Some(event) = crate::native_picker::keys::route(e, cx, |scope, key| {
             scope == crate::native_picker::keys::Scope::Main && key == "F12"
         }) else {
@@ -671,6 +700,14 @@ mod tests {
     #[test]
     fn progress_resists_overruns_and_has_no_fake_totals() {
         assert_eq!(fraction(&json!({"total":0})), None);
+        assert_eq!(
+            fraction(&json!({"count":3,"completed":1,"skipped":1})),
+            Some(0.5)
+        );
+        assert_eq!(
+            fraction(&json!({"count":3,"completed":0,"skipped":3})),
+            None
+        );
         assert_eq!(fraction(&json!({"copied":10,"total":8})), Some(1.));
         assert_eq!(
             fraction(&json!({"groups":2,"groupDone":30,"groupTotal":60,"published":1})),

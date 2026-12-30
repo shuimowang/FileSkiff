@@ -1526,7 +1526,7 @@ fn shell_operation(
     destination: Option<&Path>,
     move_files: bool,
     entry: &mut history::Entry,
-    incomplete: Option<&mut HashSet<String>>,
+    recycle: Option<&recycling::Progress>,
 ) -> Result<Vec<String>, String> {
     entry.count = paths.len();
     if let Some(source) = paths.first() {
@@ -1554,19 +1554,33 @@ fn shell_operation(
     let _operation = ComPtr(raw);
     let operation = unsafe { &**raw.cast::<*const Operation>() };
     let recycle_only = destination.is_none();
-    let flags = 0x2000
+    debug_assert_eq!(recycle_only, recycle.is_some());
+    let mut flags = 0x2000
         | 0x20000000
         | if recycle_only {
             0x00080000 | 0x0010 | 0x4000 | 0x0400 | 0x00100000
         } else {
             0x0008 | 0x00200000
         };
+    if recycle.is_some_and(|r| !r.system_dialog) {
+        // Hide only the redundant progress window. Keep the existing recycle
+        // contract, including FOF_WANTNUKEWARNING and the PreDelete veto.
+        flags |= windows_sys::Win32::UI::Shell::FOF_SILENT;
+    }
     check(unsafe { (operation.flags)(raw, flags) })?;
     let folder = destination.map(shell_item).transpose()?;
-    let items = paths
-        .iter()
-        .map(|item| shell_item(item))
-        .collect::<Result<Vec<_>, _>>()?;
+    let checkpoint = |entry: &mut history::Entry| {
+        if recycle.is_some_and(recycling::Progress::stopping) {
+            entry.cancelled = true;
+            return check(0x800704c7_u32 as i32);
+        }
+        Ok(())
+    };
+    let mut items = Vec::with_capacity(paths.len());
+    for path in paths {
+        checkpoint(entry)?;
+        items.push(shell_item(path)?);
+    }
     let sink = SinkRef(Box::into_raw(Box::new(Sink {
         table: &SINK_TABLE,
         refs: AtomicU32::new(1),
@@ -1574,7 +1588,13 @@ fn shell_operation(
         refused: AtomicBool::new(false),
         first_error: AtomicI32::new(0),
         targets: Mutex::new(Vec::new()),
-        pending: Mutex::new(paths.iter().map(|p| path_key(p)).collect()),
+        // Recycling owns its pending roots and sizes in one shared table.
+        pending: Mutex::new(if recycle_only {
+            HashSet::new()
+        } else {
+            paths.iter().map(|p| path_key(p)).collect()
+        }),
+        recycle: recycle.cloned(),
         transfer: if recycle_only {
             None
         } else {
@@ -1586,6 +1606,7 @@ fn shell_operation(
     check(unsafe { (operation.advise)(raw, sink.0.cast(), &mut cookie) })?;
     let result = (|| {
         for item in &items {
+            checkpoint(entry)?;
             let status = unsafe {
                 match &folder {
                     None => (operation.delete_item)(raw, item.0, ptr::null_mut()),
@@ -1599,7 +1620,13 @@ fn shell_operation(
             };
             check(status)?;
         }
+        checkpoint(entry)?;
         let status = unsafe { (operation.perform)(raw) };
+        if status == 1
+            && let Some(batch) = recycle
+        {
+            batch.rejected(None);
+        }
         let result = unsafe { &*sink.0 };
         if result.refused.load(AtomicOrdering::Relaxed) {
             return Err(t(
@@ -1633,11 +1660,10 @@ fn shell_operation(
     unsafe { (operation.unadvise)(raw, cookie) };
     // Keep top-level progress even if PerformOperations returned an error.
     let report = unsafe { &*sink.0 };
-    if let Ok(pending) = report.pending.lock() {
+    if let Some(batch) = recycle {
+        entry.completed = batch.snapshot().completed;
+    } else if let Ok(pending) = report.pending.lock() {
         entry.completed = paths.len().saturating_sub(pending.len());
-        if let Some(target) = incomplete {
-            target.clone_from(&pending);
-        }
     }
     if let Some(destination) = destination
         && let Ok(targets) = report.targets.lock()
@@ -1655,16 +1681,14 @@ fn shell_operation(
             entry.completed = 1;
         }
     }
-    if result.is_ok() && entry.completed < entry.count {
+    if !recycle_only && result.is_ok() && entry.completed < entry.count {
         entry.cancelled = true;
-        if !recycle_only {
-            // Never clear a cut clipboard after a partial Shell result.
-            return Err(t(
-                "操作已取消或未全部完成。",
-                "The operation was cancelled or only partially completed.",
-            )
-            .into());
-        }
+        // Never clear a cut clipboard after a partial Shell result.
+        return Err(t(
+            "操作已取消或未全部完成。",
+            "The operation was cancelled or only partially completed.",
+        )
+        .into());
     }
     result
 }
@@ -1678,6 +1702,7 @@ struct Sink {
     first_error: AtomicI32,
     targets: Mutex<Vec<String>>,
     pending: Mutex<HashSet<String>>,
+    recycle: Option<recycling::Progress>,
     transfer: Option<TransferControl>,
     deleting: Mutex<std::collections::HashMap<usize, PathBuf>>,
 }
@@ -1814,18 +1839,37 @@ unsafe extern "system" fn sink_pre_delete(this: Ptr, flags: u32, source: Ptr) ->
     }
     // After recycling, GetDisplayName can fail or identify the $Recycle.Bin
     // destination. Remember the source while it still exists.
-    if sink.recycle_only
-        && let Some(name) = unsafe { shell_path(source) }
-        && let Ok(mut deleting) = sink.deleting.lock()
-    {
-        deleting.insert(source as usize, PathBuf::from(name));
+    if let Some(batch) = &sink.recycle {
+        let name = unsafe { shell_path(source) }.map(PathBuf::from);
+        if !batch.retry_matches(name.as_deref()) {
+            batch.rejected(name.as_deref());
+            // E_CHANGED_STATE. Record the veto even if the provider translates
+            // a callback failure into a generic abort when Perform returns.
+            let error = 0x8000000c_u32 as i32;
+            unsafe { observe(this, error, ptr::null_mut()) };
+            return error;
+        }
+        if !batch.starting(name.as_deref()) {
+            let stopped = 0x800704c7_u32 as i32;
+            unsafe { observe(this, stopped, ptr::null_mut()) };
+            return stopped;
+        }
+        if let Some(name) = name
+            && let Ok(mut deleting) = sink.deleting.lock()
+        {
+            deleting.insert(source as usize, name);
+        }
     }
     0
 }
 unsafe extern "system" fn sink_ignore(_: Ptr) -> i32 {
     0
 }
-unsafe extern "system" fn sink_progress(_: Ptr, _: u32, _: u32) -> i32 {
+unsafe extern "system" fn sink_progress(this: Ptr, total: u32, done: u32) -> i32 {
+    let sink = unsafe { &*this.cast::<Sink>() };
+    if let Some(batch) = &sink.recycle {
+        batch.units(total, done);
+    }
     0
 }
 unsafe extern "system" fn sink_pre_named(_: Ptr, _: u32, _: Ptr, _: *const u16) -> i32 {
@@ -1849,6 +1893,12 @@ unsafe extern "system" fn sink_pre_transfer(
     0
 }
 unsafe extern "system" fn sink_finish(this: Ptr, status: i32) -> i32 {
+    let sink = unsafe { &*this.cast::<Sink>() };
+    if status == 1
+        && let Some(batch) = &sink.recycle
+    {
+        batch.rejected(None);
+    }
     unsafe { observe(this, status, ptr::null_mut()) }
 }
 unsafe extern "system" fn sink_post_delete(
@@ -1856,26 +1906,24 @@ unsafe extern "system" fn sink_post_delete(
     _: u32,
     source: Ptr,
     status: i32,
-    _: Ptr,
+    created: Ptr,
 ) -> i32 {
     let sink = unsafe { &*this.cast::<Sink>() };
-    if sink.recycle_only {
+    if let Some(batch) = &sink.recycle {
         let original = sink
             .deleting
             .lock()
             .ok()
             .and_then(|mut names| names.remove(&(source as usize)));
-        if status >= 0
-            && let Some(path) = original
-        {
-            if (status == 0
-                || fs::symlink_metadata(&path).is_err_and(|e| e.kind() == io::ErrorKind::NotFound))
-                && let Ok(mut pending) = sink.pending.lock()
-            {
-                pending.remove(&path_key(&path));
+        let path = original.or_else(|| unsafe { shell_path(source) }.map(PathBuf::from));
+        // Providers do not always expose a destination for S_OK. Never
+        // upgrade S_FALSE, a skip, or an error just because a path vanished.
+        if status == 0 || (status > 1 && !created.is_null()) {
+            if let Some(path) = path {
+                batch.completed(&path);
             }
-        } else if status == 0 {
-            unsafe { completed(this, source) };
+        } else {
+            batch.rejected(path.as_deref());
         }
     }
     unsafe { observe(this, status, ptr::null_mut()) }

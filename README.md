@@ -2,11 +2,33 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[Download FileSkiff.exe · Windows x64 · 29.46 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.149/FileSkiff.exe) · [2.0.0-preview.149 release notes](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.149) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.149/SHA256SUMS.txt)
+[Download FileSkiff.exe · Windows x64 · 29.54 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.151/FileSkiff.exe) · [2.0.0-preview.151 release notes](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.151) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.151/SHA256SUMS.txt)
 
 FileSkiff is a Windows file manager built with Rust and GPUI. Find a file with **Ctrl+F**, press **Space** to check its contents, then drag it onto the **F3** shelf. Collect files from several folders before choosing where to copy them.
 
-## What’s new in 2.0.0-preview.149
+## What’s new in 2.0.0-preview.151
+
+### Follow a large copy or move
+
+When an operation takes longer than about 0.3 seconds, FileSkiff shows a progress panel. It tracks the current file, completed items and known size. The graph shows transfer speed for copies or items per second for moves. Once there are enough samples, you’ll see an estimate of the time left. Operations handled by Windows use its own progress dialog.
+
+Press **Esc** to hide the panel and keep working. Press **F12** to view the transfer in **File operations**. For tasks that support pausing, **Space** pauses or resumes the transfer there. Cancelling a copy keeps the files already copied.
+
+![Chinese interface showing a copy at 63% with a speed graph, transferred bytes and time remaining](docs/screenshots/zh-transfer-progress-151.png)
+
+### Check what reached the Recycle Bin
+
+When moving files to the Recycle Bin, **Stop** leaves completed items in the bin. If some files are in use, review the completed count and retry the failed items. Restoring files, deleting them permanently and emptying the bin also show progress.
+
+![Chinese interface in an isolated demo, processing 36 of 100 simulated Recycle Bin items](docs/screenshots/zh-bin-progress-151.png)
+
+*Both screenshots show the Simplified Chinese interface. The Recycle Bin demo uses 100 simulated entries in an isolated profile.*
+
+Folder sizes marked **≈** use cached measurements. If a size is unavailable, the panel shows the known subtotal or marks it unknown. Moving files to the bin does not free that space.
+
+## Desktop widgets
+
+New folder and weather widgets start at **40%** background opacity. Right-click a widget to adjust **Background opacity** independently. Existing settings are preserved.
 
 ### Grab attachments without leaving a draft
 
@@ -133,9 +155,9 @@ To browse an archive on double-click, choose FileSkiff for its format in **Windo
 2. This preview build is **unsigned**. Windows may identify the publisher as unknown. Run `Get-FileHash .\FileSkiff.exe -Algorithm SHA256` in PowerShell and compare the result with the checksum below.
 3. The first-run wizard offers FileSkiff Desktop and a `fileskiff` command on your user PATH. Both are optional. Open Settings at the bottom of the sidebar or press **F10** to revisit them. The interface follows Windows by default and supports English, Simplified Chinese, Traditional Chinese, Japanese and Korean.
 
-**SHA-256 for FileSkiff.exe · 2.0.0-preview.149**
+**SHA-256 for FileSkiff.exe · 2.0.0-preview.151**
 
-`ecd4eeeff8ac3c76e922f8e879dd57b0b8a8186a33f08eff61f75da7e9e6a219`
+`bff3a6e60598116ffe231c4ba9436079f833fa12c8ecde13d3afff8be6b1be91`
 
 ## Folder monitoring
 
@@ -316,7 +338,7 @@ Closing the last window leaves FileSkiff in the tray so monitoring can continue.
 On Windows x64, install [stable Rust with the MSVC toolchain](https://rustup.rs/), the Visual Studio Build Tools **Desktop development with C++** workload and the Windows SDK. Run these commands in Developer PowerShell.
 
 ```powershell
-git clone --branch v2.0.0-preview.149 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.151 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1

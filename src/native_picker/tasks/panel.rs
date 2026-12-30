@@ -82,7 +82,14 @@ fn paths(info: &Info, p: Palette) -> Div {
         .text_size(px(META))
         .text_color(p.dim);
     for (label, dir) in [
-        (t("来源", "From"), &info.source),
+        (
+            if info.count > 1 {
+                t("首项", "First item")
+            } else {
+                t("来源", "From")
+            },
+            &info.source,
+        ),
         (t("目标", "To"), &info.dest),
     ] {
         let tip = dir.clone();
@@ -94,7 +101,7 @@ fn paths(info: &Info, p: Palette) -> Div {
                 .gap_2()
                 .child(
                     div()
-                        .w(px(62.))
+                        .w(progress::label_width())
                         .flex_none()
                         .text_color(p.subtle)
                         .child(label),
@@ -141,13 +148,14 @@ fn metrics(r: &Running) -> String {
             groups
         ));
     } else if count > 1 {
-        let n = number(v, "position").max(number(v, "completed")).min(count);
+        let n = number(v, "completed").min(count);
         text.push(crate::i18n::fmt!("{n} / {count} 项","{n} / {count} items";n,count));
     }
-    if !blocked(v) && r.speed > 0. {
-        text.push(format!("{}/s", bytes(r.speed as u64)));
-        if total > completed && r.speed > 1. {
-            let left = ((total - completed) as f64 / r.speed).ceil() as u64;
+    let speed = r.meter.data_rate();
+    if !blocked(v) && speed > 0. {
+        text.push(format!("{}/s", bytes(speed as u64)));
+        if total > completed && speed > 1. {
+            let left = ((total - completed) as f64 / speed).ceil() as u64;
             if (1..=86400).contains(&left) {
                 let time = if left < 3600 {
                     format!("{}:{:02}", left / 60, left % 60)
@@ -168,8 +176,8 @@ impl Center {
             let v = &r.snapshot;
             let state = if v["conflict"].is_object() || v["paused"] == true {
                 caption(r).to_owned()
-            } else if let Some(ratio) = fraction(v) {
-                format!("{:.0}%", (ratio * 100.).floor().min(99.))
+            } else if let Some(value) = progress::percentage(fraction(v)) {
+                value
             } else {
                 (self.waiting.len() + 1).to_string()
             };
@@ -228,6 +236,155 @@ impl Center {
             )
     }
 
+    fn transfer_display(r: &Running, compact: bool) -> Option<progress::Display> {
+        let v = &r.snapshot;
+        let kind = r.job.info.kind;
+        if !matches!(kind, Kind::Copy | Kind::Move)
+            || v["shell"] == true
+            || v["conflict"].is_object()
+        {
+            return None;
+        }
+        let all = number(v, "count");
+        let skipped = number(v, "skipped");
+        let total = number(v, "total");
+        let done = number(v, "completed");
+        let count = all.saturating_sub(skipped);
+        let copied = processed(v);
+        let checking = v.is_null() || all == 0 || r.job.check.as_ref().is_some_and(|c| c.active());
+        let fraction = if !checking { fraction(v) } else { None };
+        let finishing = !checking && (fraction == Some(1.) || (count > 0 && done == count));
+        let title = if r.stopped || blocked(v) {
+            caption(r)
+        } else if checking {
+            t("正在准备…", "Preparing…")
+        } else if finishing {
+            t("正在收尾…", "Finishing…")
+        } else if kind == Kind::Move {
+            t("正在移动", "Moving")
+        } else {
+            t("正在复制", "Copying")
+        };
+        let item = v["name"].as_str().filter(|n| !n.is_empty()).unwrap_or({
+            if r.job.info.count == 1 {
+                &r.job.info.source
+            } else {
+                ""
+            }
+        });
+        Some(progress::Display {
+            title: title.to_owned(),
+            item: item.to_owned(),
+            done,
+            total: if all == 0 {
+                r.job.info.count as u64
+            } else {
+                count
+            },
+            bytes: copied,
+            total_bytes: (total > 0).then_some(total),
+            fraction,
+            by_bytes: total > 0,
+            paused: v["paused"] == true,
+            finishing: finishing || r.stopped,
+            skipped,
+            amount_label: Some(t("已复制", "Copied")),
+            destination: if compact {
+                r.job.info.dest.clone()
+            } else {
+                String::new()
+            },
+            ..Default::default()
+        })
+    }
+    fn controls(&self, r: &Running, p: Palette, cx: &Context<Self>, mut controls: Div) -> Div {
+        let id = r.job.info.id;
+        let v = &r.snapshot;
+        let paused = v["paused"] == true;
+        if !r.stopped && v["canPause"] == true {
+            controls = controls.child(
+                action(
+                    "pause",
+                    if paused {
+                        t("继续", "Resume")
+                    } else {
+                        t("暂停", "Pause")
+                    },
+                    p,
+                    paused,
+                )
+                .cursor_default()
+                .tab_index(0)
+                .focus_visible(move |el| el.border_color(if paused { p.ink } else { p.active }))
+                .on_click(cx.listener(move |s, _, _, cx| s.change(id, "pause", cx))),
+            );
+        }
+        if !r.stopped && v["canCancel"] == true {
+            controls = controls.child(
+                progress::control("cancel", t("取消任务", "Cancel task"), p)
+                    .on_click(cx.listener(move |s, _, _, cx| s.change(id, "cancel", cx))),
+            );
+        }
+        controls
+    }
+
+    fn float_job(&self) -> Option<&Running> {
+        self.running.as_ref().filter(|r| {
+            !r.hidden
+                && r.meter.elapsed() >= progress::SHOW_AFTER
+                && matches!(r.job.info.kind, Kind::Copy | Kind::Move)
+                && r.snapshot["shell"] != true
+                && !r.snapshot["conflict"].is_object()
+        })
+    }
+    pub(in super::super) fn hide_float(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.float_job().is_none() {
+            return false;
+        }
+        if let Some(r) = self.running.as_mut() {
+            r.hidden = true;
+        }
+        cx.notify();
+        true
+    }
+
+    pub(in super::super) fn floating(
+        &self,
+        w: &Window,
+        p: Palette,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        let r = self.float_job()?;
+        let id = r.job.info.id;
+        let display = Self::transfer_display(r, true)?;
+        let leading = div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(
+                progress::control("hide-float", t("收起", "Hide"), p)
+                    .tooltip(super::super::view::hint(t("收起", "Hide"), "Esc"))
+                    .on_click(cx.listener(move |s, _, _, cx| {
+                        if s.running.as_ref().is_some_and(|r| r.job.info.id == id) {
+                            s.hide_float(cx);
+                        }
+                    })),
+            )
+            .child(
+                progress::control("expand-tasks", t("任务", "Tasks"), p)
+                    .tooltip(super::super::view::hint(t("任务", "Tasks"), "F12"))
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(Event::Attention))),
+            )
+            .child(div().flex_1());
+        Some(progress::floating(
+            &display,
+            &r.meter,
+            self.controls(r, p, cx, leading),
+            w,
+            p,
+        ))
+    }
+
     fn progress(&self, r: &Running, p: Palette, cx: &Context<Self>) -> Stateful<Div> {
         let id = r.job.info.id;
         let v = &r.snapshot;
@@ -238,6 +395,12 @@ impl Center {
         } else {
             p.active
         };
+        if let Some(display) = Self::transfer_display(r, false) {
+            return card(id, p)
+                .child(display.render(&r.meter, p))
+                .child(paths(&r.job.info, p))
+                .child(self.controls(r, p, cx, div().flex().items_center().gap_2().justify_end()));
+        }
         let mut active = card(id, p)
             .child(title(&r.job.info, caption(r), tone, p))
             .child(paths(&r.job.info, p));
@@ -260,27 +423,7 @@ impl Center {
                 .text_size(px(META))
                 .child(metrics(r)),
         );
-        if !r.stopped && v["canPause"] == true {
-            controls = controls.child(
-                action_button(
-                    "pause",
-                    if paused {
-                        t("继续", "Resume")
-                    } else {
-                        t("暂停", "Pause")
-                    },
-                    p,
-                    paused,
-                )
-                .on_click(cx.listener(move |s, _, _, cx| s.change(id, "pause", cx))),
-            );
-        }
-        if !r.stopped && v["canCancel"] == true {
-            controls = controls.child(
-                action_button("cancel", t("取消任务", "Cancel task"), p, false)
-                    .on_click(cx.listener(move |s, _, _, cx| s.change(id, "cancel", cx))),
-            );
-        }
+        controls = self.controls(r, p, cx, controls);
         if v["shell"] == true {
             active = active.child(div().text_size(px(META)).text_color(p.dim).child(t(
                 "如需中止，请使用 Windows 文件操作窗口。",
@@ -602,6 +745,11 @@ impl Render for Center {
             t(
                 "只保留最近 40 条。清除记录不会删除文件。",
                 "Only the last 40 tasks are shown. Clearing this list keeps your files.",
+            )
+        } else if self.can_pause().is_some() {
+            t(
+                "空格暂停或继续，Esc 收起。收起后任务继续。",
+                "Space pauses or resumes. Esc hides this panel without stopping the task.",
             )
         } else {
             t(

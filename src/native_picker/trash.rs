@@ -2,10 +2,11 @@
 //! paths are for display and copy only. Scoped profiles never construct a Bin.
 use super::{
     appearance::{BODY, LINE, META},
+    progress::{Display, Meter},
     view::{Palette, action, bytes, glyph, icon_button},
     *,
 };
-use crate::files::bin::Bin;
+use crate::files::bin::{Bin, Phase, Progress, Tally};
 use gpui_component::tooltip::Tooltip;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -21,6 +22,7 @@ struct Item {
     deleted: Option<i64>,
     size: Option<u64>,
 }
+#[derive(Clone)]
 enum Backend {
     Windows(Arc<Bin>),
     Demo {
@@ -37,9 +39,47 @@ enum Op {
     Empty,
 }
 
-struct Confirm {
+impl Op {
+    fn title(self) -> &'static str {
+        match self {
+            Self::List => t("正在读取…", "Loading…"),
+            Self::Restore => t("正在还原…", "Restoring…"),
+            Self::Delete => t("正在永久删除…", "Deleting permanently…"),
+            Self::Empty => t("正在清空回收站…", "Emptying the Recycle Bin…"),
+        }
+    }
+}
+
+// Snapshot the original order alongside the opaque tickets. This lets the
+// pane resolve a progress index without passing file names through the Shell
+// progress channel or looking up original paths that may no longer exist.
+struct Request {
     kind: Op,
     ids: Vec<String>,
+    indices: Vec<usize>,
+    total: Tally,
+}
+
+impl Request {
+    fn new(kind: Op) -> Self {
+        Self {
+            kind,
+            ids: vec![],
+            indices: vec![],
+            total: Tally::default(),
+        }
+    }
+    fn selection(kind: Op, items: &[Item], selected: &BTreeSet<usize>) -> Self {
+        let mut request = Self::new(kind);
+        for (index, item) in items.iter().enumerate() {
+            if kind == Op::Empty || selected.contains(&index) {
+                request.indices.push(index);
+                request.ids.push(item.id.clone());
+                request.total.add(item.size);
+            }
+        }
+        request
+    }
 }
 pub(super) struct State {
     backend: Backend,
@@ -50,9 +90,9 @@ pub(super) struct State {
     cursor: Option<usize>,
     needle: String,
     partial: bool,
-    confirm: Option<Confirm>,
+    confirm: Option<Request>,
     task: Option<Op>,
-    progress: String,
+    progress: Option<(Display, Meter)>,
     note: String,
     failed: bool,
     serial: Arc<AtomicU64>,
@@ -80,7 +120,7 @@ impl State {
             partial: false,
             confirm: None,
             task: None,
-            progress: String::new(),
+            progress: None,
             note: String::new(),
             failed: false,
             serial: Arc::new(AtomicU64::new(0)),
@@ -163,28 +203,72 @@ fn fixture(path: &Path, removed: &BTreeSet<String>) -> Result<(Vec<Item>, bool),
     rows.truncate(5000);
     Ok((rows, partial))
 }
-fn summary(kind: Op, n: usize) -> String {
-    if kind == Op::Restore {
+fn volume(total: Tally) -> Option<String> {
+    if total.unknown == 0 {
+        Some(bytes(total.bytes))
+    } else if total.bytes > 0 {
+        Some(format!("≥ {}", bytes(total.bytes)))
+    } else {
+        None
+    }
+}
+fn summary(kind: Op, total: Tally) -> String {
+    let n = total.count;
+    let mut text = if kind == Op::Restore {
         crate::i18n::fmt!("已还原 {n} 项","{n} restored";n)
     } else {
         crate::i18n::fmt!("已永久删除 {n} 项","{n} permanently deleted";n)
+    };
+    if n > 0
+        && let Some(size) = volume(total)
+    {
+        text += &format!(" · {size}");
     }
+    text
 }
 enum Reply {
     List(Vec<Item>, bool),
-    Progress(Value),
+    Progress(Progress),
+    DemoDone(Vec<String>),
     Done(Result<Value, String>),
     Failed(String),
 }
 
+// An isolated profile can pace synthetic progress through the real UI.
+// Only the in-memory demo reaches this function. Unconfigured fixtures
+// return immediately and Shell operations never use these timings.
+fn demo_steps(ticket: u64, sizes: &[Option<u64>], tx: &async_channel::Sender<Reply>) {
+    let mut processed = Tally::default();
+    for chunk in sizes.chunks(sizes.len().div_ceil(100).max(1)) {
+        let sample = Progress {
+            job: ticket,
+            phase: Phase::Processing,
+            position: processed.count,
+            total: sizes.len(),
+            processed,
+        };
+        if tx.force_send(Reply::Progress(sample)).is_err() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(44));
+        for &size in chunk {
+            processed.add(size)
+        }
+    }
+}
+
 impl Browser {
     pub(super) fn bin_list(&mut self, cx: &mut Context<Self>) {
-        if self.source != "bin" || self.session.mode != Mode::Browse || self.bin.modal() {
+        if self.source != "bin"
+            || self.session.mode != Mode::Browse
+            || self.bin.task.is_some()
+            || self.bin.confirm.is_some()
+        {
             return;
         }
         self.bin.note.clear();
         self.bin.failed = false;
-        self.bin_request(Op::List, vec![], 0, cx);
+        self.bin_request(Request::new(Op::List), 0, cx);
     }
     pub(super) fn bin_filter(&mut self, cx: &mut Context<Self>) {
         if self.bin.modal() {
@@ -193,115 +277,222 @@ impl Browser {
         self.bin.filter(&self.filter.read(cx).value());
         cx.notify();
     }
-    fn bin_request(&mut self, kind: Op, ids: Vec<String>, hwnd: isize, cx: &mut Context<Self>) {
+    fn bin_request(&mut self, request: Request, hwnd: isize, cx: &mut Context<Self>) {
         if self.source != "bin" || self.session.mode != Mode::Browse || self.bin.active() {
             return;
         }
+        let Request {
+            kind,
+            ids,
+            indices,
+            total,
+        } = request;
         if kind != Op::List && ids.is_empty() {
-            return;
-        }
-        if let Backend::Demo { removed, .. } = &mut self.bin.backend
-            && kind != Op::List
-        {
-            let n = ids.len();
-            removed.extend(ids);
-            self.bin.items.retain(|r| !removed.contains(&r.id));
-            self.bin.note = summary(kind, n);
-            self.bin.failed = false;
-            self.bin_filter(cx);
             return;
         }
         let serial = self.bin.serial.clone();
         let ticket = serial.fetch_add(1, Ordering::Relaxed) + 1;
         self.bin.task = Some(kind);
-        self.bin.progress = match kind {
-            Op::List => t("正在读取…", "Loading…"),
-            Op::Restore => t("正在还原…", "Restoring…"),
-            Op::Delete => t("正在永久删除…", "Deleting permanently…"),
-            Op::Empty => t("正在清空回收站…", "Emptying the Recycle Bin…"),
-        }
-        .into();
+        self.bin.progress = (kind != Op::List).then(|| {
+            let display = Display {
+                title: kind.title().to_owned(),
+                total: total.count as u64,
+                total_bytes: (total.unknown == 0 || total.bytes > 0).then_some(total.bytes),
+                partial: total.unknown != 0,
+                ..Display::default()
+            };
+            (display, Meter::default())
+        });
         if kind == Op::List {
             self.bin.items.clear();
             self.bin.partial = false;
             self.bin_filter(cx);
         }
         cx.notify();
-        let backend = match &self.bin.backend {
-            Backend::Windows(bin) => Backend::Windows(bin.clone()),
-            Backend::Demo { fixture, removed } => Backend::Demo {
-                fixture: fixture.clone(),
-                removed: removed.clone(),
-            },
+        let backend = self.bin.backend.clone();
+        let demo_sizes = if kind != Op::List
+            && matches!(backend, Backend::Demo { .. })
+            && std::env::var("FILESKIFF_RECYCLE_QA").as_deref() == Ok("1")
+        {
+            indices.iter().map(|&i| self.bin.items[i].size).collect()
+        } else {
+            Vec::new()
         };
         let (tx, rx) = async_channel::bounded(2);
-        let launch=std::thread::Builder::new().name("fileskiff-native-bin".into()).spawn(move||{
-            let run=|| ->Result<Reply,String>{
-                let (mut rows,partial)=match backend{
-                    Backend::Demo{fixture:path,removed}=>fixture(&path,&removed)?,
-                    Backend::Windows(bin)=>{
-                        let action=match kind{Op::List=>"list",Op::Restore=>"restore",Op::Empty|Op::Delete=>"delete"};
-                        let args=json!({"action":action,"ids":ids,"acknowledged":action=="delete","job":ticket});
-                        let result=bin.request(&args,hwnd,&||serial.load(Ordering::Relaxed)!=ticket,|progress|{
-                            let _=tx.force_send(Reply::Progress(json!(progress)));
-                        });
-                        if kind!=Op::List{return Ok(Reply::Done(result));}
-                        let mut v=result?;
-                        let rows=serde_json::from_value::<Vec<Item>>(v["items"].take()).map_err(|e|e.to_string())?;
-                        (rows,v["truncated"]==true||v["skipped"].as_u64().unwrap_or(0)>0)
+        let run = move |tx: &async_channel::Sender<Reply>| -> Result<Reply, String> {
+            let (mut rows, partial) = match backend {
+                Backend::Demo { .. } if kind != Op::List => {
+                    demo_steps(ticket, &demo_sizes, tx);
+                    return Ok(Reply::DemoDone(ids));
+                }
+                Backend::Demo {
+                    fixture: path,
+                    removed,
+                } => fixture(&path, &removed)?,
+                Backend::Windows(bin) => {
+                    let action = match kind {
+                        Op::List => "list",
+                        Op::Restore => "restore",
+                        Op::Empty | Op::Delete => "delete",
+                    };
+                    let args = json!({
+                        "action":action,"ids":ids,"acknowledged":action=="delete","job":ticket
+                    });
+                    let result = bin.request(
+                        &args,
+                        hwnd,
+                        &|| serial.load(Ordering::Relaxed) != ticket,
+                        |progress| {
+                            let _ = tx.force_send(Reply::Progress(progress));
+                        },
+                    );
+                    if kind != Op::List {
+                        return Ok(Reply::Done(result));
                     }
-                };
-                rows.sort_by_key(|item|std::cmp::Reverse(item.deleted));
-                Ok(Reply::List(rows,partial))
+                    let mut v = result?;
+                    let rows = serde_json::from_value::<Vec<Item>>(v["items"].take())
+                        .map_err(|e| e.to_string())?;
+                    (
+                        rows,
+                        v["truncated"] == true || v["skipped"].as_u64().unwrap_or(0) > 0,
+                    )
+                }
             };
-            let result=run().unwrap_or_else(Reply::Failed);
-            let _=tx.force_send(result);
-        });
+            rows.sort_by_key(|item| std::cmp::Reverse(item.deleted));
+            Ok(Reply::List(rows, partial))
+        };
+        let launch = std::thread::Builder::new()
+            .name("fileskiff-native-bin".into())
+            .spawn(move || {
+                let result = run(&tx).unwrap_or_else(Reply::Failed);
+                let _ = tx.force_send(result);
+            });
         if let Err(e) = launch {
             self.bin.task = None;
+            self.bin.progress = None;
             self.bin.failed = true;
             self.bin.note = e.to_string();
             cx.notify();
             return;
         }
+        if kind != Op::List {
+            cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(100))
+                        .await;
+                    if !this
+                        .update(cx, |s, cx| {
+                            if s.bin.serial.load(Ordering::Relaxed) != ticket || !s.bin.active() {
+                                return false;
+                            }
+                            if let Some((display, meter)) = &mut s.bin.progress {
+                                meter.record(display.done, display.bytes, false);
+                            }
+                            cx.notify();
+                            true
+                        })
+                        .unwrap_or(false)
+                    {
+                        break;
+                    }
+                }
+            })
+            .detach();
+        }
         cx.spawn(async move |this, cx| {
-            while let Ok(reply) = rx.recv().await {
+            loop {
+                let reply = rx.recv().await.unwrap_or_else(|_| {
+                    // A worker exiting without its terminal reply must not
+                    // leave a permanent modal or a repeating animation timer.
+                    let error =
+                        t("文件任务意外中断。", "File task interrupted unexpectedly.").to_owned();
+                    if kind == Op::List {
+                        Reply::Failed(error)
+                    } else {
+                        Reply::Done(Err(error))
+                    }
+                });
+                let finished = !matches!(reply, Reply::Progress(_));
                 if this
                     .update(cx, |b, cx| {
                         if b.bin.serial.load(Ordering::Relaxed) != ticket {
                             return;
                         }
+                        if finished {
+                            b.bin.task = None;
+                            b.bin.progress = None;
+                        }
                         match reply {
                             Reply::Progress(v) => {
-                                let text = match v[1].as_str() {
-                                    Some("checking") => t("正在核对…", "Checking…"),
-                                    Some("verifying") => {
+                                let Some((display, meter)) = &mut b.bin.progress else {
+                                    return;
+                                };
+                                if v.job != ticket || v.total != total.count {
+                                    return;
+                                }
+                                display.title = match v.phase {
+                                    Phase::Checking => t("正在核对…", "Checking…"),
+                                    Phase::Verifying => {
                                         t("正在核实操作结果…", "Verifying the result…")
                                     }
-                                    _ if kind == Op::Restore => t("正在还原…", "Restoring…"),
-                                    _ => t("正在永久删除…", "Deleting permanently…"),
+                                    Phase::Processing => kind.title(),
+                                }
+                                .to_owned();
+                                display.item.clear();
+                                if v.phase == Phase::Processing
+                                    && let Some(item) =
+                                        indices.get(v.position).and_then(|&i| b.bin.items.get(i))
+                                {
+                                    display.item.clone_from(&item.name);
+                                }
+                                display.checking =
+                                    (v.phase == Phase::Checking).then_some(v.position as u64);
+                                display.done = v.processed.count as u64;
+                                display.bytes = v.processed.bytes;
+                                display.partial_done = v.processed.unknown > 0;
+                                let handled = match v.phase {
+                                    Phase::Checking => 0,
+                                    Phase::Processing => v.position,
+                                    Phase::Verifying => v.total,
                                 };
-                                b.bin.progress = format!("{}  {} / {}", text, v[2], v[3]);
+                                display.failed = handled.saturating_sub(v.processed.count) as u64;
+                                display.fraction = (v.phase != Phase::Checking)
+                                    .then(|| handled as f32 / v.total.max(1) as f32);
+                                display.finishing = v.phase == Phase::Verifying;
+                                meter.record(display.done, display.bytes, false);
                             }
                             Reply::List(items, partial) => {
-                                b.bin.task = None;
                                 b.bin.items = items;
                                 b.bin.partial = partial;
                                 b.bin_filter(cx);
                             }
                             Reply::Failed(error) => {
-                                b.bin.task = None;
                                 b.bin.note = error;
                                 b.bin.failed = true;
                             }
+                            Reply::DemoDone(ids) => {
+                                if let Backend::Demo { removed, .. } = &mut b.bin.backend {
+                                    removed.extend(ids);
+                                    b.bin.items.retain(|r| !removed.contains(&r.id));
+                                    b.bin.note = summary(kind, total);
+                                    b.bin.failed = false;
+                                    b.bin_filter(cx);
+                                }
+                            }
                             Reply::Done(result) => {
-                                b.bin.task = None;
                                 let (note, failure) = match result {
                                     Err(error) => (error, true),
                                     Ok(v) => {
                                         let succeeded =
                                             v["succeeded"].as_u64().unwrap_or(0) as usize;
-                                        let mut text = summary(kind, succeeded);
+                                        let verified = Tally {
+                                            count: succeeded,
+                                            bytes: v["succeededBytes"].as_u64().unwrap_or(0),
+                                            unknown: v["unknownSize"].as_u64().unwrap_or(0)
+                                                as usize,
+                                        };
+                                        let mut text = summary(kind, verified);
                                         let failed = v["failed"].as_array().map_or(0, Vec::len);
                                         if failed > 0 {
                                             let n = failed;
@@ -319,12 +510,13 @@ impl Browser {
                                 b.bin.note = note;
                                 b.bin.failed = failure;
                                 cx.emit(PaneEvent::Refresh);
-                                b.bin_request(Op::List, vec![], 0, cx);
+                                b.bin_request(Request::new(Op::List), 0, cx);
                             }
                         }
                         cx.notify();
                     })
                     .is_err()
+                    || finished
                 {
                     break;
                 }
@@ -340,28 +532,21 @@ impl Browser {
         if kind == Op::Empty && !b.may_empty() {
             return;
         }
-        let ids = if kind == Op::Empty {
-            b.items.iter().map(|r| r.id.clone()).collect::<Vec<_>>()
-        } else {
-            b.selected
-                .iter()
-                .filter_map(|i| b.items.get(*i).map(|r| r.id.clone()))
-                .collect()
-        };
-        if ids.is_empty() {
+        let request = Request::selection(kind, &b.items, &b.selected);
+        if request.ids.is_empty() {
             return;
         }
         self.focus.focus(w, cx);
         if kind == Op::Restore {
-            self.bin_request(kind, ids, placement::hwnd(w).unwrap_or(0), cx);
+            self.bin_request(request, placement::hwnd(w).unwrap_or(0), cx);
         } else {
-            self.bin.confirm = Some(Confirm { kind, ids });
+            self.bin.confirm = Some(request);
             cx.notify();
         }
     }
     fn bin_confirm(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if let Some(Confirm { kind, ids }) = self.bin.confirm.take() {
-            self.bin_request(kind, ids, placement::hwnd(w).unwrap_or(0), cx);
+        if let Some(request) = self.bin.confirm.take() {
+            self.bin_request(request, placement::hwnd(w).unwrap_or(0), cx);
         }
     }
     fn bin_copy(&mut self, cx: &mut Context<Self>) {
@@ -724,11 +909,23 @@ impl Browser {
         if self.source != "bin" || !self.bin.modal() {
             return None;
         }
+        // Brief work should not flash another dialog after confirmation.
+        // Still shield the list from clicks while its tickets are consumed.
+        if let Some((_, meter)) = &self.bin.progress
+            && meter.elapsed() < super::progress::SHOW_AFTER
+        {
+            return Some(div().absolute().inset_0().occlude().into_any_element());
+        }
         let p = Palette::new(self.session.dark);
         let mut panel = div()
             .flex()
             .flex_col()
-            .w(px(412.))
+            .w(px(if self.bin.confirm.is_some() {
+                412.
+            } else {
+                468.
+            }))
+            .max_w_full()
             .rounded_lg()
             .bg(p.bg)
             .text_color(p.ink)
@@ -748,6 +945,10 @@ impl Browser {
                 t("回收站演示", "Recycle Bin demo")
             } else {
                 t("此操作无法撤销。", "This cannot be undone.")
+            };
+            let explanation = match volume(req.total) {
+                Some(amount) => format!("{} {amount} · {explanation}", t("总计", "Total")),
+                None => format!("{} · {explanation}", t("大小未知", "Size unknown")),
             };
             panel = panel
                 .child(
@@ -791,15 +992,8 @@ impl Browser {
                             .on_click(cx.listener(|s, _, w, cx| s.bin_confirm(w, cx))),
                         ),
                 );
-        } else {
-            panel = panel.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(glyph("\u{e895}").text_color(p.active))
-                    .child(self.bin.progress.clone()),
-            );
+        } else if let Some((display, meter)) = &self.bin.progress {
+            panel = panel.child(display.render(meter, p));
         }
         Some(
             div()
@@ -818,7 +1012,65 @@ impl Browser {
 
 #[cfg(test)]
 mod tests {
-    use super::{BTreeSet, fixture, json};
+    use super::{BTreeSet, Item, Op, Request, Tally, fixture, json, summary, volume};
+
+    #[test]
+    fn planned_sizes_follow_ticket_order_and_ignore_unselected_rows() {
+        let rows = [Some(1200), None, Some(40), Some(2)]
+            .into_iter()
+            .enumerate()
+            .map(|(i, size)| Item {
+                id: format!("opaque-{i}"),
+                name: "same.txt".into(),
+                original: r"D:\same.txt".into(),
+                is_dir: size.is_none(),
+                deleted: None,
+                size,
+            })
+            .collect::<Vec<_>>();
+        let selected = BTreeSet::from([3, 1, 2]);
+        for kind in [Op::Delete, Op::Restore] {
+            let request = Request::selection(kind, &rows, &selected);
+            assert_eq!(request.indices, vec![1, 2, 3]);
+            assert_eq!(request.ids, vec!["opaque-1", "opaque-2", "opaque-3"]);
+            assert_eq!(
+                request.total,
+                Tally {
+                    count: 3,
+                    bytes: 42,
+                    unknown: 1
+                }
+            );
+            assert_eq!(volume(request.total).as_deref(), Some("≥ 42 B"));
+        }
+        let empty = Request::selection(Op::Empty, &rows, &BTreeSet::new());
+        assert_eq!(
+            empty.total,
+            Tally {
+                count: 4,
+                bytes: 1242,
+                unknown: 1
+            }
+        );
+        assert!(
+            Request::selection(Op::Delete, &rows, &BTreeSet::new())
+                .ids
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn verified_bytes_do_not_guess_unknown_or_failed_work() {
+        let mut verified = Tally::default();
+        assert!(!summary(Op::Delete, verified).contains("0 B"));
+        verified.add(Some(0));
+        assert!(summary(Op::Restore, verified).contains("0 B"));
+        verified.add(None);
+        assert_eq!(volume(verified), None);
+        verified.add(Some(88));
+        assert!(summary(Op::Empty, verified).contains("≥ 88 B"));
+    }
+
     #[test]
     fn demo_ids_are_internal_and_names_are_display_only() {
         let temp = tempfile::tempdir().unwrap();

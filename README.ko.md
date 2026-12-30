@@ -2,11 +2,33 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[FileSkiff.exe 다운로드 · Windows x64 · 29.46 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.149/FileSkiff.exe) · [2.0.0-preview.149 릴리스 노트](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.149) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.149/SHA256SUMS.txt)
+[FileSkiff.exe 다운로드 · Windows x64 · 29.54 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.151/FileSkiff.exe) · [2.0.0-preview.151 릴리스 노트](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.151) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.151/SHA256SUMS.txt)
 
 FileSkiff는 Rust와 GPUI로 만든 Windows 파일 관리자입니다. **Ctrl+F**로 파일을 찾고 **스페이스바**로 내용을 확인하세요. 여러 폴더에 흩어진 파일은 **F3**으로 연 임시 목록에 모아 두었다가 대상 폴더를 정한 뒤 한꺼번에 복사할 수 있습니다.
 
-## 2.0.0-preview.149의 주요 변경 사항
+## 2.0.0-preview.151의 주요 변경 사항
+
+### 대용량 파일 복사 및 이동 진행 상황 확인하기
+
+작업이 약 0.3초 이상 걸리면 진행 창에 현재 파일, 완료한 항목 수, 확인된 크기가 표시됩니다. 그래프는 복사할 때 전송 속도를, 이동할 때 초당 처리한 항목 수를 보여 줍니다. 측정값이 충분히 모이면 남은 시간도 표시됩니다. Windows에서 처리하는 작업은 시스템 진행 창을 사용합니다.
+
+**Esc**로 창을 숨겨도 작업은 계속됩니다. **F12**를 눌러 **파일 작업**을 열면 진행 상황을 다시 확인할 수 있습니다. 일시 중지를 지원하는 작업은 여기서 **스페이스바**로 멈추거나 재개할 수 있습니다. 복사를 취소해도 이미 복사한 파일은 남습니다.
+
+![중국어 간체 화면에서 복사가 63% 진행된 상태로 전송 속도 그래프, 복사한 크기와 남은 시간이 표시된 모습](docs/screenshots/zh-transfer-progress-151.png)
+
+### 휴지통으로 이동한 항목 확인하기
+
+**중지**를 눌러도 이미 옮긴 항목은 휴지통에 남습니다. 사용 중인 파일이 있다면 완료한 항목 수와 크기를 확인하고 실패한 항목만 다시 시도할 수 있습니다. 복원, 영구 삭제, 휴지통 비우기 작업도 진행 상황을 보여 줍니다.
+
+![격리된 테스트 환경의 중국어 간체 화면에서 휴지통 비우기 중 모의 항목 100개 가운데 36개를 처리한 모습](docs/screenshots/zh-bin-progress-151.png)
+
+*두 화면 모두 중국어 간체 버전입니다. 휴지통 비우기 예시에는 격리된 환경의 모의 데이터 100개를 사용했습니다.*
+
+폴더 크기 옆의 **≈** 기호는 이전에 계산한 값을 사용했다는 뜻입니다. 크기를 알 수 없는 항목이 있으면 확인한 크기의 합계만 표시하거나 크기를 알 수 없다고 안내합니다. 휴지통으로 옮기는 것만으로는 디스크 공간이 늘어나지 않습니다.
+
+## 바탕 화면 위젯
+
+새 폴더 위젯과 날씨 위젯의 배경 불투명도는 기본 **40%**로 설정됩니다. 위젯을 마우스 오른쪽 단추로 클릭하고 **배경 불투명도**를 선택해 개별적으로 조정할 수 있습니다. 기존 설정은 그대로 유지됩니다.
 
 ### 메일을 쓰는 중에 첨부 파일 가져오기
 
@@ -133,9 +155,9 @@ FileSkiff를 종료한 뒤에도 바로 열기 설정은 유지됩니다. 스위
 2. 이 미리 보기 버전은 **디지털 서명이 없습니다**. Windows에서 게시자를 알 수 없다는 메시지가 표시될 수 있습니다. PowerShell에서 `Get-FileHash .\FileSkiff.exe -Algorithm SHA256`을 실행하고 아래 해시와 비교하세요.
 3. 처음 시작할 때 FileSkiff 바탕 화면을 켜거나 사용자 PATH에 `fileskiff`를 추가할 수 있습니다. 두 설정 모두 나중에 사이드바 아래의 설정 또는 **F10**으로 변경할 수 있습니다. 표시 언어는 기본적으로 시스템을 따르며 한국어, 영어, 일본어, 중국어 간체와 번체를 지원합니다.
 
-**FileSkiff.exe 2.0.0-preview.149의 SHA-256**
+**FileSkiff.exe 2.0.0-preview.151의 SHA-256**
 
-`ecd4eeeff8ac3c76e922f8e879dd57b0b8a8186a33f08eff61f75da7e9e6a219`
+`bff3a6e60598116ffe231c4ba9436079f833fa12c8ecde13d3afff8be6b1be91`
 
 ## 폴더 감시
 
@@ -316,7 +338,7 @@ fileskiff --query active --json
 Windows x64에 [Rust stable MSVC](https://rustup.rs/), Visual Studio Build Tools의 **C++를 사용한 데스크톱 개발** 워크로드와 Windows SDK를 설치합니다. 개발자 PowerShell에서 다음 명령을 실행하세요.
 
 ```powershell
-git clone --branch v2.0.0-preview.149 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.151 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1

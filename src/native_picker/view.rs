@@ -95,7 +95,7 @@ pub(super) fn item_count(n: usize) -> String {
     }
     crate::i18n::fmt!("{n} 项","{n} items";n)
 }
-pub(super) fn bytes(n: u64) -> String {
+pub(crate) fn bytes(n: u64) -> String {
     if n < 1024 {
         return format!("{n} B");
     }

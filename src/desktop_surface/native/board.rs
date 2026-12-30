@@ -21,6 +21,14 @@ pub(super) const SELECT: u32 = 0x3874e8c8;
 const SEL_EDGE: u32 = 0xa68bead3;
 const DROP: u32 = 0x7744b594;
 
+pub(super) const DEFAULT_BACKGROUND_OPACITY: f64 = 0.40;
+
+pub(super) fn background_opacity(spec: &Value) -> f64 {
+    spec["opacity"]
+        .as_f64()
+        .unwrap_or(DEFAULT_BACKGROUND_OPACITY)
+}
+
 pub(super) struct Output {
     pub(super) bitmap: Bitmap,
     pub(super) hits: Vec<(Rect, Hit)>,
@@ -507,10 +515,10 @@ impl Board<'_> {
         );
         self.mark(r, hit);
     }
-    fn shell(&mut self, opacity: f64, bar: i32, tabs: i32) {
+    fn shell(&mut self, spec: &Value, bar: i32, tabs: i32) {
         let (w, h) = (self.bounds.w, self.bounds.h);
         let frame = rect(0, 0, w, h);
-        let a = opacity.clamp(0.10, 0.95);
+        let a = background_opacity(spec).clamp(0.10, 0.95);
         // Clip strips of the same rounded rectangle instead of stacking
         // translucent rows. This preserves the wallpaper's actual colours.
         for (top, bottom, tint) in [(0, bar, 0.16), (bar, bar + tabs, 0.08), (bar + tabs, h, 0.)] {
@@ -1303,7 +1311,7 @@ pub(super) fn render(
     } = frame(groups, active, query, d, content_bounds(spec, d, bounds));
     let locked = spec["windowLocked"] == true;
     if bounds.h <= bar {
-        board.shell(spec["opacity"].as_f64().unwrap_or(0.32), bar, 0);
+        board.shell(spec, bar, 0);
         board.header(spec, groups, bar, "", locked, (0, 0));
         return Some(Output {
             bitmap: board.p.finish(),
@@ -1313,7 +1321,7 @@ pub(super) fn render(
             resolved: 0,
         });
     }
-    board.shell(spec["opacity"].as_f64().unwrap_or(0.32), bar, tabs);
+    board.shell(spec, bar, tabs);
     let (sections, height) = sections(spec, groups, current, query, d, area.w);
     let mut counts = (0, 0);
     if search {
@@ -1355,6 +1363,19 @@ mod tests {
     use super::{Dpi, Grid, Hit, rect, render, sections};
     use serde_json::json;
     use std::collections::{HashMap, HashSet};
+
+    #[test]
+    fn folder_and_weather_backgrounds_share_the_default_and_keep_saved_values() {
+        for mut spec in [json!({"ids":["folder"]}), json!({"kind":"weather"})] {
+            assert_eq!(super::background_opacity(&spec), 0.40);
+            assert_eq!(super::alpha(super::background_opacity(&spec)), 0x66000000);
+            for custom in [0.10, 0.32, 0.75, 0.84, 0.95] {
+                spec["opacity"] = json!(custom);
+                assert_eq!(super::background_opacity(&spec), custom);
+            }
+        }
+    }
+
     #[test]
     fn compact_result_paths_distinguish_identical_names() {
         for name in ["下载", "桌面", "Screenshots"] {

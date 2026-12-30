@@ -25,6 +25,7 @@ mod appearance;
 pub(crate) mod media;
 mod ops;
 mod placement;
+mod progress;
 mod quick_view;
 mod recent_items;
 mod row_metrics;
@@ -56,7 +57,7 @@ use std::{
     sync::{Arc, OnceLock},
     time::Duration,
 };
-pub(crate) use view::item_tip_fields;
+pub(crate) use view::{bytes as format_file_bytes, item_tip_fields};
 
 fn spawn_window(path: &str, roots: &[String], native: bool) -> Result<(), String> {
     spawn_target(path, roots, native, false)

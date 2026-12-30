@@ -151,7 +151,7 @@ impl Scene {
             let win = format!("weather-{}", crate::automation::unique());
             list.push(json!({
                 "id":win,"kind":"weather","ids":[],"place":place,
-                "board":monitor.fractions(pos,index),"opacity":0.84,"autoFold":false
+                "board":monitor.fractions(pos,index),"opacity":board::DEFAULT_BACKGROUND_OPACITY,"autoFold":false
             }));
             win
         } else {

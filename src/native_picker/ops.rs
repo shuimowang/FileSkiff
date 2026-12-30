@@ -113,6 +113,7 @@ pub(super) struct State {
     menu: Option<Menu>,
     rename: Option<RenameDraft>,
     failures: Option<RecycleReview>,
+    recycle: Option<RecycleTask>,
     input: Entity<InputState>,
     rename_controls: [FocusHandle; 3],
     rename_scope: FocusHandle,
@@ -143,6 +144,7 @@ impl State {
             menu: None,
             rename: None,
             failures: None,
+            recycle: None,
             input,
             rename_controls: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
             rename_scope: cx.focus_handle(),
@@ -809,6 +811,18 @@ impl Browser {
             return false;
         }
         let key = e.keystroke.key.as_str();
+        if key == "escape"
+            && self.ops.menu.is_none()
+            && let Some(job) = &mut self.ops.recycle
+            && !job.hidden
+            && job.meter.elapsed() >= progress::SHOW_AFTER
+        {
+            job.hidden = true;
+            self.focus.focus(w, cx);
+            cx.notify();
+            cx.stop_propagation();
+            return true;
+        }
         if self.ops.failures.is_some() {
             if key == "escape" && !self.ops.active() {
                 self.ops.failures = None;
@@ -1096,6 +1110,9 @@ impl Browser {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let p = Palette::new(self.session.dark);
+        if self.ops.menu.is_none() && self.ops.recycle.is_some() {
+            return self.recycle_progress(w, p, cx);
+        }
         if self.ops.failures.is_some() {
             return Some(self.review_overlay(p, cx));
         }

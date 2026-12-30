@@ -2,11 +2,33 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[FileSkiff.exe をダウンロード · Windows x64 · 29.46 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.149/FileSkiff.exe) · [2.0.0-preview.149 リリースノート](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.149) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.149/SHA256SUMS.txt)
+[FileSkiff.exe をダウンロード · Windows x64 · 29.54 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.151/FileSkiff.exe) · [2.0.0-preview.151 リリースノート](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.151) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.151/SHA256SUMS.txt)
 
 FileSkiff は Rust と GPUI で開発した Windows 向けファイルマネージャーです。**Ctrl+F** でファイルを探し、**スペースキー** で中身を確認できます。別々のフォルダーからファイルを集めるときは、**F3** で開く一時リストにドラッグしておき、保存先を決めてからまとめてコピーできます。
 
-## 2.0.0-preview.149 の主な変更
+## 2.0.0-preview.151 の主な変更
+
+### コピーや移動の進み具合を確認する
+
+操作が約 0.3 秒以上続くと、処理中のファイル、完了した件数、確認できたサイズが表示されます。グラフはコピー時には転送速度、移動時には 1 秒あたりの処理件数を示します。データが十分に集まると、残り時間の目安も表示されます。Windows に処理を任せる場合は、システムの進捗画面を使います。
+
+**Esc** でパネルを閉じても処理は続きます。**F12** で「ファイル操作」を開くと、進捗を確認できます。一時停止に対応した処理は、ここで **スペースキー** を押すと停止・再開できます。コピーをキャンセルしても、コピー済みのファイルは残ります。
+
+![中国語（簡体字）版でコピーが 63% まで進み、転送速度のグラフ、コピー済みのサイズ、残り時間が表示された画面](docs/screenshots/zh-transfer-progress-151.png)
+
+### ごみ箱に移動できた項目を確認する
+
+「停止」を押しても、移動済みの項目はごみ箱に残ります。使用中のファイルがあれば、完了した件数とサイズを確認し、失敗した項目だけを再試行できます。元に戻すとき、完全に削除するとき、ごみ箱を空にするときも進捗を確認できます。
+
+![隔離環境の中国語（簡体字）版で、ごみ箱を空にするデモ用の 100 件のうち 36 件を処理した画面](docs/screenshots/zh-bin-progress-151.png)
+
+*どちらも中国語（簡体字）版の画面です。ごみ箱を空にする例には、隔離環境で用意した 100 件のテストデータを使用しています。*
+
+**≈** 付きのフォルダーサイズは、前回の集計に基づく概算です。サイズが不明な場合は、確認できた分の小計か「サイズ不明」と表示されます。ごみ箱に移すだけではディスクの空き容量は増えません。
+
+## デスクトップウィジェット
+
+新しいフォルダーと天気のウィジェットは、背景の不透明度が **40%** です。右クリックして「背景の不透明度」を個別に変更できます。既存の設定はそのまま引き継がれます。
 
 ### メールを書きながら添付ファイルを選ぶ
 
@@ -133,9 +155,9 @@ FileSkiff の終了後もこの設定は有効です。元の動作に戻すに�
 2. このプレビュー版は**未署名**です。Windows で発行元が不明と表示されることがあります。PowerShell で `Get-FileHash .\FileSkiff.exe -Algorithm SHA256` を実行し、次のハッシュ値と照合できます。
 3. 初回起動時に FileSkiff デスクトップを有効にしたり、`fileskiff` をユーザーの PATH に追加したりできます。どちらも任意です。後からサイドバー下部の「設定」または **F10** で変更できます。表示言語は既定でシステムに従い、日本語、英語、簡体字中国語、繁体字中国語、韓国語に対応しています。
 
-**FileSkiff.exe 2.0.0-preview.149 の SHA-256**
+**FileSkiff.exe 2.0.0-preview.151 の SHA-256**
 
-`ecd4eeeff8ac3c76e922f8e879dd57b0b8a8186a33f08eff61f75da7e9e6a219`
+`bff3a6e60598116ffe231c4ba9436079f833fa12c8ecde13d3afff8be6b1be91`
 
 ## フォルダー監視
 
@@ -316,7 +338,7 @@ fileskiff --query active --json
 Windows x64 に [Rust stable MSVC](https://rustup.rs/)、Visual Studio Build Tools の「C++ によるデスクトップ開発」ワークロードと Windows SDK をインストールし、開発者用 PowerShell で次のコマンドを実行してください。
 
 ```powershell
-git clone --branch v2.0.0-preview.149 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.151 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1

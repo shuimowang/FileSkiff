@@ -122,6 +122,7 @@ def exercise(source, live):
             saved = json.loads(config.read_bytes())
             spec = saved["desktop"]["layout"]["windows"][1]
             assert spec["kind"] == "weather" and not spec["ids"] and spec["autoFold"] is False
+            assert spec["opacity"] == 0.40
             assert not spec.get("windowLocked")
             assert saved["groups"] == original["groups"] and paths[1].exists()
             widget = spec["id"]

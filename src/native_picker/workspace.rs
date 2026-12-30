@@ -580,6 +580,10 @@ impl Workspace {
         }
         let view = self.current();
         self.drawer = false;
+        if !closing && !self.center.read(cx).busy() && view.read(cx).recycle_badge().is_some() {
+            view.update(cx, |view, cx| view.show_recycle(cx));
+            return;
+        }
         self.task_panel = true;
         let dark = view.read(cx).session.dark;
         self.center.update(cx, |s, cx| s.open(closing, dark, w, cx));
@@ -1117,6 +1121,17 @@ impl Workspace {
             return;
         }
         let list = pane.focus.is_focused(w);
+        if list
+            && e.keystroke.key == "escape"
+            && !pane.ops.active()
+            && !pane.journal.active()
+            && !cx.has_active_drag()
+            && self.center.update(cx, |c, cx| c.hide_float(cx))
+        {
+            cx.stop_propagation();
+            return;
+        }
+        let pane = current.read(cx);
         let media = self.preview_open && list && self.preview.read(cx).has_media();
         let Some(event) = keys::browser(e, cx, &pane.source, list, media) else {
             return;
@@ -1323,9 +1338,15 @@ impl Workspace {
             )
     }
     fn strip(&self, p: Palette, w: &Window, cx: &mut Context<Self>) -> Div {
-        let (caption, attention) = self.center.read(cx).badge();
+        let center = self.center.read(cx);
+        let recycle = if center.busy() {
+            None
+        } else {
+            self.current().read(cx).recycle_badge()
+        };
+        let busy = center.busy() || recycle.is_some();
+        let (caption, attention) = recycle.map_or_else(|| center.badge(), |label| (label, false));
         let narrow = w.viewport_size().width < px(940.);
-        let busy = self.center.read(cx).busy();
         let tasks = div()
             .id("task-center")
             .role(Role::Button)
@@ -1884,6 +1905,20 @@ impl Render for Workspace {
             })
         {
             root = root.child(overlay);
+        } else if !self.task_panel
+            && self.settings.is_none()
+            && self.viewer.is_none()
+            && self.services.is_none()
+            && !self.drawer
+            && self.tab_menu.is_none()
+            && !self.locked(cx)
+            && !active.read(cx).ops.active()
+            && !cx.has_active_drag()
+            && let Some(card) = self
+                .center
+                .update(cx, |center, cx| center.floating(w, p, cx))
+        {
+            root = root.child(card);
         }
         let mut root = active.update(cx, |b, cx| b.with_modals(root, p, cx));
         if let Some(viewer) = &self.viewer {

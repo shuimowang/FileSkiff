@@ -1022,13 +1022,27 @@ pub(super) fn run(
                         }
                     }
                     Signal::BinProgress(progress) => {
-                        let v = json!(progress);
-                        s.note(format!(
-                            "{}   {} / {}",
-                            t("正在删除…", "Deleting…"),
-                            v[2],
-                            v[3]
-                        ));
+                        use crate::files::bin::Phase;
+                        if s.bin_busy {
+                            let title = match progress.phase {
+                                Phase::Checking => t("正在核对…", "Checking…"),
+                                Phase::Processing => {
+                                    t("正在清空回收站…", "Emptying the Recycle Bin…")
+                                }
+                                Phase::Verifying => t("正在核实操作结果…", "Verifying the result…"),
+                            };
+                            let mut text =
+                                format!("{title}   {} / {}", progress.position, progress.total);
+                            let done = progress.processed;
+                            if done.count > 0 && (done.bytes > 0 || done.unknown == 0) {
+                                let lower = if done.unknown > 0 { "≥ " } else { "" };
+                                text.push_str(&format!(
+                                    " · {lower}{}",
+                                    crate::native_picker::format_file_bytes(done.bytes)
+                                ));
+                            }
+                            s.note(text);
+                        }
                     }
                 },
                 _ => {}

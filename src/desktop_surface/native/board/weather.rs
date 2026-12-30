@@ -616,7 +616,7 @@ pub(in crate::desktop_surface::native) fn render_weather(
     };
     let bar = header_height(scale);
     let folded = bounds.h <= bar;
-    b.shell(spec["opacity"].as_f64().unwrap_or(0.84), bar, 0);
+    b.shell(spec, bar, 0);
     b.weather_header(spec, slot, bar, folded);
     if !folded {
         let pad = d.px(16);

@@ -353,7 +353,7 @@ fn appearance(spec: &Value, list: &mut Vec<Action>) -> Option<Popup> {
 }
 fn opacity(menu: &mut Popup, spec: &Value, list: &mut Vec<Action>) {
     if let Some(mut sub) = Popup::new() {
-        let current = (spec["opacity"].as_f64().unwrap_or(0.32) * 100.).round() as u32;
+        let current = (board::background_opacity(spec) * 100.).round() as u32;
         let mut options = vec![10, 20, 32, 40, 50, 60, 75, 90, 100];
         if !options.contains(&current) && (10..=100).contains(&current) {
             options.push(current);
@@ -466,7 +466,7 @@ fn window_menu(
             Action::ToggleLock,
             spec["windowLocked"] == true,
         );
-        opacity(&mut menu, spec, list);
+        opacity(&mut menu, &s.effective_spec(spec), list);
         menu.add(
             list,
             t("重置排列", "Reset layout"),
@@ -1060,7 +1060,7 @@ impl Scene {
             }
             .clip(m);
             list.push(json!({"id":format!("desk-{}",crate::automation::unique()),"ids":[key],"selectedGroupId":key,
-                "board":mon.fractions(r,at),"view":"large","opacity":0.32}));
+                "board":mon.fractions(r,at),"view":"large","opacity":board::DEFAULT_BACKGROUND_OPACITY}));
         }
         self.invalidate_all();
         // A formerly hidden mapping has no listing until the new window

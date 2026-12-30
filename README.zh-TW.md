@@ -2,11 +2,33 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[下載 FileSkiff.exe · Windows x64 · 29.46 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.149/FileSkiff.exe) · [2.0.0-preview.149 版本說明](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.149) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.149/SHA256SUMS.txt)
+[下載 FileSkiff.exe · Windows x64 · 29.54 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.151/FileSkiff.exe) · [2.0.0-preview.151 版本說明](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.151) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.151/SHA256SUMS.txt)
 
 青嶼是以 Rust 和 GPUI 開發的 Windows 檔案管理器。按 **Ctrl+F** 尋找檔案，按 **空白鍵** 確認內容，再用 **F3** 開啟暫存欄。先收集散落在各資料夾的檔案，選好目的地後再一起複製。
 
-## 本次更新 · 2.0.0-preview.149
+## 本次更新 · 2.0.0-preview.151
+
+### 查看大型檔案的複製與移動進度
+
+操作超過約 0.3 秒，青嶼會自動顯示進度視窗，列出目前檔案、已完成項目數和已知大小。複製時曲線顯示傳輸速度，移動時顯示每秒處理的項目數。收集到足夠的資料後，還會估算剩餘時間。交由 Windows 處理的工作沿用系統進度視窗。
+
+按 **Esc** 收起視窗，工作會繼續執行。按 **F12** 開啟「檔案操作」查看進度。支援暫停的工作可按**空白鍵**暫停或繼續。取消複製會保留已複製完成的檔案。
+
+![簡體中文介面的複製進度視窗，已完成 63%，顯示速度曲線、已複製大小和剩餘時間](docs/screenshots/zh-transfer-progress-151.png)
+
+### 確認哪些檔案已移到資源回收筒
+
+移到資源回收筒時按「停止」，已移入的項目會留在資源回收筒裡。遇到使用中的檔案，可以核對已完成的數量和大小，再重試失敗的項目。還原、永久刪除和清空資源回收筒也會顯示進度。
+
+![簡體中文介面的隔離示範，清空資源回收筒時已處理 100 筆模擬資料中的 36 筆](docs/screenshots/zh-bin-progress-151.png)
+
+*兩張截圖均為簡體中文介面。清空資源回收筒的示範使用隔離環境中的 100 筆模擬資料。*
+
+資料夾大小標示 **≈** 時，表示沿用先前的統計結果。部分大小無法確定時，只顯示已知小計或標示大小不明。移到資源回收筒不會立即釋出相應的磁碟空間。
+
+## 桌面元件
+
+新建的資料夾和天氣元件，背景不透明度預設為 **40%**。在元件上按右鍵即可個別調整「背景不透明度」，現有元件會保留原設定。
 
 ### 不用切換視窗就能加入附件
 
@@ -96,7 +118,7 @@
 ![暫存欄與來源資料夾並排，重新收錄前可核對檔案大小及修改時間](docs/screenshots/tw-shelf-136.png)
 
 - **最近使用的項目** 預設在本機保留最近 100 筆路徑、類型及開啟時間。可依名稱或路徑篩選、暫停記錄或清空清單。在「最近」按 **Delete** 只移除記錄，原始檔案會保留。
-- **檔案操作中心** 按 **F12** 可查看失敗項目或移除等待中的工作。若在等候時改選其他檔案，複製完成後會保留新的選取範圍。
+- **檔案操作** 按 **F12** 可查看失敗項目或移除等待中的工作。若在等候時改選其他檔案，複製完成後會保留新的選取範圍。
 - **批次定位** 同一個資料夾內的大量檔案可共用一次目錄讀取。使用 `fileskiff --select --paths-file` 一次定位 1,850 個長中文檔名，從發出命令到選取完成並收到 JSON 回應，耗時中位數由 preview.133 的 381.5 毫秒降至 preview.135 的 115 毫秒。兩版在同一台電腦各測試 24 次，實際速度因資料夾和裝置而異。
 
 ## 用青嶼直接開啟資料夾並選取檔案
@@ -133,9 +155,9 @@
 2. 此預覽版**尚未簽署**，Windows 可能顯示「未知的發行者」。在 PowerShell 執行 `Get-FileHash .\FileSkiff.exe -Algorithm SHA256`，即可與下方的雜湊值比對。
 3. 初次啟動時，可選擇啟用青嶼桌面，或將 `fileskiff` 加入使用者 PATH。之後可按側邊欄底部的「設定」或按 **F10** 調整。語言預設跟隨系統，支援繁體中文、簡體中文、英文、日文和韓文。
 
-**FileSkiff.exe 2.0.0-preview.149 的 SHA-256**
+**FileSkiff.exe 2.0.0-preview.151 的 SHA-256**
 
-`ecd4eeeff8ac3c76e922f8e879dd57b0b8a8186a33f08eff61f75da7e9e6a219`
+`bff3a6e60598116ffe231c4ba9436079f833fa12c8ecde13d3afff8be6b1be91`
 
 ## 資料夾監看
 
@@ -316,7 +338,7 @@ fileskiff --query active --json
 請在 Windows x64 安裝 [Rust stable MSVC](https://rustup.rs/)、Visual Studio Build Tools 的「使用 C++ 的桌面開發」工作負載和 Windows SDK，然後在開發人員 PowerShell 執行以下命令。
 
 ```powershell
-git clone --branch v2.0.0-preview.149 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.151 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1

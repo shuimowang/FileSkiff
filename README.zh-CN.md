@@ -2,11 +2,33 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[下载 FileSkiff.exe · Windows x64 · 29.46 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.149/FileSkiff.exe) · [2.0.0-preview.149 发布说明](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.149) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.149/SHA256SUMS.txt)
+[下载 FileSkiff.exe · Windows x64 · 29.54 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.151/FileSkiff.exe) · [2.0.0-preview.151 发布说明](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.151) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.151/SHA256SUMS.txt)
 
 青屿把文件搜索、预览和整理放在同一个 Windows 窗口里。按 **Ctrl+F** 找文件，按 **空格** 看内容，用 **F3** 把散落在不同目录的项目放到暂存栏，最后选好目标文件夹再一起复制。
 
-## 本次更新 · 2.0.0-preview.149
+## 本次更新 · 2.0.0-preview.151
+
+### 看大文件复制和移动进度
+
+操作超过约 0.3 秒，青屿会自动显示进度窗。可以看到当前文件、完成项数和已知大小。复制时曲线显示传输速度，移动时显示每秒处理的项数。采集到足够的数据后，还会估算剩余时间。交给 Windows 处理的任务沿用系统进度窗口。
+
+按 **Esc** 收起，任务继续执行。按 **F12** 在「文件操作中心」查看进度，支持暂停的任务可以按**空格**暂停或继续。取消复制会保留已完成的文件。
+
+![简体中文界面的复制进度窗，已完成 63%，显示速度曲线、已复制大小和剩余时间](docs/screenshots/zh-transfer-progress-151.png)
+
+### 确认哪些文件已移入回收站
+
+移入回收站时点「停止」，已经移入的项目会保留在回收站里。遇到文件被占用，可以核对已完成的数量和大小，再单独重试失败项。还原、永久删除和清空回收站也能查看进度。
+
+![简体中文界面的隔离演示，清空回收站时已处理 100 条模拟记录中的 36 条](docs/screenshots/zh-bin-progress-151.png)
+
+*两张截图均为简体中文界面。清空演示使用隔离环境中的 100 条模拟记录。*
+
+文件夹大小带 **≈** 时，表示使用已有的统计结果。部分大小无法确定时，只显示已知小计或标明大小未知。移入回收站不会立即释放相应的磁盘空间。
+
+## 桌面组件
+
+新建的文件夹和天气组件，背景不透明度默认为 **40%**。右键点击组件即可单独调整「背景不透明度」，已有组件保留原设置。
 
 ### 在其他应用里直接取文件
 
@@ -133,9 +155,9 @@
 2. 此预览版未签名，Windows 可能提示「未知发布者」。可用 PowerShell 运行 `Get-FileHash .\FileSkiff.exe -Algorithm SHA256`，与下方校验值核对。
 3. 首次向导可选择启用青屿桌面、将 `fileskiff` 加入用户 PATH。也可以先跳过，之后点侧栏底部的「设置」或按 **F10**。语言默认跟随系统，支持简体中文、繁体中文、英语、日语和韩语。
 
-**2.0.0-preview.149 · SHA-256**
+**2.0.0-preview.151 · SHA-256**
 
-`ecd4eeeff8ac3c76e922f8e879dd57b0b8a8186a33f08eff61f75da7e9e6a219`
+`bff3a6e60598116ffe231c4ba9436079f833fa12c8ecde13d3afff8be6b1be91`
 
 ## 文件夹监控
 
@@ -316,7 +338,7 @@ fileskiff --query active --json
 在 Windows x64 安装 [Rust stable MSVC](https://rustup.rs/)、Visual Studio Build Tools 的「使用 C++ 的桌面开发」工作负载及 Windows SDK，在开发者 PowerShell 中运行以下命令。
 
 ```powershell
-git clone --branch v2.0.0-preview.149 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.151 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1
