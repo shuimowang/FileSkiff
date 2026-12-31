@@ -9,6 +9,7 @@ mod launch;
 pub(crate) use launch::try_open_grouped;
 pub(crate) mod login;
 mod monitor_pipe;
+pub(crate) mod notifications;
 mod resident;
 mod restore;
 pub(crate) use restore::restore_desktop;

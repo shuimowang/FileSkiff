@@ -149,7 +149,7 @@ enum Reply {
     NativeDrag,
 }
 enum TextAction {
-    Deadline(String, (i32, i32)),
+    Deadline(String),
     Rename(String),
     New(String),
     Title(String),
@@ -159,7 +159,8 @@ struct Scene {
     stash: stash::Stash,
     feed: feed::Feed,
     next_cards: Option<Instant>,
-    next_clock: Option<Instant>,
+    next_countdown: Option<Instant>,
+    timers: widgets::Timers,
     weather: crate::weather::schedule::Schedule,
     tx: mpsc::SyncSender<Value>,
     seq: u64,
@@ -225,7 +226,8 @@ impl Scene {
             stash: Default::default(),
             feed: Default::default(),
             next_cards: None,
-            next_clock: None,
+            next_countdown: None,
+            timers: widgets::Timers::default(),
             weather: Default::default(),
             tx,
             seq: 0,
@@ -836,7 +838,7 @@ impl Scene {
             "weather":self.weather_diagnostics(),
             "monitor":self.feed.diagnostics(),
             "shelf":self.stash.rows().iter().map(|r|json!({"id":r["id"],"missing":r["missing"]})).collect::<Vec<_>>(),
-            "notice":self.notice.as_ref().map(|n|&n.0),
+            "timerAlerts":self.timers.alerts,"notice":self.notice.as_ref().map(|n|&n.0),
             "tooltip":self.item_tip.as_ref().and_then(item_tip::Card::probe),
             "depth":self.cascade.len(),"isHover":self.hover.is_some(),
             "pins":array(&self.data["groups"]).iter().filter(|g|g["kind"]=="search").map(|g|json!({"id":g["id"],"loaded":g["loaded"],"count":array(&g["items"]).len(),"more":g["more"]})).collect::<Vec<_>>(),
@@ -1098,7 +1100,7 @@ pub(super) fn run(
                 }
             }
             s.tick(now);
-            s.tick_widgets(now, &storage, &roots);
+            s.tick_widgets(now, &storage, &roots, &session);
             s.finish_visit();
             if s.weather.check_due(heartbeat) {
                 s.start_weather(&storage, &weather_proxy, weather_online);
@@ -1171,7 +1173,7 @@ pub(super) fn run(
         }
         let wake = [
             s.next_cards,
-            s.next_clock,
+            s.next_countdown,
             s.hint_at,
             s.cascade.deadline(),
             s.fold_deadline(),

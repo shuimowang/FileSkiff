@@ -17,7 +17,7 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub(super) fn available() -> bool {
     // A later build without notes should never describe an earlier release.
-    VERSION == "2.0.0-preview.159"
+    VERSION == "2.0.0-preview.161"
 }
 
 pub(super) fn label() -> &'static str {
@@ -27,24 +27,24 @@ pub(super) fn label() -> &'static str {
 pub(super) fn details(p: Palette) -> Div {
     let items = [
         (
-            "\u{e74e}",
+            "\u{e916}",
             t(
-                "Chrome 和 Edge 的「图片另存为」现在能从下载目录直接进入青屿。",
-                "Save image as in Chrome and Edge now opens FileSkiff when starting in Downloads.",
+                "倒计时有七档常用时长，点击即可开始。也可以用铅笔按钮自定义时间。",
+                "Pick one of seven durations or use the pencil to set a custom time.",
             ),
         ),
         (
-            "\u{e8b7}",
+            "\u{ea8f}",
             t(
-                "打开文件、选择文件夹和另存为都能识别桌面、下载、文档和图片等常用位置。",
-                "Open, Select Folder and Save As recognize Desktop, Downloads, Documents, Pictures and other common locations.",
+                "时间到时，组件会保留完成提示。可在「更多」中单独关闭到时提醒。",
+                "The timer stays marked as finished. Turn off notifications for each timer under More.",
             ),
         ),
         (
-            "\u{e73e}",
+            "\u{e72c}",
             t(
-                "保存时保留原应用建议的文件名和格式，重名覆盖仍由原应用确认。",
-                "The picker keeps the suggested name and file type. The original app handles overwrite confirmation.",
+                "点击「再来一次」可重复上次的时长。独立的时钟组件已移除。",
+                "Select Start again to repeat the last duration. The clock widget has been removed.",
             ),
         ),
     ];

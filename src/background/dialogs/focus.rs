@@ -191,9 +191,14 @@ impl Ticket {
         }
         unsafe {
             let visible = self.dialog.exists() && IsWindowVisible(native) != 0;
+            let front = GetForegroundWindow();
+            // Programmatic activation need not advance the input tick.
+            if !front.is_null() && front != h && front != native {
+                return Next::Stop;
+            }
             next(
                 last_input() == Some(self.input),
-                GetForegroundWindow() == h,
+                front == h,
                 other_popup(h, native) || (visible && IsWindowEnabled(native) == 0),
                 visible || IsWindowEnabled(h) == 0,
             )

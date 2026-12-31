@@ -23,6 +23,7 @@ pub(crate) const RELOAD: u32 = WM_APP + 184;
 pub(super) const CONNECT: u32 = WM_APP + 186;
 pub(super) const ATTACHED: u32 = WM_APP + 187;
 pub(super) const STOP: u32 = WM_APP + 188;
+pub(super) const COUNTDOWN: u32 = WM_APP + 189;
 pub(super) const TIMER: usize = 3;
 pub(super) const ACTIVE: usize = 1;
 pub(super) const STARTING: usize = 2;
@@ -106,6 +107,25 @@ impl Session {
     }
     pub(crate) fn ready(&self, hwnd: isize) -> Result<()> {
         self.handshake(ATTACHED, hwnd)
+    }
+    // Only numbers cross the process boundary. The resident supplies
+    // localized text, the icon and the Windows notification preferences.
+    pub(crate) fn countdown_finished(&self, count: u32, minutes: u64) {
+        if self.alive() && count > 0 {
+            let detail = if count > 1 {
+                -(count as isize)
+            } else {
+                isize::try_from(minutes).unwrap_or_default()
+            };
+            unsafe {
+                PostMessageW(
+                    self.owner as HWND,
+                    COUNTDOWN,
+                    std::process::id() as usize,
+                    detail,
+                );
+            }
+        }
     }
     pub(crate) fn stop(&self) -> Result<()> {
         self.handshake(STOP, 0)

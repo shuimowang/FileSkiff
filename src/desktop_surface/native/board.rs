@@ -12,7 +12,7 @@ mod collections;
 mod time_cards;
 mod weather;
 pub(super) use collections::{collection_order, render_collection};
-pub(super) use time_cards::{parse_deadline, render_time, tick_key};
+pub(super) use time_cards::{configure_timer, render_time, timer_tick};
 pub(super) use weather::render_weather;
 
 pub(super) const MINT: u32 = 0xff75e4c7;
@@ -1220,7 +1220,7 @@ impl Board<'_> {
             self.label(rect(end, y, esc, h), 11, SUB, "Esc", false, true);
             end -= d.px(8);
         }
-        if matches!(spec["kind"].as_str(), Some("clock" | "countdown")) {
+        if spec["kind"] == "countdown" {
             if count > 1 {
                 self.label(
                     rect(pad, y, end - pad, h),

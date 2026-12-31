@@ -115,6 +115,77 @@ impl Drop for Binding {
 }
 
 const RESCAN: u32 = WM_APP + 442;
+const CONTROL_READY: u32 = WM_APP + 443;
+thread_local! {
+    static CONTROL_QUEUED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+// During construction of a hidden foreground common dialog, wake up as
+// soon as its Shell view or filename control is created. Coalesce the
+// control burst and still run the full preflight on the binding thread.
+unsafe extern "system" fn control_created(
+    _: HWINEVENTHOOK,
+    _: u32,
+    control: HWND,
+    object: i32,
+    child: i32,
+    _: u32,
+    _: u32,
+) {
+    if object != 0 || child != 0 || control.is_null() || CONTROL_QUEUED.get() {
+        return;
+    }
+    unsafe {
+        if !matches!(
+            GetDlgCtrlID(control),
+            IDOK | IDCANCEL | 1001 | 1121 | 1148 | 1152 | 41477
+        ) {
+            return;
+        }
+        let root = GetAncestor(control, GA_ROOT);
+        if root.is_null() || root != GetForegroundWindow() {
+            return;
+        }
+        if PostThreadMessageW(GetCurrentThreadId(), CONTROL_READY, root as usize, 0) != 0 {
+            CONTROL_QUEUED.set(true);
+        }
+    }
+}
+
+// Never listen for control creation globally. This temporary hook only
+// covers one UI thread and is removed at preflight, visibility or blur.
+struct Construction {
+    dialog: HWND,
+    hook: HWINEVENTHOOK,
+}
+impl Construction {
+    fn listen(dialog: HWND) -> Option<Self> {
+        unsafe {
+            let mut pid = 0;
+            let tid = GetWindowThreadProcessId(dialog, &mut pid);
+            if pid == 0 || tid == 0 || pid == std::process::id() {
+                return None;
+            }
+            let hook = SetWinEventHook(
+                EVENT_OBJECT_CREATE,
+                EVENT_OBJECT_CREATE,
+                null_mut(),
+                Some(control_created),
+                pid,
+                tid,
+                WINEVENT_OUTOFCONTEXT,
+            );
+            (!hook.is_null()).then_some(Self { dialog, hook })
+        }
+    }
+}
+impl Drop for Construction {
+    fn drop(&mut self) {
+        unsafe {
+            UnhookWinEvent(self.hook);
+        }
+    }
+}
 // This is an out-of-context notification only. There is no hook DLL and no
 // accessibility traffic while the foreground application is a regular window.
 unsafe extern "system" fn foreground(
@@ -170,6 +241,25 @@ impl Drop for Keys {
 // dialog identities in this resident so refocusing doesn't open them twice.
 static HANDLED: std::sync::Mutex<Vec<Target>> = std::sync::Mutex::new(Vec::new());
 
+// A Chromium broker can expose a filename box, then briefly replace it or
+// stall WM_GETTEXT while assembling the Shell view. Only retry behind an
+// intact mask, with the same modal owner and no intervening input.
+struct BrowserStartup {
+    target: Target,
+    since: Instant,
+    input: u32,
+    name: Option<String>,
+}
+
+impl BrowserStartup {
+    fn permits(&self, target: Target, at: Instant, input: Option<u32>) -> bool {
+        self.target.same_dialog(target)
+            && self.target.same_request(target)
+            && Some(self.input) == input
+            && at.saturating_duration_since(self.since) < Duration::from_millis(800)
+    }
+}
+
 // One prompt for each native dialog, including after cancel, refocus or
 // a child control rebuild. Never keep its file name after the dwell interval.
 #[derive(Default)]
@@ -178,6 +268,7 @@ struct AutoGate {
     candidate: Option<(Snapshot, Instant)>,
     warming: Option<(Target, Instant, Option<String>)>,
     empty_save_input: Option<u32>,
+    startup: Option<BrowserStartup>,
 }
 
 impl AutoGate {
@@ -188,6 +279,7 @@ impl AutoGate {
     fn consume(&mut self, target: Target) {
         self.candidate = None;
         self.warming = None;
+        self.startup = None;
         self.empty_save_input = None;
         if !self.handled(target) {
             self.seen.retain(|t| t.exists());
@@ -196,6 +288,9 @@ impl AutoGate {
     }
 
     fn interrupt(&mut self) {
+        if let Some(startup) = self.startup.take() {
+            self.consume(startup.target);
+        }
         if let Some((target, _, _)) = self.warming.take() {
             self.consume(target);
         }
@@ -214,6 +309,67 @@ impl AutoGate {
             && !current.text.is_empty()
             && self.empty_save_input.is_some()
             && self.empty_save_input == input
+    }
+
+    // Keep the usual two-sample gate for every dialog. For an already
+    // masked browser, an unreadable frame restarts that check rather than
+    // counting as a user edit. Never extend the original deadline.
+    fn browser_ready(
+        &mut self,
+        target: Target,
+        sample: Option<&Snapshot>,
+        at: Instant,
+        input: u32,
+    ) -> bool {
+        if self.handled(target) {
+            return false;
+        }
+        let startup = self.startup.get_or_insert(BrowserStartup {
+            target,
+            since: at,
+            input,
+            name: None,
+        });
+        let changed_name = startup
+            .name
+            .as_ref()
+            .zip(sample)
+            .is_some_and(|(name, s)| !s.text.is_empty() && name != &s.text);
+        if target.kind == Kind::Save && changed_name {
+            self.consume(target);
+            return false;
+        }
+        let can_retry = startup.permits(target, at, Some(input));
+        if !can_retry {
+            // Mouse motion alone is not a reason to discard an intact pair.
+            if startup.target == target
+                && let Some(s) = sample
+                && self.candidate.as_ref().is_some_and(|(old, _)| old == s)
+                && at.saturating_duration_since(startup.since) < Duration::from_millis(800)
+            {
+                return self.observe(s, at);
+            }
+            self.consume(target);
+            return false;
+        }
+        if target.kind == Kind::Save
+            && startup.name.is_none()
+            && let Some(s) = sample.filter(|s| !s.text.is_empty())
+        {
+            startup.name = Some(s.text.clone());
+        }
+        let Some(s) = sample.filter(|s| {
+            s.target == target
+                && s.pick_options().is_some()
+                && !(target.kind == Kind::Save && startup.name.is_some() && s.text.is_empty())
+        }) else {
+            self.candidate = None;
+            return false;
+        };
+        if self.candidate.as_ref().is_some_and(|(old, _)| old != s) {
+            self.candidate = None;
+        }
+        self.observe(s, at)
     }
 
     fn ready(&mut self, target: Target, snapshot: Option<&Snapshot>, at: Instant) -> bool {
@@ -274,7 +430,11 @@ impl AutoGate {
         }
         // Chrome can foreground a still-invisible dialog while it builds its
         // controls. Look again next frame, not a whole 90 ms after it appears.
-        if self.candidate.is_some() || self.warming.is_some() || (auto && current.is_none()) {
+        if self.candidate.is_some()
+            || self.warming.is_some()
+            || self.startup.is_some()
+            || (auto && current.is_none())
+        {
             return 16;
         }
         if current.is_none_or(|t| auto && !self.handled(t)) {
@@ -657,6 +817,10 @@ fn picker(
     if grant.is_some() {
         cmd.arg("--multiple");
     }
+    cmd.env_remove("FILESKIFF_DIALOG_DIRECTORY_UPLOAD");
+    if before.target.upload_folder {
+        cmd.env("FILESKIFF_DIALOG_DIRECTORY_UPLOAD", "1");
+    }
     if locations
         .as_ref()
         .is_some_and(|item| !item.same_owner(caller))
@@ -701,7 +865,23 @@ fn picker(
         return None;
     };
     owner.upgrade()?.pair.set((guard, lease)).ok()?;
-    if before.target.snapshot(&Config::default()).as_ref() != Some(before)
+    let config = Config::default();
+    let input = focus::last_input();
+    let mut confirmed = before.target.snapshot(&config);
+    // A busy broker can miss one text read. Retry only the read, never
+    // a launch or a user action. A conflicting snapshot is final.
+    if confirmed.is_none()
+        && masked
+        && input.is_some()
+        && input == focus::last_input()
+        && before.target.active()
+        && before.target.browser_modal(&config)
+        && before.target.caller() == caller
+        && owner.upgrade()?.startup_valid()
+    {
+        confirmed = before.target.snapshot(&config);
+    }
+    if confirmed.as_ref() != Some(before)
         || ((locations.is_some() || grant.is_some()) && before.target.caller() != caller)
         || !before.target.active()
     {
@@ -893,6 +1073,7 @@ fn run(config: Config, roots: Vec<String>, ready: mpsc::SyncSender<u32>) {
         let mut keys: Option<Keys> = None;
         let mut pending: Option<Pending> = None;
         let mut early: Option<veil::Guard> = None;
+        let mut construction: Option<Construction> = None;
         let mut attempted = null_mut();
         let mut timer = 0;
         let mut interval = 0;
@@ -901,6 +1082,15 @@ fn run(config: Config, roots: Vec<String>, ready: mpsc::SyncSender<u32>) {
         PostThreadMessageW(tid, RESCAN, 0, 0);
         if ready.send(tid).is_ok() {
             while GetMessageW(&mut message, null_mut(), 0, 0) > 0 {
+                if message.hwnd.is_null() && message.message == CONTROL_READY {
+                    CONTROL_QUEUED.set(false);
+                    if construction
+                        .as_ref()
+                        .is_none_or(|c| c.dialog as usize != message.wParam)
+                    {
+                        continue;
+                    }
+                }
                 let key = message.message == WM_HOTKEY
                     && message.hwnd.is_null()
                     && keys
@@ -916,7 +1106,8 @@ fn run(config: Config, roots: Vec<String>, ready: mpsc::SyncSender<u32>) {
                         early = None;
                         pending = start(target, &config, &roots, message.wParam);
                     }
-                } else if !(message.hwnd.is_null() && matches!(message.message, RESCAN | WM_TIMER))
+                } else if !(message.hwnd.is_null()
+                    && matches!(message.message, RESCAN | WM_TIMER | CONTROL_READY))
                 {
                     TranslateMessage(&message);
                     DispatchMessageW(&message);
@@ -951,8 +1142,25 @@ fn run(config: Config, roots: Vec<String>, ready: mpsc::SyncSender<u32>) {
                 let candidate = pending.is_none()
                     && probes < if config.auto { 80 } else { 40 }
                     && target::is_dialog(h);
+                if construction
+                    .as_ref()
+                    .is_some_and(|c| !candidate || c.dialog != h || IsWindowVisible(h) != 0)
+                {
+                    construction = None;
+                }
                 if !candidate || current.is_some_and(|t| !t.active()) {
-                    gate.interrupt();
+                    let rebuilding = candidate
+                        && early.is_some()
+                        && gate.startup.as_ref().is_some_and(|s| {
+                            s.target.window() == h
+                                && s.target.exists()
+                                && s.permits(s.target, Instant::now(), focus::last_input())
+                        });
+                    if rebuilding {
+                        gate.candidate = None;
+                    } else {
+                        gate.interrupt();
+                    }
                     keys = None;
                     current = None;
                 }
@@ -966,6 +1174,14 @@ fn run(config: Config, roots: Vec<String>, ready: mpsc::SyncSender<u32>) {
                 {
                     early = None;
                 }
+                if gate.startup.as_ref().is_some_and(|s| {
+                    s.target.window() != h
+                        || early.is_none()
+                        || (current.is_none()
+                            && !s.permits(s.target, Instant::now(), focus::last_input()))
+                }) {
+                    gate.interrupt();
+                }
                 if candidate {
                     // Foreground notification often precedes the first visible
                     // frame. Do not wait for the shell to finish WM_GETTEXT
@@ -977,13 +1193,33 @@ fn run(config: Config, roots: Vec<String>, ready: mpsc::SyncSender<u32>) {
                         && veil::supported(h)
                         && let Some(identity) = Target::preflight(h, &config)
                     {
-                        attempted = h;
                         early = veil::Guard::begin(identity);
+                        if early.is_some() {
+                            attempted = h;
+                            construction = None;
+                        }
+                    }
+                    if config.auto
+                        && current.is_none()
+                        && early.is_none()
+                        && construction.is_none()
+                        && attempted != h
+                        && probes == 0
+                        && IsWindowVisible(h) == 0
+                    {
+                        construction = Construction::listen(h);
+                    }
+                    if let Some(guard) = early.as_mut()
+                        && IsWindowVisible(h) != 0
+                    {
+                        guard.became_visible();
                     }
                     if current.is_none() {
                         current = Target::probe(h, &config);
                         if current.is_none() {
-                            probes += 1;
+                            if message.message != CONTROL_READY {
+                                probes += 1;
+                            }
                         }
                         if current.is_some() && config.keys {
                             keys = Some(Keys::register());
@@ -992,12 +1228,25 @@ fn run(config: Config, roots: Vec<String>, ready: mpsc::SyncSender<u32>) {
                     if let Some(dialog) = current {
                         if config.auto && !gate.handled(dialog) {
                             let sample = dialog.snapshot(&config);
-                            if dialog.active()
-                                && gate.ready(dialog, sample.as_ref(), Instant::now())
+                            let ready = if !dialog.active() {
+                                false
+                            } else if early.is_some()
+                                && dialog.browser_modal(&config)
+                                && let Some(input) = focus::last_input()
                             {
+                                gate.browser_ready(dialog, sample.as_ref(), Instant::now(), input)
+                            } else if gate.startup.is_some() {
+                                gate.interrupt();
+                                false
+                            } else {
+                                gate.ready(dialog, sample.as_ref(), Instant::now())
+                            };
+                            if ready {
                                 pending = sample
                                     .and_then(|s| launch_picker(s, &roots, 102, early.take()));
-                            } else if sample.is_none() && gate.warming.is_some() {
+                            } else if sample.is_none()
+                                && (gate.warming.is_some() || gate.startup.is_some())
+                            {
                                 // The controls themselves can be rebuilt at startup.
                                 current = None;
                                 keys = None;

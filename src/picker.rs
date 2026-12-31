@@ -272,6 +272,8 @@ impl Picker {
             "mode":self.mode.key(), "multiple":self.multiple, "name":self.name,
             "source":self.source,"filter":filter,"returnToDialog":self.return_to_dialog,
             "directDialog":self.return_to_dialog && direct_dialog(),
+            "directoryUpload": self.mode == Mode::Folder && self.return_to_dialog && direct_dialog()
+                && std::env::var_os("FILESKIFF_DIALOG_DIRECTORY_UPLOAD").as_deref()==Some(std::ffi::OsStr::new("1")),
             "dialogApp": std::env::var("FILESKIFF_DIALOG_APP").ok(),
             "initialDir":self.initial.tabs.first().map_or("",|first| first.folder.as_str())
         })

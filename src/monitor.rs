@@ -926,7 +926,7 @@ impl Worker {
                 "{count} file changes. Click to view the log."; count
             )
         };
-        let result = windows::notify(self.tray, &message);
+        let result = crate::background::notifications::monitor(self.tray, &message);
         match result {
             Ok(()) => self.notification_error = false,
             Err(error) if !self.notification_error => {

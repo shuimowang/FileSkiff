@@ -2,15 +2,36 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[下載 FileSkiff.exe · Windows x64 · 30.14 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.159/FileSkiff.exe) · [2.0.0-preview.159 版本說明](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.159) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.159/SHA256SUMS.txt)
+[下載 FileSkiff.exe · Windows x64 · 30.15 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.161/FileSkiff.exe) · [2.0.0-preview.161 版本說明](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.161) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.161/SHA256SUMS.txt)
 
 青嶼是以 Rust 和 GPUI 開發的 Windows 檔案管理器。按 **Ctrl+F** 尋找檔案，按 **空白鍵** 確認內容，再用 **F3** 開啟暫存欄。先收集散落在各資料夾的檔案，選好目的地後再一起複製。
 
-## 本次更新 · 2.0.0-preview.159
+## 本次更新 · 2.0.0-preview.161
+
+### 在桌面上開始倒數計時
+
+按 **F10** 啟用「青嶼桌面」，在桌面空白處按右鍵，選擇「新增元件 → 倒數計時」。點選卡片下方的 **1、2、3、5、10、30 或 45**，就會依照所選的分鐘數開始倒數。計時期間再點選數字，就會重新計時。
+
+![簡體中文介面實機畫面，1 分鐘倒數計時還剩 31 秒，下方顯示結束時間和七種預設時間](docs/screenshots/zh-countdown-running-161.png)
+
+時間一到，卡片會留在原位，顯示勾號和「已到期」。點選「再來一次」即可用上次的分鐘數重新計時。已摺疊的卡片只會更新文字，將滑鼠指標移到卡片上即可展開。
+
+![簡體中文介面實機畫面，倒數結束後顯示勾號、完成提示和「再來一次」按鈕](docs/screenshots/zh-countdown-finished-161.png)
+
+- **自訂時間**　點選鉛筆按鈕，輸入 `25` 即可倒數 25 分鐘，也可以指定當地日期與時間，例如 `2027-05-01 09:00`。只填日期時以當天凌晨零時為準。指定日期的倒數結束後，點選「重新設定」即可選擇下一個時間。
+- **到時提醒**　預設開啟。若只想在卡片上看到提示，請在該卡片的「更多」中取消勾選「到時提醒」。通知橫幅和音效依 Windows 設定而定。青嶼桌面關閉時不會傳送提醒，重新開啟後也不會補發。
+
+### 在 Chrome 和 Edge 中選擇要上傳的資料夾
+
+按 **F10** 開啟「設定 → 系統整合」，啟用「用青嶼選擇檔案」和「自動使用青嶼選擇」。
+
+網頁要求上傳整個資料夾時，青嶼會顯示「上傳目前的資料夾」或「上傳所選資料夾」。確認前請核對資料夾和下方顯示的接收端。瀏覽器可能會將資料夾內的檔案傳給網頁，後續確認仍由瀏覽器處理。取消選擇就不會送出檔案。
+
+這次也修正了瀏覽器剛啟動時，第一次使用「另存圖片」偶爾仍會出現系統對話方塊的問題。取消或關閉選擇器後，鍵盤焦點會回到原本的瀏覽器視窗。若已切換到其他應用程式，焦點會留在該應用程式。
 
 ### 在 Chrome 或 Edge 中按右鍵儲存圖片
 
-按 **F10** 開啟「設定 → 系統整合」，啟用「用青嶼選擇檔案」和「自動使用青嶼選擇」。在 Chrome 或 Edge 中對圖片按右鍵，選取「另存圖片」。即使標準 Windows 儲存對話方塊的位址列只顯示 `Downloads`，青嶼也能找到實際的下載資料夾。切換資料夾時，青嶼會保留瀏覽器建議的檔名和圖片格式。
+在 Chrome 或 Edge 中對圖片按右鍵，選取「另存圖片」。即使標準 Windows 儲存對話方塊的位址列只顯示 `Downloads`，青嶼也能找到實際的下載資料夾。切換資料夾時，青嶼會保留瀏覽器建議的檔名和圖片格式。
 
 ![青嶼「另存新檔」視窗中的檔名為春日海报.png，下方顯示完整儲存路徑](docs/screenshots/zh-save-as-159.png)
 
@@ -22,20 +43,12 @@
 
 升級後，主視窗會顯示一次更新提示。日後可在「設定 → 關於」按「查看更新內容」。
 
-## 桌面元件與資料夾監看 · 2.0.0-preview.158
+## 桌面元件與資料夾監看
 
-### 桌面新增監控動態、暫存、時鐘與倒數計時
-
-按 **F10** 啟用「青嶼桌面」，在桌面空白處按右鍵，選擇「新增元件」。加上原有的「對應資料夾」和「天氣」，現在共有六種元件。新增的四種元件都可以單獨重新命名、鎖定位置與大小，或啟用自動摺疊。
-
-![青嶼桌面上的監控動態、暫存、時鐘和倒數計時元件](docs/screenshots/zh-widgets-158.png)
-
-*本節擷取自簡體中文介面，使用範例資料。上圖將四個元件的背景不透明度調至 90%，新元件預設為 40%。*
+獨立的時鐘元件已移除。「新增元件」現在提供「對應資料夾」「天氣」「監控動態」「暫存」和「倒數計時」五種選擇。每個元件都可以單獨重新命名、鎖定位置與大小，或啟用自動摺疊。新元件的背景不透明度預設為 40%。
 
 - **監控動態** 預設顯示所有規則最近的 **64 筆檔案變更**。按兩下記錄，即可在資料夾中選取仍存在的檔案。
 - **暫存** 與主視窗、檔案選擇器共用同一份清單。拖入檔案或按 **Ctrl+V** 只會加入參照，按 **空白鍵** 可預覽。拖到桌面或對應的資料夾會複製檔案，按 **Delete** 只會移除參照。
-- **時鐘** 顯示當地時間、日期和星期，按右鍵可開啟「顯示秒數」。
-- **倒數計時** 可輸入分鐘數（例如 `25`）、日期或當地日期與時間（例如 `2027-05-01 09:00`）。只填日期時以當天凌晨零時為準。
 
 ### 在桌面與主視窗查看同一份檔案變更記錄
 
@@ -252,9 +265,9 @@
 2. 此預覽版**尚未簽署**，Windows 可能顯示「未知的發行者」。在 PowerShell 執行 `Get-FileHash .\FileSkiff.exe -Algorithm SHA256`，即可與下方的雜湊值比對。
 3. 初次啟動時可選擇需要的整合功能，也可略過。之後按 **F10**，到「一般 → 新手導覽」即可再次檢視。語言預設跟隨系統，支援繁體中文、簡體中文、英文、日文和韓文。
 
-**FileSkiff.exe 2.0.0-preview.159 的 SHA-256**
+**FileSkiff.exe 2.0.0-preview.161 的 SHA-256**
 
-`dc6d888c4374d8419b8f6d81d5b0b6496ee0565cdc419b55c6710947f6e7a8fb`
+`adbe8d399f151581abf5dc1e3ffdcd507a7ffc1d9af4bfb02d42eecd90c83e4b`
 
 ## 資料夾監看
 
@@ -435,7 +448,7 @@ fileskiff --query active --json
 請在 Windows x64 安裝 [Rust stable MSVC](https://rustup.rs/)、Visual Studio Build Tools 的「使用 C++ 的桌面開發」工作負載和 Windows SDK，然後在開發人員 PowerShell 執行以下命令。
 
 ```powershell
-git clone --branch v2.0.0-preview.159 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.161 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1

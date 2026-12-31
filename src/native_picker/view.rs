@@ -1451,9 +1451,16 @@ impl Browser {
         let info = &self.session.config;
         let dialog = info["returnToDialog"] == true;
         let folder = mode == Mode::Folder;
+        let upload_folder = folder && info["directoryUpload"] == true;
         let dir = self.active_dir().is_some() && !folder;
         let label = if dir {
             t("打开", "Open")
+        } else if upload_folder {
+            if !self.typed && self.picker_selected_count() == 0 {
+                t("上传当前文件夹", "Upload current folder")
+            } else {
+                t("上传所选文件夹", "Upload selected folder")
+            }
         } else if folder && !self.typed {
             if self.picker_selected_count() > 0 {
                 t("选择此子文件夹", "Select subfolder")
@@ -1660,7 +1667,9 @@ impl Browser {
         } else if self.error == bad_path || self.error == mismatch {
             self.error.clone()
         } else if let Some(app) = &self.session.recipient {
-            if mode == Mode::File && !self.multiple_files() {
+            if upload_folder {
+                crate::i18n::fmt!("交给 {app} 上传文件夹内的文件","Send files in this folder to {app} for upload";app)
+            } else if mode == Mode::File && !self.multiple_files() {
                 crate::i18n::fmt!("交给 {app}  ·  单选","Send to {app}  ·  Single file";app)
             } else if mode == Mode::File {
                 crate::i18n::fmt!("交给 {app}  ·  可多选","Send to {app}  ·  Multiple files";app)

@@ -2,15 +2,36 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[FileSkiff.exe 다운로드 · Windows x64 · 30.14 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.159/FileSkiff.exe) · [2.0.0-preview.159 릴리스 노트](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.159) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.159/SHA256SUMS.txt)
+[FileSkiff.exe 다운로드 · Windows x64 · 30.15 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.161/FileSkiff.exe) · [2.0.0-preview.161 릴리스 노트](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.161) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.161/SHA256SUMS.txt)
 
 FileSkiff는 Rust와 GPUI로 만든 Windows 파일 관리자입니다. **Ctrl+F**로 파일을 찾고 **스페이스바**로 내용을 확인하세요. 여러 폴더에 흩어진 파일은 **F3**으로 연 임시 목록에 모아 두었다가 대상 폴더를 정한 뒤 한꺼번에 복사할 수 있습니다.
 
-## 2.0.0-preview.159의 주요 변경 사항
+## 2.0.0-preview.161의 주요 변경 사항
+
+### 바탕 화면에서 카운트다운 시작하기
+
+**F10**을 눌러 **FileSkiff 바탕 화면**을 켜세요. 바탕 화면의 빈 곳을 마우스 오른쪽 단추로 클릭하고 **위젯 추가 → 카운트다운**을 선택하세요. 위젯 아래쪽에서 **1분, 2분, 3분, 5분, 10분, 30분, 45분** 중 하나를 누르면 바로 카운트다운이 시작됩니다. 도중에 숫자를 다시 누르면 선택한 시간으로 처음부터 다시 시작합니다.
+
+![1분 타이머의 남은 시간 31초와 종료 시각, 일곱 가지 시간 설정 버튼을 보여 주는 중국어 간체 화면](docs/screenshots/zh-countdown-running-161.png)
+
+시간이 다 되면 위젯이 그 자리에 그대로 남고 체크 표시와 **시간 종료** 문구가 나타납니다. **다시 시작**을 누르면 같은 시간으로 한 번 더 실행할 수 있습니다. 접어 둔 위젯은 문구만 바뀝니다. 마우스 포인터를 올리면 펼쳐집니다.
+
+![카운트다운이 끝난 뒤 체크 표시와 다시 시작 버튼이 나타난 중국어 간체 화면](docs/screenshots/zh-countdown-finished-161.png)
+
+- **시간 직접 설정**　연필 버튼을 누르고 `25`를 입력하면 25분 동안 카운트다운합니다. `2027-05-01 09:00`처럼 현지 날짜와 시간을 지정할 수도 있습니다. 날짜만 입력하면 그날이 시작되는 자정에 끝납니다. 지정한 시각이 지나면 **다시 설정**을 눌러 새 시각을 선택하세요.
+- **종료 시 알림**　Windows 알림은 기본적으로 켜져 있습니다. 위젯에서만 종료 표시를 보려면 해당 타이머에서 **더 보기 → 종료 시 알림**을 끄세요. 알림 배너와 소리는 Windows 설정을 따릅니다. FileSkiff 바탕 화면을 꺼 둔 동안 종료된 타이머는 다시 켜도 알림을 보내지 않습니다.
+
+### Chrome 또는 Edge에서 업로드할 폴더 선택하기
+
+**F10**을 눌러 **설정 → 시스템 통합**을 열고 **FileSkiff로 선택**과 **FileSkiff 선택 창 자동 열기**를 켜세요.
+
+웹사이트에서 폴더 전체를 요청하면 **현재 폴더 업로드** 또는 **선택한 폴더 업로드**가 표시됩니다. 폴더 안의 파일이 웹사이트에 전달될 수 있으므로 확인을 누르기 전에 폴더와 창 아래쪽의 전송 대상을 확인하세요. 추가 확인은 브라우저에서 처리합니다. 선택을 취소하면 파일을 전송하지 않습니다.
+
+브라우저를 시작한 뒤 처음으로 **이미지를 다른 이름으로 저장**을 선택할 때 간혹 Windows 기본 대화 상자가 열리던 문제도 수정했습니다. 선택을 취소하거나 선택 창을 닫으면 키보드 포커스가 원래 브라우저 창으로 돌아갑니다. 이미 다른 앱으로 전환했다면 포커스는 해당 앱에 유지됩니다.
 
 ### Chrome과 Edge에서 마우스 오른쪽 단추로 이미지 저장하기
 
-**F10**을 눌러 **설정 → 시스템 통합**을 열고 **FileSkiff로 선택**과 **FileSkiff 선택 창 자동 열기**를 켜세요. Chrome이나 Edge에서 이미지를 마우스 오른쪽 단추로 클릭하고 **이미지를 다른 이름으로 저장**을 선택하세요. 이제 표준 Windows 저장 대화 상자의 주소 표시줄에 `Downloads`만 표시되어도 FileSkiff에서 실제 다운로드 폴더를 열 수 있습니다. 저장할 폴더를 바꿔도 브라우저가 제안한 파일 이름과 이미지 형식은 그대로 유지됩니다.
+Chrome이나 Edge에서 이미지를 마우스 오른쪽 단추로 클릭하고 **이미지를 다른 이름으로 저장**을 선택하세요. 표준 Windows 저장 대화 상자의 주소 표시줄에 `Downloads`만 표시되어도 FileSkiff에서 실제 다운로드 폴더를 열 수 있습니다. 저장할 폴더를 바꿔도 브라우저가 제안한 파일 이름과 이미지 형식은 그대로 유지됩니다.
 
 ![FileSkiff의 다른 이름으로 저장 창에 표시된 파일 이름 春日海报.png와 그 아래의 전체 저장 경로](docs/screenshots/zh-save-as-159.png)
 
@@ -22,20 +43,12 @@ FileSkiff는 Rust와 GPUI로 만든 Windows 파일 관리자입니다. **Ctrl+F*
 
 업데이트 후 기본 창에 안내가 한 번 표시됩니다. 나중에 **설정 → 정보 → 변경 사항 보기**에서 다시 확인할 수 있습니다.
 
-## 바탕 화면 위젯과 폴더 감시 · 2.0.0-preview.158
+## 바탕 화면 위젯과 폴더 감시
 
-### 바탕 화면 위젯 4종 추가
-
-**F10**을 눌러 **FileSkiff 바탕 화면**을 켠 다음, 바탕 화면의 빈 곳을 마우스 오른쪽 단추로 클릭하고 **위젯 추가**를 선택하세요. 기존 **폴더 연결**과 **날씨**에 **폴더 변경 내역**, **임시 목록**, **시계**, **카운트다운**이 추가되어 총 6종을 사용할 수 있습니다. 새로 추가된 위젯 4종은 각각 이름을 바꾸고 위치와 크기를 잠그거나 자동 접기를 설정할 수 있습니다.
-
-![FileSkiff 바탕 화면에 표시된 폴더 변경 내역, 임시 목록, 시계, 카운트다운](docs/screenshots/zh-widgets-158.png)
-
-*중국어 간체 화면에 예제 데이터를 넣어 촬영했습니다. 위 네 위젯은 보기 쉽도록 배경 불투명도를 90%로 높였습니다. 새 위젯의 기본값은 40%입니다.*
+별도의 시계 위젯은 제거되었습니다. **위젯 추가**에서 **폴더 연결**, **날씨**, **폴더 변경 내역**, **임시 목록**, **카운트다운**의 다섯 가지 위젯을 선택할 수 있습니다. 위젯마다 이름을 바꾸고 위치와 크기를 잠그거나 자동 접기를 설정할 수 있습니다. 새 위젯의 배경 불투명도는 기본 40%입니다.
 
 - **폴더 변경 내역**은 기본적으로 모든 감시 규칙에서 수집한 **최근 파일 변경 64건**을 보여 줍니다. 파일이 아직 남아 있으면 기록을 두 번 클릭해 해당 폴더에서 파일을 찾을 수 있습니다.
 - **임시 목록**은 기본 창 및 파일 선택기와 같은 목록을 사용합니다. 파일을 끌어 놓거나 **Ctrl+V**를 누르면 참조만 추가됩니다. **스페이스바**로 미리 보고 바탕 화면이나 연결된 폴더로 끌어다 놓으면 파일이 복사됩니다. **Delete**를 누르면 목록에서 참조만 빠집니다.
-- **시계**는 현지 시각, 날짜와 요일을 표시합니다. 오른쪽 클릭 메뉴에서 **초 표시**를 켤 수 있습니다.
-- **카운트다운**에서 25분을 설정하려면 `25`를 입력하세요. 날짜만 입력하거나 `2027-05-01 09:00`처럼 현지 날짜와 시간을 함께 입력할 수도 있습니다. 날짜만 입력하면 해당 날짜가 시작되는 자정에 만료됩니다.
 
 ### 바탕 화면과 기본 창에서 같은 변경 기록 확인하기
 
@@ -252,9 +265,9 @@ FileSkiff를 종료한 뒤에도 바로 열기 설정은 유지됩니다. 스위
 2. 이 미리 보기 버전은 **디지털 서명이 없습니다**. Windows에서 게시자를 알 수 없다는 메시지가 표시될 수 있습니다. PowerShell에서 `Get-FileHash .\FileSkiff.exe -Algorithm SHA256`을 실행하고 아래 해시와 비교하세요.
 3. 처음 시작할 때 연동 기능을 선택하거나 건너뛰세요. 나중에 **F10**을 누르고 **일반 → 시작 안내**를 열어 다시 확인할 수 있습니다. 표시 언어는 기본적으로 시스템을 따르며 한국어, 영어, 일본어, 중국어 간체와 번체를 지원합니다.
 
-**FileSkiff.exe 2.0.0-preview.159의 SHA-256**
+**FileSkiff.exe 2.0.0-preview.161의 SHA-256**
 
-`dc6d888c4374d8419b8f6d81d5b0b6496ee0565cdc419b55c6710947f6e7a8fb`
+`adbe8d399f151581abf5dc1e3ffdcd507a7ffc1d9af4bfb02d42eecd90c83e4b`
 
 ## 폴더 감시
 
@@ -435,7 +448,7 @@ fileskiff --query active --json
 Windows x64에 [Rust stable MSVC](https://rustup.rs/), Visual Studio Build Tools의 **C++를 사용한 데스크톱 개발** 워크로드와 Windows SDK를 설치합니다. 개발자 PowerShell에서 다음 명령을 실행하세요.
 
 ```powershell
-git clone --branch v2.0.0-preview.159 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.161 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1

@@ -19,6 +19,7 @@ pub(super) struct Guard {
     target: Identity,
     picker: u32,
     since: Instant,
+    hidden_start: bool,
 }
 
 fn belongs_to(h: HWND, pid: u32) -> bool {
@@ -57,7 +58,20 @@ impl Guard {
     }
 
     pub(super) fn expired(&self, now: Instant) -> bool {
-        now.saturating_duration_since(self.since) >= Duration::from_millis(1200)
+        now.saturating_duration_since(self.since)
+            >= if self.hidden_start {
+                Duration::from_secs(3)
+            } else {
+                Duration::from_millis(1200)
+            }
+    }
+
+    // A slow Shell can build a hidden window for over a second. Charge
+    // that time to construction, not to the display/launch deadline.
+    pub(super) fn became_visible(&mut self) {
+        if std::mem::take(&mut self.hidden_start) {
+            self.since = Instant::now();
+        }
     }
 
     pub(super) fn handoff(mut self, target: Target, picker: u32) -> Option<Self> {
@@ -101,6 +115,7 @@ impl Guard {
                 target,
                 picker,
                 since: Instant::now(),
+                hidden_start: IsWindowVisible(h) == 0,
             };
             if !belongs_to(h, picker)
                 || !active()

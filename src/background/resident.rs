@@ -203,6 +203,11 @@ impl Host {
                 }
                 return accepted as LRESULT;
             }
+            surface::COUNTDOWN => {
+                if self.tray && self.profile.roots.is_empty() && self.desktop.accepts(key) {
+                    notifications::timer(self.window, detail);
+                }
+            }
             surface::STOP => {
                 if self.desktop.accepts(key) {
                     return self.desktop.disable(&self.profile) as LRESULT;
@@ -234,7 +239,9 @@ impl Host {
                 }
             }
             TRAY if self.tray && key == 1 && detail as u32 == NIN_BALLOONUSERCLICK => {
-                self.summon(true)
+                if notifications::monitor_clicked(self.window) {
+                    self.summon(true)
+                }
             }
             DIALOG_ACTIVE => {
                 return self.dialogs.as_ref().is_some_and(dialogs::Binding::active) as LRESULT;
@@ -464,6 +471,7 @@ unsafe extern "system" fn procedure(window: HWND, msg: u32, w: WPARAM, l: LPARAM
             | surface::CONNECT
             | surface::ATTACHED
             | surface::STOP
+            | surface::COUNTDOWN
             | TRAY
             | LANGUAGE
             | win_e::SUMMON

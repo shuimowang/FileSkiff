@@ -13,12 +13,11 @@ use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
 use std::path::Path;
 use std::ptr::null;
 use windows_sys::Win32::{
-    Foundation::{CloseHandle, HANDLE, HWND, WAIT_ABANDONED, WAIT_OBJECT_0, WAIT_TIMEOUT},
+    Foundation::{CloseHandle, HANDLE, WAIT_ABANDONED, WAIT_OBJECT_0, WAIT_TIMEOUT},
     System::{
         SystemInformation::GetSystemTime,
         Threading::{CreateMutexW, ReleaseMutex, WaitForSingleObject},
     },
-    UI::Shell::{NIF_INFO, NIIF_INFO, NIM_MODIFY, NOTIFYICONDATAW, Shell_NotifyIconW},
 };
 
 pub(super) struct Owner {
@@ -65,31 +64,6 @@ impl Drop for Owner {
             CloseHandle(self.handle);
         }
     }
-}
-
-// Use the resident's existing tray icon. Creating another shell window
-// here would leave users with two icons and separate exit paths.
-pub(super) fn notify(window: isize, message: &str) -> io::Result<()> {
-    let mut data = NOTIFYICONDATAW {
-        cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
-        hWnd: window as HWND,
-        uID: 1,
-        uFlags: NIF_INFO,
-        dwInfoFlags: NIIF_INFO,
-        ..Default::default()
-    };
-    fill(&mut data.szInfo, message);
-    fill(
-        &mut data.szInfoTitle,
-        t("青屿文件夹监控", "FileSkiff folder monitor"),
-    );
-    if unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) } == 0 {
-        return Err(io::Error::other(t(
-            "Windows 当前无法接收文件变化通知。",
-            "Windows cannot receive file change notifications right now.",
-        )));
-    }
-    Ok(())
 }
 
 pub(super) fn iso_time() -> String {
@@ -141,17 +115,4 @@ pub(super) fn directory_identity(path: &Path) -> io::Result<Option<DirectoryIden
 
 fn wide(s: impl AsRef<OsStr>) -> Vec<u16> {
     s.as_ref().encode_wide().chain(Some(0)).collect()
-}
-
-fn fill<const N: usize>(buffer: &mut [u16; N], text: &str) {
-    buffer.fill(0);
-    let mut used = 0;
-    for c in text.chars() {
-        let size = c.len_utf16();
-        if used + size >= N {
-            break;
-        }
-        c.encode_utf16(&mut buffer[used..used + size]);
-        used += size;
-    }
 }

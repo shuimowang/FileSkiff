@@ -854,3 +854,26 @@ fn select_tab_updates_just_one_window_without_returning_a_listing() {
     assert_eq!(state["layout"]["windows"][0]["opacity"], 0.72);
     assert_eq!(state["layout"]["windows"][1], saved["layout"]["windows"][1]);
 }
+
+#[test]
+fn retiring_clock_keeps_other_cards_and_only_advances_revision_once() {
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join(FILE_NAME);
+    let clock = json!({"kind":"clock","id":"old","ids":[]});
+    let timer = json!({"kind":"countdown","id":"timer","title":"clock","deadline":"2026-12-31 15:00:00","durationMinutes":1,"ids":[]});
+    let mut doc = json!({"format":FORMAT,"revision":4,"groups":[],"items":[],"imported":null,
+        "desktop":{"hidden":false,"layout":{"windows":[clock,timer],"custom":42}}});
+    fs::write(&file, serde_json::to_vec(&doc).unwrap()).unwrap();
+    assert_eq!(
+        load(&file).unwrap().desktop.layout["windows"],
+        json!([timer])
+    );
+    retire_clock(temp.path()).unwrap();
+    retire_clock(temp.path()).unwrap();
+    doc["revision"] = json!(5);
+    doc["desktop"]["layout"]["windows"] = json!([timer]);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&fs::read(file).unwrap()).unwrap(),
+        doc
+    );
+}

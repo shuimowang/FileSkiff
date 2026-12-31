@@ -31,7 +31,7 @@ pub(crate) const FILE_NAME: &str = "desktop.json";
 pub(crate) fn utility_card(window: &Value) -> bool {
     matches!(
         window["kind"].as_str(),
-        Some("activity" | "shelf" | "clock" | "countdown")
+        Some("activity" | "shelf" | "countdown")
     )
 }
 pub(crate) fn path_id(path: &str) -> String {
@@ -347,6 +347,45 @@ fn load(path: &Path) -> io::Result<Desktop> {
         }),
         Some(data) => decode(&data),
     }
+}
+
+// Remove just the retired clock on the first native desktop start.
+// Keep the remaining layout opaque; a read-only profile still omits clocks
+// through layout::normalize without making desktop startup depend on a write.
+pub(crate) fn retire_clock(storage: &Path) -> io::Result<()> {
+    let path = storage.join(FILE_NAME);
+    let Some(bytes) = read_json(&path)? else {
+        return Ok(());
+    };
+    if !bytes.windows(7).any(|w| w == br#""clock""#) {
+        return Ok(());
+    }
+    let _lock = WriteLock::acquire(&path).map_err(io::Error::other)?;
+    let Some(bytes) = read_json(&path)? else {
+        return Ok(());
+    };
+    let mut desktop: Desktop = serde_json::from_slice(&bytes)?;
+    if !desktop.valid() || desktop.revision == 0 {
+        return Err(bad_file());
+    }
+    let Some(cards) = desktop
+        .desktop
+        .layout
+        .get_mut("windows")
+        .and_then(Value::as_array_mut)
+    else {
+        return Ok(());
+    };
+    let count = cards.len();
+    cards.retain(|card| card["kind"] != "clock");
+    if count != cards.len() {
+        desktop.revision += 1;
+        if !desktop.valid() {
+            return Err(bad_file());
+        }
+        publish(storage, &desktop)?;
+    }
+    Ok(())
 }
 
 fn publish(storage: &Path, desktop: &Desktop) -> io::Result<()> {

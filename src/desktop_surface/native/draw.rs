@@ -133,37 +133,48 @@ fn drag_label(screen: Monitor, mouse: (i32, i32), count: usize, accepted: bool) 
 impl Scene {
     fn tool_hint(&self, win: &str, key: &str, anchor: Rect, screen: Monitor) -> Option<Layer> {
         let pin = self.pin(self.active(win));
-        let text = match key {
-            "back-widget" => t("上一个组件", "Previous widget"),
-            "next-widget" => t("下一个组件", "Next widget"),
-            "close" if self.visit.is_some() => t("收起", "Dismiss"),
-            "fold" if self.spec(win)["autoFold"] == true => t("保持展开", "Keep expanded"),
-            "fold" => t("自动折叠", "Auto-collapse"),
-            "next-page" => t("下一页", "Next page"),
-            "prev-page" => t("上一页", "Previous page"),
-            "more" => t("更多", "More"),
-            "activity-folder" => t(
-                "选择文件夹，未监控的目录会添加静默规则",
-                "Choose a folder. New folders get a silent rule.",
-            ),
-            "monitor" => t("文件夹监控", "Folder monitor"),
-            "rule-source" => t("切换监控规则", "Switch monitor rule"),
-            "shelf-paste" => t("从剪贴板添加", "Add from clipboard"),
-            "deadline" => t("设置倒计时…", "Set countdown…"),
-            "close" if pin => t("取消固定搜索", "Unpin search"),
-            "close" => t("关闭组件", "Close widget"),
-            "search" if pin => t("筛选当前页", "Filter this page"),
-            "search" => t("搜索当前组件", "Search this widget"),
-            "settings" => t("布局与外观", "Layout and appearance"),
-            "add" => t("添加文件夹标签页", "Add folder tab"),
-            "refresh" => t("刷新", "Refresh"),
-            "source" => t("查看天气数据来源", "View weather data source"),
-            "location" => t("更换城市", "Change location"),
-            "hourly" => t("逐小时预报", "Hourly forecast"),
-            "daily" => t("七天预报", "7-day forecast"),
-            "weather-prev" => t("上一个时段", "Previous hours"),
-            "weather-next" => t("下一个时段", "Next hours"),
-            _ => return None,
+        let minutes = widgets::preset(key).map(u64::from).or_else(|| {
+            (key == "timer-repeat")
+                .then(|| self.spec(win)["durationMinutes"].as_u64())
+                .flatten()
+        });
+        let timer_hint;
+        let text = if let Some(n) = minutes {
+            timer_hint = crate::i18n::fmt!("开始 {n} 分钟倒计时","Start a {n}-minute timer";n);
+            timer_hint.as_str()
+        } else {
+            match key {
+                "back-widget" => t("上一个组件", "Previous widget"),
+                "next-widget" => t("下一个组件", "Next widget"),
+                "close" if self.visit.is_some() => t("收起", "Dismiss"),
+                "fold" if self.spec(win)["autoFold"] == true => t("保持展开", "Keep expanded"),
+                "fold" => t("自动折叠", "Auto-collapse"),
+                "next-page" => t("下一页", "Next page"),
+                "prev-page" => t("上一页", "Previous page"),
+                "more" => t("更多", "More"),
+                "activity-folder" => t(
+                    "选择文件夹，未监控的目录会添加静默规则",
+                    "Choose a folder. New folders get a silent rule.",
+                ),
+                "monitor" => t("文件夹监控", "Folder monitor"),
+                "rule-source" => t("切换监控规则", "Switch monitor rule"),
+                "shelf-paste" => t("从剪贴板添加", "Add from clipboard"),
+                "deadline" | "timer-reset" => t("设置倒计时…", "Set countdown…"),
+                "close" if pin => t("取消固定搜索", "Unpin search"),
+                "close" => t("关闭组件", "Close widget"),
+                "search" if pin => t("筛选当前页", "Filter this page"),
+                "search" => t("搜索当前组件", "Search this widget"),
+                "settings" => t("布局与外观", "Layout and appearance"),
+                "add" => t("添加文件夹标签页", "Add folder tab"),
+                "refresh" => t("刷新", "Refresh"),
+                "source" => t("查看天气数据来源", "View weather data source"),
+                "location" => t("更换城市", "Change location"),
+                "hourly" => t("逐小时预报", "Hourly forecast"),
+                "daily" => t("七天预报", "7-day forecast"),
+                "weather-prev" => t("上一个时段", "Previous hours"),
+                "weather-next" => t("下一个时段", "Next hours"),
+                _ => return None,
+            }
         };
         let key = match key {
             "back-widget" => "Ctrl+Shift+←",

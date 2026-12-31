@@ -71,6 +71,9 @@ fn windows(layout: &mut Layout, allowed: &HashSet<&str>) {
     let mut seen_windows = HashSet::new();
     let mut weather_count = 0;
     windows.retain_mut(|window| {
+        if window["kind"] == "clock" {
+            return false;
+        }
         let Some(id) = window["id"].as_str().filter(|id| !id.is_empty()) else {
             return false;
         };

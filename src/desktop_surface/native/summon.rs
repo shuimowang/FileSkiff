@@ -270,7 +270,10 @@ impl Scene {
         }
         if self.dragging
             || self.foreign
-            || self.waiting.values().any(|r| matches!(r, Reply::Place(..)))
+            || self
+                .waiting
+                .values()
+                .any(|r| matches!(r, Reply::Place(..) | Reply::Text(_)))
             || self.pressed.is_some()
             || files::drag::active()
             || self.native_drag.is_some()

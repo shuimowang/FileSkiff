@@ -34,6 +34,7 @@ pub(super) struct Target {
     filter: isize,
     address: isize,
     pub kind: Kind,
+    pub upload_folder: bool,
 }
 
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -532,13 +533,55 @@ struct Form {
     layout: Layout,
 }
 
+// Only a verified standard browser folder dialog may opt into the
+// upload-specific action. Do not extend the general folder verb list.
+fn upload_caption(caption: &str) -> bool {
+    matches!(
+        action_caption(caption).as_str(),
+        "上传"
+            | "上传文件夹"
+            | "上傳"
+            | "上傳資料夾"
+            | "upload"
+            | "upload folder"
+            | "アップロード"
+            | "フォルダーをアップロード"
+            | "업로드"
+            | "폴더 업로드"
+    )
+}
+fn browser_owner(dialog: HWND, app: &str, config: &Config) -> bool {
+    if !browser(app) {
+        return false;
+    }
+    let owner = unsafe { GetWindow(dialog, GW_OWNER) };
+    if owner.is_null()
+        || class(owner) != "Chrome_WidgetWin_1"
+        || unsafe {
+            IsWindowEnabled(owner) != 0 || IsWindowVisible(owner) == 0 || IsIconic(owner) != 0
+        }
+    {
+        return false;
+    }
+    let mut pid = 0;
+    unsafe {
+        GetWindowThreadProcessId(owner, &mut pid);
+    }
+    process(pid, config).is_some_and(|(_, name)| name == app)
+        && unsafe { GetWindow(dialog, GW_OWNER) == owner }
+}
+
 impl Form {
     // A signature alone only permits temporary masking. All actual actions
     // still require the visible, enabled controls and a recognized caption.
     fn confirm(self, h: HWND, config: &Config) -> Option<Target> {
         let caption = text(self.ok)?;
+        let (created, app) = process(self.pid, config)?;
+        let upload_folder = matches!(self.layout, Layout::Folder)
+            && upload_caption(&caption)
+            && browser_owner(h, &app, config);
         let kind = match self.layout {
-            Layout::Folder if folder_action(&caption) => Kind::Folder,
+            Layout::Folder if folder_action(&caption) || upload_folder => Kind::Folder,
             Layout::Classic => classic_kind(&caption)?,
             Layout::Save if classic_kind(&caption) == Some(Kind::Save) => Kind::Save,
             _ => return None,
@@ -547,7 +590,7 @@ impl Form {
             hwnd: h as isize,
             pid: self.pid,
             tid: self.tid,
-            created: process(self.pid, config)?.0,
+            created,
             owner: unsafe { GetWindow(h, GW_OWNER) } as isize,
             ok: self.ok as isize,
             cancel: self.cancel as isize,
@@ -555,6 +598,7 @@ impl Form {
             address: self.address as isize,
             filter: self.filter as isize,
             kind,
+            upload_folder,
         })
     }
 }
@@ -770,6 +814,15 @@ impl Target {
             tid: self.tid,
             created: self.created,
         }
+    }
+    pub(super) fn browser_modal(self, config: &Config) -> bool {
+        self.application()
+            .is_some_and(|app| browser_owner(self.window(), &app, config))
+    }
+    pub(super) fn same_request(self, other: Self) -> bool {
+        self.owner == other.owner
+            && self.kind == other.kind
+            && self.upload_folder == other.upload_folder
     }
     pub(super) fn same_dialog(self, other: Self) -> bool {
         self.identity() == other.identity()
@@ -1194,6 +1247,41 @@ mod tests {
         assert!(!folder_action("导入并覆盖"));
     }
     #[test]
+    fn directory_upload_is_separate_from_a_generic_folder_choice() {
+        for caption in [
+            "上传",
+            "上傳",
+            "&Upload",
+            "Upload folder",
+            "アップロード",
+            "업로드",
+        ] {
+            assert!(upload_caption(caption));
+            assert!(!folder_action(caption));
+        }
+        for caption in [
+            "Upload and publish",
+            "重新上传",
+            "上传并删除",
+            "提交",
+            "Open and publish",
+            "Download",
+            "",
+        ] {
+            assert!(!upload_caption(caption));
+        }
+        assert!(!browser_owner(
+            std::ptr::null_mut(),
+            "chrome.exe",
+            &Config::default()
+        ));
+        assert!(!browser_owner(
+            std::ptr::null_mut(),
+            "unknown.exe",
+            &Config::default()
+        ));
+    }
+    #[test]
     fn localized_breadcrumbs_keep_physical_paths() {
         for v in [
             r"C:\资料",
@@ -1346,11 +1434,8 @@ mod tests {
         assert!(super::browser_images(&label.replace("*.tif;", "*.pdf;")).is_none());
         assert!(super::browser_images("图片文件 (*.jpeg;*.jpg)").is_none());
     }
-    #[test]
-    fn prefill_can_settle_once_without_accepting_a_later_user_change() {
-        use super::super::AutoGate;
-        use std::time::{Duration, Instant};
-        let mut empty = super::Snapshot {
+    fn test_save_snapshot() -> super::Snapshot {
+        super::Snapshot {
             target: super::Target {
                 hwnd: 1,
                 pid: 2,
@@ -1363,13 +1448,66 @@ mod tests {
                 address: 9,
                 filter: 10,
                 kind: Kind::Save,
+                upload_folder: false,
             },
             folder: Some(r"C:\Samples".to_owned()),
             text: String::new(),
             filter: Some("*.png".into()),
             address_caption: None,
             filter_caption: Some("PNG (*.png)".into()),
-        };
+        }
+    }
+    #[test]
+    fn masked_browser_retries_cold_controls_but_requires_two_new_reads() {
+        use super::super::AutoGate;
+        use std::time::{Duration, Instant};
+        let mut s = test_save_snapshot();
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let mut gate = AutoGate::default();
+        assert!(!gate.browser_ready(s.target, Some(&s), start, 7));
+        assert!(!gate.browser_ready(s.target, None, at(273), 7));
+        s.text = "Photo.png".into();
+        s.target.input = 18;
+        assert!(!gate.browser_ready(s.target, Some(&s), at(439), 7));
+        assert!(gate.browser_ready(s.target, Some(&s), at(468), 7));
+        assert!(!gate.browser_ready(s.target, Some(&s), at(500), 7));
+    }
+    #[test]
+    fn masked_browser_does_not_override_changed_input_owner_or_expired_request() {
+        use super::super::AutoGate;
+        use std::time::{Duration, Instant};
+        let now = Instant::now();
+        let mut s = test_save_snapshot();
+        s.text = "Photo.png".into();
+        for change in 0..5 {
+            let mut gate = AutoGate::default();
+            assert!(!gate.browser_ready(s.target, Some(&s), now, 17));
+            assert!(!gate.browser_ready(s.target, None, now + Duration::from_millis(240), 17));
+            let mut next = s.clone();
+            let mut input = 17;
+            let mut delay = 440;
+            match change {
+                0 => input += 1,
+                1 => next.target.owner += 1,
+                2 => delay = 801,
+                3 => next.text = "Edited.png".into(),
+                _ => gate.interrupt(),
+            }
+            assert!(!gate.browser_ready(
+                next.target,
+                Some(&next),
+                now + Duration::from_millis(delay),
+                input
+            ));
+            assert!(gate.handled(s.target));
+        }
+    }
+    #[test]
+    fn prefill_can_settle_once_without_accepting_a_later_user_change() {
+        use super::super::AutoGate;
+        use std::time::{Duration, Instant};
+        let mut empty = test_save_snapshot();
         let now = Instant::now();
         let mut gate = AutoGate::default();
         assert!(!gate.observe_with_input(&empty, now, Some(10)));

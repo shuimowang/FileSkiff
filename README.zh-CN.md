@@ -2,15 +2,36 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[下载 FileSkiff.exe · Windows x64 · 30.14 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.159/FileSkiff.exe) · [2.0.0-preview.159 发布说明](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.159) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.159/SHA256SUMS.txt)
+[下载 FileSkiff.exe · Windows x64 · 30.15 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.161/FileSkiff.exe) · [2.0.0-preview.161 发布说明](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.161) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.161/SHA256SUMS.txt)
 
 青屿把文件搜索、预览和整理放在同一个 Windows 窗口里。按 **Ctrl+F** 找文件，按 **空格** 看内容，用 **F3** 打开暂存栏，拖入散落在不同目录的项目，最后选好目标文件夹再一起复制。
 
-## 本次更新 · 2.0.0-preview.159
+## 本次更新 · 2.0.0-preview.161
+
+### 在桌面上开始倒计时
+
+按 **F10** 启用「青屿桌面」，右键桌面空白处，选择「添加组件 → 倒计时」。点卡片底部的 **1、2、3、5、10、30 或 45**，就会按对应的分钟数开始计时。计时中再点一个数字，会从头开始。
+
+![简体中文实机截图，1 分钟倒计时还剩 31 秒，下方显示结束时间和七档预设时长](docs/screenshots/zh-countdown-running-161.png)
+
+到时后，卡片在原位显示对勾和「时间到」。点「再来一次」就能按上次的分钟数重新计时。已折叠的卡片只更新文字，把鼠标移上去就能展开。
+
+![简体中文实机截图，倒计时结束后显示对勾、「时间到」和「再来一次」按钮](docs/screenshots/zh-countdown-finished-161.png)
+
+- **自定义时间**　点铅笔，输入 `25` 可计时 25 分钟，也可以指定本地日期和时间，如 `2027-05-01 09:00`。只填日期时以当天零点为准。指定日期的倒计时结束后，点「重新设置」选择下一个时间。
+- **到时提醒**　默认开启。只想看卡片提示时，在这张卡片的「更多」里取消勾选「到时提醒」。横幅和声音由 Windows 设置决定。青屿桌面关闭时不发送提醒，重新打开后也不会补发。
+
+### 在 Chrome 和 Edge 中选择要上传的文件夹
+
+按 **F10** 打开「设置 → 系统集成」，开启「用青屿选择文件」和「自动用青屿选择」。
+
+网页要求上传整个文件夹时，青屿会显示「上传当前文件夹」或「上传所选文件夹」。确认前请核对文件夹和底部显示的接收方。浏览器可能会把文件夹里的文件交给网页，后续确认仍由浏览器处理。取消选择不会提交文件。
+
+本次也修复了浏览器刚启动时，首次「图片另存为」偶尔仍显示系统窗口的问题。取消或关闭选择器后，键盘焦点会回到原浏览器窗口。如果你已切到其他应用，青屿会保留当前焦点。
 
 ### 在 Chrome 和 Edge 中右键保存图片
 
-按 **F10** 打开「设置 → 系统集成」，开启「用青屿选择文件」和「自动用青屿选择」。在 Chrome 或 Edge 中右键图片，选择「图片另存为」。即使标准 Windows 保存窗口的地址栏只显示 `Downloads`，青屿也能找到实际的下载目录。换到其他文件夹时，浏览器建议的文件名和图片格式会保留。
+在 Chrome 或 Edge 中右键图片，选择「图片另存为」。即使标准 Windows 保存窗口的地址栏只显示 `Downloads`，青屿也能找到实际的下载目录。换到其他文件夹时，浏览器建议的文件名和图片格式会保留。
 
 ![青屿「另存为」窗口中填入了春日海报.png，文件名下方显示完整保存路径](docs/screenshots/zh-save-as-159.png)
 
@@ -22,20 +43,12 @@
 
 升级后，主窗口会提示一次更新内容。以后可在「设置 → 关于」里点「看改了什么」。
 
-## 桌面组件与文件夹监控 · 2.0.0-preview.158
+## 桌面组件与文件夹监控
 
-### 桌面新增监控动态、暂存、时钟和倒计时
-
-按 **F10** 启用「青屿桌面」，右键桌面空白处，选择「添加组件」。加上原有的「映射文件夹」和「天气」，现在共有六种组件。新增的四种组件都可以单独改名、锁定位置和大小，或开启自动折叠。
-
-![青屿桌面上的监控动态、暂存、时钟和倒计时组件](docs/screenshots/zh-widgets-158.png)
-
-*本节实机截图使用简体中文界面和示例数据。上图将四个组件的背景不透明度调至 90%，新组件默认为 40%。*
+独立的时钟组件已移除。「添加组件」现在提供「映射文件夹」「天气」「监控动态」「暂存」和「倒计时」五种选择。每个组件都可以单独改名、锁定位置和大小，或开启自动折叠。新组件的背景不透明度默认为 40%。
 
 - **监控动态** 默认显示所有规则下最近 **64 条文件变化**。双击记录可在文件夹中定位仍存在的文件。
 - **暂存** 与主窗口、文件选择器共用一份清单。拖入或按 **Ctrl+V** 添加文件引用，按 **空格** 预览。拖到桌面或映射文件夹时会复制文件，按 **Delete** 只移除引用。
-- **时钟** 显示本地时间、日期和星期，右键可开启「显示秒数」。
-- **倒计时** 可输入分钟数（如 `25`），也可输入本地日期或日期与时间（如 `2027-05-01 09:00`）。只填日期时以当天零点为准。
 
 ### 在桌面和主窗口查看同一批文件变化
 
@@ -252,9 +265,9 @@
 2. 此预览版未签名，Windows 可能提示「未知发布者」。可用 PowerShell 运行 `Get-FileHash .\FileSkiff.exe -Algorithm SHA256`，与下方校验值核对。
 3. 首次启动时可选择需要的集成功能，也可以跳过。以后按 **F10**，进入「常规 → 新手向导」即可重新查看。语言默认跟随系统，支持简体中文、繁体中文、英语、日语和韩语。
 
-**2.0.0-preview.159 · SHA-256**
+**2.0.0-preview.161 · SHA-256**
 
-`dc6d888c4374d8419b8f6d81d5b0b6496ee0565cdc419b55c6710947f6e7a8fb`
+`adbe8d399f151581abf5dc1e3ffdcd507a7ffc1d9af4bfb02d42eecd90c83e4b`
 
 ## 文件夹监控
 
@@ -435,7 +448,7 @@ fileskiff --query active --json
 在 Windows x64 安装 [Rust stable MSVC](https://rustup.rs/)、Visual Studio Build Tools 的「使用 C++ 的桌面开发」工作负载及 Windows SDK，在开发者 PowerShell 中运行以下命令。
 
 ```powershell
-git clone --branch v2.0.0-preview.159 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.161 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1

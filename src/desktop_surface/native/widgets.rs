@@ -4,7 +4,7 @@ use super::*;
 
 pub(super) fn dimensions(spec: &Value) -> Option<(i32, i32, i32, i32)> {
     match strval(spec, "kind") {
-        "clock" | "countdown" => Some((300, 172, 224, 124)),
+        "countdown" => Some((322, 188, 224, 124)),
         "shelf" | "activity" => Some((370, 344, 286, 178)),
         "weather" => Some((
             weather::WIDTH,
@@ -16,7 +16,7 @@ pub(super) fn dimensions(spec: &Value) -> Option<(i32, i32, i32, i32)> {
     }
 }
 pub(super) fn time_card(spec: &Value) -> bool {
-    matches!(strval(spec, "kind"), "clock" | "countdown")
+    spec["kind"] == "countdown"
 }
 pub(super) fn collection(spec: &Value) -> bool {
     matches!(strval(spec, "kind"), "shelf" | "activity")
@@ -31,9 +31,43 @@ pub(super) fn label(kind: &str) -> &'static str {
     match kind {
         "shelf" => t("暂存", "Shelf"),
         "activity" => t("监控动态", "Folder activity"),
-        "clock" => t("时钟", "Clock"),
         "countdown" => t("倒计时", "Countdown"),
         _ => "",
+    }
+}
+
+pub(super) const PRESETS: [(&str, u32); 7] = [
+    ("timer-1", 1),
+    ("timer-2", 2),
+    ("timer-3", 3),
+    ("timer-5", 5),
+    ("timer-10", 10),
+    ("timer-30", 30),
+    ("timer-45", 45),
+];
+
+pub(super) fn preset(key: &str) -> Option<u32> {
+    PRESETS.iter().find(|(k, _)| *k == key).map(|(_, m)| *m)
+}
+
+// The temporary desktop swaps View caches. Keep notification ownership
+// with the persistent scene so a swap cannot miss or repeat a reminder.
+#[derive(Default)]
+pub(super) struct Timers {
+    armed: HashMap<String, i64>,
+    pub(super) alerts: u64,
+}
+
+impl Timers {
+    fn observe(&mut self, id: &str, target: i64, remaining: i64, enabled: bool) -> bool {
+        if remaining > 0 && enabled {
+            if self.armed.get(id) != Some(&target) {
+                self.armed.insert(id.into(), target);
+            }
+            false
+        } else {
+            self.armed.remove(id) == Some(target) && remaining == 0 && enabled
+        }
     }
 }
 
@@ -41,34 +75,41 @@ impl Scene {
     pub(super) fn reschedule_widgets(&mut self) {
         let now = Instant::now();
         self.next_cards = Some(now);
-        self.next_clock = self.windows().iter().any(time_card).then_some(now);
+        let specs = array(&self.data["layout"]["windows"]);
+        self.timers
+            .armed
+            .retain(|id, _| specs.iter().any(|s| time_card(s) && strval(s, "id") == id));
+        self.next_countdown = specs.iter().any(time_card).then_some(now);
     }
-    pub(super) fn tick_widgets(&mut self, now: Instant, storage: &Path, roots: &[String]) {
-        if self.next_clock.is_some_and(|due| now >= due) {
-            let mut done = None;
-            let specs = array(&self.data["layout"]["windows"]);
-            let mut seconds = false;
-            for spec in specs.iter().filter(|s| time_card(s)) {
+    pub(super) fn tick_widgets(
+        &mut self,
+        now: Instant,
+        storage: &Path,
+        roots: &[String],
+        session: &surface::Session,
+    ) {
+        if self.next_countdown.is_some_and(|due| now >= due) {
+            let mut count = 0;
+            let mut minutes = 0;
+            self.next_countdown = None;
+            for spec in array(&self.data["layout"]["windows"])
+                .iter()
+                .filter(|s| time_card(s))
+            {
                 let id = strval(spec, "id");
-                let v = self.views.entry(id.to_string()).or_default();
-                let key = board::tick_key(spec);
-                if v.time_tick.is_some_and(|old| old > 0) && key == 0 && spec["kind"] == "countdown"
+                let (target, key, delay) = board::timer_tick(spec).unwrap_or((0, -1, None));
+                if self
+                    .timers
+                    .observe(id, target, key, spec["notify"] != false)
                 {
-                    let title = strval(spec, "title");
-                    done = Some(format!(
-                        "{} · {}",
-                        if title.is_empty() {
-                            label("countdown")
-                        } else {
-                            title
-                        },
-                        t("时间到", "Time's up")
-                    ));
+                    count += 1;
+                    minutes = spec["durationMinutes"].as_u64().unwrap_or_default();
                 }
-                seconds |= (spec["kind"] == "clock" && spec["seconds"] == true)
-                    || (spec["kind"] == "countdown"
-                        && key > 0
-                        && (spec["seconds"] == true || strval(spec, "deadline").len() > 16));
+                if let Some(delay) = delay {
+                    let due = now + delay;
+                    self.next_countdown = Some(self.next_countdown.map_or(due, |old| old.min(due)));
+                }
+                let v = self.views.entry(id.to_string()).or_default();
                 if v.time_tick.replace(key) != Some(key) {
                     v.art = None;
                     if self
@@ -80,16 +121,12 @@ impl Scene {
                     }
                 }
             }
-            if let Some(text) = done {
-                self.note(text);
+            if count > 0 {
+                self.timers.alerts += 1;
+                if !self.scoped {
+                    session.countdown_finished(count, minutes);
+                }
             }
-            let epoch = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap_or_default();
-            let interval = if seconds { 1000 } else { 60000 };
-            self.next_clock = Some(
-                now + Duration::from_millis(interval - epoch.as_millis() as u64 % interval + 8),
-            );
         }
         if !self.next_cards.is_some_and(|at| now >= at) {
             return;
@@ -146,7 +183,7 @@ impl Scene {
             }
         }
     }
-    pub(super) fn add_widget(&mut self, kind: &str, at: (i32, i32), deadline: &str) {
+    pub(super) fn add_widget(&mut self, kind: &str, at: (i32, i32)) {
         if self.visit.is_some() {
             return;
         }
@@ -177,16 +214,7 @@ impl Scene {
             return;
         };
         if kind == "countdown" {
-            let Some(value) = board::parse_deadline(deadline) else {
-                self.bad_deadline();
-                return;
-            };
-            spec["seconds"] =
-                json!(deadline.bytes().all(|c| c.is_ascii_digit()) || value.len() > 16);
-            if let Ok(n) = deadline.parse::<u64>() {
-                spec["durationMinutes"] = json!(n);
-            }
-            spec["deadline"] = json!(value);
+            spec["seconds"] = true.into();
         }
         let index = self
             .screens
@@ -234,28 +262,33 @@ impl Scene {
             "Enter a valid date, date and time, or a positive number of minutes.",
         ));
     }
-    pub(super) fn set_deadline(&mut self, id: &str, at: (i32, i32), value: &str) {
-        if value.is_empty() {
+    pub(super) fn set_deadline(&mut self, id: &str, value: &str) {
+        if value.is_empty() || self.visit.is_some() {
             return;
         }
-        if id.is_empty() {
-            self.add_widget("countdown", at, value);
-            return;
-        }
-        let Some(deadline) = board::parse_deadline(value) else {
-            self.bad_deadline();
-            return;
-        };
-        if let Some(spec) = self.spec_mut(id).filter(|w| w["kind"] == "countdown") {
-            spec["deadline"] = json!(deadline);
-            spec["seconds"] =
-                json!(value.bytes().all(|c| c.is_ascii_digit()) || deadline.len() > 16);
-            if let Ok(n) = value.parse::<u64>() {
-                spec["durationMinutes"] = json!(n);
-            } else if let Some(o) = spec.as_object_mut() {
-                o.remove("durationMinutes");
+        if let Some(spec) = self.spec_mut(id).filter(|w| time_card(w)) {
+            if board::configure_timer(spec, value).is_none() {
+                self.bad_deadline();
+                return;
             }
-            self.views.remove(id);
+            self.timers.armed.remove(id);
+            self.invalidate(id);
+            self.save();
+        }
+    }
+    pub(super) fn clear_countdown(&mut self, id: &str) {
+        if self.visit.is_some() {
+            return;
+        }
+        if let Some(map) = self
+            .spec_mut(id)
+            .filter(|w| time_card(w))
+            .and_then(Value::as_object_mut)
+        {
+            for key in ["deadline", "durationMinutes", "deadlineUtc"] {
+                map.remove(key);
+            }
+            self.timers.armed.remove(id);
             self.invalidate(id);
             self.save();
         }
@@ -374,5 +407,35 @@ impl Scene {
         if !ids.is_empty() {
             self.stash.remove(&ids);
         }
+    }
+}
+
+#[cfg(test)]
+mod timer_tests {
+    use super::*;
+    #[test]
+    fn reminders_are_single_shot_and_bound_to_the_exact_request() {
+        let mut state = Timers::default();
+        assert!(!state.observe("a", 1, 0, true));
+        assert!(!state.observe("a", 2, 60, true));
+        assert!(!state.observe("b", 2, 4, true));
+        assert!(state.observe("a", 2, 0, true));
+        assert!(!state.observe("a", 2, 0, true));
+        assert!(state.observe("b", 2, 0, true));
+        assert!(!state.observe("b", 3, 9, true));
+        assert!(!state.observe("b", 4, 0, true));
+        assert!(!state.observe("b", 5, 60, true));
+        assert!(!state.observe("b", 5, 0, false));
+        assert!(!state.observe("b", 5, 0, true));
+        assert!(state.armed.is_empty());
+    }
+    #[test]
+    fn each_quick_duration_maps_to_its_own_action() {
+        assert_eq!(PRESETS.map(|(_, m)| m), [1, 2, 3, 5, 10, 30, 45]);
+        for (key, m) in PRESETS {
+            assert_eq!(preset(key), Some(m));
+        }
+        assert_eq!(preset("timer-repeat"), None);
+        assert!(dimensions(&json!({"kind":"clock"})).is_none());
     }
 }

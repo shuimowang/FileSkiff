@@ -432,6 +432,7 @@ pub(crate) fn run(args: Vec<String>) -> Result<()> {
     if scoped {
         storage = storage.join("Scopes").join(crate::scope_key(&roots));
     }
+    let _ = desktop_data::retire_clock(&storage);
     files::set_copy_storage(&storage);
     crate::shelf::set_storage(&storage);
     let lang = || {

@@ -29,6 +29,8 @@ enum Action {
     Widget(&'static str),
     Deadline,
     Seconds,
+    TimerNotify,
+    ClearTimer,
     AllRules,
     Rule(usize),
     RuleEnabled(bool),
@@ -89,7 +91,6 @@ impl Action {
             Self::Properties => "\u{e946}",
             Self::Map => "\u{e8b7}",
             Self::Weather => "\u{e706}",
-            Self::Widget("clock") => "\u{e823}",
             Self::Widget("countdown") => "\u{e916}",
             Self::Widget("activity") => "\u{e9d9}",
             Self::Widget(_) => "\u{e7b8}",
@@ -101,7 +102,8 @@ impl Action {
             Self::Monitor => "\u{e9d9}",
             Self::RuleEnabled(true) => "\u{e768}",
             Self::RuleEnabled(false) => "\u{e769}",
-            Self::Rule(_) | Self::AllRules | Self::Seconds => return None,
+            Self::Rule(_) | Self::AllRules | Self::Seconds | Self::TimerNotify => return None,
+            Self::ClearTimer => "\u{e711}",
             Self::Location => "\u{e707}",
             Self::Source => "\u{e774}",
             Self::Toggle => "\u{e7b3}",
@@ -404,12 +406,8 @@ fn desktop_menu(s: &Scene, list: &mut Vec<Action>) -> Option<Popup> {
         false,
     );
     widgets.add(list, t("天气…", "Weather…"), Action::Weather, false);
-    for kind in ["activity", "shelf", "clock", "countdown"] {
-        let mut title = widgets::label(kind).to_owned();
-        if kind == "countdown" {
-            title.push('…');
-        }
-        widgets.add(list, &title, Action::Widget(kind), false);
+    for kind in ["activity", "shelf", "countdown"] {
+        widgets.add(list, widgets::label(kind), Action::Widget(kind), false);
     }
     menu.group(t("添加组件", "Add widget"), "\u{e710}", Some(widgets));
     menu.add(
@@ -564,6 +562,20 @@ fn window_menu(
                     Action::Seconds,
                     spec["seconds"] == true,
                 );
+                menu.add(
+                    list,
+                    t("到时提醒", "Notify when finished"),
+                    Action::TimerNotify,
+                    spec["notify"] != false,
+                );
+                if spec["deadline"].is_string() {
+                    menu.add(
+                        list,
+                        t("清除倒计时", "Clear countdown"),
+                        Action::ClearTimer,
+                        false,
+                    );
+                }
             }
         }
         menu.line();
@@ -878,14 +890,21 @@ impl Scene {
         let path = strval(self.group(&group), "path").to_owned();
         let spec = self.spec(win);
         match op {
-            Action::Widget("countdown") | Action::Deadline => {
-                let value = strval(spec, "deadline").to_owned();
-                self.ask(TextAction::Deadline(win.into(), self.mouse), &value, false);
+            Action::Deadline => {
+                let value = spec["durationMinutes"]
+                    .as_u64()
+                    .map(|m| m.to_string())
+                    .unwrap_or_else(|| strval(spec, "deadline").to_owned());
+                self.ask(TextAction::Deadline(win.into()), &value, false);
             }
-            Action::Widget(kind) => self.add_widget(kind, self.mouse, ""),
-            Action::Seconds => {
-                if let Some(w) = self.spec_mut(win) {
-                    w["seconds"] = json!(w["seconds"] != true);
+            Action::Widget(kind) => self.add_widget(kind, self.mouse),
+            Action::ClearTimer => self.clear_countdown(win),
+            Action::Seconds | Action::TimerNotify => {
+                if let Some(w) = self.spec_mut(win).filter(|s| widgets::time_card(s)) {
+                    match op {
+                        Action::Seconds => w["seconds"] = json!(w["seconds"] != true),
+                        _ => w["notify"] = json!(w["notify"] == false),
+                    }
                     self.invalidate(win);
                     self.save();
                 }
@@ -1133,10 +1152,24 @@ impl Scene {
                 _ => return,
             }
         }
+        if let Some(m) = widgets::preset(name) {
+            self.set_deadline(win, &m.to_string());
+            return;
+        }
         match name {
             "monitor" => self.feed.open(),
             "rule-source" => self.menu(Some(Hit::Body(win.into())), self.mouse.0, self.mouse.1),
-            "deadline" => self.menu_action(Action::Deadline, Some(&Hit::Body(win.into()))),
+            "deadline" | "timer-reset" => {
+                self.menu_action(Action::Deadline, Some(&Hit::Body(win.into())))
+            }
+            "timer-repeat" => {
+                if let Some(m) = self.spec(win)["durationMinutes"]
+                    .as_u64()
+                    .filter(|m| *m > 0)
+                {
+                    self.set_deadline(win, &m.to_string());
+                }
+            }
             "activity-folder" => {
                 self.menu_action(Action::ActivityFolder, Some(&Hit::Body(win.into())))
             }
@@ -1246,7 +1279,7 @@ impl Scene {
     }
     pub(super) fn submit_text(&mut self, action: TextAction, value: &str) {
         match action {
-            TextAction::Deadline(id, at) => self.set_deadline(&id, at, value),
+            TextAction::Deadline(id) => self.set_deadline(&id, value),
             TextAction::New(path) | TextAction::Rename(path)
                 if value.is_empty() || path.is_empty() => {}
             TextAction::Rename(path) => {
@@ -1447,21 +1480,28 @@ mod tests {
                 );
                 let widgets = unsafe { GetSubMenu(menu.handle, 0) };
                 assert!(!widgets.is_null());
-                assert_eq!(unsafe { GetMenuItemCount(widgets) }, 6);
+                assert_eq!(unsafe { GetMenuItemCount(widgets) }, 5);
                 assert!(matches!(
                     commands.as_slice(),
-                    [Action::Map, Action::Weather, ..]
+                    [
+                        Action::Map,
+                        Action::Weather,
+                        Action::Widget("activity"),
+                        Action::Widget("shelf"),
+                        Action::Widget("countdown"),
+                        ..
+                    ]
                 ));
                 assert_eq!(
                     menu.symbols
                         .iter()
                         .filter(|(h, _, _)| *h == widgets)
                         .count(),
-                    6
+                    5
                 );
                 menu.decorate(edge, glyph_color(dark, false, 0));
-                // Eight desktop entries, six widget types, plus Reset.
-                assert_eq!(menu.bitmaps.len(), 15);
+                // Eight desktop entries, five widget types, plus Reset.
+                assert_eq!(menu.bitmaps.len(), 14);
                 for glyph in &menu.bitmaps {
                     let mut bitmap = BITMAP::default();
                     let n = size_of::<BITMAP>() as i32;
