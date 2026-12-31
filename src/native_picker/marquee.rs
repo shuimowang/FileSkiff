@@ -141,20 +141,25 @@ impl Browser {
             } else {
                 let label: SharedString = row.name.clone().into();
                 let run = w.text_style().to_run(label.len());
+                let font = if self.session.mode == super::Mode::Browse {
+                    14.
+                } else {
+                    super::appearance::PICKER_TEXT
+                };
                 let width = f32::from(
                     w.text_system()
-                        .shape_line(label, px(14.), &[run], None)
+                        .shape_line(label, px(font), &[run], None)
                         .width,
                 );
-                let text_area = grid.width
-                    - if self.pane_width >= 510. {
-                        259.
-                    } else if self.pane_width >= 288. {
-                        95.
-                    } else {
-                        0.
-                    };
-                x >= 9. && x < (width + 64.).min(text_area)
+                let text_area = self.detail_name_width(grid.width);
+                let padding = if self.session.mode == super::Mode::File {
+                    // Outer and inner row padding, thumbnail slot, gap and
+                    // a little tolerance at the end of the rendered name.
+                    16. + super::appearance::PICKER_THUMB + 8. + 8.
+                } else {
+                    64.
+                };
+                x >= 9. && x < (width + padding).min(text_area)
             };
             if on_item || self.selected.contains(&idx) {
                 return;

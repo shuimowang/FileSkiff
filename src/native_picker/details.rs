@@ -23,7 +23,9 @@ impl DetailColumns {
     }
     fn new(width: f32, browse: bool) -> Self {
         let (modified, kind, size) = if !browse {
-            (164., 0., 95.)
+            // Compact labels leave enough room for the name even when the
+            // picker rail grows to accommodate long pinned folders.
+            (140., 0., 80.)
         } else if width >= 700. {
             (144., 116., 87.)
         } else if width >= 540. {
@@ -84,13 +86,22 @@ impl DetailColumns {
 }
 
 impl Browser {
+    pub(super) fn detail_name_width(&self, width: f32) -> f32 {
+        let cols = DetailColumns::for_view(
+            self.pane_width,
+            self.session.mode == Mode::Browse,
+            self.source == "recent",
+        );
+        (width - cols.modified - cols.kind - cols.size).max(0.)
+    }
+
     pub(super) fn detail_row_height(&self) -> f32 {
         let multi = !self.source.is_empty() && self.source != "downloads";
         match (self.session.mode == Mode::Browse, multi) {
             (true, false) => 32.,
             (true, true) => 45.,
-            (false, false) => 36.,
-            (false, true) => 50.,
+            (false, false) => 30.,
+            (false, true) => 42.,
         }
     }
 }

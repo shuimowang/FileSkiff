@@ -317,19 +317,21 @@ pub(crate) fn natural(a: &str, b: &str) -> Ordering {
     a.len().cmp(&b.len())
 }
 
+const DESKTOP_FOLDER: Guid = guid(
+    0xb4bfcc3a,
+    0xdb2c,
+    0x424c,
+    [0xb0, 0x29, 0x7f, 0xe9, 0x9a, 0x87, 0xc6, 0x41],
+);
+
+pub(crate) fn user_desktop_path() -> Option<String> {
+    known_folder(&DESKTOP_FOLDER)
+}
+
 pub fn locations() -> Vec<Place> {
     let mut result = Vec::new();
     for (name, kind, id) in [
-        (
-            t("桌面", "Desktop"),
-            "desktop",
-            guid(
-                0xb4bfcc3a,
-                0xdb2c,
-                0x424c,
-                [0xb0, 0x29, 0x7f, 0xe9, 0x9a, 0x87, 0xc6, 0x41],
-            ),
-        ),
+        (t("桌面", "Desktop"), "desktop", DESKTOP_FOLDER),
         (
             t("下载", "Downloads"),
             "downloads",

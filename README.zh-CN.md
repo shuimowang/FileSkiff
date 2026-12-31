@@ -2,31 +2,53 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[下载 FileSkiff.exe · Windows x64 · 29.77 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.153/FileSkiff.exe) · [2.0.0-preview.153 发布说明](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.153) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.153/SHA256SUMS.txt)
+[下载 FileSkiff.exe · Windows x64 · 29.86 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.155/FileSkiff.exe) · [2.0.0-preview.155 发布说明](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.155) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.155/SHA256SUMS.txt)
 
-青屿把文件搜索、预览和整理放在同一个 Windows 窗口里。按 **Ctrl+F** 找文件，按 **空格** 看内容，用 **F3** 把散落在不同目录的项目放到暂存栏，最后选好目标文件夹再一起复制。
+青屿把文件搜索、预览和整理放在同一个 Windows 窗口里。按 **Ctrl+F** 找文件，按 **空格** 看内容，用 **F3** 打开暂存栏，拖入散落在不同目录的项目，最后选好目标文件夹再一起复制。
 
-## 本次更新 · 2.0.0-preview.153
+## 本次更新 · 2.0.0-preview.155
 
-### 从多个目录挑选文件
+### 文件列表靠左，固定文件夹靠右
 
-刚在青屿里选好一个 ZIP？打开文件选择器，顶部的「青屿已选」会显示主窗口活动栏中符合格式的单个本地文件。核对目录和大小后，按 **F8** 填入路径，再按 **Enter** 确认。双击候选可直接确认。
+「打开」「另存为」和「选择文件夹」窗口都换成了紧凑布局。右栏先列出 Windows「快速访问」里固定的文件夹，保留固定顺序，再补充不重复的常用位置。青屿主窗口仍保留左侧导航。
 
-要从不同目录收集文件，可在 EXE 所在目录打开 PowerShell，启动独立多选窗口。
+![青屿选择器左侧显示文件，右侧可进入暂存、最近下载和常用位置](docs/screenshots/zh-picker-155.png)
+
+*本节实机截图使用简体中文界面和模拟数据。*
+
+**双向同步默认开启。** 在青屿中点地址栏星标或按 **Ctrl+D**，即可在 Windows 资源管理器中固定或取消固定本地文件夹。在资源管理器中改动后，切回青屿或按 **F5** 刷新。可在「设置 → 文件与预览」中关闭同步，Windows 已有的固定项会保留。
+
+### 在 Chrome 中一次添加来自不同目录的附件
+
+开启「设置 → 系统集成 → 用青屿选择文件」。在允许多选的网页点击选择文件，青屿会检查原文件框是否支持多选，并在交付前再次核对。
+
+1. 从「暂存」「最近下载」或普通文件夹中选好一批文件，按 **Alt+A** 加入本次清单。切换目录，继续添加。
+2. 按 **Alt+B** 展开清单，核对路径、定位或移除单项。焦点在列表时，按 **Ctrl+Z** 撤销清单操作。
+3. 点「打开清单」交给 Chrome。若要把当前高亮的文件也一起交付，点「加入并打开」。部分网站会在确认后立即上传。
+
+![从暂存、最近下载和另一个目录选出的三个文件，其中两个同名](docs/screenshots/zh-chrome-batch-155.png)
+
+在隔离的 Chrome 测试中，本地网页从文件输入框的 `FileList` 中按顺序读到了三个文件，两个同名文件各自的内容也正确。测试未向外网上传文件。
+
+![Chrome 本地测试页显示收到的三个文件及各自的大小和内容](docs/screenshots/zh-chrome-result-155.png)
+
+本次清单支持本机 NTFS、ReFS 上的普通文件，指向同一文件的硬链接只计一次。关窗后清单自动清除，原文件和暂存内容保持不变。单选网页仍只接收一个文件。其他应用或无法确认多选能力的窗口使用单选或保留 Windows 原窗口。按 **F11** 尝试在当前目录切回系统窗口，按 **F12** 回到原位置。
+
+需要用 JSON 取回路径时，在 EXE 所在目录打开 PowerShell，运行独立多选窗口。
 
 ```powershell
 .\FileSkiff.exe --pick-file --multiple --json
 ```
 
-1. 从普通目录、「暂存」或「最近下载」选择文件，按 **Alt+A** 加入本次清单。「最近下载」按修改时间从新到旧列出下载目录里的文件。
-2. 切换目录继续添加。按 **Alt+B** 展开「本次已选」，核对路径、定位原文件或移除单项。焦点在列表时，按 **Ctrl+Z** 撤销清单操作。
-3. 点「打开清单」以 JSON 返回路径。如果还有刚选中的文件，点「加入并打开」一起交付。关窗后清单自动清除，原文件和暂存内容保持不变。
+### 首次启动就能选择系统集成
 
-本次清单支持本机 NTFS、ReFS 上的普通文件。不同目录里的同名文件分别保留，指向同一文件的硬链接只计一次。
+新手向导新增「用青屿直接打开文件夹」和「用青屿选择文件」，同时保留青屿桌面和将 `fileskiff` 加入用户 PATH 的选项。点「开始使用」才应用所选项，点「跳过」保留原设置。启用文件夹直开需要管理员授权。
 
-**接管其他应用的文件框时，青屿一次只交付一项。** 需要多选时，按 **F11** 尝试在系统窗口继续浏览当前目录，或按 **F12** 回到系统窗口原来的位置。
+![青屿新手向导中的文件夹直开、文件选择器、桌面和 PATH 四个选项](docs/screenshots/zh-setup-155.png)
 
 ### 查找、预览和另存为
+
+刚在青屿里选好一个 ZIP？选择器顶部的「青屿已选」会显示主窗口活动栏中符合格式的单个本地文件。核对目录和大小后，按 **F8** 填入路径，再按 **Enter** 确认。双击候选可直接确认。
 
 - 当前目录筛选无结果时，按 **Ctrl+F** 用原词和相同的文件类型限制继续全盘搜索。按 **Esc** 返回原筛选。
 - 可以把文件拖入列表，也可以点「名称」旁的图标切换缩略图。按 **空格** 预览图片和视频，用 **← / →** 连续查看，原选区不变。
@@ -180,11 +202,11 @@
 
 1. 把 `FileSkiff.exe` 放在准备长期使用的目录，双击启动。独立版只需一个 EXE。主界面使用 Rust + GPUI，桌面使用 Windows 原生透明图层，无需 WebView2。若缺少运行库，请安装 [Visual C++ x64 运行库](https://aka.ms/vs/17/release/vc_redist.x64.exe)。
 2. 此预览版未签名，Windows 可能提示「未知发布者」。可用 PowerShell 运行 `Get-FileHash .\FileSkiff.exe -Algorithm SHA256`，与下方校验值核对。
-3. 首次向导可选择启用青屿桌面、将 `fileskiff` 加入用户 PATH。也可以先跳过，之后点侧栏底部的「设置」或按 **F10**。语言默认跟随系统，支持简体中文、繁体中文、英语、日语和韩语。
+3. 首次启动时可选择需要的集成功能，也可以跳过。以后按 **F10**，进入「常规 → 新手向导」即可重新查看。语言默认跟随系统，支持简体中文、繁体中文、英语、日语和韩语。
 
-**2.0.0-preview.153 · SHA-256**
+**2.0.0-preview.155 · SHA-256**
 
-`60145fca4f8530212a50a3a00e57858aa2c09fbc5826ba7effd15eed24380b62`
+`2f5762f1b2534e10bb70810721dfe05076590dcbcab6730a8b5c38b35cc36632`
 
 ## 文件夹监控
 
@@ -365,7 +387,7 @@ fileskiff --query active --json
 在 Windows x64 安装 [Rust stable MSVC](https://rustup.rs/)、Visual Studio Build Tools 的「使用 C++ 的桌面开发」工作负载及 Windows SDK，在开发者 PowerShell 中运行以下命令。
 
 ```powershell
-git clone --branch v2.0.0-preview.153 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.155 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1

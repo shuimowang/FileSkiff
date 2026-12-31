@@ -232,6 +232,14 @@ impl Icons {
     pub(super) fn icon(&mut self, path: &str, dir: bool, cx: &mut Context<Browser>) -> AnyElement {
         self.render(path, dir, SIDE, None, cx)
     }
+    pub(super) fn place_icon(
+        &mut self,
+        path: &str,
+        browse: bool,
+        cx: &mut Context<Browser>,
+    ) -> AnyElement {
+        self.render(path, true, if browse { SIDE } else { 17. }, None, cx)
+    }
     pub(super) fn row(
         &mut self,
         row: &super::data::Row,

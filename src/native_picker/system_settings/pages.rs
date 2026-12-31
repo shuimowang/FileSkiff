@@ -94,8 +94,7 @@ impl SystemSettings {
             && !(key == "startup" && data["startupError"].is_string())
             && !(key == "desktop" && self.state.busy());
         let payload = if matches!(key, "dialogAuto" | "dialogKeys" | "dialogs") {
-            json!({"action":"dialogs",(key):!checked,
-                "previous":{"dialogs":data["dialogs"],"dialogAuto":data["dialogAuto"],"dialogKeys":data["dialogKeys"]}})
+            dialog_change(data, key, !checked)
         } else {
             json!({"action":key,"value":!checked})
         };

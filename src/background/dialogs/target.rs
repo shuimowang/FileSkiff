@@ -471,7 +471,7 @@ fn folder_from_caption(caption: &str) -> Option<String> {
     };
     Path::new(value).is_absolute().then(|| value.to_string())
 }
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) struct Identity {
     hwnd: isize,
     pid: u32,
@@ -569,6 +569,25 @@ impl Target {
         Identity::capture(hwnd)
     }
 
+    // Only inspect the real shell file list, not the navigation tree or
+    // the history list of a combo box. Chrome often brokers this dialog
+    // in a different process from the original browser window.
+    pub(super) fn chrome_items(self, owner: Identity) -> Option<(isize, u32)> {
+        if self.kind != Kind::Open
+            || self.caller() != Some(owner)
+            || class(owner.window()) != "Chrome_WidgetWin_1"
+            || process(owner.pid, &Config::default())? != (owner.created, "chrome.exe".to_owned())
+            || self.application()? != "chrome.exe"
+        {
+            return None;
+        }
+        let fields = controls(self.window());
+        let view = unique(&fields, |w| class(w) == "SHELLDLL_DefView" && id(w) == 1121)?;
+        let list = unique(&fields, |w| parent(w) == view && class(w) == "DirectUIHWND")?;
+        let mut pid = 0;
+        let tid = unsafe { GetWindowThreadProcessId(list, &mut pid) };
+        (pid == self.pid && tid == self.tid).then_some((list as isize, pid))
+    }
     pub fn window(self) -> HWND {
         self.hwnd as HWND
     }
@@ -714,6 +733,10 @@ impl Target {
     }
     pub fn active(self) -> bool {
         #[cfg(test)]
+        if super::chrome_lab::private_active(self.window()) {
+            return self.alive();
+        }
+        #[cfg(test)]
         if self.pid == std::process::id()
             && unsafe { windows_sys::Win32::UI::Input::KeyboardAndMouse::GetActiveWindow() }
                 == self.window()
@@ -746,13 +769,27 @@ impl Target {
             return None;
         }
         let address_caption = self.breadcrumb().and_then(text);
-        let folder = address_caption.as_deref().and_then(folder_from_caption);
+        let mut folder = address_caption.as_deref().and_then(folder_from_caption);
         let filter_caption = if self.filter != 0 {
             Some(text(self.filter as HWND)?)
         } else {
             None
         };
-        let filter = filter_caption.as_deref().and_then(parse_filter);
+        let mut filter = filter_caption.as_deref().and_then(parse_filter);
+        if self.kind == Kind::Open
+            && (folder.is_none()
+                || filter.is_none() && filter_caption.as_deref().is_some_and(|s| !unrestricted(s)))
+            && self.application().as_deref() == Some("chrome.exe")
+        {
+            if folder.is_none() && address_caption.as_deref().is_some_and(desktop_caption) {
+                // FOLDERID_Desktop respects redirected locations; do not guess
+                // a path from USERPROFILE or treat arbitrary virtual views as Desktop.
+                folder = crate::files::user_desktop_path();
+            }
+            if filter.is_none() {
+                filter = filter_caption.as_deref().and_then(chrome_images);
+            }
+        }
         let name = text(self.input as HWND)?;
         Some(Snapshot {
             target: self,
@@ -810,7 +847,7 @@ impl Target {
         {
             return false;
         }
-        if self.kind == Kind::Save && caller.is_some() && self.caller() != caller {
+        if caller.is_some() && self.caller() != caller {
             return false;
         }
         let focus = caller.and_then(|owner| super::focus::prepare(self, owner));
@@ -869,6 +906,65 @@ impl Target {
         Some(())
     }
 }
+fn desktop_caption(caption: &str) -> bool {
+    let label = caption
+        .split_once([':', '：'])
+        .map_or(caption, |(_, tail)| tail)
+        .trim();
+    matches!(label, "桌面" | "デスクトップ" | "바탕 화면") || label.eq_ignore_ascii_case("Desktop")
+}
+
+// Chrome shortens the description for accept="image/*" even in the
+// drop-down list. Recognize only the named image category, never "Custom
+// Files", and offer a conservative subset of common raster formats.
+fn chrome_images(caption: &str) -> Option<String> {
+    let (kind, masks) = caption.trim().split_once(['(', '（'])?;
+    if !matches!(
+        kind.trim().to_lowercase().as_str(),
+        "图片文件" | "圖片檔案" | "圖像檔案" | "image files" | "画像ファイル" | "이미지 파일"
+    ) {
+        return None;
+    }
+    let masks = masks.trim_end_matches([')', '）']).trim();
+    let prefix = masks
+        .strip_suffix("...")
+        .or_else(|| masks.strip_suffix('…'))?;
+    let mut seen = 0usize;
+    for pattern in prefix.split(';').filter(|p| !p.is_empty()) {
+        let ext = pattern.trim().strip_prefix("*.")?;
+        if !matches!(
+            ext.to_ascii_lowercase().as_str(),
+            "tif"
+                | "tiff"
+                | "jfif"
+                | "pjp"
+                | "pjpeg"
+                | "apng"
+                | "xbm"
+                | "jxl"
+                | "jpe"
+                | "jpeg"
+                | "heif"
+                | "ico"
+                | "webp"
+                | "svg"
+                | "svgz"
+                | "jpg"
+                | "heic"
+                | "gif"
+                | "bmp"
+                | "avif"
+                | "png"
+                | "cur"
+                | "x-icon"
+        ) {
+            return None;
+        }
+        seen += 1;
+    }
+    (seen >= 6).then(|| "*.jpg;*.jpeg;*.png;*.gif;*.bmp;*.webp;*.tif;*.tiff;*.ico;*.avif".into())
+}
+
 fn filter_tokens(name: &str) -> impl Iterator<Item = &str> {
     name.split(|c: char| c.is_whitespace() || "(),;|（）,，；".contains(c))
 }
@@ -1015,6 +1111,18 @@ mod tests {
             assert!(!unrestricted(label));
             assert!(parse_filter(label).is_none());
         }
+    }
+    #[test]
+    fn chrome_desktop_and_image_aliases_are_narrow() {
+        assert!(super::desktop_caption("地址: 桌面"));
+        assert!(super::desktop_caption("Address: Desktop"));
+        assert!(!super::desktop_caption("地址: 此电脑"));
+        assert!(!super::desktop_caption("Desktop backups"));
+        let label = "图片文件 (*.tif;*.jfif;*.pjp;*.apng;*.xbm;*.jxl;*.jpe;*.jpeg;*.heif;*.ico;*.tiff;*.webp;*.svgz;*.jpg;*.heic...)";
+        assert!(super::chrome_images(label).unwrap().contains("*.png"));
+        assert!(super::chrome_images(&label.replace("图片文件", "自定义文件")).is_none());
+        assert!(super::chrome_images(&label.replace("*.tif;", "*.pdf;")).is_none());
+        assert!(super::chrome_images("图片文件 (*.jpeg;*.jpg)").is_none());
     }
     #[test]
     fn conservative_filter_extraction() {

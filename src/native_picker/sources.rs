@@ -4,6 +4,7 @@ use super::*;
 
 #[derive(Default)]
 pub(super) struct State {
+    pub(super) rail_scroll: ScrollHandle,
     shelf: Option<usize>,
     downloads: Option<usize>,
 }

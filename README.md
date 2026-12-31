@@ -2,31 +2,53 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[Download FileSkiff.exe · Windows x64 · 29.77 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.153/FileSkiff.exe) · [2.0.0-preview.153 release notes](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.153) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.153/SHA256SUMS.txt)
+[Download FileSkiff.exe · Windows x64 · 29.86 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.155/FileSkiff.exe) · [2.0.0-preview.155 release notes](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.155) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.155/SHA256SUMS.txt)
 
 FileSkiff is a Windows file manager built with Rust and GPUI. Find a file with **Ctrl+F**, press **Space** to check its contents, then drag it onto the **F3** shelf. Collect files from several folders before choosing where to copy them.
 
-## What’s new in 2.0.0-preview.153
+## What’s new in 2.0.0-preview.155
 
-### Pick files from several folders
+### A compact picker with Quick access on the right
 
-Already selected a ZIP in FileSkiff? In the Open dialog, **FileSkiff selection** shows one matching local file from the active pane. Check its folder and size, then press **F8** to fill in the path and **Enter** to confirm. A double-click confirms immediately.
+In **Open**, **Save As** and **Select folder**, the file list is on the left. The right rail puts the folders you pinned in Windows above your other favorites, in Windows order, and hides duplicates. The main FileSkiff window keeps its sidebar on the left.
 
-To collect files across folders, start the standalone picker in PowerShell from the folder containing the EXE.
+![FileSkiff picker with a file list on the left and compact navigation on the right](docs/screenshots/zh-picker-155.png)
+
+*The screenshots in this section show the Simplified Chinese interface with sample data.*
+
+**Quick access sync is on by default.** Pin or unpin a local folder using the address bar star or **Ctrl+D**. Changes also appear in Windows Explorer. To pick up changes made in Explorer, return to FileSkiff or press **F5**. You can turn sync off in **Settings → Files & preview** without removing existing Windows pins.
+
+### Attach files from different folders in Chrome
+
+Enable **Settings → Integration → Choose with FileSkiff**. On a page that allows multiple files, click the file input. FileSkiff checks the original dialog before offering multiple selection and again before handing the files to Chrome.
+
+1. Pick files from the **Shelf**, **Recent downloads** or any folder. Press **Alt+A** to keep this batch, then switch folders and repeat.
+2. Press **Alt+B** to check the paths or remove an item. With the list focused, press **Ctrl+Z** to undo a change.
+3. Choose **Open selection** to send the list to Chrome. **Add and open** also includes the files currently highlighted. A site may start uploading as soon as you confirm.
+
+![Three sample files from the shelf, Downloads and a third folder in a single selection](docs/screenshots/zh-chrome-batch-155.png)
+
+In an isolated Chrome test, a local page read all three files from its `FileList` in order. Two had the same name and different contents. Nothing was uploaded to a server.
+
+![Local Chrome page showing the file names, sizes and contents it received](docs/screenshots/zh-chrome-result-155.png)
+
+The list accepts regular files on local NTFS and ReFS volumes. Hard links to the same file count once. Closing the dialog clears the list and leaves the Shelf and original files intact. Single-file fields still accept one file. Other apps and dialogs whose capabilities cannot be confirmed use single selection or the Windows dialog. **F11** asks Windows to continue in the current folder. **F12** returns to the original location.
+
+To get selected paths as JSON, run the standalone picker from the EXE folder in PowerShell.
 
 ```powershell
 .\FileSkiff.exe --pick-file --multiple --json
 ```
 
-1. Select files in a folder, on the **Shelf** or in **Recent downloads**. Press **Alt+A** to add them to this selection. Recent downloads lists files in your Downloads folder by modification time, newest first.
-2. Switch folders and repeat. Press **Alt+B** to review paths, locate an original or remove an item. With the list focused, press **Ctrl+Z** to undo a change.
-3. Choose **Open selection** to return the paths as JSON, or **Add and open** to include the current selection too. The list lasts only until the dialog closes. It leaves the Shelf and original files untouched.
+### Choose your integrations at first launch
 
-The list supports regular files on local NTFS and ReFS volumes. It keeps distinct files with the same name and counts hard links to the same file once.
+The setup guide now offers **Open folders directly in FileSkiff** and **Choose with FileSkiff** alongside FileSkiff Desktop and adding `fileskiff` to your user PATH. **Get started** applies the selected options. **Skip** leaves them unchanged. Enabling direct folder opening requires administrator approval.
 
-**When another app opens the dialog**, FileSkiff hands back one item. For multiple files, press **F11** to ask Windows to continue in the current folder or **F12** to return to the original location.
+![FileSkiff setup guide with the four optional integrations](docs/screenshots/zh-setup-155.png)
 
 ### Find, preview and save
+
+Already selected a ZIP in FileSkiff? **FileSkiff selection** shows one matching local file from the active pane. Check its folder and size, then press **F8** to fill in the path and **Enter** to confirm. A double-click confirms immediately.
 
 - If filtering finds nothing, press **Ctrl+F** to search all drives with the same text and file type. **Esc** returns to the folder filter.
 - Drop files into the list, or switch to thumbnails beside **Name**. Press **Space** to preview images and videos, then **← / →** to browse without changing the selection.
@@ -180,11 +202,11 @@ To browse an archive on double-click, choose FileSkiff for its format in **Windo
 
 1. Save `FileSkiff.exe` where you plan to keep it and double-click it. The standalone download is a single executable. It runs without WebView2, Quicker or an external search engine. If needed, install the [Visual C++ x64 runtime](https://aka.ms/vs/17/release/vc_redist.x64.exe).
 2. This preview build is **unsigned**. Windows may identify the publisher as unknown. Run `Get-FileHash .\FileSkiff.exe -Algorithm SHA256` in PowerShell and compare the result with the checksum below.
-3. The first-run wizard offers FileSkiff Desktop and a `fileskiff` command on your user PATH. Both are optional. Open Settings at the bottom of the sidebar or press **F10** to revisit them. The interface follows Windows by default and supports English, Simplified Chinese, Traditional Chinese, Japanese and Korean.
+3. Choose which integrations to enable or skip setup. Press **F10** and open **General → Setup guide** to revisit the choices. FileSkiff follows the system language by default and supports English, Simplified Chinese, Traditional Chinese, Japanese and Korean.
 
-**SHA-256 for FileSkiff.exe · 2.0.0-preview.153**
+**SHA-256 for FileSkiff.exe · 2.0.0-preview.155**
 
-`60145fca4f8530212a50a3a00e57858aa2c09fbc5826ba7effd15eed24380b62`
+`2f5762f1b2534e10bb70810721dfe05076590dcbcab6730a8b5c38b35cc36632`
 
 ## Folder monitoring
 
@@ -365,7 +387,7 @@ Closing the last window leaves FileSkiff in the tray so monitoring can continue.
 On Windows x64, install [stable Rust with the MSVC toolchain](https://rustup.rs/), the Visual Studio Build Tools **Desktop development with C++** workload and the Windows SDK. Run these commands in Developer PowerShell.
 
 ```powershell
-git clone --branch v2.0.0-preview.153 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.155 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1

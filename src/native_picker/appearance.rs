@@ -8,6 +8,18 @@ pub(super) const META: f32 = 12.;
 pub(super) const CONTROL: f32 = 32.;
 pub(super) const LINE: f32 = 19.;
 
+// The modal picker's navigation and file list use logical pixels. The
+// workspace and editable fields retain their normal density.
+// Give long place names room on larger displays. Keep more of the
+// available width for the file list on a narrow or high-DPI monitor.
+pub(super) fn picker_rail(width: f32) -> f32 {
+    (width * 0.214).round().clamp(160., 206.)
+}
+pub(super) const PICKER_LINK: f32 = 24.;
+pub(super) const PICKER_TEXT: f32 = 12.;
+pub(super) const PICKER_LINE: f32 = 16.;
+pub(super) const PICKER_THUMB: f32 = 24.;
+
 #[derive(Clone, Copy)]
 pub(super) struct Palette {
     pub(super) bg: Hsla,

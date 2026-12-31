@@ -23,6 +23,7 @@ pub(super) struct Options {
     pub(super) shortcuts: keys::Keymap,
     pub(super) extensions: bool,
     pub(super) picker_selection: bool,
+    pub(super) explorer_pins: bool,
     pub(super) protected: bool,
     pub(super) tips: bool,
     pub(super) hidden: bool,
@@ -39,6 +40,7 @@ impl Options {
             shortcuts: keys::Keymap::read(&p["shortcuts"]),
             extensions: p["showExtensions"] != false,
             picker_selection: p["pickerSelection"] != false,
+            explorer_pins: p["explorerPins"] != false,
             tips: p["showTips"] != false,
             protected: p["showProtected"] == true,
             hidden: p["showHidden"] == true,
@@ -537,6 +539,13 @@ impl Settings {
                         cx,
                     ))
                     .child(self.switch(
+                        "explorerPins",
+                        o.explorer_pins,
+                        t("双向同步 Windows 快速访问","Sync Quick access with Windows"),
+                        t("在青屿收藏或取消收藏本地文件夹时，同步更新资源管理器。切回窗口或按 F5 读取 Windows 的更改。","Pin or unpin local folders in either app. Return to FileSkiff or press F5 to see changes from Windows."),
+                        p,cx,
+                    ))
+                    .child(self.switch(
                         "pickerSelection",
                         o.picker_selection,
                         t("在文件选择器中显示「青屿已选」", "Show the FileSkiff selection in the file picker"),
@@ -612,7 +621,7 @@ impl Settings {
                     .focus_visible(move |d| d.bg(p.soft))
                     .child(
                         div()
-                            .h(px(92.))
+                            .h(px(if self.page == "welcome" { 72. } else { 92. }))
                             .w_full()
                             .flex()
                             .justify_center()
@@ -944,7 +953,7 @@ impl Render for Settings {
             .when(self.page == "general", |d| {
                 d.child(
                     heading_action("replay-setup", t("新手向导", "Setup guide"), p)
-                        .on_click(cx.listener(|s, _, w, cx| s.show_welcome(w, cx))),
+                        .on_click(cx.listener(|s, _, w, cx| s.show_welcome(false, w, cx))),
                 )
             })
             .when(self.page == "integration", |d| {
@@ -1068,7 +1077,7 @@ impl Render for Settings {
                     .overflow_hidden()
                     .w(px(if welcome { 700. } else { 850. }))
                     .max_w(relative(0.97))
-                    .h(px(620.))
+                    .h(px(if welcome { 650. } else { 620. }))
                     .max_h(relative(0.96))
                     .rounded_xl()
                     .border_1()

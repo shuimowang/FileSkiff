@@ -120,6 +120,7 @@ fn reorder(storage: &Path, roots: &[String], original: &str, target: &str) -> Re
 
 enum Edit {
     Pin(String, bool),
+    Explorer(String, bool, bool),
     Move(String, String),
 }
 
@@ -197,17 +198,30 @@ fn refresh(
     });
     let target = shared.downgrade();
     let task = cx.background_executor().spawn(async move {
+        let mut completed = None;
         let err = request.and_then(|edit| {
             match edit {
                 Edit::Pin(path, add) => change(&storage, &roots, &path, add),
+                Edit::Explorer(path, add, local) => crate::explorer_pins::set_pinned(&path, add)
+                    .and_then(|()| {
+                        completed = Some((path.clone(), add));
+                        if !add && local {
+                            change(&storage, &roots, &path, false)
+                        } else {
+                            Ok(())
+                        }
+                    }),
                 Edit::Move(from, to) => reorder(&storage, &roots, &from, &to),
             }
             .err()
         });
-        (snapshot(&storage, &roots), err)
+        (snapshot(&storage, &roots), err, completed)
     });
     cx.spawn(async move |cx| {
-        let (result, err) = task.await;
+        let (result, err, completed) = task.await;
+        if let Some((path, add)) = completed {
+            cx.update(|cx| windows_places::publish(path, add, cx));
+        }
         let _ = target.update(cx, |state, cx| {
             if state.generation != generation {
                 return;
@@ -296,7 +310,7 @@ impl Browser {
             shared,
             self.session.storage.clone(),
             self.session.roots.clone(),
-            Some(Edit::Pin(self.session.path.clone(), true)),
+            Some(self.favorite_edit(self.session.path.clone(), true, cx)),
             cx,
         );
         true
@@ -307,7 +321,23 @@ impl Browser {
     }
     pub(super) fn is_favorite_path(&self, path: &str, cx: &App) -> Option<bool> {
         let current = self.favorites.0.as_ref()?.read(cx);
-        Some(current.current.as_ref()?.keys.contains(&key(path)))
+        Some(
+            current.current.as_ref()?.keys.contains(&key(path))
+                || self.explorer_pin_state(path, cx)?,
+        )
+    }
+    fn favorite_edit(&self, path: String, add: bool, cx: &App) -> Edit {
+        if self.use_explorer_pins(&path, cx) {
+            let local = self
+                .favorites
+                .0
+                .as_ref()
+                .and_then(|v| v.read(cx).current.as_ref())
+                .is_some_and(|v| v.keys.contains(&key(&path)));
+            Edit::Explorer(path, add, local)
+        } else {
+            Edit::Pin(path, add)
+        }
     }
     pub(super) fn toggle_favorite(&mut self, cx: &mut Context<Self>) {
         if self.source.is_empty() {
@@ -332,7 +362,7 @@ impl Browser {
             shared,
             self.session.storage.clone(),
             self.session.roots.clone(),
-            Some(Edit::Pin(path, add)),
+            Some(self.favorite_edit(path, add, cx)),
             cx,
         );
     }

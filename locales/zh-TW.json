@@ -2477,5 +2477,15 @@
   "Select current folder": "選擇目前資料夾",
   "Select subfolder": "選擇子資料夾",
   "Used this session": "本次工作階段選過",
-  "Open {n} files from this selection": "將開啟清單中的 {n} 個檔案"
+  "Open {n} files from this selection": "將開啟清單中的 {n} 個檔案",
+  "Could not refresh. Showing the last known pins.": "重新整理失敗，保留上次的釘選項目。",
+  "Pin or unpin local folders in either app. Return to FileSkiff or press F5 to see changes from Windows.": "在青嶼收藏或取消收藏本機資料夾時，同步更新檔案總管。切回視窗或按 F5 讀取 Windows 的變更。",
+  "Pinned in Windows. Folders already in Favorites are hidden here.": "Windows 釘選的資料夾。已隱藏與常用位置重複的項目。",
+  "Quick access": "快速存取",
+  "Send to {app}  ·  Multiple files": "交給 {app}  ·  可多選",
+  "Sync Quick access with Windows": "雙向同步 Windows 快速存取",
+  "The paths are too long for the system dialog. Select fewer files.": "所選路徑總長度超出系統視窗限制，請分批選取。",
+  "Windows may resolve this name to another file. Press F12 to check it in the system dialog.": "Windows 可能將此名稱解析成其他檔案。請按 F12 在系統視窗核對。",
+  "Open folders or locate files from other apps. Requires administrator approval.": "從其他應用程式開啟資料夾或定位檔案。啟用時需要系統管理員授權。",
+  "Use FileSkiff for Open, Save As and folder dialogs in supported apps.": "在支援的應用程式中使用青嶼開啟檔案、另存新檔或選擇資料夾。"
 }

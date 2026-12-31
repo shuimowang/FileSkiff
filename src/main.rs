@@ -11,6 +11,7 @@ mod desktop_host;
 mod desktop_look;
 mod desktop_surface;
 mod enhanced;
+mod explorer_pins;
 mod file_manager;
 mod files;
 mod i18n;

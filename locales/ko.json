@@ -2477,5 +2477,15 @@
   "Select current folder": "현재 폴더 선택",
   "Select subfolder": "하위 폴더 선택",
   "Used this session": "이번 세션의 위치",
-  "Open {n} files from this selection": "선택 목록에서 파일 {n}개 열기"
+  "Open {n} files from this selection": "선택 목록에서 파일 {n}개 열기",
+  "Could not refresh. Showing the last known pins.": "새로 고칠 수 없어 이전 고정 항목을 표시합니다.",
+  "Pin or unpin local folders in either app. Return to FileSkiff or press F5 to see changes from Windows.": "두 앱에서 로컬 폴더를 고정하거나 해제할 수 있습니다. FileSkiff로 돌아오거나 F5를 누르면 Windows의 변경 사항이 반영됩니다.",
+  "Pinned in Windows. Folders already in Favorites are hidden here.": "Windows에 고정한 폴더입니다. 즐겨찾기와 중복되는 항목은 숨깁니다.",
+  "Quick access": "바로 가기",
+  "Send to {app}  ·  Multiple files": "{app}에 전달  ·  여러 파일 선택 가능",
+  "Sync Quick access with Windows": "Windows 바로 가기와 양방향 동기화",
+  "The paths are too long for the system dialog. Select fewer files.": "선택한 경로의 총 길이가 시스템 한도를 초과했습니다. 파일 수를 줄여 주세요.",
+  "Windows may resolve this name to another file. Press F12 to check it in the system dialog.": "Windows에서 다른 파일로 해석할 수 있습니다. F12를 눌러 시스템 대화 상자에서 확인하세요.",
+  "Open folders or locate files from other apps. Requires administrator approval.": "다른 앱에서 폴더를 열거나 파일 위치를 표시합니다. 켜려면 관리자 승인이 필요합니다.",
+  "Use FileSkiff for Open, Save As and folder dialogs in supported apps.": "지원되는 앱에서 열기, 다른 이름으로 저장 및 폴더 선택에 FileSkiff를 사용합니다."
 }

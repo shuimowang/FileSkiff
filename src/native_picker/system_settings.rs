@@ -536,15 +536,30 @@ impl SystemSettings {
     }
 }
 
-/// The wizard can enable a new integration, but cannot silently rebind an
-/// existing command or disable a running desktop when it is reopened.
+/// The wizard stages opt-ins. Replaying it must never disable an existing
+/// feature, take over another installation or silently repair a registration.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum SetupOption {
+    Path,
+    Desktop,
+    Dialogs,
+    Direct,
+}
+
 #[derive(Clone)]
 pub(super) struct Setup {
     services: Services,
     shell: Value,
-    pub(super) desktop: Option<bool>,
-    pub(super) path: Option<bool>,
+    background: Value,
 }
+
+// The regular settings page and setup guide use the same conditional write.
+// Leave the user's automatic/keyboard modes and excluded applications alone.
+fn dialog_change(state: &Value, key: &str, enable: bool) -> Value {
+    json!({"action":"dialogs",(key):enable,
+        "previous":{"dialogs":state["dialogs"],"dialogAuto":state["dialogAuto"],"dialogKeys":state["dialogKeys"]}})
+}
+
 fn setup_path(info: &Value) -> Option<bool> {
     let p = &info["pathEntry"];
     if !writable(info, true) || ["stale", "shadowed"].iter().any(|key| p[*key] == true) {
@@ -560,8 +575,7 @@ impl SystemSettings {
         Setup {
             services: self.services.clone(),
             shell: Value::Null,
-            desktop: None,
-            path: None,
+            background: Value::Null,
         }
     }
 }
@@ -574,30 +588,83 @@ impl Setup {
         if !snapshot.can_write {
             return self;
         }
-        self.desktop = snapshot.background["desktop"].as_bool();
+        self.background = snapshot.background;
         self.shell = snapshot.shell;
-        self.path = setup_path(&self.shell);
         self
     }
-    pub(super) fn apply(&self, desktop: bool, path: bool) -> Result<(), String> {
-        if path && self.path == Some(false) {
-            self.services.apply(Change::Shell {
+
+    pub(super) fn status(&self, item: SetupOption) -> Option<bool> {
+        match item {
+            SetupOption::Path => setup_path(&self.shell),
+            SetupOption::Desktop => self.background["desktop"]
+                .as_bool()
+                .map(|v| v || self.background["desktopActive"] == true),
+            SetupOption::Dialogs => {
+                let bg = &self.background;
+                if bg["dialogs"] == true || bg["dialogsActive"] == true {
+                    return Some(true);
+                }
+                (bg["dialogs"] == false
+                    && bg["dialogAuto"].is_boolean()
+                    && bg["dialogKeys"].is_boolean()
+                    && (bg["dialogAuto"] == true || bg["dialogKeys"] == true))
+                    .then_some(false)
+            }
+            SetupOption::Direct => {
+                if !direct_writable(&self.shell) || self.shell["direct"]["stale"] != false {
+                    return None;
+                }
+                let enabled = self.shell["direct"]["enabled"].as_bool()?;
+                // Partial installations need the detailed status and repair
+                // controls in System Integration, not a blanket consent.
+                (self.shell["adminFolders"]["enabled"] == enabled
+                    && self.shell["adminFolders"]["installed"] == enabled)
+                    .then_some(enabled)
+            }
+        }
+    }
+
+    fn opt_in(&self, item: SetupOption) -> Option<Change> {
+        if self.status(item) != Some(false) {
+            return None;
+        }
+        Some(match item {
+            SetupOption::Path => Change::Shell {
                 path: true,
                 enable: true,
                 previous: shell_state(&self.shell, true),
-            })?;
-        }
-        if desktop && self.desktop == Some(false) {
-            let current = self
-                .services
-                .profile()?
-                .request(&json!({"action":"status"}))?;
-            if current["desktop"] == false {
-                self.services
-                    .apply(Change::Background(json!({"action":"desktop","value":true})))?;
-            } else if current["desktop"] != true {
-                return Err(unavailable());
+            },
+            SetupOption::Desktop => Change::Background(json!({"action":"desktop","value":true})),
+            SetupOption::Dialogs => {
+                Change::Background(dialog_change(&self.background, "dialogs", true))
             }
+            SetupOption::Direct => Change::Direct {
+                enable: true,
+                previous: direct_snapshot(&self.shell),
+            },
+        })
+    }
+
+    pub(super) fn apply(&self, selected: &BTreeSet<SetupOption>) -> Result<(), String> {
+        // Prompt for the privileged integration last. A cancelled prompt leaves
+        // completed choices intact; the guide refreshes and shows their state.
+        for &item in selected {
+            let Some(change) = self.opt_in(item) else {
+                continue;
+            };
+            if item == SetupOption::Desktop {
+                let current = self
+                    .services
+                    .profile()?
+                    .request(&json!({"action":"status"}))?;
+                if current["desktop"] == true || current["desktopActive"] == true {
+                    continue;
+                }
+                if current["desktop"] != false {
+                    return Err(unavailable());
+                }
+            }
+            self.services.apply(change)?;
         }
         Ok(())
     }
@@ -620,6 +687,53 @@ mod tests {
         assert_ne!(admin, unknown);
         assert!(unknown.contains("12345"));
     }
+    #[test]
+    fn setup_stages_only_explicit_safe_enables() {
+        use super::SetupOption::{Dialogs, Direct};
+        let mut guide = super::Setup {
+            services: Services {
+                storage: Default::default(),
+                roots: vec!["isolated".into()],
+                index: Default::default(),
+                hwnd: 0,
+            },
+            background: json!({"dialogs":false,"dialogAuto":false,"dialogKeys":true,"dialogExcluded":["keep.exe"]}),
+            shell: json!({"direct":{"enabled":false,"conflict":false,"stale":false},
+              "adminFolders":{"enabled":false,"installed":false,"conflict":false}}),
+        };
+        assert!(guide.apply(&Default::default()).is_ok());
+        let Some(Change::Background(args)) = guide.opt_in(Dialogs) else {
+            panic!()
+        };
+        assert_eq!(
+            args,
+            json!({"action":"dialogs","dialogs":true,
+            "previous":{"dialogs":false,"dialogAuto":false,"dialogKeys":true}})
+        );
+        let Some(Change::Direct { enable, previous }) = guide.opt_in(Direct) else {
+            panic!()
+        };
+        assert!(enable);
+        assert_eq!(previous, super::direct_snapshot(&guide.shell));
+        // The service still enforces the scope guard at commit time.
+        assert!(guide.apply(&[Dialogs].into()).is_err());
+        assert!(guide.apply(&[Direct].into()).is_err());
+        guide.background["dialogsActive"] = true.into();
+        guide.shell["adminFolders"]["installed"] = true.into();
+        assert_eq!(guide.status(Direct), None);
+        guide.shell["direct"]["enabled"] = true.into();
+        assert_eq!(guide.status(Direct), None);
+        guide.shell["adminFolders"]["enabled"] = true.into();
+        for item in [Dialogs, Direct] {
+            assert_eq!(guide.status(item), Some(true));
+            assert!(guide.opt_in(item).is_none());
+        }
+        guide.shell["direct"]["conflict"] = true.into();
+        guide.background = serde_json::Value::Null;
+        assert_eq!(guide.status(Direct), None);
+        assert_eq!(guide.status(Dialogs), None);
+    }
+
     #[test]
     fn welcome_never_reassigns_a_foreign_command() {
         let mut state = json!({"pathEntry":{"enabled":false,"conflict":false}});

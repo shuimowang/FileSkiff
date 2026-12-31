@@ -456,28 +456,32 @@ impl Browser {
         shelf_open: bool,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
+        let browse = self.session.mode == Mode::Browse;
         let mut side = div()
             .id("sidebar")
             .map(|d| {
                 if self.session.mode == Mode::Browse {
                     d.flex_1().min_h_0().w_full()
                 } else {
-                    d.w(px(166.))
+                    d.w_full()
                         .h_full()
+                        .track_scroll(&self.shortcuts.rail_scroll)
                         .flex_shrink_0()
-                        .border_r_1()
+                        .border_l_1()
                         .border_color(p.edge)
                 }
             })
             .flex()
             .flex_col()
-            .gap_1()
-            .px_2()
-            .pt_1()
-            .pb_3()
+            .when(browse, |bar| bar.gap_1().px_2().pt_1().pb_3())
+            .when(!browse, |bar| {
+                bar.px(px(6.))
+                    .py(px(3.))
+                    .text_size(px(appearance::PICKER_TEXT))
+                    .line_height(px(appearance::PICKER_LINE))
+            })
             .bg(p.panel)
             .overflow_y_scroll();
-        let browse = self.session.mode == Mode::Browse;
         let search_item = ("search", "\u{e721}", t("全盘搜索", "Search"));
         let shelf_item = ("shelf", "\u{e7b8}", t("暂存", "Shelf"));
         let recent_item = ("recent", "\u{e81c}", t("最近", "Recent"));
@@ -518,29 +522,35 @@ impl Browser {
                     .role(Role::Button)
                     .aria_label(title)
                     .rounded_md()
-                    .h(px(32.))
+                    .h(px(if browse { 32. } else { appearance::PICKER_LINK }))
                     .when(search, |v| {
                         v.bg(p.field)
                             .border_1()
                             .border_color(if active { p.active } else { p.edge })
-                            .mb_1()
+                            .when(browse, |d| d.mb_1())
                     })
                     .flex()
                     .items_center()
                     .gap_3()
                     .px_3()
-                    .when(!browse, |item| item.gap_2().px_2())
+                    .when(!browse, |item| item.gap(px(6.)).px_2())
                     .flex_shrink_0()
                     .cursor_pointer()
                     .when(active, |d| d.bg(p.soft).text_color(p.active))
                     .hover(move |d| d.bg(if active { p.soft } else { p.over }))
-                    .child(glyph(icon).text_color(match id {
-                        "search" => p.active,
-                        _ if active => p.active,
-                        "downloads" => p.downloads,
-                        "shelf" if !browse => p.warning,
-                        _ => p.dim,
-                    }))
+                    .child(
+                        glyph(icon)
+                            .when(!browse, |g| {
+                                g.text_size(px(14.)).w(px(17.)).flex_none().text_center()
+                            })
+                            .text_color(match id {
+                                "search" => p.active,
+                                _ if active => p.active,
+                                "downloads" => p.downloads,
+                                "shelf" if !browse => p.warning,
+                                _ => p.dim,
+                            }),
+                    )
                     .child(div().flex_1().min_w_0().truncate().child(title))
                     .when_some(count, |v, count| {
                         v.child(
@@ -584,24 +594,32 @@ impl Browser {
                     .on_click(cx.listener(move |s, _, w, cx| s.browse_source(id, w, cx))),
             );
         }
-        side = side.child(
-            div()
-                .mt_2()
-                .px_2()
-                .mb_1()
-                .text_size(px(META))
-                .line_height(px(18.))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(p.dim)
-                .child(t("常用位置", "Favorites")),
-        );
+        let groups = self.place_groups(cx);
+        if !browse {
+            side = self.with_explorer_pins(side, &groups, p, cx);
+        }
+        if browse || !groups.local.is_empty() {
+            side = side.child(
+                div()
+                    .flex_shrink_0()
+                    .when(browse, |d| d.mt_2().mb_1())
+                    .when(!browse, |d| d.mt(px(3.)).h(px(20.)).flex().items_center())
+                    .px_2()
+                    .text_size(px(META))
+                    .line_height(px(18.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(p.dim)
+                    .child(t("常用位置", "Favorites")),
+            );
+        }
         if compact {
             side = side.child(self.quick_folders(p, shelf_open, cx));
         }
-        for (i, (title, path)) in self.sidebar.iter().enumerate() {
+        for &i in &groups.local {
+            let (title, path) = &self.sidebar[i];
             let path = path.clone();
             let active = path.eq_ignore_ascii_case(&self.session.path) && self.source.is_empty();
-            let icon = self.icons.icon(&path, true, cx);
+            let icon = self.icons.place_icon(&path, browse, cx);
             side = side.child(
                 div()
                     .id(("place", i))
@@ -614,8 +632,9 @@ impl Browser {
                     .gap_2()
                     .flex_shrink_0()
                     .rounded_md()
-                    .px_3()
-                    .h(px(32.))
+                    .when(browse, |d| d.px_3())
+                    .when(!browse, |d| d.px_2().gap(px(6.)))
+                    .h(px(if browse { 32. } else { appearance::PICKER_LINK }))
                     .when(active, |d| {
                         d.bg(p.soft)
                             .text_color(p.active)
@@ -624,9 +643,18 @@ impl Browser {
                     .hover(move |d| d.bg(if active { p.soft } else { p.over }))
                     .child(icon)
                     .tooltip(hint(path.clone(), ""))
-                    .child(div().truncate().child(title.clone()))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .when(!browse, |d| d.text_ellipsis_middle())
+                            .child(title.clone()),
+                    )
                     .on_click(cx.listener(move |s, _, w, cx| s.go(path.clone(), w, cx))),
             );
+        }
+        if browse {
+            side = self.with_explorer_pins(side, &groups, p, cx);
         }
         if compact {
             side = side.child(self.drive_panel(p, cx));
@@ -971,7 +999,7 @@ impl Browser {
                         let row = &s.rows[idx];
                         let selected = s.selected.contains(&idx);
                         let icon = if thumbnails {
-                            s.tiles.preview(row, 28., cx)
+                            s.tiles.preview(row, appearance::PICKER_THUMB, cx)
                         } else {
                             None
                         }
@@ -1042,8 +1070,12 @@ impl Browser {
                             .flex()
                             .items_center()
                             .h(px(height))
-                            .text_size(px(BODY))
-                            .line_height(px(18.))
+                            .text_size(px(if browse {
+                                BODY
+                            } else {
+                                appearance::PICKER_TEXT
+                            }))
+                            .line_height(px(if browse { 18. } else { appearance::PICKER_LINE }))
                             .px_2()
                             .when(browse, |d| d.pl(px(10.)))
                             .when(s.focus_only == Some(i), |d| {
@@ -1063,7 +1095,7 @@ impl Browser {
                                     .px_2()
                                     .child(if thumbnails {
                                         div()
-                                            .w(px(28.))
+                                            .w(px(appearance::PICKER_THUMB))
                                             .flex_none()
                                             .flex()
                                             .items_center()
@@ -1280,7 +1312,11 @@ impl Browser {
                                         .when(s.session.mode == Mode::File, |d| {
                                             d.text_ellipsis_middle()
                                         })
-                                        .text_size(px(13.))
+                                        .text_size(px(if s.session.mode == Mode::Browse {
+                                            BODY
+                                        } else {
+                                            appearance::PICKER_TEXT
+                                        }))
                                         .child(title),
                                 );
                             line = line.child(s.interactive_item(item, i, cx));
@@ -1626,6 +1662,8 @@ impl Browser {
         } else if let Some(app) = &self.session.recipient {
             if mode == Mode::File && !self.multiple_files() {
                 crate::i18n::fmt!("交给 {app}  ·  单选","Send to {app}  ·  Single file";app)
+            } else if mode == Mode::File {
+                crate::i18n::fmt!("交给 {app}  ·  可多选","Send to {app}  ·  Multiple files";app)
             } else {
                 crate::i18n::fmt!("交给 {app}", "Send to {app}"; app)
             }
@@ -1717,6 +1755,9 @@ impl Render for Browser {
             .line_height(px(LINE))
             .track_focus(&self.focus)
             .when(self.session.mode != Mode::Browse, |d| {
+                let width = f32::from(w.viewport_size().width);
+                let rail = appearance::picker_rail(width);
+                self.pane_width = (width - rail).max(1.);
                 d.capture_key_down(cx.listener(Self::keyboard))
                     .capture_any_mouse_down(cx.listener(Self::mouse_history))
                     .child(self.toolbar(p, w, cx))
@@ -1727,8 +1768,19 @@ impl Render for Browser {
                             .flex_1()
                             .min_h_0()
                             .flex()
-                            .child(self.sidebar_view(p, false, cx))
-                            .child(self.picker_file_area(p, w, cx)),
+                            .child(self.picker_file_area(p, w, cx))
+                            .child(
+                                div()
+                                    .relative()
+                                    .flex_none()
+                                    .h_full()
+                                    .w(px(rail))
+                                    .child(self.sidebar_view(p, false, cx))
+                                    .child(
+                                        Scrollbar::vertical(&self.shortcuts.rail_scroll)
+                                            .viewport_from_layout(),
+                                    ),
+                            ),
                     )
             })
             .when(

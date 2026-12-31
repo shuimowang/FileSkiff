@@ -2,31 +2,53 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[FileSkiff.exe 다운로드 · Windows x64 · 29.77 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.153/FileSkiff.exe) · [2.0.0-preview.153 릴리스 노트](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.153) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.153/SHA256SUMS.txt)
+[FileSkiff.exe 다운로드 · Windows x64 · 29.86 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.155/FileSkiff.exe) · [2.0.0-preview.155 릴리스 노트](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.155) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.155/SHA256SUMS.txt)
 
 FileSkiff는 Rust와 GPUI로 만든 Windows 파일 관리자입니다. **Ctrl+F**로 파일을 찾고 **스페이스바**로 내용을 확인하세요. 여러 폴더에 흩어진 파일은 **F3**으로 연 임시 목록에 모아 두었다가 대상 폴더를 정한 뒤 한꺼번에 복사할 수 있습니다.
 
-## 2.0.0-preview.153의 주요 변경 사항
+## 2.0.0-preview.155의 주요 변경 사항
 
-### 여러 폴더에서 파일 모아 선택하기
+### 파일 목록은 왼쪽에, 바로 가기는 오른쪽에
 
-FileSkiff에서 이미 ZIP 파일을 선택했다면 열기 창 위쪽의 **FileSkiff 선택**을 확인하세요. 기본 창의 활성 패널에서 지정된 형식에 맞는 로컬 파일을 하나만 선택했을 때 표시됩니다. 위치와 크기를 확인하고 **F8**로 경로를 입력한 뒤 **Enter**로 확정하세요. 두 번 클릭하면 바로 확정됩니다.
+열기, 다른 이름으로 저장, 폴더 선택 창에서 행 높이를 줄여 한 번에 더 많은 항목을 볼 수 있습니다. 오른쪽에는 Windows에 고정한 폴더를 같은 순서로 표시하고, 그 아래에 중복을 제외한 즐겨찾기를 표시합니다. 기본 창의 사이드바는 계속 왼쪽에 있습니다.
 
-여러 폴더에서 파일을 모으려면 EXE가 있는 폴더에서 PowerShell을 열고 독립 실행형 파일 선택기를 시작하세요.
+![왼쪽에 파일 목록이 있고 오른쪽에는 보관함, 최근 다운로드 및 즐겨찾기가 있는 파일 선택기](docs/screenshots/zh-picker-155.png)
+
+*이 섹션의 스크린샷은 중국어 간체 화면에서 예제 데이터로 촬영했습니다.*
+
+**Windows 바로 가기 양방향 동기화는 기본적으로 켜져 있습니다.** FileSkiff에서 주소 표시줄의 별표를 누르거나 **Ctrl+D**를 눌러 로컬 폴더를 Windows 파일 탐색기에 고정하거나 해제할 수 있습니다. 파일 탐색기에서 변경한 뒤에는 FileSkiff로 돌아오거나 **F5**를 누르세요. **설정 → 파일 및 미리 보기**에서 동기화를 꺼도 기존 Windows 고정 항목은 유지됩니다.
+
+### Chrome에서 여러 폴더의 파일을 한꺼번에 첨부하기
+
+**설정 → 시스템 통합 → FileSkiff로 선택**을 켜세요. 여러 파일을 첨부할 수 있는 페이지에서 파일 선택 버튼을 누르면 FileSkiff가 원래 대화 상자의 다중 선택 지원 여부를 확인합니다. Chrome에 파일을 전달하기 직전에도 다시 확인합니다.
+
+1. 폴더, **임시 목록** 또는 **최근 다운로드**에서 파일을 선택하고 **Alt+A**로 이번 선택에 추가하세요. 다른 폴더에서도 같은 방법으로 추가합니다.
+2. **Alt+B**로 목록을 펼쳐 각 경로를 확인하거나 원래 위치로 이동하거나 항목을 하나씩 뺄 수 있습니다. 목록에 포커스가 있을 때 **Ctrl+Z**로 작업을 취소하세요.
+3. **선택 목록 열기**를 눌러 Chrome에 전달하세요. 방금 선택한 파일도 포함하려면 **추가하고 열기**를 누릅니다. 사이트에 따라 확인 즉시 업로드가 시작될 수 있습니다.
+
+![임시 목록, 최근 다운로드, 다른 폴더에서 모은 파일 세 개](docs/screenshots/zh-chrome-batch-155.png)
+
+격리된 Chrome의 로컬 테스트 페이지에서 `FileList`를 통해 세 파일을 선택한 순서대로 읽었습니다. 이름이 같은 두 파일의 내용도 각각 확인했습니다. 외부 서버로 파일을 업로드하지 않았습니다.
+
+![Chrome 로컬 테스트 페이지에 표시된 세 파일의 이름, 크기와 내용](docs/screenshots/zh-chrome-result-155.png)
+
+이번 선택에는 로컬 NTFS 또는 ReFS의 일반 파일을 추가할 수 있습니다. 같은 파일을 가리키는 하드 링크는 하나로 합칩니다. 창을 닫으면 이번 선택만 지워지며 원본 파일과 임시 목록은 그대로 유지됩니다. 단일 선택 페이지에는 한 파일만 전달합니다. 다른 앱이나 다중 선택 지원 여부를 확인할 수 없는 경우에는 단일 선택 또는 Windows 대화 상자를 사용합니다. **F11**로 Windows에서 현재 폴더 열기를 요청하거나 **F12**로 원래 위치에 돌아갈 수 있습니다.
+
+경로를 JSON으로 받으려면 EXE가 있는 폴더에서 PowerShell을 열고 독립 실행형 선택기를 시작하세요.
 
 ```powershell
 .\FileSkiff.exe --pick-file --multiple --json
 ```
 
-1. 일반 폴더, **임시 목록** 또는 **최근 다운로드**에서 파일을 선택하고 **Alt+A**로 이번 선택에 추가하세요. 최근 다운로드는 다운로드 폴더의 파일을 최근 수정한 순으로 보여 줍니다.
-2. 다른 폴더에서도 파일을 추가하세요. **Alt+B**로 목록을 펼치면 경로를 확인하거나 원래 위치로 이동하거나 항목을 하나씩 뺄 수 있습니다. 목록에 포커스가 있을 때 **Ctrl+Z**로 작업을 취소할 수 있습니다.
-3. **선택 목록 열기**를 누르면 경로를 JSON으로 반환합니다. 방금 선택한 파일도 포함하려면 **추가하고 열기**를 누르세요. 창을 닫으면 이번 선택만 지워지며 원본 파일과 임시 목록은 그대로 유지됩니다.
+### 처음 시작할 때 연동 기능 선택하기
 
-이번 선택에는 로컬 NTFS 또는 ReFS의 일반 파일을 추가할 수 있습니다. 폴더가 다르면 이름이 같아도 둘 다 유지하고, 같은 파일을 가리키는 하드 링크는 하나로 합칩니다.
+시작 안내에 **FileSkiff로 폴더 바로 열기**와 **FileSkiff로 선택**이 추가되었습니다. FileSkiff 바탕 화면을 켜거나 사용자 PATH에 `fileskiff`를 추가할 수도 있습니다. **시작하기**를 누르면 선택한 항목이 적용됩니다. **건너뛰기**를 누르면 기존 설정이 유지됩니다. 폴더 바로 열기를 켤 때는 관리자 승인이 필요합니다.
 
-**다른 앱의 파일 대화 상자를 FileSkiff로 열면 한 번에 한 항목만 반환합니다.** 여러 파일을 선택하려면 Windows 대화 상자로 돌아가세요. **F11**은 현재 폴더로 이동을 시도하고 **F12**는 원래 위치로 돌아갑니다.
+![시작 안내에서 선택할 수 있는 네 가지 연동 기능](docs/screenshots/zh-setup-155.png)
 
 ### 검색, 미리 보기 및 저장
+
+기본 창의 활성 패널에서 지정된 형식에 맞는 로컬 파일을 하나만 선택하면 열기 창 위쪽의 **FileSkiff 선택**에 표시됩니다. 위치와 크기를 확인하고 **F8**로 경로를 입력한 뒤 **Enter**로 확정하세요. 두 번 클릭해도 바로 확정됩니다.
 
 - 현재 폴더에 일치하는 항목이 없으면 **Ctrl+F**로 검색어와 파일 형식을 유지한 채 모든 드라이브를 검색합니다. **Esc**로 원래 필터로 돌아갑니다.
 - 파일을 목록으로 끌어다 놓을 수 있습니다. 이름 옆 아이콘으로 썸네일 보기로 전환하고 **스페이스바**로 사진과 동영상을 미리 보세요. **← / →**로 이동해도 원래 선택은 바뀌지 않습니다.
@@ -180,11 +202,11 @@ FileSkiff를 종료한 뒤에도 바로 열기 설정은 유지됩니다. 스위
 
 1. `FileSkiff.exe`를 계속 사용할 폴더에 저장하고 두 번 클릭하세요. 독립 실행 버전은 EXE 파일 하나로 동작합니다. WebView2, Quicker 및 별도의 검색 프로그램이 필요 없습니다. 런타임이 없는 경우 [Visual C++ x64 런타임](https://aka.ms/vs/17/release/vc_redist.x64.exe)을 설치하세요.
 2. 이 미리 보기 버전은 **디지털 서명이 없습니다**. Windows에서 게시자를 알 수 없다는 메시지가 표시될 수 있습니다. PowerShell에서 `Get-FileHash .\FileSkiff.exe -Algorithm SHA256`을 실행하고 아래 해시와 비교하세요.
-3. 처음 시작할 때 FileSkiff 바탕 화면을 켜거나 사용자 PATH에 `fileskiff`를 추가할 수 있습니다. 두 설정 모두 나중에 사이드바 아래의 설정 또는 **F10**으로 변경할 수 있습니다. 표시 언어는 기본적으로 시스템을 따르며 한국어, 영어, 일본어, 중국어 간체와 번체를 지원합니다.
+3. 처음 시작할 때 연동 기능을 선택하거나 건너뛰세요. 나중에 **F10**을 누르고 **일반 → 시작 안내**를 열어 다시 확인할 수 있습니다. 표시 언어는 기본적으로 시스템을 따르며 한국어, 영어, 일본어, 중국어 간체와 번체를 지원합니다.
 
-**FileSkiff.exe 2.0.0-preview.153의 SHA-256**
+**FileSkiff.exe 2.0.0-preview.155의 SHA-256**
 
-`60145fca4f8530212a50a3a00e57858aa2c09fbc5826ba7effd15eed24380b62`
+`2f5762f1b2534e10bb70810721dfe05076590dcbcab6730a8b5c38b35cc36632`
 
 ## 폴더 감시
 
@@ -365,7 +387,7 @@ fileskiff --query active --json
 Windows x64에 [Rust stable MSVC](https://rustup.rs/), Visual Studio Build Tools의 **C++를 사용한 데스크톱 개발** 워크로드와 Windows SDK를 설치합니다. 개발자 PowerShell에서 다음 명령을 실행하세요.
 
 ```powershell
-git clone --branch v2.0.0-preview.153 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.155 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1

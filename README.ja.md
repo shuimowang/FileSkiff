@@ -2,31 +2,53 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[FileSkiff.exe をダウンロード · Windows x64 · 29.77 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.153/FileSkiff.exe) · [2.0.0-preview.153 リリースノート](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.153) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.153/SHA256SUMS.txt)
+[FileSkiff.exe をダウンロード · Windows x64 · 29.86 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.155/FileSkiff.exe) · [2.0.0-preview.155 リリースノート](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.155) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.155/SHA256SUMS.txt)
 
 FileSkiff は Rust と GPUI で開発した Windows 向けファイルマネージャーです。**Ctrl+F** でファイルを探し、**スペースキー** で中身を確認できます。別々のフォルダーからファイルを集めるときは、**F3** で開く一時リストにドラッグしておき、保存先を決めてからまとめてコピーできます。
 
-## 2.0.0-preview.153 の主な変更
+## 2.0.0-preview.155 の主な変更
 
-### 複数のフォルダーからファイルを選ぶ
+### ファイル一覧は左、クイック アクセスは右に
 
-FileSkiff で ZIP を選んである場合は、「開く」画面の **FileSkiff の選択** を確認してください。メインウィンドウのアクティブなペインで、指定の形式に合うローカルファイルを 1 件だけ選択していると表示されます。場所とサイズを確認し、**F8** でパスを入力して **Enter** で確定します。ダブルクリックするとすぐに確定します。
+「開く」「名前を付けて保存」「フォルダーの選択」の各画面では、行の高さを抑えて一度に見える項目を増やしました。右側には Windows でピン留めしたフォルダーを同じ順序で表示し、その下に重複しないお気に入りを並べます。メインウィンドウのサイドバーは引き続き左側にあります。
 
-複数のフォルダーからまとめて選ぶには、EXE のあるフォルダーで PowerShell を開き、単独の選択画面を起動します。
+![左側にファイル一覧と右側に一時リスト、最近のダウンロード、よく使う場所を表示したファイル選択画面](docs/screenshots/zh-picker-155.png)
+
+*このセクションのスクリーンショットは、簡体字中国語の画面でサンプルデータを使って撮影しました。*
+
+**クイック アクセスの双方向同期は既定でオンです。** FileSkiff のアドレスバーの星印または **Ctrl+D** で、ローカルフォルダーを Windows エクスプローラーにピン留めしたり、解除したりできます。エクスプローラーで変更したら、FileSkiff に戻るか **F5** で更新してください。「設定 → ファイルとプレビュー」で同期をオフにしても、Windows のピン留めは残ります。
+
+### Chrome で複数のフォルダーからまとめて添付する
+
+「設定 → システム連携 → FileSkiff で選択」をオンにして、複数のファイルを添付できるページでファイル選択ボタンを押します。FileSkiff は、選択画面を開く前と Chrome に渡す直前に、元のダイアログが複数選択に対応しているか確認します。
+
+1. フォルダー、「一時リスト」、「最近のダウンロード」からファイルを選び、**Alt+A** で今回の選択に追加します。別のフォルダーでも繰り返します。
+2. **Alt+B** で一覧を開くと、パスの確認、元の場所への移動、個別の除外ができます。一覧にフォーカスがあるときは **Ctrl+Z** で操作を取り消せます。
+3. 「選択を開く」で Chrome に渡します。今選んだファイルも含めるには「追加して開く」を押します。サイトによっては確定と同時にアップロードが始まります。
+
+![一時リスト、最近のダウンロード、別のフォルダーから集めた 3 件のファイル](docs/screenshots/zh-chrome-batch-155.png)
+
+隔離した Chrome のローカルテストページで、`FileList` から 3 件を選んだ順に読み取れました。同名の 2 件もそれぞれの内容を確認しました。外部へのアップロードは行っていません。
+
+![ローカルテストページで確認した 3 件のファイル名、サイズ、内容](docs/screenshots/zh-chrome-result-155.png)
+
+今回の選択に追加できるのは、ローカルの NTFS または ReFS 上の通常ファイルです。同じファイルへのハードリンクは 1 件にまとめます。画面を閉じると今回の選択は消え、元のファイルと一時リストはそのまま残ります。単一選択のページには 1 件だけ渡します。ほかのアプリや複数選択の可否を確認できない場合は、単一選択か Windows のダイアログを使います。**F11** で現在のフォルダーを Windows で開くよう要求し、**F12** で元の場所に戻ります。
+
+パスを JSON で受け取るには、EXE のあるフォルダーで PowerShell を開き、選択画面を単独で起動します。
 
 ```powershell
 .\FileSkiff.exe --pick-file --multiple --json
 ```
 
-1. フォルダー、**一時リスト**、**最近のダウンロード** からファイルを選び、**Alt+A** で今回の選択に追加します。「最近のダウンロード」にはダウンロードフォルダー内のファイルが更新日時の新しい順に並びます。
-2. 別のフォルダーからも追加します。**Alt+B** で一覧を開くと、パスの確認、元の場所への移動、個別の除外ができます。一覧にフォーカスがあるときは **Ctrl+Z** で操作を取り消せます。
-3. **選択を開く** でパスを JSON として返します。今選んでいるファイルも含めるには **追加して開く** を押します。画面を閉じると今回の選択は消え、元のファイルと一時リストはそのまま残ります。
+### 初回起動時に連携機能を選ぶ
 
-今回の選択に追加できるのは、ローカルの NTFS または ReFS 上の通常ファイルです。別のフォルダーに同名のファイルがあれば両方を残し、同じファイルへのハードリンクは 1 件にまとめます。
+セットアップガイドに「FileSkiff でフォルダーを直接開く」と「FileSkiff で選択」が加わりました。FileSkiff デスクトップの有効化とユーザーの PATH への `fileskiff` の追加も選べます。「使い始める」で選んだ項目を適用します。「スキップ」ではこれらの設定は変わりません。フォルダーを直接開く機能を有効にするには、管理者の承認が必要です。
 
-**他のアプリのダイアログを FileSkiff で開いた場合、一度に渡せるのは 1 件です。** 複数選択には Windows のダイアログを使います。**F11** で現在のフォルダーへの移動を試み、**F12** で元の場所に戻ります。
+![4 つの連携項目を選べる FileSkiff のセットアップガイド](docs/screenshots/zh-setup-155.png)
 
 ### 検索、プレビュー、保存
+
+メインウィンドウのアクティブなペインで、指定の形式に合うローカルファイルを 1 件だけ選択していると、「開く」画面の「FileSkiff の選択」に表示されます。場所とサイズを確認し、**F8** でパスを入力して **Enter** で確定します。ダブルクリックでも確定できます。
 
 - フォルダー内に一致する項目がなければ、**Ctrl+F** で検索語とファイル形式を引き継いで全ドライブを検索できます。**Esc** で元の絞り込みに戻ります。
 - ファイルを一覧にドロップできます。「名前」の横のアイコンでサムネイル表示に切り替え、**スペースキー** で画像や動画をプレビューします。**← / →** で前後を見ても選択は変わりません。
@@ -180,11 +202,11 @@ FileSkiff の終了後もこの設定は有効です。元の動作に戻すに�
 
 1. `FileSkiff.exe` を今後も使うフォルダーに保存してダブルクリックします。単体版は EXE 1 個で動作し、WebView2、Quicker、外部の検索ソフトは不要です。必要に応じて [Visual C++ x64 ランタイム](https://aka.ms/vs/17/release/vc_redist.x64.exe) をインストールしてください。
 2. このプレビュー版は**未署名**です。Windows で発行元が不明と表示されることがあります。PowerShell で `Get-FileHash .\FileSkiff.exe -Algorithm SHA256` を実行し、次のハッシュ値と照合できます。
-3. 初回起動時に FileSkiff デスクトップを有効にしたり、`fileskiff` をユーザーの PATH に追加したりできます。どちらも任意です。後からサイドバー下部の「設定」または **F10** で変更できます。表示言語は既定でシステムに従い、日本語、英語、簡体字中国語、繁体字中国語、韓国語に対応しています。
+3. 初回起動時に連携機能を選ぶか、設定をスキップします。後から **F10** を押し、「全般 → セットアップガイド」で見直せます。表示言語は既定でシステムに従い、日本語、英語、簡体字中国語、繁体字中国語、韓国語に対応しています。
 
-**FileSkiff.exe 2.0.0-preview.153 の SHA-256**
+**FileSkiff.exe 2.0.0-preview.155 の SHA-256**
 
-`60145fca4f8530212a50a3a00e57858aa2c09fbc5826ba7effd15eed24380b62`
+`2f5762f1b2534e10bb70810721dfe05076590dcbcab6730a8b5c38b35cc36632`
 
 ## フォルダー監視
 
@@ -365,7 +387,7 @@ fileskiff --query active --json
 Windows x64 に [Rust stable MSVC](https://rustup.rs/)、Visual Studio Build Tools の「C++ によるデスクトップ開発」ワークロードと Windows SDK をインストールし、開発者用 PowerShell で次のコマンドを実行してください。
 
 ```powershell
-git clone --branch v2.0.0-preview.153 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.155 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1

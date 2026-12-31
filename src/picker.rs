@@ -224,9 +224,8 @@ pub(crate) fn parse(args: &[String]) -> Result<Option<Arc<Picker>>> {
     Ok(Some(Arc::new(Picker {
         mode,
         multiple,
-        return_to_dialog: !multiple
-            && std::env::var_os("FILESKIFF_DIALOG_RETURN").as_deref()
-                == Some(std::ffi::OsStr::new("1")),
+        return_to_dialog: std::env::var_os("FILESKIFF_DIALOG_RETURN").as_deref()
+            == Some(std::ffi::OsStr::new("1")),
         name,
         source,
         initial,
@@ -549,8 +548,77 @@ impl Picker {
             seen.insert(key, paths.len());
             paths.push(path);
         }
+        if self.return_to_dialog && self.mode == Mode::File {
+            // Keep the picker open if Windows could interpret the selection
+            // differently or if the file-name control cannot hold the batch.
+            dialog_filenames(&paths)?;
+        }
         Ok(json!({"paths":paths}))
     }
+}
+
+/// Windows' file name field uses a space-separated list of quoted absolute
+/// paths. This is not a command line. Never put file names through a shell.
+pub(crate) fn dialog_filenames(paths: &[PathBuf]) -> Result<String> {
+    if paths.is_empty() {
+        return Err(single());
+    }
+    let mut text = String::new();
+    let multi = paths.len() > 1;
+    let mut units = 0;
+    let mut percents = 0;
+    for path in paths {
+        let name = path.to_str().ok_or_else(single)?;
+        if !path.is_absolute()
+            || name.contains(['\0', '\r', '\n', '"'])
+            || path.file_name().is_none()
+        {
+            return Err(t("文件路径无效。", "Invalid file path.").into());
+        }
+        percents += name.matches('%').count();
+        if percents > 1
+            || path
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("lnk"))
+        {
+            return Err(t("Windows 可能将此名称解析为其他文件。请按 F12 在系统窗口核对。","Windows may resolve this name to another file. Press F12 to check it in the system dialog.").into());
+        }
+        units += name.encode_utf16().count()
+            + if multi {
+                2 + usize::from(!text.is_empty())
+            } else {
+                0
+            };
+        if units > 32766 {
+            return Err(t(
+                "所选路径总长度超出系统窗口限制，请分批选择。",
+                "The paths are too long for the system dialog. Select fewer files.",
+            )
+            .into());
+        }
+        if !text.is_empty() {
+            text.push(' ');
+        }
+        if multi {
+            text.push('"');
+        }
+        text.push_str(name);
+        if multi {
+            text.push('"');
+        }
+    }
+    Ok(text)
+}
+
+pub(crate) fn matches_filter(mask: Option<&str>, paths: &[PathBuf]) -> bool {
+    let Some(mask) = mask else { return true };
+    filter(mask).is_ok_and(|rules| {
+        paths.iter().all(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|s| suffix_matches(s, &rules))
+        })
+    })
 }
 
 fn single() -> String {

@@ -1,17 +1,34 @@
-use super::super::{system_settings::Setup, view::action};
+use super::super::{
+    system_settings::{Setup, SetupOption},
+    view::action,
+};
 use super::*;
 
 #[derive(Default)]
 pub(super) struct Wizard {
     snapshot: Option<Setup>,
-    path: bool,
-    desktop: bool,
+    selected: BTreeSet<SetupOption>,
     token: u64,
 }
 impl Settings {
-    pub(in super::super) fn show_welcome(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+    pub(in super::super) fn show_welcome(
+        &mut self,
+        wait_for_launcher: bool,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.change_page("welcome", w, cx);
-        self.refresh_setup(cx);
+        if !wait_for_launcher {
+            self.refresh_setup(cx);
+        }
+    }
+
+    pub(in super::super) fn launcher_ready(&mut self, cx: &mut Context<Self>) {
+        // A replay or an independent launch already started its read. Do
+        // not reset a choice the user has made while the tray was starting.
+        if self.page == "welcome" && self.wizard.token == 0 && !self.close_pending {
+            self.refresh_setup(cx);
+        }
     }
     fn refresh_setup(&mut self, cx: &mut Context<Self>) {
         let setup = self.system.read(cx).setup();
@@ -33,20 +50,19 @@ impl Settings {
         .detach();
     }
     pub(super) fn finish_setup(&mut self, apply: bool, cx: &mut Context<Self>) {
-        if self.busy(cx) || self.page != "welcome" {
+        if self.busy(cx) || self.page != "welcome" || (apply && self.wizard.snapshot.is_none()) {
             return;
         }
         let state = &self.wizard;
-        let path = apply && state.path;
-        let desktop = apply && state.desktop;
-        let snapshot = state.snapshot.clone();
+        let snapshot = if apply { state.snapshot.clone() } else { None };
+        let selected = state.selected.clone();
         let roots = self.roots.clone();
         let storage = self.storage.clone();
         self.pending = true;
         self.error.clear();
         let task = cx.background_spawn(async move {
             if let Some(setup) = snapshot {
-                setup.apply(desktop, path)?;
+                setup.apply(&selected)?;
             }
             edit(storage, &roots, Some(("setupPending", json!(false))))
         });
@@ -74,56 +90,70 @@ impl Settings {
         let snap = self.wizard.snapshot.as_ref();
         let busy = self.busy(cx);
         let mut rows = card(p);
-        for (key, title, hint, status, proposed) in [
+        let entries = [
             (
+                SetupOption::Direct,
+                "welcome-direct",
+                "\u{e8da}",
+                t("用青屿直接打开文件夹", "Open folders directly in FileSkiff"),
+                t(
+                    "从其他应用打开文件夹或定位文件。开启时需要管理员授权。",
+                    "Open folders or locate files from other apps. Requires administrator approval.",
+                ),
+            ),
+            (
+                SetupOption::Dialogs,
+                "welcome-dialogs",
+                "\u{e8b7}",
+                t("用青屿选择文件", "Choose with FileSkiff"),
+                t(
+                    "在支持的应用中使用青屿打开文件、另存为或选择文件夹。",
+                    "Use FileSkiff for Open, Save As and folder dialogs in supported apps.",
+                ),
+            ),
+            (
+                SetupOption::Desktop,
                 "welcome-desktop",
+                "\u{e7f4}",
                 t("启用青屿桌面", "Enable FileSkiff desktop"),
                 t(
                     "保留壁纸，在桌面上分组整理、拖放和预览文件。",
                     "Keep your wallpaper and put folders on your desktop to drag, drop and preview files.",
                 ),
-                snap.and_then(|s| s.desktop),
-                self.wizard.desktop,
             ),
             (
+                SetupOption::Path,
                 "welcome-path",
+                "\u{e756}",
                 t("将 fileskiff 加入用户 PATH", "Add fileskiff to your PATH"),
                 t(
                     "重新打开终端后，即可在任意目录运行 fileskiff。",
                     "Reopen your terminal to run fileskiff from any folder.",
                 ),
-                snap.and_then(|s| s.path),
-                self.wizard.path,
             ),
-        ] {
+        ];
+        for (index, (item, key, icon, title, hint)) in entries.into_iter().enumerate() {
+            let status = snap.and_then(|s| s.status(item));
             let enabled = status == Some(false) && !busy;
             let text = if snap.is_none() {
                 t("正在读取状态…", "Reading status…")
+            } else if status.is_some() {
+                hint
+            } else if !self.roots.is_empty() {
+                t(
+                    "独立索引范围内仅可查看，此处不会更改 Windows 或后台设置。",
+                    "System and background settings are read-only in a separate index scope.",
+                )
             } else {
-                match status {
-                    Some(false) => hint,
-                    Some(true) => t("已启用", "Enabled"),
-                    None if !self.roots.is_empty() => t(
-                        "独立索引范围内仅可查看，此处不会更改 Windows 或后台设置。",
-                        "System and background settings are read-only in a separate index scope.",
-                    ),
-                    None => t(
-                        "请在设置中检查当前状态。",
-                        "Review the current status in Settings.",
-                    ),
-                }
+                t(
+                    "请在设置中检查当前状态。",
+                    "Review the current status in Settings.",
+                )
             };
             rows = rows.child(
                 self.focus_rows
-                    .track(key, preference_row(p, key == "welcome-path"), cx)
-                    .child(
-                        glyph(if key == "welcome-desktop" {
-                            "\u{e7f4}"
-                        } else {
-                            "\u{e756}"
-                        })
-                        .text_color(p.active),
-                    )
+                    .track(key, preference_row(p, index > 0).py(px(7.)), cx)
+                    .child(glyph(icon).text_color(p.active))
                     .child(
                         div()
                             .flex_1()
@@ -134,20 +164,26 @@ impl Settings {
                             .child(title)
                             .child(note(text, p)),
                     )
+                    .when(status == Some(true), |r| {
+                        r.child(note(t("已启用", "Enabled"), p).flex_none())
+                    })
                     .child(
                         Switch::new(key)
-                            .checked(status == Some(true) || proposed)
+                            .checked(status == Some(true) || self.wizard.selected.contains(&item))
                             .color(p.active)
                             .disabled(!enabled)
                             .accessibility_label(title)
                             .on_change(cx.listener(move |s, val: &bool, _, cx| {
-                                if !enabled {
+                                if s.busy(cx)
+                                    || s.wizard.snapshot.as_ref().and_then(|v| v.status(item))
+                                        != Some(false)
+                                {
                                     return;
                                 }
-                                if key == "welcome-desktop" {
-                                    s.wizard.desktop = *val
+                                if *val {
+                                    s.wizard.selected.insert(item);
                                 } else {
-                                    s.wizard.path = *val
+                                    s.wizard.selected.remove(&item);
                                 }
                                 cx.notify();
                             })),
@@ -211,7 +247,7 @@ impl Settings {
             )
             .child(
                 action("setup-start", t("开始使用", "Get started"), p, true)
-                    .when(busy, |d| d.opacity(0.55))
+                    .when(busy || self.wizard.snapshot.is_none(), |d| d.opacity(0.55))
                     .on_click(cx.listener(|s, _, _, cx| s.finish_setup(true, cx))),
             )
     }

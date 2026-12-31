@@ -1,6 +1,9 @@
 //! FileSkiff front end for supported Windows file dialogs. A separate, low-overhead message loop
 //! keeps a blocked third-party window away from the tray and monitor threads.
+#[cfg(test)]
+mod chrome_lab;
 mod focus;
+mod multi;
 mod places;
 mod target;
 mod veil;
@@ -295,6 +298,7 @@ impl AutoGate {
 #[derive(Debug, PartialEq)]
 enum Decision {
     Choose(String),
+    Multiple(String, multi::Grant),
     Continue(target::Continuation),
     Cancel,
 }
@@ -362,6 +366,12 @@ impl Pending {
         if original.active() {
             let selection = match &mut choice.decision {
                 Decision::Choose(path) => Some(path.as_str()),
+                Decision::Multiple(text, grant) => {
+                    if !grant.current(original) || original.caller() != choice.caller {
+                        return false;
+                    }
+                    Some(text.as_str())
+                }
                 Decision::Continue(next) => {
                     return next.waiting(&self.before, config, fresh, choice.caller);
                 }
@@ -528,6 +538,8 @@ fn picker(
     locations: Option<places::Request>,
 ) -> Option<Choice> {
     let options = before.pick_options()?;
+    let caller = before.target.caller();
+    let grant = multi::Grant::probe(before.target, caller);
     let mut cmd = Command::new(env::current_exe().ok()?);
     cmd.arg(match before.target.kind {
         Kind::Save => "--save-file",
@@ -547,7 +559,9 @@ fn picker(
     for root in roots {
         cmd.arg("--index-root").arg(root);
     }
-    let caller = before.target.caller();
+    if grant.is_some() {
+        cmd.arg("--multiple");
+    }
     if locations
         .as_ref()
         .is_some_and(|item| !item.same_owner(caller))
@@ -583,7 +597,7 @@ fn picker(
     };
     owner.upgrade()?.pair.set((guard, lease)).ok()?;
     if before.target.snapshot(&Config::default()).as_ref() != Some(before)
-        || (locations.is_some() && before.target.caller() != caller)
+        || ((locations.is_some() || grant.is_some()) && before.target.caller() != caller)
         || !before.target.active()
     {
         return None;
@@ -591,7 +605,7 @@ fn picker(
     unsafe {
         AllowSetForegroundWindow(pid);
     }
-    // A direct one-path reply is bounded even for Windows extended paths.
+    // Bound receipts for both single paths and quoted selections.
     let mut reply = vec![];
     const MAX_RECEIPT: u64 = 256 * 1024;
     child
@@ -611,7 +625,7 @@ fn picker(
     if reply.len() as u64 > MAX_RECEIPT {
         return None;
     }
-    let decision = decision(status.code()?, &reply, before.target.kind)?;
+    let decision = multi::receive(before, grant, status.code()?, &reply)?;
     Some(Choice {
         decision,
         caller,

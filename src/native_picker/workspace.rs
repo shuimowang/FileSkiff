@@ -249,11 +249,20 @@ impl Workspace {
         if session.config["showWelcome"] == true {
             s.open_settings(w, cx);
             if let Some(view) = &s.settings {
-                view.update(cx, |v, cx| v.show_welcome(w, cx));
+                view.update(cx, |v, cx| {
+                    v.show_welcome(session.config["waitForLauncher"] == true, w, cx)
+                });
             }
         }
         s
     }
+    pub(super) fn launcher_ready(&mut self, cx: &mut Context<Self>) {
+        self.module.refresh();
+        if let Some(settings) = &self.settings {
+            settings.update(cx, |v, cx| v.launcher_ready(cx));
+        }
+    }
+
     fn target(base: &Session, target: launch::Target) -> Session {
         let mut s = base.clone();
         s.path = target.folder;
@@ -1053,7 +1062,11 @@ impl Workspace {
                 if old.hidden != options.hidden {
                     b.session.show_hidden = options.hidden;
                 }
+                let pins_changed = old.explorer_pins != options.explorer_pins;
                 b.session.options = options.clone();
+                if pins_changed {
+                    b.refresh_explorer_pins(true, cx);
+                }
                 b.session.dark = dark;
                 b.filter.update(cx, |f, cx| {
                     f.set_placeholder(Browser::filter_title(&b.source), w, cx)

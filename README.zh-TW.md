@@ -2,31 +2,53 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[下載 FileSkiff.exe · Windows x64 · 29.77 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.153/FileSkiff.exe) · [2.0.0-preview.153 版本說明](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.153) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.153/SHA256SUMS.txt)
+[下載 FileSkiff.exe · Windows x64 · 29.86 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.155/FileSkiff.exe) · [2.0.0-preview.155 版本說明](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.155) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.155/SHA256SUMS.txt)
 
 青嶼是以 Rust 和 GPUI 開發的 Windows 檔案管理器。按 **Ctrl+F** 尋找檔案，按 **空白鍵** 確認內容，再用 **F3** 開啟暫存欄。先收集散落在各資料夾的檔案，選好目的地後再一起複製。
 
-## 本次更新 · 2.0.0-preview.153
+## 本次更新 · 2.0.0-preview.155
 
-### 從多個資料夾挑選檔案
+### 檔案清單靠左，釘選的資料夾靠右
 
-剛在青嶼中選好一個 ZIP？開啟檔案選擇器，頂端的「青嶼已選」會顯示主視窗作用中欄位裡符合格式的單一本機檔案。核對資料夾和大小後，按 **F8** 填入路徑，再按 **Enter** 確認。按兩下候選檔案可直接確認。
+「開啟」「另存新檔」與「選擇資料夾」視窗採用更緊湊的版面。右欄依 Windows「快速存取」的順序列出釘選的資料夾，再補上不重複的常用位置。青嶼主視窗的導覽列仍在左側。
 
-要從不同資料夾收集檔案，可在 EXE 所在目錄開啟 PowerShell，啟動獨立多選視窗。
+![青嶼選擇器左側顯示檔案，右側可前往暫存、最近下載和常用位置](docs/screenshots/zh-picker-155.png)
+
+*本節實機擷圖使用簡體中文介面與範例資料。*
+
+**雙向同步預設開啟。** 在青嶼按位址列的星號或按 **Ctrl+D**，即可在 Windows 檔案總管中釘選或取消釘選本機資料夾。在檔案總管中變更後，切回青嶼或按 **F5** 重新整理。可在「設定 → 檔案與預覽」關閉同步，Windows 原有的釘選項目會保留。
+
+### 在 Chrome 一次附加不同資料夾的檔案
+
+開啟「設定 → 系統整合 → 用青嶼選擇檔案」。在允許多選的網頁按一下選擇檔案，青嶼會檢查原始對話方塊是否支援多選，並在傳回前再次確認。
+
+1. 從「暫存」「最近下載」或一般資料夾選好一批檔案，按 **Alt+A** 加入本次清單。切換資料夾後繼續加入。
+2. 按 **Alt+B** 展開清單，核對路徑、前往原始位置或移除單一項目。焦點在清單時，按 **Ctrl+Z** 復原操作。
+3. 按「開啟清單」將檔案交給 Chrome。若要一併傳回剛選取的檔案，按「加入並開啟」。部分網站會在確認後立即上傳。
+
+![從暫存、最近下載與另一個資料夾選出的三個檔案，其中兩個同名](docs/screenshots/zh-chrome-batch-155.png)
+
+在隔離的 Chrome 測試中，本機網頁從檔案輸入欄位的 `FileList` 依序讀到三個檔案。兩個同名檔案各自的內容也正確。測試未將檔案上傳到網路。
+
+![Chrome 本機測試頁顯示收到的三個檔案及各自的大小和內容](docs/screenshots/zh-chrome-result-155.png)
+
+本次清單支援本機 NTFS、ReFS 上的一般檔案，指向同一檔案的硬式連結只計一次。關閉視窗後清單自動清除，原始檔案與暫存內容保持不變。單選網頁仍只接收一個檔案。其他應用程式或無法確認多選能力的視窗採用單選或保留 Windows 原視窗。按 **F11** 嘗試帶著目前的資料夾切回系統視窗，按 **F12** 回到原來的位置。
+
+若要以 JSON 取得路徑，可在 EXE 所在目錄開啟 PowerShell，執行獨立多選視窗。
 
 ```powershell
 .\FileSkiff.exe --pick-file --multiple --json
 ```
 
-1. 從一般資料夾、「暫存」或「最近下載」選取檔案，按 **Alt+A** 加入本次清單。「最近下載」依修改時間從新到舊列出下載資料夾中的檔案。
-2. 切換資料夾繼續加入。按 **Alt+B** 展開清單，核對路徑、前往原始位置或移除單一項目。焦點在清單時，按 **Ctrl+Z** 復原清單操作。
-3. 按「開啟清單」以 JSON 傳回路徑。若要一併傳回剛選取的檔案，按「加入並開啟」。關閉視窗後清單自動清除，原始檔案與暫存內容保持不變。
+### 初次啟動時選擇系統整合功能
 
-本次清單支援本機 NTFS、ReFS 上的一般檔案。不同資料夾中的同名檔案分別保留，指向同一檔案的硬式連結只計一次。
+新手導覽新增「用青嶼直接開啟資料夾」和「用青嶼選擇檔案」，也保留青嶼桌面和將 `fileskiff` 加入使用者 PATH 的選項。按「開始使用」才套用選項，按「略過」保留原設定。啟用直接開啟資料夾需要系統管理員授權。
 
-**接管其他應用程式的檔案對話方塊時，青嶼一次只傳回一個項目。** 需要多選時，按 **F11** 嘗試在系統視窗繼續瀏覽目前的資料夾，或按 **F12** 回到系統視窗原來的位置。
+![青嶼新手導覽中的資料夾開啟、檔案選擇器、桌面與 PATH 四個選項](docs/screenshots/zh-setup-155.png)
 
 ### 尋找、預覽與另存新檔
+
+剛在青嶼選好一個 ZIP？檔案選擇器頂端的「青嶼已選」會顯示主視窗作用中欄位裡符合格式的單一本機檔案。核對資料夾與大小後，按 **F8** 填入路徑，再按 **Enter** 確認。按兩下候選檔案即可確認。
 
 - 目前資料夾中沒有符合的項目時，按 **Ctrl+F** 沿用關鍵字和檔案類型搜尋所有磁碟。按 **Esc** 返回原先的篩選結果。
 - 可將檔案拖入清單，也可按「名稱」旁的圖示切換縮圖。按**空白鍵**預覽圖片和影片，用 **← / →** 連續瀏覽，原本的選取項目不變。
@@ -180,11 +202,11 @@
 
 1. 將 `FileSkiff.exe` 存到準備長期使用的資料夾，按兩下即可啟動。獨立版只需一個 EXE，無需 WebView2、Quicker 或其他搜尋工具。若電腦缺少執行階段，請安裝 [Visual C++ x64 執行階段](https://aka.ms/vs/17/release/vc_redist.x64.exe)。
 2. 此預覽版**尚未簽署**，Windows 可能顯示「未知的發行者」。在 PowerShell 執行 `Get-FileHash .\FileSkiff.exe -Algorithm SHA256`，即可與下方的雜湊值比對。
-3. 初次啟動時，可選擇啟用青嶼桌面，或將 `fileskiff` 加入使用者 PATH。之後可按側邊欄底部的「設定」或按 **F10** 調整。語言預設跟隨系統，支援繁體中文、簡體中文、英文、日文和韓文。
+3. 初次啟動時可選擇需要的整合功能，也可略過。之後按 **F10**，到「一般 → 新手導覽」即可再次檢視。語言預設跟隨系統，支援繁體中文、簡體中文、英文、日文和韓文。
 
-**FileSkiff.exe 2.0.0-preview.153 的 SHA-256**
+**FileSkiff.exe 2.0.0-preview.155 的 SHA-256**
 
-`60145fca4f8530212a50a3a00e57858aa2c09fbc5826ba7effd15eed24380b62`
+`2f5762f1b2534e10bb70810721dfe05076590dcbcab6730a8b5c38b35cc36632`
 
 ## 資料夾監看
 
@@ -365,7 +387,7 @@ fileskiff --query active --json
 請在 Windows x64 安裝 [Rust stable MSVC](https://rustup.rs/)、Visual Studio Build Tools 的「使用 C++ 的桌面開發」工作負載和 Windows SDK，然後在開發人員 PowerShell 執行以下命令。
 
 ```powershell
-git clone --branch v2.0.0-preview.153 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.155 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1

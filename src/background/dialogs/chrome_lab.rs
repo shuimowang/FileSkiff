@@ -1,0 +1,112 @@
+//! Isolated integration gate. Test builds only. An ordinary/interactive
+//! desktop can never opt into this test by setting an environment variable.
+use super::*;
+use serde_json::json;
+use std::{ffi::c_void, fs, path::PathBuf};
+
+#[link(name = "user32")]
+unsafe extern "system" {
+    fn GetThreadDesktop(tid: u32) -> *mut u8;
+    fn GetUserObjectInformationW(
+        object: *mut u8,
+        index: i32,
+        data: *mut c_void,
+        bytes: u32,
+        needed: *mut u32,
+    ) -> i32;
+}
+fn lab_name(tid: u32) -> Option<String> {
+    let mut name = [0u16; 128];
+    let mut used = 0;
+    if unsafe {
+        GetUserObjectInformationW(
+            GetThreadDesktop(tid),
+            2,
+            name.as_mut_ptr().cast(),
+            256,
+            &mut used,
+        )
+    } == 0
+    {
+        return None;
+    }
+    let text = String::from_utf16(name.split(|ch| *ch == 0).next()?).ok()?;
+    let suffix = text.strip_prefix("FS-Chrome-")?;
+    (suffix.len() == 32 && suffix.bytes().all(|c| c.is_ascii_hexdigit())).then_some(text)
+}
+
+pub(super) fn private_active(hwnd: HWND) -> bool {
+    if env::var("FILESKIFF_QA_CHROME_HWND")
+        .ok()
+        .and_then(|n| n.parse::<isize>().ok())
+        != Some(hwnd as isize)
+    {
+        return false;
+    }
+    let Some(desk) = lab_name(unsafe { GetCurrentThreadId() }) else {
+        return false;
+    };
+    let tid = unsafe { GetWindowThreadProcessId(hwnd, null_mut()) };
+    if tid == 0 || lab_name(tid) != Some(desk) {
+        return false;
+    }
+    let mut info = GUITHREADINFO {
+        cbSize: size_of::<GUITHREADINFO>() as u32,
+        ..Default::default()
+    };
+    unsafe { GetGUIThreadInfo(tid, &mut info) != 0 && info.hwndActive == hwnd }
+}
+
+#[test]
+#[ignore = "requires a fresh, non-input FS-Chrome test desktop and synthetic HTML file picker"]
+fn chrome_roundtrip() {
+    let hwnd = env::var("FILESKIFF_QA_CHROME_HWND")
+        .unwrap()
+        .parse::<isize>()
+        .unwrap() as HWND;
+    assert!(private_active(hwnd), "not an active private Chrome dialog");
+    let dir = PathBuf::from(env::var_os("FILESKIFF_QA_CHROME_DIR").unwrap());
+    assert!(
+        dir.file_name()
+            .unwrap()
+            .to_string_lossy()
+            .starts_with("session-")
+    );
+    let cfg = Config::default();
+    let target = Target::probe(hwnd, &cfg).expect("standard Chrome window");
+    assert_eq!(target.application().as_deref(), Some("chrome.exe"));
+    let before = target.snapshot(&cfg).unwrap();
+    let options = before.pick_options().expect("supported dialog options");
+    let caller = target.caller();
+    let grant = multi::Grant::probe(target, caller);
+    let cap = json!({"multiple":grant.is_some(),"filter":options.filter,"marker":marker(&before)});
+    let file = dir.join("capability.json");
+    let mode = env::var("FILESKIFF_QA_MODE").unwrap();
+    if mode == "probe" {
+        fs::write(file, cap.to_string()).unwrap();
+        return;
+    }
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&fs::read(file).unwrap()).unwrap(),
+        cap
+    );
+    let raw = fs::read(dir.join("receipt.json")).unwrap();
+    let root = dir.join("Samples").canonicalize().unwrap();
+    let paths = crate::strings(&serde_json::from_slice(&raw).unwrap(), "paths").unwrap();
+    for path in &paths {
+        assert!(Path::new(path).canonicalize().unwrap().starts_with(&root));
+    }
+    let selection = multi::receive(&before, grant, 0, &raw);
+    if mode == "reject" {
+        assert!(grant.is_none() && paths.len() > 1 && selection.is_none());
+        assert!(target.snapshot(&cfg).as_ref() == Some(&before));
+        return;
+    }
+    assert_eq!(mode, "apply");
+    let chosen = match selection.unwrap() {
+        Decision::Choose(s) => s,
+        Decision::Multiple(s, g) if g.current(target) => s,
+        _ => panic!("no matching selection"),
+    };
+    assert!(target.apply(&before, Some(&chosen), &cfg, || true, caller));
+}

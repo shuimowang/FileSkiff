@@ -47,6 +47,7 @@ mod transfers;
 mod trash;
 mod view;
 mod watch;
+mod windows_places;
 mod workspace;
 use crate::{files, i18n::t, launch, picker, picker::Picker, preferences::Preferences};
 use data::Row;
@@ -235,6 +236,7 @@ fn run_window(
         let normal = !explicit && profile_error.is_none();
         json!({"desktopBin":bin, "monitor":monitor,
             "showWelcome":normal && (old.is_null() || prefs["setupPending"]==true),
+            "waitForLauncher":interactive && managed_hash.is_some(),
             "profileError": profile_error,
             "session":normal,
             "sidebarHidden":prefs["sidebarHidden"]==true})
@@ -409,9 +411,11 @@ fn run_window(
                 if interactive {
                     let workspace = view.downgrade();
                     cx.spawn(async move |cx| {
-                        if ready.recv().await.is_ok() {
-                            let _ = workspace.update(cx, |s, _| s.module.refresh());
-                        }
+                        // A managed first launch writes its receipt after the
+                        // window opens. Query integrations only after that write.
+                        // Also release the guide if the worker couldn't start.
+                        let _ = ready.recv().await;
+                        let _ = workspace.update(cx, |s, cx| s.launcher_ready(cx));
                     })
                     .detach();
                 }
@@ -540,6 +544,7 @@ struct Browser {
     marquee: Option<marquee::Band>,
     ops: ops::State,
     favorites: favorites::State,
+    win_places: windows_places::View,
     tiles: tiles::Tiles,
     tile_edge: usize,
     pane_width: f32,
@@ -752,6 +757,7 @@ impl Browser {
             bin: trash::State::new(&session),
             recent: Default::default(),
             marquee: None,
+            win_places: Default::default(),
             favorites: favorites::State::new(
                 &session.storage,
                 &session.roots,
@@ -810,6 +816,15 @@ impl Browser {
             shelf_name_order: false,
             index: Arc::new(OnceLock::new()),
         };
+        app.refresh_explorer_pins(false, cx);
+        if app.session.roots.is_empty() {
+            cx.observe_window_activation(window, |s, w, cx| {
+                if w.is_window_active() {
+                    s.refresh_explorer_pins(false, cx);
+                }
+            })
+            .detach();
+        }
         if app.session.mode != Mode::Browse {
             app.suggest_selection(cx);
             app.load_picker_sources(cx);

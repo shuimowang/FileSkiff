@@ -2477,5 +2477,15 @@
   "Select current folder": "現在のフォルダーを選択",
   "Select subfolder": "サブフォルダーを選択",
   "Used this session": "今回の選択先",
-  "Open {n} files from this selection": "選択した {n} 個のファイルを開きます"
+  "Open {n} files from this selection": "選択した {n} 個のファイルを開きます",
+  "Could not refresh. Showing the last known pins.": "更新できないため、前回のピン留めを表示しています。",
+  "Pin or unpin local folders in either app. Return to FileSkiff or press F5 to see changes from Windows.": "どちらからでもローカルフォルダーのピン留めと解除ができます。Windows の変更は FileSkiff に戻るか F5 で反映されます。",
+  "Pinned in Windows. Folders already in Favorites are hidden here.": "Windows でピン留めした項目です。お気に入りと重複するフォルダーは除きます。",
+  "Quick access": "クイック アクセス",
+  "Send to {app}  ·  Multiple files": "{app} に渡す  ·  複数選択可",
+  "Sync Quick access with Windows": "Windows のクイック アクセスと双方向に同期",
+  "The paths are too long for the system dialog. Select fewer files.": "パスの合計がシステムの上限を超えています。選択するファイルを減らしてください。",
+  "Windows may resolve this name to another file. Press F12 to check it in the system dialog.": "Windows が別のファイルを開く可能性があります。F12 でシステム画面に戻って確認してください。",
+  "Open folders or locate files from other apps. Requires administrator approval.": "他のアプリからフォルダーを開いたり、ファイルの場所を表示します。有効にするには管理者の承認が必要です。",
+  "Use FileSkiff for Open, Save As and folder dialogs in supported apps.": "対応アプリの「開く」「名前を付けて保存」「フォルダーの選択」に FileSkiff を使います。"
 }

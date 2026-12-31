@@ -127,9 +127,6 @@ impl Browser {
         w: &Window,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        // Match sidebar_view's fixed rail. All hit-testing, scrolling and
-        // keyboard navigation then use the same measured number of columns.
-        self.pane_width = (f32::from(w.viewport_size().width) - 166.).max(1.);
         let area = div()
             .id("picker-files")
             .flex_1()
