@@ -427,6 +427,11 @@ impl Picker {
             path
         };
         self.validate_type(&path)?;
+        if self.return_to_dialog {
+            // Keep the user's name editable if Shell would expand or
+            // reinterpret it. The resident validates the receipt again.
+            dialog_filenames(std::slice::from_ref(&path))?;
+        }
         directory(path.parent().ok_or_else(single)?)?;
 
         // A true boolean alone is not an overwrite confirmation. It must be a

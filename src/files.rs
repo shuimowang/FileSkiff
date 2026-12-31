@@ -317,61 +317,18 @@ pub(crate) fn natural(a: &str, b: &str) -> Ordering {
     a.len().cmp(&b.len())
 }
 
-const DESKTOP_FOLDER: Guid = guid(
-    0xb4bfcc3a,
-    0xdb2c,
-    0x424c,
-    [0xb0, 0x29, 0x7f, 0xe9, 0x9a, 0x87, 0xc6, 0x41],
-);
-
-pub(crate) fn user_desktop_path() -> Option<String> {
-    known_folder(&DESKTOP_FOLDER)
-}
-
 pub fn locations() -> Vec<Place> {
+    use windows_sys::Win32::UI::Shell::{
+        FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_Pictures,
+        FOLDERID_Profile,
+    };
     let mut result = Vec::new();
     for (name, kind, id) in [
-        (t("桌面", "Desktop"), "desktop", DESKTOP_FOLDER),
-        (
-            t("下载", "Downloads"),
-            "downloads",
-            guid(
-                0x374de290,
-                0x123f,
-                0x4565,
-                [0x91, 0x64, 0x39, 0xc4, 0x92, 0x5e, 0x46, 0x7b],
-            ),
-        ),
-        (
-            t("文档", "Documents"),
-            "documents",
-            guid(
-                0xfdd39ad0,
-                0x238f,
-                0x46af,
-                [0xad, 0xb4, 0x6c, 0x85, 0x48, 0x03, 0x69, 0xc7],
-            ),
-        ),
-        (
-            t("图片", "Pictures"),
-            "pictures",
-            guid(
-                0x33e28130,
-                0x4e1e,
-                0x4676,
-                [0x83, 0x5a, 0x98, 0x39, 0x5c, 0x3b, 0xc3, 0xbb],
-            ),
-        ),
-        (
-            t("用户目录", "Home"),
-            "home",
-            guid(
-                0x5e6c858f,
-                0x0e22,
-                0x4760,
-                [0x9a, 0xfe, 0xea, 0x33, 0x17, 0xb6, 0x71, 0x73],
-            ),
-        ),
+        (t("桌面", "Desktop"), "desktop", FOLDERID_Desktop),
+        (t("下载", "Downloads"), "downloads", FOLDERID_Downloads),
+        (t("文档", "Documents"), "documents", FOLDERID_Documents),
+        (t("图片", "Pictures"), "pictures", FOLDERID_Pictures),
+        (t("用户目录", "Home"), "home", FOLDERID_Profile),
     ] {
         if let Some(path) = known_folder(&id) {
             result.push(Place {
@@ -410,19 +367,16 @@ pub fn locations() -> Vec<Place> {
 // FOLDERID_LocalAppData. Persistent command registrations must never use
 // an environment override or the temporary fallback used by test profiles.
 pub(crate) fn local_app_data() -> Option<PathBuf> {
-    known_folder(&guid(
-        0xf1b32785,
-        0x6fba,
-        0x4fcf,
-        [0x9d, 0x55, 0x7b, 0x8e, 0x7f, 0x15, 0x70, 0x91],
-    ))
-    .map(PathBuf::from)
+    known_folder(&windows_sys::Win32::UI::Shell::FOLDERID_LocalAppData).map(PathBuf::from)
 }
 
-fn known_folder(id: &Guid) -> Option<String> {
+pub(crate) fn known_folder(id: &windows_sys::core::GUID) -> Option<String> {
+    use windows_sys::Win32::UI::Shell::{KF_FLAG_DONT_VERIFY, SHGetKnownFolderPath};
     let mut value = ptr::null_mut();
-    // KF_FLAG_DONT_VERIFY avoids contacting a redirected folder solely to list it.
-    let result = unsafe { SHGetKnownFolderPath(id, 0x4000, ptr::null_mut(), &mut value) };
+    // Avoid contacting a redirected folder solely to resolve its label.
+    let result = unsafe {
+        SHGetKnownFolderPath(id, KF_FLAG_DONT_VERIFY as u32, ptr::null_mut(), &mut value)
+    };
     if result < 0 || value.is_null() {
         return None;
     }
@@ -2039,7 +1993,6 @@ unsafe extern "system" {
         object: *const u16,
         page: *const u16,
     ) -> i32;
-    fn SHGetKnownFolderPath(id: *const Guid, flags: u32, token: Ptr, path: *mut *mut u16) -> i32;
     fn SHCreateItemFromParsingName(
         path: *const u16,
         bind: Ptr,

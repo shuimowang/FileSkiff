@@ -2,11 +2,27 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[Download FileSkiff.exe · Windows x64 · 30.13 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.158/FileSkiff.exe) · [2.0.0-preview.158 release notes](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.158) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.158/SHA256SUMS.txt)
+[Download FileSkiff.exe · Windows x64 · 30.14 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.159/FileSkiff.exe) · [2.0.0-preview.159 release notes](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.159) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.159/SHA256SUMS.txt)
 
 FileSkiff is a Windows file manager built with Rust and GPUI. Find a file with **Ctrl+F**, press **Space** to check its contents, then drag it onto the **F3** shelf. Collect files from several folders before choosing where to copy them.
 
-## What’s new in 2.0.0-preview.158
+## What’s new in 2.0.0-preview.159
+
+### Save an image from Chrome or Edge
+
+Press **F10** and open **Settings → Integration**. Turn on **Choose with FileSkiff** and **Open the FileSkiff picker automatically**. In Chrome or Edge, right-click an image and choose **Save image as**. FileSkiff can now find your Downloads folder even when the standard Windows dialog shows only `Downloads` in the address bar. FileSkiff keeps the browser’s suggested filename and image format when you switch folders.
+
+![FileSkiff’s Save As dialog with 春日海报.png in the filename field and the full destination path below](docs/screenshots/zh-save-as-159.png)
+
+*This screenshot shows the standalone Save As dialog opened with `--save-file` in Simplified Chinese. Type a new name to replace the selected text “春日海报” and keep the `.png` extension.*
+
+- **Common folders.** Open, Select Folder and Save As recognize the display names of Downloads, Desktop, Documents, Pictures, Music and Videos. If you’ve redirected any of these folders, FileSkiff uses the location Windows reports.
+- **File types.** If the app specifies no file types, FileSkiff leaves the format unrestricted. It adds an extension only when it can identify the type. If the location or an existing format restriction is unclear, the original dialog stays open.
+- **Canceling and replacing files.** The original app writes the file. Windows or the app asks before replacing an existing file. Cancel the save or decline the overwrite to keep the existing file unchanged.
+
+After an upgrade, FileSkiff shows a one-time notice in the main window. Revisit the changes under **Settings → About → What’s new**.
+
+## Desktop widgets and folder monitoring · 2.0.0-preview.158
 
 ### Four new desktop widgets
 
@@ -33,16 +49,14 @@ Use the folder button to choose a local folder. If it already has a rule, FileSk
 
 The main window keeps the latest **500 entries** for the session. Clearing the log clears both views. Removing the widget leaves the rule in place. If you delete the rule and create another for the same folder, select the new rule in the widget to follow it.
 
+## File picker and setup
+
 ### Select files across folders in Edge, Chrome and supported Windows apps
 
 Turn on **Settings → Integration → Choose with FileSkiff**. You can pick files from several folders at once when FileSkiff can verify which app owns the standard Windows **Open** dialog and that it allows multiple files. Single-file fields, Save As and folder selection keep their usual limits. Custom dialogs and apps running as administrator may be unsupported.
 
 - When an app opens the picker, it appears centered over the visible part of that app’s window. Standalone Open, Save As and Select folder dialogs open in the center of the current display’s work area.
 - If the picker stops responding, right-click the FileSkiff tray icon and choose **Restore system file dialog**. This command appears only while FileSkiff is handling the dialog. It discards the pending selection and shows the original window without confirming or canceling it.
-
-After an upgrade, FileSkiff shows a one-time notice in the main window. Revisit the changes under **Settings → About → What’s new**.
-
-## File picker and setup
 
 ### A compact picker with Quick access on the right
 
@@ -238,9 +252,9 @@ To browse an archive on double-click, choose FileSkiff for its format in **Windo
 2. This preview build is **unsigned**. Windows may identify the publisher as unknown. Run `Get-FileHash .\FileSkiff.exe -Algorithm SHA256` in PowerShell and compare the result with the checksum below.
 3. Choose which integrations to enable or skip setup. Press **F10** and open **General → Setup guide** to revisit the choices. FileSkiff follows the system language by default and supports English, Simplified Chinese, Traditional Chinese, Japanese and Korean.
 
-**SHA-256 for FileSkiff.exe · 2.0.0-preview.158**
+**SHA-256 for FileSkiff.exe · 2.0.0-preview.159**
 
-`f05f5dc1a864b2c94caeedd831ac0249f38580f696e3f21dea829fb50bb645cd`
+`dc6d888c4374d8419b8f6d81d5b0b6496ee0565cdc419b55c6710947f6e7a8fb`
 
 ## Folder monitoring
 
@@ -421,7 +435,7 @@ Closing the last window leaves FileSkiff in the tray so monitoring can continue.
 On Windows x64, install [stable Rust with the MSVC toolchain](https://rustup.rs/), the Visual Studio Build Tools **Desktop development with C++** workload and the Windows SDK. Run these commands in Developer PowerShell.
 
 ```powershell
-git clone --branch v2.0.0-preview.158 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.159 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1

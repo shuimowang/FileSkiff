@@ -2,11 +2,27 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[FileSkiff.exe 다운로드 · Windows x64 · 30.13 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.158/FileSkiff.exe) · [2.0.0-preview.158 릴리스 노트](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.158) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.158/SHA256SUMS.txt)
+[FileSkiff.exe 다운로드 · Windows x64 · 30.14 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.159/FileSkiff.exe) · [2.0.0-preview.159 릴리스 노트](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.159) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.159/SHA256SUMS.txt)
 
 FileSkiff는 Rust와 GPUI로 만든 Windows 파일 관리자입니다. **Ctrl+F**로 파일을 찾고 **스페이스바**로 내용을 확인하세요. 여러 폴더에 흩어진 파일은 **F3**으로 연 임시 목록에 모아 두었다가 대상 폴더를 정한 뒤 한꺼번에 복사할 수 있습니다.
 
-## 2.0.0-preview.158의 주요 변경 사항
+## 2.0.0-preview.159의 주요 변경 사항
+
+### Chrome과 Edge에서 마우스 오른쪽 단추로 이미지 저장하기
+
+**F10**을 눌러 **설정 → 시스템 통합**을 열고 **FileSkiff로 선택**과 **FileSkiff 선택 창 자동 열기**를 켜세요. Chrome이나 Edge에서 이미지를 마우스 오른쪽 단추로 클릭하고 **이미지를 다른 이름으로 저장**을 선택하세요. 이제 표준 Windows 저장 대화 상자의 주소 표시줄에 `Downloads`만 표시되어도 FileSkiff에서 실제 다운로드 폴더를 열 수 있습니다. 저장할 폴더를 바꿔도 브라우저가 제안한 파일 이름과 이미지 형식은 그대로 유지됩니다.
+
+![FileSkiff의 다른 이름으로 저장 창에 표시된 파일 이름 春日海报.png와 그 아래의 전체 저장 경로](docs/screenshots/zh-save-as-159.png)
+
+*중국어 간체 환경에서 `--save-file`로 ‘다른 이름으로 저장’ 창을 단독으로 연 화면입니다. 새 이름을 입력하면 선택된 ‘春日海报’만 바뀌고 `.png` 확장자는 그대로 남습니다.*
+
+- **자주 쓰는 폴더**　열기, 폴더 선택, 다른 이름으로 저장 대화 상자에서 다운로드, 바탕 화면, 문서, 사진, 음악, 동영상 폴더의 표시 이름을 인식합니다. 폴더를 다른 위치로 리디렉션한 경우에도 Windows에서 알려 주는 실제 위치를 사용합니다.
+- **파일 형식**　원래 앱이 저장 형식을 지정하지 않으면 FileSkiff에서도 형식을 제한하지 않습니다. 형식을 확인할 수 있을 때만 확장자를 붙입니다. 위치나 기존 형식 제한을 확인할 수 없으면 원래 대화 상자를 사용합니다.
+- **취소 및 덮어쓰기**　파일은 원래 앱에서 기록하며, Windows 또는 원래 앱에서 덮어쓸지 묻습니다. 저장을 취소하거나 덮어쓰기를 거부하면 이름이 같은 기존 파일은 그대로 유지됩니다.
+
+업데이트 후 기본 창에 안내가 한 번 표시됩니다. 나중에 **설정 → 정보 → 변경 사항 보기**에서 다시 확인할 수 있습니다.
+
+## 바탕 화면 위젯과 폴더 감시 · 2.0.0-preview.158
 
 ### 바탕 화면 위젯 4종 추가
 
@@ -33,16 +49,14 @@ FileSkiff는 Rust와 GPUI로 만든 Windows 파일 관리자입니다. **Ctrl+F*
 
 기본 창은 이번 실행 중에 수집한 최근 기록을 **500건**까지 보관합니다. 기록을 지우면 바탕 화면에서도 지워집니다. 위젯을 제거해도 규칙은 남습니다. 규칙을 삭제한 뒤 같은 폴더에 규칙을 새로 만들었다면 위젯에서 다시 선택하세요.
 
+## 파일 선택기와 초기 설정
+
 ### Edge, Chrome 및 지원되는 Windows 앱에서 여러 폴더의 파일 선택하기
 
 **설정 → 시스템 통합 → FileSkiff로 선택**을 켜세요. 앱에서 표준 Windows **열기** 대화 상자를 사용하고 FileSkiff에서 요청을 보낸 앱과 다중 선택 지원 여부를 확인할 수 있으면 여러 폴더의 파일을 한 번에 선택할 수 있습니다. 파일 하나만 받는 페이지, 다른 이름으로 저장, 폴더 선택은 기존 방식대로 작동합니다. 자체 대화 상자나 관리자 권한으로 실행하는 앱에서는 지원되지 않을 수 있습니다.
 
 - 앱에서 선택기를 열면 해당 앱 창에서 화면에 보이는 영역의 중앙에 나타납니다. 열기, 다른 이름으로 저장, 폴더 선택 창을 단독으로 실행하면 현재 모니터 작업 영역의 중앙에 열립니다.
 - 선택기가 응답하지 않으면 시스템 트레이의 FileSkiff 아이콘을 마우스 오른쪽 단추로 클릭하고 **시스템 파일 대화 상자 복원**을 선택하세요. 이 메뉴는 FileSkiff가 대화 상자를 대신 표시하는 동안에만 나타납니다. 아직 전달하지 않은 선택 목록을 비우고 원래 창을 표시하며, 확인이나 취소는 사용자가 직접 합니다.
-
-업데이트 후 기본 창에 안내가 한 번 표시됩니다. 나중에 **설정 → 정보 → 변경 사항 보기**에서 다시 확인할 수 있습니다.
-
-## 파일 선택기와 초기 설정
 
 ### 파일 목록은 왼쪽에, 바로 가기는 오른쪽에
 
@@ -238,9 +252,9 @@ FileSkiff를 종료한 뒤에도 바로 열기 설정은 유지됩니다. 스위
 2. 이 미리 보기 버전은 **디지털 서명이 없습니다**. Windows에서 게시자를 알 수 없다는 메시지가 표시될 수 있습니다. PowerShell에서 `Get-FileHash .\FileSkiff.exe -Algorithm SHA256`을 실행하고 아래 해시와 비교하세요.
 3. 처음 시작할 때 연동 기능을 선택하거나 건너뛰세요. 나중에 **F10**을 누르고 **일반 → 시작 안내**를 열어 다시 확인할 수 있습니다. 표시 언어는 기본적으로 시스템을 따르며 한국어, 영어, 일본어, 중국어 간체와 번체를 지원합니다.
 
-**FileSkiff.exe 2.0.0-preview.158의 SHA-256**
+**FileSkiff.exe 2.0.0-preview.159의 SHA-256**
 
-`f05f5dc1a864b2c94caeedd831ac0249f38580f696e3f21dea829fb50bb645cd`
+`dc6d888c4374d8419b8f6d81d5b0b6496ee0565cdc419b55c6710947f6e7a8fb`
 
 ## 폴더 감시
 
@@ -421,7 +435,7 @@ fileskiff --query active --json
 Windows x64에 [Rust stable MSVC](https://rustup.rs/), Visual Studio Build Tools의 **C++를 사용한 데스크톱 개발** 워크로드와 Windows SDK를 설치합니다. 개발자 PowerShell에서 다음 명령을 실행하세요.
 
 ```powershell
-git clone --branch v2.0.0-preview.158 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.159 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1

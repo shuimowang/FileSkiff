@@ -17,7 +17,7 @@ pub(super) struct Ticket {
     deadline: Instant,
 }
 
-fn last_input() -> Option<u32> {
+pub(super) fn last_input() -> Option<u32> {
     let mut info = LASTINPUTINFO {
         cbSize: size_of::<LASTINPUTINFO>() as u32,
         dwTime: 0,

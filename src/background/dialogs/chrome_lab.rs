@@ -83,13 +83,32 @@ fn chrome_roundtrip() {
         assert_eq!(target.application().as_deref(), Some(expected.as_str()));
     }
     let before = target.snapshot(&cfg).unwrap();
-    let options = before.pick_options().expect("supported dialog options");
+    let kind = match target.kind {
+        Kind::Open => "open",
+        Kind::Save => "save",
+        Kind::Folder => "folder",
+    };
+    if let Ok(expected) = env::var("FILESKIFF_QA_KIND") {
+        assert_eq!(kind, expected);
+    }
+    let options = before.pick_options().unwrap_or_else(|| {
+        panic!(
+            "unsupported dialog: {kind}, has folder={}, filter={:?}, suggested name units={}",
+            before.folder.is_some(),
+            before.filter,
+            before.text.encode_utf16().count()
+        )
+    });
     let caller = target.caller();
     let grant = multi::Grant::probe(target, caller);
-    let cap = json!({"multiple":grant.is_some(),"filter":options.filter,"marker":marker(&before)});
+    let cap = json!({"kind":kind,"name":options.name,"folder":options.folder,"multiple":grant.is_some(),"filter":options.filter,"marker":marker(&before)});
     let file = dir.join("capability.json");
     let mode = env::var("FILESKIFF_QA_MODE").unwrap();
     if mode == "probe" {
+        let mut gate = AutoGate::default();
+        let now = Instant::now();
+        assert!(!gate.ready(target, Some(&before), now));
+        assert!(gate.ready(target, Some(&before), now + Duration::from_millis(32)));
         fs::write(file, cap.to_string()).unwrap();
         return;
     }
@@ -98,10 +117,34 @@ fn chrome_roundtrip() {
         cap
     );
     let raw = fs::read(dir.join("receipt.json")).unwrap();
+    if mode == "cancel" {
+        assert!(matches!(
+            multi::receive(&before, grant, 1, &raw),
+            Some(Decision::Cancel)
+        ));
+        assert!(target.apply(&before, None, &cfg, || true, caller));
+        return;
+    }
     let root = dir.join("Samples").canonicalize().unwrap();
     let paths = crate::strings(&serde_json::from_slice(&raw).unwrap(), "paths").unwrap();
     for path in &paths {
-        assert!(Path::new(path).canonicalize().unwrap().starts_with(&root));
+        let path = crate::picker::absolute(path).unwrap();
+        if target.kind == Kind::Save {
+            assert!(
+                path.parent()
+                    .unwrap()
+                    .canonicalize()
+                    .unwrap()
+                    .starts_with(&root)
+            );
+            assert!(path.file_name().is_some());
+            if let Ok(meta) = fs::symlink_metadata(&path) {
+                use std::os::windows::fs::MetadataExt;
+                assert!(meta.is_file() && meta.file_attributes() & 0x400 == 0);
+            }
+        } else {
+            assert!(path.canonicalize().unwrap().starts_with(&root));
+        }
     }
     let selection = multi::receive(&before, grant, 0, &raw);
     if mode == "reject" {

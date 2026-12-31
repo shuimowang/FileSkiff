@@ -2,11 +2,27 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[下載 FileSkiff.exe · Windows x64 · 30.13 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.158/FileSkiff.exe) · [2.0.0-preview.158 版本說明](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.158) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.158/SHA256SUMS.txt)
+[下載 FileSkiff.exe · Windows x64 · 30.14 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.159/FileSkiff.exe) · [2.0.0-preview.159 版本說明](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.159) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.159/SHA256SUMS.txt)
 
 青嶼是以 Rust 和 GPUI 開發的 Windows 檔案管理器。按 **Ctrl+F** 尋找檔案，按 **空白鍵** 確認內容，再用 **F3** 開啟暫存欄。先收集散落在各資料夾的檔案，選好目的地後再一起複製。
 
-## 本次更新 · 2.0.0-preview.158
+## 本次更新 · 2.0.0-preview.159
+
+### 在 Chrome 或 Edge 中按右鍵儲存圖片
+
+按 **F10** 開啟「設定 → 系統整合」，啟用「用青嶼選擇檔案」和「自動使用青嶼選擇」。在 Chrome 或 Edge 中對圖片按右鍵，選取「另存圖片」。即使標準 Windows 儲存對話方塊的位址列只顯示 `Downloads`，青嶼也能找到實際的下載資料夾。切換資料夾時，青嶼會保留瀏覽器建議的檔名和圖片格式。
+
+![青嶼「另存新檔」視窗中的檔名為春日海报.png，下方顯示完整儲存路徑](docs/screenshots/zh-save-as-159.png)
+
+*圖為透過 `--save-file` 單獨開啟的簡體中文「另存新檔」視窗。輸入新名稱即可取代選取的「春日海报」，保留 `.png` 副檔名。*
+
+- **常用位置**　「開啟檔案」「選擇資料夾」和「另存新檔」都能辨識下載、桌面、文件、圖片、音樂及影片的顯示名稱。若你已重新導向這些資料夾，青嶼會使用 Windows 傳回的實際位置。
+- **檔案類型**　若原應用程式未指定儲存類型，青嶼也不限制格式。只有能確定類型時才會補上副檔名。若無法確認位置或判斷現有的格式限制，仍會使用原本的對話方塊。
+- **取消與覆寫**　原應用程式負責寫入檔案，Windows 或原應用程式會提示你確認覆寫。若取消儲存或拒絕覆寫，原本的同名檔案會保持不變。
+
+升級後，主視窗會顯示一次更新提示。日後可在「設定 → 關於」按「查看更新內容」。
+
+## 桌面元件與資料夾監看 · 2.0.0-preview.158
 
 ### 桌面新增監控動態、暫存、時鐘與倒數計時
 
@@ -33,16 +49,14 @@
 
 主視窗保留本次執行期間最近的 **500 筆**記錄。清除記錄後，桌面也會同步清除。移除元件會保留規則。若在主視窗刪除規則，即使為同一資料夾重新建立規則，仍須在元件中手動選取。
 
+## 檔案選擇與初次設定
+
 ### 在 Edge、Chrome 與支援的 Windows 應用程式中跨資料夾多選
 
 在「設定 → 系統整合」開啟「用青嶼選擇檔案」。當應用程式使用標準的 Windows「開啟」對話方塊，且青嶼能確認其來源且該對話方塊允許多選時，就能一次選取不同資料夾的檔案。僅限單選的網頁、另存新檔和選擇資料夾仍維持原來的操作方式。自訂對話方塊或以系統管理員身分執行的應用程式可能不適用。
 
 - 從應用程式開啟時，選擇器會置於該視窗可見區域的中央。獨立開啟檔案、另存新檔或選擇資料夾時，視窗會置於目前螢幕工作區的中央。
 - 如果選擇器沒有回應，請在系統匣的青嶼圖示上按右鍵，選取「還原系統檔案視窗」。這個選項只在青嶼接管期間出現，會捨棄尚未送出的清單並顯示原本的對話方塊，讓你自行確認或取消。
-
-升級後，主視窗會顯示一次更新提示。日後可在「設定 → 關於」按「查看更新內容」。
-
-## 檔案選擇與初次設定
 
 ### 檔案清單靠左，釘選的資料夾靠右
 
@@ -238,9 +252,9 @@
 2. 此預覽版**尚未簽署**，Windows 可能顯示「未知的發行者」。在 PowerShell 執行 `Get-FileHash .\FileSkiff.exe -Algorithm SHA256`，即可與下方的雜湊值比對。
 3. 初次啟動時可選擇需要的整合功能，也可略過。之後按 **F10**，到「一般 → 新手導覽」即可再次檢視。語言預設跟隨系統，支援繁體中文、簡體中文、英文、日文和韓文。
 
-**FileSkiff.exe 2.0.0-preview.158 的 SHA-256**
+**FileSkiff.exe 2.0.0-preview.159 的 SHA-256**
 
-`f05f5dc1a864b2c94caeedd831ac0249f38580f696e3f21dea829fb50bb645cd`
+`dc6d888c4374d8419b8f6d81d5b0b6496ee0565cdc419b55c6710947f6e7a8fb`
 
 ## 資料夾監看
 
@@ -421,7 +435,7 @@ fileskiff --query active --json
 請在 Windows x64 安裝 [Rust stable MSVC](https://rustup.rs/)、Visual Studio Build Tools 的「使用 C++ 的桌面開發」工作負載和 Windows SDK，然後在開發人員 PowerShell 執行以下命令。
 
 ```powershell
-git clone --branch v2.0.0-preview.158 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.159 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1

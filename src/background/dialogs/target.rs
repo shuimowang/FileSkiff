@@ -815,27 +815,36 @@ impl Target {
             return None;
         }
         let address_caption = self.breadcrumb().and_then(text);
-        let mut folder = address_caption.as_deref().and_then(folder_from_caption);
+        let folder = address_caption.as_deref().and_then(resolve_folder);
         let filter_caption = if self.filter != 0 {
-            Some(text(self.filter as HWND)?)
+            let combo = self.filter as HWND;
+            let caption = text(combo)?;
+            // IFileSaveDialog without SetFileTypes can still display an
+            // empty combo. An unselected or still loading list is different.
+            if caption.is_empty() && msg(combo, CB_GETCOUNT, 0, 0) == Some(0) {
+                None
+            } else {
+                Some(caption)
+            }
         } else {
             None
         };
         let mut filter = filter_caption.as_deref().and_then(parse_filter);
-        if self.kind == Kind::Open {
-            if folder.is_none() && address_caption.as_deref().is_some_and(desktop_caption) {
-                // FOLDERID_Desktop respects redirected locations; do not guess
-                // a path from USERPROFILE or treat arbitrary virtual views as Desktop.
-                folder = crate::files::user_desktop_path();
-            }
-            if filter.is_none()
-                && filter_caption.as_deref().is_some_and(|s| !unrestricted(s))
-                && self.application().as_deref().is_some_and(browser)
-            {
-                filter = filter_caption.as_deref().and_then(browser_images);
-            }
-        }
         let name = text(self.input as HWND)?;
+        if self.kind == Kind::Open
+            && filter.is_none()
+            && filter_caption.as_deref().is_some_and(|s| !unrestricted(s))
+            && self.application().as_deref().is_some_and(browser)
+        {
+            filter = filter_caption.as_deref().and_then(browser_images);
+        }
+        if self.kind == Kind::Save
+            && filter.is_none()
+            && let Some(caption) = filter_caption.as_deref()
+            && !unrestricted(caption)
+        {
+            filter = save_type(caption, &name);
+        }
         Some(Snapshot {
             target: self,
             text: name,
@@ -951,12 +960,89 @@ impl Target {
         Some(())
     }
 }
-fn desktop_caption(caption: &str) -> bool {
-    let label = caption
-        .split_once([':', '：'])
-        .map_or(caption, |(_, tail)| tail)
-        .trim();
-    matches!(label, "桌面" | "デスクトップ" | "바탕 화면") || label.eq_ignore_ascii_case("Desktop")
+// All three kinds of dialog can expose a known-folder display name
+// instead of a path. Resolve that folder only, respecting redirection.
+// Never guess virtual locations ("Home", "This PC", libraries, etc.).
+fn known_location(caption: &str) -> Option<windows_sys::core::GUID> {
+    use windows_sys::Win32::UI::Shell::*;
+    let label = if let Some((prefix, label)) = caption.trim().split_once([':', '：']) {
+        if !matches!(
+            prefix.trim().to_ascii_lowercase().as_str(),
+            "地址"
+                | "位址"
+                | "address"
+                | "アドレス"
+                | "주소"
+                | "adresse"
+                | "dirección"
+                | "endereço"
+                | "indirizzo"
+        ) {
+            return None;
+        }
+        label.trim()
+    } else {
+        caption.trim()
+    };
+    Some(match label.to_ascii_lowercase().as_str() {
+        "desktop" | "桌面" | "デスクトップ" | "바탕 화면" => FOLDERID_Desktop,
+        "downloads" | "下载" | "下載" | "ダウンロード" | "다운로드" => {
+            FOLDERID_Downloads
+        }
+        "documents" | "文档" | "文件" | "ドキュメント" | "문서" => FOLDERID_Documents,
+        "pictures" | "图片" | "圖片" | "ピクチャ" | "사진" => FOLDERID_Pictures,
+        "music" | "音乐" | "音樂" | "ミュージック" | "음악" => FOLDERID_Music,
+        "videos" | "视频" | "影片" | "ビデオ" | "동영상" => FOLDERID_Videos,
+        _ => return None,
+    })
+}
+
+fn resolve_folder(caption: &str) -> Option<String> {
+    folder_from_caption(caption).or_else(|| crate::files::known_folder(&known_location(caption)?))
+}
+
+// Some hosts only show a file type label. Accept a bare extension or
+// require the suggested suffix and a known type label to agree. Never
+// use an upload category to infer the format of a file being saved.
+fn save_type(caption: &str, name: &str) -> Option<String> {
+    let caption = caption.trim();
+    if caption.is_empty() || caption.contains(['*', '?', ';', '|', '/', '\\']) {
+        return None;
+    }
+    let raw = caption.strip_prefix('.').or_else(|| {
+        let (_, tail) = caption.rsplit_once(['(', '（'])?;
+        tail.strip_suffix([')', '）'])?.trim().strip_prefix('.')
+    });
+    if let Some(raw) = raw {
+        if raw.is_empty()
+            || !raw
+                .chars()
+                .all(|c| c.is_alphanumeric() || "_-.".contains(c))
+        {
+            return None;
+        }
+        return parse_filter(&format!("*.{raw}"));
+    }
+    let path = Path::new(name.trim_matches('"'));
+    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+    if ext.len() > 12 || !ext.bytes().all(|c| c.is_ascii_alphanumeric()) {
+        return None;
+    }
+    let label = caption.to_ascii_lowercase();
+    let matched = match label.as_str() {
+        "jpeg image" | "jpeg 图片" | "jpeg 图像" | "jpeg 影像" | "jpeg イメージ"
+        | "jpeg 이미지" => matches!(ext.as_str(), "jpg" | "jpeg" | "jfif"),
+        "png image" | "png 图片" | "png 图像" | "png 影像" | "png イメージ" | "png 이미지" => {
+            ext == "png"
+        }
+        "文本文件" | "文字檔案" | "text documents" | "text document" | "text files"
+        | "テキスト文書" | "텍스트 문서" => ext == "txt",
+        "pdf document" | "pdf 文档" | "pdf 文件" | "pdf 文書" | "pdf 문서" => ext == "pdf",
+        _ => [" file", " 文件", " 檔案", " ファイル", " 파일"]
+            .iter()
+            .any(|tail| label.strip_suffix(tail) == Some(ext.as_str())),
+    };
+    matched.then(|| format!("*.{ext}"))
 }
 
 // Chromium shortens the description for accept="image/*" even in the
@@ -1180,11 +1266,76 @@ mod tests {
         assert!(!accepts(22, 99, browser, "test.exe", "test.exe"));
     }
     #[test]
-    fn browser_desktop_and_image_aliases_are_narrow() {
-        assert!(super::desktop_caption("地址: 桌面"));
-        assert!(super::desktop_caption("Address: Desktop"));
-        assert!(!super::desktop_caption("地址: 此电脑"));
-        assert!(!super::desktop_caption("Desktop backups"));
+    fn known_folders_follow_windows_localized_and_redirected_names() {
+        use windows_sys::Win32::UI::Shell::{FOLDERID_Desktop, FOLDERID_Downloads};
+        for (key, aliases) in [
+            (
+                FOLDERID_Downloads,
+                &[
+                    "地址: Downloads",
+                    "Address: Downloads",
+                    "地址：下载",
+                    "位址：下載",
+                    "アドレス: ダウンロード",
+                    "주소: 다운로드",
+                ][..],
+            ),
+            (
+                FOLDERID_Desktop,
+                &[
+                    "地址: 桌面",
+                    "Address: Desktop",
+                    "デスクトップ",
+                    "바탕 화면",
+                ][..],
+            ),
+        ] {
+            let expected = crate::files::known_folder(&key);
+            for alias in aliases {
+                assert!(super::known_location(alias).is_some());
+                assert_eq!(super::resolve_folder(alias), expected);
+            }
+        }
+        for unknown in [
+            "地址: 此电脑",
+            "Desktop backups",
+            "地址: 快速访问",
+            "地址: 下载\\子目录",
+            "shell:Downloads",
+            "C:Downloads",
+            "地址: 图片库",
+            "Home",
+            "OneDrive",
+        ] {
+            assert_eq!(super::resolve_folder(unknown), None, "{unknown}");
+        }
+    }
+    #[test]
+    fn saving_prefers_exact_formats_and_does_not_infer_ambiguous_masks() {
+        for (caption, name, mask) in [
+            ("JPEG image", "Sample.JPG", "*.jpg"),
+            ("PNG 文件", "截图.png", "*.png"),
+            ("Word (.docx)", "文档", "*.docx"),
+            (".tar.gz", "package", "*.tar.gz"),
+            ("文本文件", "稿件.txt", "*.txt"),
+            ("PDF document", r"C:\x\Doc.pdf", "*.pdf"),
+        ] {
+            assert_eq!(super::save_type(caption, name).as_deref(), Some(mask));
+        }
+        for (caption, name) in [
+            ("JPEG image", "wrong.png"),
+            ("图片文件", "image.jpg"),
+            ("Files (draft?.zip)", "a.zip"),
+            ("data (*.bad;*.txt)", "a.txt"),
+            ("Text document", "pic.png"),
+            ("Invalid (.zip,.exe)", "a.zip"),
+            ("", "a.gif"),
+        ] {
+            assert!(super::save_type(caption, name).is_none(), "{caption}");
+        }
+    }
+    #[test]
+    fn browser_image_aliases_are_narrow() {
         let label = "图片文件 (*.tif;*.jfif;*.pjp;*.apng;*.xbm;*.jxl;*.jpe;*.jpeg;*.heif;*.ico;*.tiff;*.webp;*.svgz;*.jpg;*.heic...)";
         assert!(super::browser_images(label).unwrap().contains("*.png"));
         assert_eq!(
@@ -1194,6 +1345,43 @@ mod tests {
         assert!(super::browser_images(&label.replace("图片文件", "自定义文件")).is_none());
         assert!(super::browser_images(&label.replace("*.tif;", "*.pdf;")).is_none());
         assert!(super::browser_images("图片文件 (*.jpeg;*.jpg)").is_none());
+    }
+    #[test]
+    fn prefill_can_settle_once_without_accepting_a_later_user_change() {
+        use super::super::AutoGate;
+        use std::time::{Duration, Instant};
+        let mut empty = super::Snapshot {
+            target: super::Target {
+                hwnd: 1,
+                pid: 2,
+                tid: 3,
+                created: 4,
+                owner: 5,
+                ok: 6,
+                cancel: 7,
+                input: 8,
+                address: 9,
+                filter: 10,
+                kind: Kind::Save,
+            },
+            folder: Some(r"C:\Samples".to_owned()),
+            text: String::new(),
+            filter: Some("*.png".into()),
+            address_caption: None,
+            filter_caption: Some("PNG (*.png)".into()),
+        };
+        let now = Instant::now();
+        let mut gate = AutoGate::default();
+        assert!(!gate.observe_with_input(&empty, now, Some(10)));
+        empty.text = "suggested.png".into();
+        assert!(!gate.observe_with_input(&empty, now + Duration::from_millis(1), Some(10)));
+        assert!(gate.observe_with_input(&empty, now + Duration::from_millis(33), Some(10)));
+        let mut edited = AutoGate::default();
+        empty.text.clear();
+        assert!(!edited.observe_with_input(&empty, now, Some(10)));
+        empty.text = "edited.png".into();
+        assert!(!edited.observe_with_input(&empty, now + Duration::from_millis(2), Some(11)));
+        assert!(edited.handled(empty.target));
     }
     #[test]
     fn conservative_filter_extraction() {

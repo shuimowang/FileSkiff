@@ -139,7 +139,7 @@ pub(super) fn receive(
 ) -> Option<Decision> {
     if let Some(one) = decision(code, bytes, before.target.kind) {
         if let Decision::Choose(path) = &one
-            && before.target.kind == Kind::Open
+            && matches!(before.target.kind, Kind::Open | Kind::Save)
         {
             let paths = [crate::picker::absolute(path).ok()?];
             crate::picker::dialog_filenames(&paths).ok()?;

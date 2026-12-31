@@ -2,11 +2,27 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[下载 FileSkiff.exe · Windows x64 · 30.13 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.158/FileSkiff.exe) · [2.0.0-preview.158 发布说明](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.158) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.158/SHA256SUMS.txt)
+[下载 FileSkiff.exe · Windows x64 · 30.14 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.159/FileSkiff.exe) · [2.0.0-preview.159 发布说明](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.159) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.159/SHA256SUMS.txt)
 
 青屿把文件搜索、预览和整理放在同一个 Windows 窗口里。按 **Ctrl+F** 找文件，按 **空格** 看内容，用 **F3** 打开暂存栏，拖入散落在不同目录的项目，最后选好目标文件夹再一起复制。
 
-## 本次更新 · 2.0.0-preview.158
+## 本次更新 · 2.0.0-preview.159
+
+### 在 Chrome 和 Edge 中右键保存图片
+
+按 **F10** 打开「设置 → 系统集成」，开启「用青屿选择文件」和「自动用青屿选择」。在 Chrome 或 Edge 中右键图片，选择「图片另存为」。即使标准 Windows 保存窗口的地址栏只显示 `Downloads`，青屿也能找到实际的下载目录。换到其他文件夹时，浏览器建议的文件名和图片格式会保留。
+
+![青屿「另存为」窗口中填入了春日海报.png，文件名下方显示完整保存路径](docs/screenshots/zh-save-as-159.png)
+
+*图为通过 `--save-file` 独立打开的简体中文「另存为」窗口。输入新名称即可替换选中的「春日海报」，保留 `.png` 后缀。*
+
+- **常用位置**　「打开文件」「选择文件夹」和「另存为」都能识别下载、桌面、文档、图片、音乐和视频的显示名称。若你已重定向这些文件夹，青屿会使用 Windows 返回的实际位置。
+- **文件类型**　如果原应用没有指定保存类型，青屿也不限制格式。只有能确定类型时才会补全扩展名。若无法确认位置或判断已有的格式限制，仍使用原窗口。
+- **取消和覆盖**　原应用负责写入文件，Windows 或原应用会提示你确认覆盖。取消保存或拒绝覆盖，同名文件会保持原样。
+
+升级后，主窗口会提示一次更新内容。以后可在「设置 → 关于」里点「看改了什么」。
+
+## 桌面组件与文件夹监控 · 2.0.0-preview.158
 
 ### 桌面新增监控动态、暂存、时钟和倒计时
 
@@ -33,16 +49,14 @@
 
 主窗口保留本次运行的最近 **500 条**记录。清空记录后，桌面会同步清空。移除组件会保留规则。若在主窗口删除规则，即使为同一目录新建了规则，也要在组件中重新选择。
 
+## 文件选择与首次设置
+
 ### 在 Edge、Chrome 和支持的 Windows 应用中跨目录多选
 
 在「设置 → 系统集成」开启「用青屿选择文件」。当原应用使用标准 Windows「打开」窗口，且青屿能确认窗口来源且该窗口允许多选时，就可以从多个目录一次选取文件。单选网页、另存为和目录选择仍按原来的方式工作。自绘窗口和以管理员身份运行的应用可能不适用。
 
 - 由应用唤起时，选择器在该应用窗口的可见区域内居中。独立打开文件、另存为或选择文件夹时，窗口在当前显示器的工作区居中。
 - 若选择器没有响应，右键青屿托盘图标，选择「恢复系统文件窗口」。此选项只在接管期间出现，会放弃尚未提交的清单并显示原窗口，不会替你确认或取消。
-
-升级后，主窗口会提示一次更新内容。以后可在「设置 → 关于」里点「看改了什么」。
-
-## 文件选择与首次设置
 
 ### 文件列表靠左，固定文件夹靠右
 
@@ -238,9 +252,9 @@
 2. 此预览版未签名，Windows 可能提示「未知发布者」。可用 PowerShell 运行 `Get-FileHash .\FileSkiff.exe -Algorithm SHA256`，与下方校验值核对。
 3. 首次启动时可选择需要的集成功能，也可以跳过。以后按 **F10**，进入「常规 → 新手向导」即可重新查看。语言默认跟随系统，支持简体中文、繁体中文、英语、日语和韩语。
 
-**2.0.0-preview.158 · SHA-256**
+**2.0.0-preview.159 · SHA-256**
 
-`f05f5dc1a864b2c94caeedd831ac0249f38580f696e3f21dea829fb50bb645cd`
+`dc6d888c4374d8419b8f6d81d5b0b6496ee0565cdc419b55c6710947f6e7a8fb`
 
 ## 文件夹监控
 
@@ -421,7 +435,7 @@ fileskiff --query active --json
 在 Windows x64 安装 [Rust stable MSVC](https://rustup.rs/)、Visual Studio Build Tools 的「使用 C++ 的桌面开发」工作负载及 Windows SDK，在开发者 PowerShell 中运行以下命令。
 
 ```powershell
-git clone --branch v2.0.0-preview.158 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.159 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1

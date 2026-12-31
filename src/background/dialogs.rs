@@ -177,6 +177,7 @@ struct AutoGate {
     seen: Vec<Target>,
     candidate: Option<(Snapshot, Instant)>,
     warming: Option<(Target, Instant, Option<String>)>,
+    empty_save_input: Option<u32>,
 }
 
 impl AutoGate {
@@ -187,6 +188,7 @@ impl AutoGate {
     fn consume(&mut self, target: Target) {
         self.candidate = None;
         self.warming = None;
+        self.empty_save_input = None;
         if !self.handled(target) {
             self.seen.retain(|t| t.exists());
             self.seen.push(target);
@@ -203,9 +205,17 @@ impl AutoGate {
         }
     }
 
-    // A browser may populate its address and filter after showing the edit.
-    // Never mark a blank first frame as handled. Once there is a usable
-    // snapshot, changes are user input and the normal strict checks win.
+    // The shell may populate a Save As name after the address and type.
+    // Allow only the initial blank-to-filled transition, and only if the
+    // input timestamp has not advanced. Never take over after a user edit.
+    fn host_prefill(&self, old: &str, current: &Snapshot, input: Option<u32>) -> bool {
+        current.target.kind == Kind::Save
+            && old.is_empty()
+            && !current.text.is_empty()
+            && self.empty_save_input.is_some()
+            && self.empty_save_input == input
+    }
+
     fn ready(&mut self, target: Target, snapshot: Option<&Snapshot>, at: Instant) -> bool {
         if self.handled(target) {
             return false;
@@ -217,10 +227,9 @@ impl AutoGate {
         }
         if let Some((_, started, text)) = self.warming.as_ref()
             && (at.saturating_duration_since(*started) >= Duration::from_millis(320)
-                || text
-                    .as_ref()
-                    .zip(snapshot)
-                    .is_some_and(|(s, cur)| s != &cur.text))
+                || text.as_ref().zip(snapshot).is_some_and(|(s, cur)| {
+                    s != &cur.text && !self.host_prefill(s, cur, focus::last_input())
+                }))
         {
             self.consume(target);
             return false;
@@ -237,6 +246,12 @@ impl AutoGate {
             let (_, _, text) = self.warming.get_or_insert((target, at, None));
             if text.is_none() {
                 *text = snapshot.map(|s| s.text.clone());
+                if target.kind == Kind::Save && text.as_deref() == Some("") {
+                    self.empty_save_input = focus::last_input();
+                }
+            } else if text.as_deref() == Some("") && snapshot.is_some_and(|s| !s.text.is_empty()) {
+                *text = snapshot.map(|s| s.text.clone());
+                self.empty_save_input = None;
             }
         }
         false
@@ -270,16 +285,37 @@ impl AutoGate {
     }
 
     fn observe(&mut self, now: &Snapshot, at: Instant) -> bool {
+        let input = if now.target.kind == Kind::Save {
+            focus::last_input()
+        } else {
+            None
+        };
+        self.observe_with_input(now, at, input)
+    }
+
+    fn observe_with_input(&mut self, now: &Snapshot, at: Instant, input: Option<u32>) -> bool {
         if self.handled(now.target) {
             return false;
         }
         let Some((first, since)) = self.candidate.as_ref() else {
+            if now.target.kind == Kind::Save && now.text.is_empty() {
+                self.empty_save_input = input;
+            }
             self.candidate = Some((now.clone(), at));
             return false;
         };
         if !first.target.same_dialog(now.target) {
             self.interrupt();
             self.candidate = Some((now.clone(), at));
+            return false;
+        }
+        if self.host_prefill(&first.text, now, input)
+            && first.target == now.target
+            && first.folder == now.folder
+            && first.filter == now.filter
+        {
+            self.candidate = Some((now.clone(), at));
+            self.empty_save_input = None;
             return false;
         }
         // Don't pull focus away after typing, navigation or changing a filter.

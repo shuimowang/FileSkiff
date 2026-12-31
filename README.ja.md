@@ -2,11 +2,27 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[FileSkiff.exe をダウンロード · Windows x64 · 30.13 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.158/FileSkiff.exe) · [2.0.0-preview.158 リリースノート](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.158) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.158/SHA256SUMS.txt)
+[FileSkiff.exe をダウンロード · Windows x64 · 30.14 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.159/FileSkiff.exe) · [2.0.0-preview.159 リリースノート](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.159) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.159/SHA256SUMS.txt)
 
 FileSkiff は Rust と GPUI で開発した Windows 向けファイルマネージャーです。**Ctrl+F** でファイルを探し、**スペースキー** で中身を確認できます。別々のフォルダーからファイルを集めるときは、**F3** で開く一時リストにドラッグしておき、保存先を決めてからまとめてコピーできます。
 
-## 2.0.0-preview.158 の主な変更
+## 2.0.0-preview.159 の主な変更
+
+### Chrome や Edge で画像を右クリックして保存
+
+**F10** で「設定 → システム連携」を開き、「FileSkiff で選択」と「FileSkiff の選択画面を自動で開く」をオンにします。Chrome や Edge で画像を右クリックし、「名前を付けて画像を保存」を選びます。Windows 標準の保存ダイアログのアドレスバーに `Downloads` としか表示されない場合も、FileSkiff でダウンロードフォルダーを開けるようになりました。保存先を変えても、ブラウザーが提案したファイル名と画像形式はそのままです。
+
+![FileSkiff の「名前を付けて保存」でファイル名欄に春日海报.png、その下に保存先のフルパスを表示](docs/screenshots/zh-save-as-159.png)
+
+*簡体字中国語の環境で `--save-file` を使い、「名前を付けて保存」を単独で開いた画面です。新しい名前を入力すると、選択中の「春日海报」だけが置き換わり、拡張子 `.png` は残ります。*
+
+- **よく使うフォルダー**　「開く」「フォルダーの選択」「名前を付けて保存」で、ダウンロード、デスクトップ、ドキュメント、ピクチャ、ミュージック、ビデオの表示名を認識します。フォルダーを別の場所にリダイレクトしている場合も、Windows に問い合わせて実際の場所を開きます。
+- **ファイルの種類**　元のアプリが種類を指定していない場合、保存形式に制限はありません。種類を特定できる場合に限り、拡張子を補います。場所や形式の制限を確認できないときは、元のダイアログを使います。
+- **キャンセルと上書き**　ファイルの書き込みは元のアプリが行います。上書きの確認は Windows または元のアプリが行います。保存をキャンセルした場合や上書きを断った場合、同名のファイルは変更されません。
+
+アップデート後、メインウィンドウに一度だけお知らせが表示されます。後から「設定 → バージョン情報 → 更新内容を見る」で確認できます。
+
+## デスクトップウィジェットとフォルダー監視 · 2.0.0-preview.158
 
 ### デスクトップに 4 種類のウィジェットを追加
 
@@ -33,16 +49,14 @@ FileSkiff は Rust と GPUI で開発した Windows 向けファイルマネー�
 
 メインウィンドウには起動してからの履歴が**直近 500 件**まで残ります。履歴を消去するとデスクトップからも消えます。ウィジェットを削除してもルールは残ります。ルールを削除し、同じフォルダーに新しいルールを作成した場合は、ウィジェットで選び直してください。
 
+## ファイル選択と初期設定
+
 ### Edge、Chrome、対応する Windows アプリで複数のフォルダーから選択
 
 「設定 → システム連携 → FileSkiff で選択」をオンにします。Windows 標準の「開く」ダイアログで、呼び出し元と複数選択への対応を確認できた場合に、別々のフォルダーからファイルをまとめて選べます。単一選択のページや「名前を付けて保存」「フォルダーの選択」の動作は変わりません。独自のダイアログや管理者権限で実行中のアプリでは使えない場合があります。
 
 - アプリから呼び出すと、選択画面は呼び出し元のウィンドウのうち、画面に見えている範囲の中央に開きます。「開く」「名前を付けて保存」「フォルダーの選択」を単独で起動した場合は、現在のディスプレイの作業領域の中央に開きます。
 - 選択画面が応答しない場合は、通知領域の FileSkiff アイコンを右クリックし、「システムのファイルダイアログに戻す」を選びます。FileSkiff が元のダイアログに代わって表示されている間だけ使えます。未確定のリストを破棄して元の画面に戻り、確定やキャンセルは行いません。
-
-アップデート後、メインウィンドウに一度だけお知らせが表示されます。後から「設定 → バージョン情報 → 更新内容を見る」で確認できます。
-
-## ファイル選択と初期設定
 
 ### ファイル一覧は左、クイック アクセスは右に
 
@@ -238,9 +252,9 @@ FileSkiff の終了後もこの設定は有効です。元の動作に戻すに�
 2. このプレビュー版は**未署名**です。Windows で発行元が不明と表示されることがあります。PowerShell で `Get-FileHash .\FileSkiff.exe -Algorithm SHA256` を実行し、次のハッシュ値と照合できます。
 3. 初回起動時に連携機能を選ぶか、設定をスキップします。後から **F10** を押し、「全般 → セットアップガイド」で見直せます。表示言語は既定でシステムに従い、日本語、英語、簡体字中国語、繁体字中国語、韓国語に対応しています。
 
-**FileSkiff.exe 2.0.0-preview.158 の SHA-256**
+**FileSkiff.exe 2.0.0-preview.159 の SHA-256**
 
-`f05f5dc1a864b2c94caeedd831ac0249f38580f696e3f21dea829fb50bb645cd`
+`dc6d888c4374d8419b8f6d81d5b0b6496ee0565cdc419b55c6710947f6e7a8fb`
 
 ## フォルダー監視
 
@@ -421,7 +435,7 @@ fileskiff --query active --json
 Windows x64 に [Rust stable MSVC](https://rustup.rs/)、Visual Studio Build Tools の「C++ によるデスクトップ開発」ワークロードと Windows SDK をインストールし、開発者用 PowerShell で次のコマンドを実行してください。
 
 ```powershell
-git clone --branch v2.0.0-preview.158 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.159 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1

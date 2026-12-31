@@ -17,7 +17,7 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub(super) fn available() -> bool {
     // A later build without notes should never describe an earlier release.
-    VERSION == "2.0.0-preview.158"
+    VERSION == "2.0.0-preview.159"
 }
 
 pub(super) fn label() -> &'static str {
@@ -27,24 +27,24 @@ pub(super) fn label() -> &'static str {
 pub(super) fn details(p: Palette) -> Div {
     let items = [
         (
-            "\u{e9d9}",
+            "\u{e74e}",
             t(
-                "桌面「监控动态」与「文件夹监控」共用规则和变化记录，清空记录后两边同时更新。",
-                "Folder activity now shares rules and history with Folder monitor. Clearing history updates both views.",
+                "Chrome 和 Edge 的「图片另存为」现在能从下载目录直接进入青屿。",
+                "Save image as in Chrome and Edge now opens FileSkiff when starting in Downloads.",
             ),
         ),
         (
             "\u{e8b7}",
             t(
-                "点击组件中的目录切换规则。选择新文件夹会创建静默监控，可在主窗口编辑。",
-                "Click the folder name to switch rules. New folders get a silent rule you can edit in the main window.",
+                "打开文件、选择文件夹和另存为都能识别桌面、下载、文档和图片等常用位置。",
+                "Open, Select Folder and Save As recognize Desktop, Downloads, Documents, Pictures and other common locations.",
             ),
         ),
         (
-            "\u{e769}",
+            "\u{e73e}",
             t(
-                "选定一条规则后，可右键暂停或恢复监控。移除组件会保留规则。",
-                "Right-click a selected rule to pause or resume monitoring. Removing the widget keeps the rule.",
+                "保存时保留原应用建议的文件名和格式，重名覆盖仍由原应用确认。",
+                "The picker keeps the suggested name and file type. The original app handles overwrite confirmation.",
             ),
         ),
     ];
