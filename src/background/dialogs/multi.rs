@@ -9,7 +9,9 @@ use windows::Win32::{
         CoUninitialize,
     },
     UI::Accessibility::{
-        CUIAutomation8, IUIAutomation2, IUIAutomationSelectionPattern, UIA_ListControlTypeId,
+        CUIAutomation8, IUIAutomation2, IUIAutomationSelectionPattern, TreeScope_Element,
+        UIA_ClassNamePropertyId, UIA_ControlTypePropertyId, UIA_FrameworkIdPropertyId,
+        UIA_ListControlTypeId, UIA_ProcessIdPropertyId, UIA_SelectionCanSelectMultiplePropertyId,
         UIA_SelectionPatternId,
     },
 };
@@ -34,17 +36,31 @@ fn query(list: isize, pid: u32) -> windows::core::Result<bool> {
         let client: IUIAutomation2 = CoCreateInstance(&CUIAutomation8, None, CLSCTX_INPROC_SERVER)?;
         client.SetConnectionTimeout(320)?;
         client.SetTransactionTimeout(320)?;
-        let element = client.ElementFromHandle(WindowHandle(list as HWND))?;
-        if element.CurrentProcessId()? as u32 != pid
-            || element.CurrentControlType()? != UIA_ListControlTypeId
-            || element.CurrentClassName()? != "UIItemsView"
-            || element.CurrentFrameworkId()? != "DirectUI"
+        // Fetch only this list's identity and mode in one provider call.
+        // Never enumerate file items or persist UIA objects across dialogs.
+        let cache = client.CreateCacheRequest()?;
+        cache.SetTreeScope(TreeScope_Element)?;
+        for id in [
+            UIA_ProcessIdPropertyId,
+            UIA_ControlTypePropertyId,
+            UIA_ClassNamePropertyId,
+            UIA_FrameworkIdPropertyId,
+            UIA_SelectionCanSelectMultiplePropertyId,
+        ] {
+            cache.AddProperty(id)?;
+        }
+        cache.AddPattern(UIA_SelectionPatternId)?;
+        let element = client.ElementFromHandleBuildCache(WindowHandle(list as HWND), &cache)?;
+        if element.CachedProcessId()? as u32 != pid
+            || element.CachedControlType()? != UIA_ListControlTypeId
+            || element.CachedClassName()? != "UIItemsView"
+            || element.CachedFrameworkId()? != "DirectUI"
         {
             return Ok(false);
         }
         let pattern: IUIAutomationSelectionPattern =
-            element.GetCurrentPatternAs(UIA_SelectionPatternId)?;
-        Ok(pattern.CurrentCanSelectMultiple()?.as_bool())
+            element.GetCachedPatternAs(UIA_SelectionPatternId)?;
+        Ok(pattern.CachedCanSelectMultiple()?.as_bool())
     }
 }
 
@@ -56,8 +72,17 @@ pub(super) struct Grant {
     list: isize,
     pid: u32,
 }
-impl Grant {
-    pub(super) fn probe(target: Target, owner: Option<Identity>) -> Option<Self> {
+/// Query UIA during the stable-snapshot interval, not after it. Pending
+/// grants are tied to the exact target and owner, never the filename.
+pub(super) struct Probe {
+    pub target: Target,
+    owner: Identity,
+    deadline: Instant,
+    result: mpsc::Receiver<Option<(isize, u32)>>,
+}
+
+impl Probe {
+    pub fn begin(target: Target, owner: Option<Identity>) -> Option<Self> {
         let owner = owner?;
         target.multi_owner(owner)?;
         // The UIA provider lives outside FileSkiff. A slow provider must
@@ -94,11 +119,32 @@ impl Grant {
                 }
             })
             .ok()?;
-        let (list, pid) = recv.recv_timeout(Duration::from_millis(600)).ok()??;
-        if target.shell_items(owner) != Some((list, pid)) {
+        Some(Self {
+            target,
+            owner,
+            result: recv,
+            deadline: Instant::now() + Duration::from_millis(600),
+        })
+    }
+    pub fn finish(self, target: Target, owner: Option<Identity>) -> Option<Grant> {
+        if self.target != target || Some(self.owner) != owner {
             return None;
         }
-        Some(Self { owner, list, pid })
+        let (list, pid) = self
+            .result
+            .recv_timeout(self.deadline.saturating_duration_since(Instant::now()))
+            .ok()??;
+        let grant = Grant {
+            owner: self.owner,
+            list,
+            pid,
+        };
+        grant.current(target).then_some(grant)
+    }
+}
+impl Grant {
+    pub(super) fn probe(target: Target, owner: Option<Identity>) -> Option<Self> {
+        Probe::begin(target, owner)?.finish(target, owner)
     }
     pub(super) fn current(self, target: Target) -> bool {
         target.shell_items(self.owner) == Some((self.list, self.pid))

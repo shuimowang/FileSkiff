@@ -460,7 +460,9 @@ pub(crate) fn preferences(storage: &Path, args: &Value) -> Result<Value> {
                         crate::widget_shortcut::parse(raw)?;
                         patch["layout"][key] = raw.into();
                     }
-                    "desktopSize" | "hideOnDoubleClick" => patch["layout"][key] = value.clone(),
+                    "desktopSize" | "hideOnDoubleClick" | "wallpaperInput" => {
+                        patch["layout"][key] = value.clone()
+                    }
                     _ => return Err(invalid()),
                 }
             }
@@ -474,6 +476,7 @@ pub(crate) fn preferences(storage: &Path, args: &Value) -> Result<Value> {
         "desktopSize": layout.get("desktopSize").and_then(Value::as_str).unwrap_or("medium"),
         "hidden": desktop.desktop.hidden,
         "hideOnDoubleClick": layout.get("hideOnDoubleClick").and_then(Value::as_bool).unwrap_or(true),
+        "wallpaperInput":layout.get("wallpaperInput").and_then(Value::as_bool).unwrap_or(true),
         "windowCount": layout.get("windows").and_then(Value::as_array).map_or(0, Vec::len),
     });
     if let Some(key) = layout.get("widgetShortcut").and_then(Value::as_str) {

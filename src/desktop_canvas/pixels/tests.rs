@@ -30,6 +30,13 @@ fn clear_pixels_remain_clickable_and_alpha_blending_is_premultiplied() {
     let mut dst = [0; 4];
     frame.render(&mut dst, 4, Box2::screen(4, 1));
     assert_eq!(dst, [0xff7f0080, CLEAR, 0x80000080, CLEAR]);
+    frame.render_wallpaper(&mut dst, 4, Box2::screen(4, 1));
+    assert_eq!(dst, [0xff7f0080, CLEAR, 0x80000080, 0]);
+    let empty = Frame::default();
+    empty.render_wallpaper(&mut dst, 4, Box2::screen(2, 1));
+    assert_eq!(dst, [0, 0, 0x80000080, 0]);
+    frame.render_on(&mut dst, 4, Box2::screen(4, 1), 0);
+    assert_eq!(dst, [0xff7f0080, 0, 0x80000080, 0]);
 }
 
 #[test]

@@ -55,6 +55,7 @@ pub(crate) fn browser_title(path: &str) -> String {
 
 const MODULE: *const u16 = w!("FileSkiff.Module.1");
 const CANVAS: *const u16 = w!("FileSkiff.Module.Desktop.1");
+const PICKER: *const u16 = w!("FileSkiff.Module.Picker.1");
 static SCOPE: AtomicUsize = AtomicUsize::new(0);
 
 fn scope(storage: &Path) -> usize {
@@ -94,6 +95,35 @@ pub(crate) fn surface(host: HWND, child: Option<HWND>) {
     }
 }
 
+// A picker has no visible HWND between requests. Include just the process
+// owned by this resident, not arbitrary programs opened by the user. The
+// normal snapshot path checks that each PID is a peer before counting it.
+pub(crate) struct PickerRegistration {
+    host: isize,
+    child: u32,
+}
+impl PickerRegistration {
+    pub(crate) fn attach(host: isize, child: u32) -> Self {
+        unsafe {
+            if pid(host as HWND) == Some(std::process::id()) {
+                SetPropW(host as HWND, PICKER, child as usize as _);
+            }
+        }
+        Self { host, child }
+    }
+}
+impl Drop for PickerRegistration {
+    fn drop(&mut self) {
+        let h = self.host as HWND;
+        unsafe {
+            if pid(h) == Some(std::process::id())
+                && GetPropW(h, PICKER) as usize == self.child as usize
+            {
+                RemovePropW(h, PICKER);
+            }
+        }
+    }
+}
 pub(crate) fn desktop_window(host: HWND, storage: &Path) -> Option<HWND> {
     let id = scope(storage);
     unsafe {
@@ -185,6 +215,10 @@ unsafe extern "system" fn collect(h: HWND, param: LPARAM) -> i32 {
         state.entries.push((role, id));
     }
     if role == Role::Service {
+        let renderer = unsafe { GetPropW(h, PICKER) } as usize;
+        if renderer > 0 && renderer <= u32::MAX as usize {
+            state.entries.push((Role::Service, renderer as u32));
+        }
         let child = unsafe { GetPropW(h, CANVAS) };
         if !child.is_null()
             && unsafe { GetPropW(child, MODULE) } as usize == (state.scope | Role::Desktop as usize)
@@ -196,7 +230,7 @@ unsafe extern "system" fn collect(h: HWND, param: LPARAM) -> i32 {
     1
 }
 
-fn private_bytes(pid: u32) -> Option<u64> {
+pub(crate) fn private_bytes(pid: u32) -> Option<u64> {
     // Use the same resident-private metric as Windows' process memory column.
     // Neither PrivateUsage (commit) nor WorkingSetSize (includes shared pages)
     // is a substitute if an older system cannot return EX2.

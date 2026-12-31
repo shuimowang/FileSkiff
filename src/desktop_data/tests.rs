@@ -215,19 +215,19 @@ fn settings_defaults_are_read_only_and_scoped() {
     let other = Fixture::new();
     let status = json!({"action":"status"});
     let defaults = json!({"revision":0,"desktopSize":"medium","hidden":false,
-        "hideOnDoubleClick":true,"windowCount":0});
+        "wallpaperInput":true,"hideOnDoubleClick":true,"windowCount":0});
     assert_eq!(preferences(&f.profile, &status).unwrap(), defaults);
     assert!(!f.file().exists());
     let saved = preferences(
         &f.profile,
         &json!({"action":"set","revision":0,
-        "desktopSize":"large","hidden":true,"hideOnDoubleClick":false}),
+        "desktopSize":"large","hidden":true,"wallpaperInput":false,"hideOnDoubleClick":false}),
     )
     .unwrap();
     assert_eq!(
         saved,
         json!({"revision":1,"desktopSize":"large","hidden":true,
-        "hideOnDoubleClick":false,"windowCount":0})
+        "wallpaperInput":false,"hideOnDoubleClick":false,"windowCount":0})
     );
     assert_eq!(preferences(&f.profile, &status).unwrap(), saved);
     assert_eq!(preferences(&other.profile, &status).unwrap(), defaults);
@@ -236,6 +236,7 @@ fn settings_defaults_are_read_only_and_scoped() {
     assert_eq!(surface["hidden"], true);
     assert_eq!(surface["layout"]["desktopSize"], "large");
     assert_eq!(surface["layout"]["hideOnDoubleClick"], false);
+    assert_eq!(surface["layout"]["wallpaperInput"], false);
 }
 
 #[test]
@@ -265,7 +266,7 @@ fn settings_preserve_mapped_windows_and_reject_stale_writes_from_either_side() {
     assert_eq!(
         updated,
         json!({"revision":3,"desktopSize":"small","hidden":true,
-        "hideOnDoubleClick":true,"windowCount":1})
+        "wallpaperInput":true,"hideOnDoubleClick":true,"windowCount":1})
     );
     assert!(
         request(
@@ -353,6 +354,7 @@ fn settings_reject_invalid_fields_or_another_installation() {
         json!({"action":"set","revision":0}),
         json!({"action":"set","revision":0,"hidden":null}),
         json!({"action":"set","revision":0,"hideOnDoubleClick":"false"}),
+        json!({"action":"set","revision":0,"wallpaperInput":"true"}),
         json!({"action":"set","revision":0,"desktopSize":"tiny"}),
         json!({"action":"set","revision":0,"windows":[],"hidden":true}),
         json!({"action":"save","revision":0,"layout":{}}),

@@ -325,9 +325,12 @@ impl Browser {
                 }
             }
             "f12" if self.session.recipient.is_some() => {
-                if !e.is_held && !self.saving && !picker::dismissing() && !self.picker_composing(cx)
+                if !e.is_held
+                    && !self.saving
+                    && !self.session.picker().closing()
+                    && !self.picker_composing(cx)
                 {
-                    picker::return_native();
+                    self.session.picker().return_to_system();
                 }
             }
             "f11" if self.session.recipient.is_some() => {
@@ -361,7 +364,7 @@ impl Browser {
             || self.address.checking()
             || self.creating
             || self.overwrite.is_some()
-            || picker::dismissing()
+            || self.session.picker().closing()
         {
             return None;
         }
@@ -412,7 +415,9 @@ impl Browser {
 
     pub(super) fn handoff_here(&self, cx: &App) {
         if let Some((folder, name)) = self.handoff_target(cx) {
-            picker::continue_native(&folder, name.as_deref());
+            self.session
+                .picker()
+                .continue_here(&folder, name.as_deref());
         }
     }
 }

@@ -50,7 +50,7 @@ impl Browser {
                             && !s.creating
                             && s.overwrite.is_none()
                             && !s.address.checking()
-                            && !picker::dismissing()
+                            && !s.session.picker().closing()
                         {
                             s.load_known(folder.clone(), Vec::new(), 0, w, cx);
                         }

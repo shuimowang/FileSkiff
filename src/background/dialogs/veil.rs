@@ -53,6 +53,24 @@ impl Guard {
             identity.exists() && super::target::foreground_dialog(identity.window())
         })
     }
+    // The owner is still foreground while Chromium builds Save As. The
+    // only action permitted here is masking a verified, hidden file dialog.
+    // Losing either identity or encountering another foreground wins.
+    pub(super) fn begin_hidden(identity: Identity, owner: Identity) -> Option<Self> {
+        let h = identity.window();
+        if unsafe { IsWindowVisible(h) != 0 } {
+            return None;
+        }
+        Self::mask(identity, std::process::id(), || unsafe {
+            let front = GetForegroundWindow();
+            identity.exists()
+                && owner.exists()
+                && GetWindow(h, GW_OWNER) == owner.window()
+                && windows_sys::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled(owner.window())
+                    == 0
+                && (front == h || (front == owner.window() && IsWindowVisible(h) == 0))
+        })
+    }
     pub(super) fn window(&self) -> HWND {
         self.target.window()
     }
@@ -139,6 +157,9 @@ impl Guard {
     }
 }
 
+pub(crate) fn waiting(h: HWND) -> bool {
+    belongs_to(h, std::process::id()) && transparent(h) && unsafe { GetPropW(h, READY).is_null() }
+}
 pub(super) fn presented(h: HWND) -> bool {
     let pid = std::process::id();
     belongs_to(h, pid)
@@ -195,8 +216,8 @@ impl Drop for Guard {
 
 // The child also has a lifetime pipe. If the supervisor terminates without
 // running Drop, release only the dialog tagged with this child's process ID.
-pub(crate) fn restore_on_disconnect() {
-    if let Ok(origin) = std::env::var("FILESKIFF_DIALOG_ORIGIN")
+pub(crate) fn restore_on_disconnect(origin: Option<&str>) {
+    if let Some(origin) = origin
         && let Some((handle, _)) = origin.split_once(':')
         && let Ok(raw) = handle.parse::<isize>()
     {

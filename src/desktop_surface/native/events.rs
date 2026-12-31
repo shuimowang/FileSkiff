@@ -949,7 +949,18 @@ impl Scene {
             self.rearm_fold()
         }
         self.mouse = (x, y);
-        let hit = if self.hidden() { None } else { self.hit(x, y) };
+        // A blank gesture was classified while the pointer was over
+        // Explorer. It must not turn into a click on an icon newly moved
+        // under that position, or finish an unrelated file operation.
+        let blank = flags & crate::desktop_canvas::FROM_BLANK != 0;
+        if blank && (self.foreign || self.pressed.as_ref().is_some_and(|p| p.hit.is_some())) {
+            return;
+        }
+        let hit = if self.hidden() || blank {
+            None
+        } else {
+            self.hit(x, y)
+        };
         let win = hit.as_ref().map_or("", Hit::window).to_string();
         if matches!(
             msg,

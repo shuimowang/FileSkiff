@@ -4,12 +4,12 @@
 use super::{Kind, Snapshot, target::Identity};
 use std::{
     path::Path,
-    process::Command,
     sync::{Arc, Mutex},
 };
 
 const LIMIT: usize = 16;
 const PLACES: usize = 3;
+#[cfg(test)]
 const ENV: &str = "FILESKIFF_DIALOG_SAVE_PLACES";
 
 #[derive(Clone, PartialEq, Eq)]
@@ -87,7 +87,15 @@ impl Request {
             history: RECENT.with(Arc::clone),
         })
     }
-    pub(super) fn prepare(request: Option<&Self>, cmd: &mut Command) {
+    pub(super) fn dirs(&self) -> Vec<String> {
+        self.history
+            .lock()
+            .ok()
+            .map(|h| h.get(&self.key).to_vec())
+            .unwrap_or_default()
+    }
+    #[cfg(test)]
+    pub(super) fn prepare(request: Option<&Self>, cmd: &mut std::process::Command) {
         cmd.env_remove(ENV);
         let Some(req) = request else { return };
         let Ok(history) = req.history.lock() else {

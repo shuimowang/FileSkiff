@@ -155,11 +155,10 @@ pub(super) fn normalize(doc: &mut Desktop) {
     if layout.get("desktopSize").is_some_and(|v| !size(v)) {
         layout.remove("desktopSize");
     }
-    if layout
-        .get("hideOnDoubleClick")
-        .is_some_and(|v| !v.is_boolean())
-    {
-        layout.remove("hideOnDoubleClick");
+    for key in ["hideOnDoubleClick", "wallpaperInput"] {
+        if layout.get(key).is_some_and(|v| !v.is_boolean()) {
+            layout.remove(key);
+        }
     }
     if let Some(spots) = layout.get_mut("spots") {
         if let Some(map) = spots.as_object_mut() {
@@ -233,6 +232,9 @@ pub(super) fn apply(doc: &mut Desktop, source: &listing::Sources, incoming: &Lay
         crate::widget_shortcut::parse(value.as_str().ok_or_else(invalid)?)?;
     }
     if incoming.get("desktopSize").is_some_and(|v| !size(v))
+        || incoming
+            .get("wallpaperInput")
+            .is_some_and(|v| !v.is_boolean())
         || incoming
             .get("hideOnDoubleClick")
             .is_some_and(|v| !v.is_boolean())

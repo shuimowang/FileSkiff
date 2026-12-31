@@ -919,6 +919,10 @@ pub(super) fn run(
     s.stash.set_roots(&roots);
     s.tips_enabled = crate::preferences::saved_tips(&storage);
     let mut hotkey = crate::widget_shortcut::Binding::new(window.hwnd());
+    let mut wallpaper = crate::desktop_canvas::wallpaper::Binding::default();
+    let test_wallpaper =
+        s.qa.is_some() && std::env::var("FILESKIFF_WALLPAPER_QA").as_deref() == Ok("1");
+    let mut passthrough = None;
     let keys_allowed =
         !scoped || (s.qa.is_some() && std::env::var("FILESKIFF_WIDGET_QA").as_deref() == Ok("1"));
     let start = Instant::now();
@@ -1091,6 +1095,15 @@ pub(super) fn run(
                     }
                 },
                 _ => {}
+            }
+            if (!scoped || test_wallpaper) && !s.data.is_null() {
+                let enabled = s.data["layout"]["wallpaperInput"] != false;
+                if heartbeat || passthrough != Some(enabled) {
+                    if wallpaper.apply(&canvas, enabled, scoped).is_err() {
+                        s.exit = true;
+                    }
+                    passthrough = Some(enabled);
+                }
             }
             if keys_allowed && !s.data.is_null() {
                 let key = strval(&s.data["layout"], "widgetShortcut");

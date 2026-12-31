@@ -203,6 +203,8 @@ impl SystemSettings {
         );
         let hide = layout["hidden"] == true;
         let dbl = layout["hideOnDoubleClick"] == true;
+        let interactive = layout["wallpaperInput"] != false;
+        let wallpaper = t("壁纸交互", "Wallpaper interaction");
         let mut sizes = div().flex().flex_wrap().gap_1().items_center().py_2();
         for (size, label) in [
             ("small", t("小图标", "Small icons")),
@@ -258,6 +260,15 @@ impl SystemSettings {
                     p,
                     cx,
                 ),
+                p,
+            ))
+            .child(separator(p))
+            .child(row(
+                wallpaper,
+                t("使用 Wallpaper Engine 时，可直接点击桌面空白处与壁纸互动。青屿保留右键、双击和框选。","Click empty desktop space to interact with Wallpaper Engine. Right-click, double-click and drag selection still work."),
+                "",
+                self.switch("desktop-wallpaper",wallpaper,interactive && layout.is_object(),
+                    can_edit.then(||patch("wallpaperInput",json!(!interactive))),p,cx),
                 p,
             ))
             .child(separator(p))

@@ -1,5 +1,9 @@
-//! A picker runs in its own GUI process and returns exactly one result to its caller.
+//! A picker returns one result. CLI calls are isolated processes. The resident
+//! may reuse an idle renderer, always with a new request and native window.
 //! Validation never executes an item or creates, truncates or replaces a chosen file.
+pub(crate) mod wire;
+pub(crate) mod worker;
+use crate::background::Pairing;
 use crate::{clean_path, files, i18n::t, launch};
 use serde_json::{Value, json};
 use std::{
@@ -53,6 +57,7 @@ pub(crate) struct Picker {
     suffixes: Vec<String>,
     pending: Mutex<Option<Existing>>,
     save_places: Vec<String>,
+    round: Option<Arc<worker::Round>>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -128,6 +133,13 @@ fn directory(path: &Path) -> Result<()> {
 }
 
 pub(crate) fn parse(args: &[String]) -> Result<Option<Arc<Picker>>> {
+    parse_request(args, None, &[])
+}
+pub(crate) fn parse_request(
+    args: &[String],
+    round: Option<Arc<worker::Round>>,
+    places: &[String],
+) -> Result<Option<Arc<Picker>>> {
     // Help before a mode names a topic. After the picker command even a
     // missing option value followed by --help must return a picker error.
     let command = args
@@ -202,6 +214,9 @@ pub(crate) fn parse(args: &[String]) -> Result<Option<Arc<Picker>>> {
     if mode == Mode::Folder && !name.is_empty() {
         return Err("--name requires --pick-file or --save-file.".into());
     }
+    if round.is_some() && seen.contains("--close-on-stdin-eof") {
+        return Err("The resident already controls the picker lifetime.".into());
+    }
     // Start the lifetime guard before parsing directory arguments: even
     // metadata on a disconnected share can block until Windows times out.
     #[cfg(not(test))]
@@ -224,20 +239,38 @@ pub(crate) fn parse(args: &[String]) -> Result<Option<Arc<Picker>>> {
     Ok(Some(Arc::new(Picker {
         mode,
         multiple,
-        return_to_dialog: std::env::var_os("FILESKIFF_DIALOG_RETURN").as_deref()
-            == Some(std::ffi::OsStr::new("1")),
+        return_to_dialog: round.is_some()
+            || std::env::var_os("FILESKIFF_DIALOG_RETURN").as_deref()
+                == Some(std::ffi::OsStr::new("1")),
         name,
         source,
         initial,
         suffixes,
         pending: Mutex::new(None),
-        save_places: take_save_places(mode),
+        save_places: if round.is_some() {
+            places
+                .iter()
+                .filter(|p| {
+                    mode == Mode::Save && p.as_bytes().get(1) == Some(&b':') && absolute(p).is_ok()
+                })
+                .take(3)
+                .cloned()
+                .collect()
+        } else {
+            take_save_places(mode)
+        },
+        round,
     })))
 }
 
 impl Picker {
     pub(crate) fn save_places(&self) -> &[String] {
-        if CLEAR_SAVE_PLACES.load(Ordering::Acquire) {
+        if self
+            .round
+            .as_ref()
+            .map_or(&CLEAR_SAVE_PLACES, |r| &r.clear)
+            .load(Ordering::Acquire)
+        {
             &[]
         } else {
             &self.save_places
@@ -246,7 +279,10 @@ impl Picker {
 
     pub(crate) fn clear_save_places(&self) {
         if !self.save_places.is_empty() {
-            CLEAR_SAVE_PLACES.store(true, Ordering::Release);
+            self.round
+                .as_ref()
+                .map_or(&CLEAR_SAVE_PLACES, |r| &r.clear)
+                .store(true, Ordering::Release);
         }
     }
 
@@ -268,13 +304,23 @@ impl Picker {
                 .collect::<Vec<_>>()
                 .join(";")
         };
+        let direct = self.return_to_dialog && (self.round.is_some() || direct_dialog());
+        let (app, upload) = self.round.as_ref().map_or_else(
+            || {
+                (
+                    std::env::var("FILESKIFF_DIALOG_APP").ok(),
+                    std::env::var_os("FILESKIFF_DIALOG_DIRECTORY_UPLOAD").as_deref()
+                        == Some(std::ffi::OsStr::new("1")),
+                )
+            },
+            |r| (Some(r.app.clone()), r.directory_upload),
+        );
         json!({
             "mode":self.mode.key(), "multiple":self.multiple, "name":self.name,
             "source":self.source,"filter":filter,"returnToDialog":self.return_to_dialog,
-            "directDialog":self.return_to_dialog && direct_dialog(),
-            "directoryUpload": self.mode == Mode::Folder && self.return_to_dialog && direct_dialog()
-                && std::env::var_os("FILESKIFF_DIALOG_DIRECTORY_UPLOAD").as_deref()==Some(std::ffi::OsStr::new("1")),
-            "dialogApp": std::env::var("FILESKIFF_DIALOG_APP").ok(),
+            "directDialog":direct,
+            "directoryUpload":self.mode==Mode::Folder && direct && upload,
+            "dialogApp":app,
             "initialDir":self.initial.tabs.first().map_or("",|first| first.folder.as_str())
         })
     }
@@ -689,7 +735,9 @@ fn watch_caller() -> Result<()> {
             }
             drop(pipe);
             if direct_dialog() {
-                crate::background::restore_on_disconnect();
+                crate::background::restore_on_disconnect(
+                    Pairing::legacy().map(|p| p.origin.as_str()),
+                );
                 // The broker can destroy the dialog (dropping the lease)
                 // before the browser re-enables its own window. The bounded
                 // cancellation task already owns the terminal result.
@@ -722,7 +770,9 @@ pub(crate) fn prevent_inheritance() {
 
 fn exit(body: Value, code: i32) -> ! {
     if direct_dialog() {
-        crate::background::return_picker_focus(handoff_pid());
+        if let Some(pair) = Pairing::legacy() {
+            pair.return_focus(handoff_pid())
+        }
     }
     write_result(body, code)
 }
@@ -756,7 +806,7 @@ pub(crate) fn request_cancel() {
         return;
     }
     if std::thread::Builder::new().name("picker-dismiss".into()).spawn(|| {
-        if crate::background::cancel_native_dialog(handoff_pid()) {
+        if Pairing::legacy().is_some_and(|p|p.dismiss(handoff_pid())) {
             write_result(json!({"ok":false,"cancelled":true,"error":"cancelled","paths":[],"nativeCancelSent":true}), 1)
         }
         cancel()

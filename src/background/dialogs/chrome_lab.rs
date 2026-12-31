@@ -72,6 +72,10 @@ fn chrome_roundtrip() {
             .to_string_lossy()
             .starts_with("session-")
     );
+    if env::var("FILESKIFF_QA_MODE").as_deref() == Ok("arrival") {
+        arrival(hwnd, &dir);
+        return;
+    }
     let cfg = Config::default();
     let target = Target::probe(hwnd, &cfg).expect("standard file window");
     if env::var_os("FILESKIFF_QA_PLACEMENT").is_some() {
@@ -159,4 +163,76 @@ fn chrome_roundtrip() {
         _ => panic!("no matching selection"),
     };
     assert!(target.apply(&before, Some(&chosen), &cfg, || true, caller));
+}
+
+// On a non-input desktop the active window belongs to a different
+// input queue. Sample the real signature without touching the window's
+// styles. The production guard always checks GetForegroundWindow itself.
+fn arrival(hwnd: HWND, dir: &Path) {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
+    let cfg = Config {
+        auto: true,
+        ..Config::default()
+    };
+    let browser = target::browser_window(hwnd, &cfg).expect("isolated browser");
+    let mut excluded = cfg.clone();
+    excluded.excluded = vec!["msedge.exe".to_string(), "chrome.exe".to_string()];
+    assert!(target::browser_window(hwnd, &excluded).is_none());
+    assert!(target::browser_window(hwnd, &Config::default()).is_none());
+    assert!(Target::constructing(browser, hwnd, &cfg).is_none());
+    fs::write(dir.join("probe-ready"), b"ready").unwrap();
+    let start = Instant::now();
+    while unsafe { IsWindowEnabled(hwnd) != 0 } {
+        assert!(start.elapsed() < Duration::from_secs(10) && browser.exists());
+        thread::sleep(Duration::from_millis(5));
+    }
+    let disabled = Instant::now();
+    let mut earliest = None;
+    let mut shot = None;
+    let mut at = None;
+    loop {
+        assert!(disabled.elapsed() < Duration::from_secs(6) && browser.exists());
+        assert!(Target::constructing(browser, null_mut(), &cfg).is_none());
+        if earliest.is_none()
+            && let Some(identity) = Target::constructing(browser, hwnd, &cfg)
+        {
+            earliest = Some((identity, disabled.elapsed().as_millis() as u64));
+        }
+        let mut h: HWND = null_mut();
+        loop {
+            h = unsafe {
+                FindWindowExW(
+                    null_mut(),
+                    h,
+                    windows_sys::core::w!("#32770"),
+                    std::ptr::null(),
+                )
+            };
+            if h.is_null() {
+                break;
+            }
+            if unsafe { GetWindow(h, GW_OWNER) == hwnd && IsWindowVisible(h) != 0 } {
+                at.get_or_insert(disabled.elapsed().as_millis() as u64);
+                if let Some(s) = Target::sample(h, &cfg)
+                    && s.pick_options().is_some()
+                    && s.target.caller() == Some(browser)
+                {
+                    shot = Some(s);
+                }
+                break;
+            }
+        }
+        if let Some(first) = &shot {
+            assert_eq!(first.target.kind, Kind::Save);
+            if let Some((known, _)) = earliest {
+                assert_eq!(known, first.target.identity());
+            }
+            let elapsed = disabled.elapsed().as_millis() as u64;
+            assert!(Target::constructing(browser, hwnd, &cfg).is_none());
+            let result = json!({"hiddenSignature":earliest.map(|(_,ms)|ms),"visible":at,"options":elapsed,"sameOwner":true});
+            fs::write(dir.join("arrival.json"), result.to_string()).unwrap();
+            return;
+        }
+        thread::sleep(Duration::from_millis(12));
+    }
 }

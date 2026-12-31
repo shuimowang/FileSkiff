@@ -2,32 +2,37 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[Download FileSkiff.exe · Windows x64 · 30.15 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.161/FileSkiff.exe) · [2.0.0-preview.161 release notes](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.161) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.161/SHA256SUMS.txt)
+[Download FileSkiff.exe · Windows x64 · 30.35 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.166/FileSkiff.exe) · [2.0.0-preview.166 release notes](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.166) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.166/SHA256SUMS.txt)
 
 FileSkiff is a Windows file manager built with Rust and GPUI. Find a file with **Ctrl+F**, press **Space** to check its contents, then drag it onto the **F3** shelf. Collect files from several folders before choosing where to copy them.
 
-## What’s new in 2.0.0-preview.161
+## What’s new in 2.0.0-preview.166
 
-### Start a countdown on your desktop
-
-Press **F10** to enable **FileSkiff Desktop**. Right-click an empty part of the desktop and choose **Add widget → Countdown**. Click **1, 2, 3, 5, 10, 30 or 45** to start a timer for that many minutes. Click a preset again to start over.
-
-![One-minute countdown with 31 seconds left, the end time and seven presets in Simplified Chinese](docs/screenshots/zh-countdown-running-161.png)
-
-When time runs out, the widget stays in place and shows a check mark and **Time's up**. Click **Start again** to repeat the same duration. A collapsed widget updates its text and stays collapsed until you hover over it.
-
-![Finished countdown in Simplified Chinese showing a check mark and the Start again button](docs/screenshots/zh-countdown-finished-161.png)
-
-- **Set a custom time.** Click the pencil and enter `25` for 25 minutes or a local date and time such as `2027-05-01 09:00`. A date alone means midnight at the start of that day. When a countdown to a date ends, click **Set again** to choose a new time.
-- **Manage notifications.** Timers send a Windows notification by default. For a visual cue on the widget alone, turn off **More → Notify when finished** on that timer. Windows settings control banners and sounds. FileSkiff Desktop must be running to send notifications. It skips missed alerts when you restart it.
-
-### Choose a folder to upload in Chrome or Edge
+### Choose files sooner in Chrome and Edge
 
 Press **F10** and open **Settings → Integration**. Turn on **Choose with FileSkiff** and **Open the FileSkiff picker automatically**.
 
+FileSkiff now prepares a hidden picker while Windows sets up **Open**, **Select Folder** or **Save As**. It checks the current folder, suggested name and file types before showing the window. The browser still decides whether you can select multiple files.
+
+![FileSkiff picker with a file list on the left and compact navigation on the right](docs/screenshots/zh-picker-155.png)
+
+If you attach files several times in a row, FileSkiff can reuse the rendering process. Each request starts with a fresh selection. The process exits after a short idle period or sooner under memory pressure.
+
+**Save image as** now gives the browser time to supply the suggested name on first use. FileSkiff also keeps the Windows dialog hidden until it finishes handing off the selection, even when the renderer is due to exit. Use **F12** to continue in the original dialog.
+
+### Keep interacting with Wallpaper Engine
+
+With **Settings → FileSkiff Desktop → Wallpaper interaction** enabled, click an empty part of the desktop to interact with a supported live wallpaper. You can still right-click the desktop, double-click to hide or show icons, and drag to select items.
+
+After an upgrade, FileSkiff shows a one-time notice in the main window. Revisit the changes under **Settings → About → What’s new**.
+
+## Browser file dialogs
+
+### Choose a folder to upload in Chrome or Edge
+
 When a website requests a whole folder, FileSkiff shows **Upload current folder** or **Upload selected folder**. Check the folder and the recipient shown at the bottom before you confirm. The browser may share the files in that folder with the site. It handles any further confirmation. Canceling the selection sends no files.
 
-We also fixed an issue where the first **Save image as** command after launching the browser could open the Windows dialog instead of FileSkiff. Canceling or closing the picker returns keyboard focus to the original browser window. If you’ve switched to another app, focus stays there.
+Cancel or close the picker to return keyboard focus to the browser. If you have already switched to another app, that app keeps focus.
 
 ### Save an image from Chrome or Edge
 
@@ -41,9 +46,20 @@ In Chrome or Edge, right-click an image and choose **Save image as**. FileSkiff 
 - **File types.** If the app specifies no file types, FileSkiff leaves the format unrestricted. It adds an extension only when it can identify the type. If the location or an existing format restriction is unclear, the original dialog stays open.
 - **Canceling and replacing files.** The original app writes the file. Windows or the app asks before replacing an existing file. Cancel the save or decline the overwrite to keep the existing file unchanged.
 
-After an upgrade, FileSkiff shows a one-time notice in the main window. Revisit the changes under **Settings → About → What’s new**.
-
 ## Desktop widgets and folder monitoring
+
+### Start a countdown on your desktop
+
+Press **F10** to enable **FileSkiff Desktop**. Right-click an empty part of the desktop and choose **Add widget → Countdown**. Click **1, 2, 3, 5, 10, 30 or 45** to start a timer for that many minutes. Click a preset again to start over.
+
+![One-minute countdown with 31 seconds left, the end time and seven presets in Simplified Chinese](docs/screenshots/zh-countdown-running-161.png)
+
+When time runs out, the widget stays in place and shows a check mark and **Time's up**. Click **Start again** to repeat the same duration. A collapsed widget updates its text and stays collapsed until you hover over it.
+
+![Finished countdown in Simplified Chinese showing a check mark and the Start again button](docs/screenshots/zh-countdown-finished-161.png)
+
+- **Set a custom time.** Click the pencil and enter `25` for 25 minutes or a local date and time such as `2027-05-01 09:00`. A date alone means midnight at the start of that day. When a countdown to a date ends, click **Set again** to choose a new time.
+- **Manage notifications.** Timers send a Windows notification by default. For a visual cue on the widget alone, turn off **More → Notify when finished** on that timer. Windows settings control banners and sounds. FileSkiff Desktop must be running to send notifications. It skips missed alerts when you restart it.
 
 The standalone Clock widget has been removed. The five options under **Add widget** are **Map folder**, **Weather**, **Folder activity**, **Shelf** and **Countdown**. You can rename each widget, lock its size and position or enable auto-collapse. New widgets start with 40% background opacity.
 
@@ -74,8 +90,6 @@ Turn on **Settings → Integration → Choose with FileSkiff**. You can pick fil
 ### A compact picker with Quick access on the right
 
 In **Open**, **Save As** and **Select folder**, the file list is on the left. The right rail puts the folders you pinned in Windows above your other favorites, in Windows order, and hides duplicates. The main FileSkiff window keeps its sidebar on the left.
-
-![FileSkiff picker with a file list on the left and compact navigation on the right](docs/screenshots/zh-picker-155.png)
 
 **Quick access sync is on by default.** Pin or unpin a local folder using the address bar star or **Ctrl+D**. Changes also appear in Windows Explorer. To pick up changes made in Explorer, return to FileSkiff or press **F5**. You can turn sync off in **Settings → Files & preview** without removing existing Windows pins.
 
@@ -265,9 +279,9 @@ To browse an archive on double-click, choose FileSkiff for its format in **Windo
 2. This preview build is **unsigned**. Windows may identify the publisher as unknown. Run `Get-FileHash .\FileSkiff.exe -Algorithm SHA256` in PowerShell and compare the result with the checksum below.
 3. Choose which integrations to enable or skip setup. Press **F10** and open **General → Setup guide** to revisit the choices. FileSkiff follows the system language by default and supports English, Simplified Chinese, Traditional Chinese, Japanese and Korean.
 
-**SHA-256 for FileSkiff.exe · 2.0.0-preview.161**
+**SHA-256 for FileSkiff.exe · 2.0.0-preview.166**
 
-`adbe8d399f151581abf5dc1e3ffdcd507a7ffc1d9af4bfb02d42eecd90c83e4b`
+`ff83b7dea4893ca509142e9358dc76d9ba5401f6bcf259428bc6c4a8f0ad45b3`
 
 ## Folder monitoring
 
@@ -448,7 +462,7 @@ Closing the last window leaves FileSkiff in the tray so monitoring can continue.
 On Windows x64, install [stable Rust with the MSVC toolchain](https://rustup.rs/), the Visual Studio Build Tools **Desktop development with C++** workload and the Windows SDK. Run these commands in Developer PowerShell.
 
 ```powershell
-git clone --branch v2.0.0-preview.161 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.166 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1

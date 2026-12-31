@@ -228,6 +228,10 @@ fn msg(h: HWND, m: u32, w: usize, l: isize) -> Option<usize> {
     };
     (ok != 0).then_some(r)
 }
+pub(super) fn responsive(h: HWND) -> bool {
+    // No data or input. The same short timeout as our control reads.
+    msg(h, WM_NULL, 0, 0).is_some()
+}
 fn text(h: HWND) -> Option<String> {
     let mut short = [0u16; 512];
     let n = msg(h, WM_GETTEXT, short.len(), short.as_mut_ptr() as isize)?;
@@ -510,6 +514,9 @@ impl Identity {
     pub(super) fn window(self) -> HWND {
         self.hwnd as HWND
     }
+    pub(super) fn thread(self) -> (u32, u32) {
+        (self.pid, self.tid)
+    }
     pub(super) fn exists(self) -> bool {
         let mut pid = 0;
         unsafe { GetWindowThreadProcessId(self.window(), &mut pid) == self.tid && pid == self.pid }
@@ -550,6 +557,30 @@ fn upload_caption(caption: &str) -> bool {
             | "폴더 업로드"
     )
 }
+// Match the actual top-level browser, respecting the same scope and
+// exclusions as the final picker. Never enable observation globally.
+pub(super) fn browser_window(h: HWND, cfg: &Config) -> Option<Identity> {
+    if !cfg.auto
+        || h.is_null()
+        || class(h) != "Chrome_WidgetWin_1"
+        || unsafe { IsWindowVisible(h) == 0 || IsIconic(h) != 0 || GetAncestor(h, GA_ROOT) != h }
+    {
+        return None;
+    }
+    let mut pid = 0;
+    let tid = unsafe { GetWindowThreadProcessId(h, &mut pid) };
+    if tid == 0 || pid == 0 || pid == std::process::id() {
+        return None;
+    }
+    let (created, name) = process(pid, cfg)?;
+    browser(&name).then_some(Identity {
+        hwnd: h as isize,
+        pid,
+        tid,
+        created,
+    })
+}
+
 fn browser_owner(dialog: HWND, app: &str, config: &Config) -> bool {
     if !browser(app) {
         return false;
@@ -672,7 +703,7 @@ impl Target {
     pub(super) fn shell_items(self, owner: Identity) -> Option<(isize, u32)> {
         self.multi_owner(owner)?;
         let fields = controls(self.window());
-        let view = unique(&fields, |w| class(w) == "SHELLDLL_DefView" && id(w) == 1121)?;
+        let view = unique(&fields, |w| id(w) == 1121 && class(w) == "SHELLDLL_DefView")?;
         let list = unique(&fields, |w| parent(w) == view && class(w) == "DirectUIHWND")?;
         let mut pid = 0;
         let tid = unsafe { GetWindowThreadProcessId(list, &mut pid) };
@@ -691,11 +722,59 @@ impl Target {
     // rejects the entire tree. Inspect class/ID/parent only; don't send
     // blocking text messages into a UI thread still creating the dialog.
     pub(super) fn preflight(h: HWND, config: &Config) -> Option<Identity> {
-        if !config.auto
-            || !is_dialog(h)
-            || !foreground_dialog(h)
-            || unsafe { IsIconic(h) != 0 || IsWindowEnabled(h) == 0 }
+        if !foreground_dialog(h) {
+            return None;
+        }
+        Self::signature(h, config)
+    }
+
+    // A disabled browser can still be the foreground window while a new
+    // Save As broker constructs its controls. Only a proven child of this
+    // exact owner is eligible, and only while it is still invisible.
+    pub(super) fn constructing(owner: Identity, front: HWND, config: &Config) -> Option<Identity> {
+        let hwnd = owner.window();
+        if !config.auto || hwnd.is_null() || front != hwnd || unsafe { IsWindowEnabled(hwnd) != 0 }
         {
+            return None;
+        }
+        let mut next = null_mut();
+        let mut popup = None;
+        for n in 0..64 {
+            next = unsafe {
+                FindWindowExW(
+                    null_mut(),
+                    next,
+                    windows_sys::core::w!("#32770"),
+                    std::ptr::null(),
+                )
+            };
+            if next.is_null() {
+                break;
+            }
+            if n == 63 {
+                return None;
+            }
+            if unsafe { GetWindow(next, GW_OWNER) } == hwnd {
+                if popup.is_some() {
+                    return None;
+                }
+                popup = Some(next);
+            }
+        }
+        let h = popup?;
+        if unsafe { IsWindowVisible(h) != 0 } || !super::veil::supported(h) {
+            return None;
+        }
+        let expected = Self::signature(h, config)?;
+        let (created, app) = process(expected.pid, config)?;
+        (expected.created == created
+            && browser_owner(h, &app, config)
+            && Identity::capture(hwnd) == Some(owner)
+            && unsafe { GetWindow(h, GW_OWNER) == hwnd })
+        .then_some(expected)
+    }
+    fn signature(h: HWND, config: &Config) -> Option<Identity> {
+        if !config.auto || !is_dialog(h) || unsafe { IsIconic(h) != 0 || IsWindowEnabled(h) == 0 } {
             return None;
         }
         let form = Self::inspect::<true>(h)?;
@@ -710,6 +789,28 @@ impl Target {
             tid,
             created: process(pid, config)?.0,
         })
+    }
+
+    // A hidden modal owned by a verified browser may need to build the
+    // shell controls for several frames. Only warm the renderer here.
+    // This is deliberately insufficient to mask, show or submit anything.
+    pub(super) fn warming_browser(h: HWND, cfg: &Config) -> bool {
+        if !cfg.auto
+            || !is_dialog(h)
+            || !foreground_dialog(h)
+            || unsafe { IsWindowVisible(h) != 0 || IsIconic(h) != 0 }
+        {
+            return false;
+        }
+        let owner = unsafe { GetWindow(h, GW_OWNER) };
+        if owner.is_null() || class(owner) != "Chrome_WidgetWin_1" {
+            return false;
+        }
+        let mut pid = 0;
+        unsafe {
+            GetWindowThreadProcessId(h, &mut pid);
+        }
+        pid != 0 && process(pid, cfg).is_some_and(|(_, app)| browser_owner(h, &app, cfg))
     }
 
     fn inspect<const EARLY: bool>(h: HWND) -> Option<Form> {
@@ -863,11 +964,33 @@ impl Target {
         })?;
         Some(h)
     }
+    // Probe once per read. Do not walk the same cross-process control
+    // tree twice when the caller does not already hold a target.
+    pub(super) fn sample(h: HWND, config: &Config) -> Option<Snapshot> {
+        Self::probe(h, config)?.read_fields()
+    }
     pub fn snapshot(self, config: &Config) -> Option<Snapshot> {
         if Target::probe(self.window(), config)? != self {
             return None;
         }
-        let address_caption = self.breadcrumb().and_then(text);
+        self.read_fields()
+    }
+    pub(super) fn read_fields(self) -> Option<Snapshot> {
+        // A timed-out breadcrumb is not an unsupported virtual folder.
+        // Re-read a missing caption once on the same live browser dialog.
+        // Never substitute a default path or re-send a user action.
+        let location = || {
+            self.breadcrumb()
+                .and_then(text)
+                .filter(|s| !s.trim().is_empty())
+        };
+        let address_caption = location().or_else(|| {
+            if self.alive() && self.browser_modal(&Config::default()) {
+                location()
+            } else {
+                None
+            }
+        });
         let folder = address_caption.as_deref().and_then(resolve_folder);
         let filter_caption = if self.filter != 0 {
             let combo = self.filter as HWND;
@@ -1456,6 +1579,41 @@ mod tests {
             address_caption: None,
             filter_caption: Some("PNG (*.png)".into()),
         }
+    }
+    #[test]
+    fn browser_save_waits_for_the_suggestion_without_delaying_named_files() {
+        use super::super::AutoGate;
+        use std::time::{Duration, Instant};
+        let start = Instant::now();
+        let mut s = test_save_snapshot();
+        let mut gate = AutoGate::default();
+        for ms in [0, 35, 100] {
+            assert!(!gate.browser_ready(s.target, Some(&s), start + Duration::from_millis(ms), 7));
+            assert!(!gate.handled(s.target));
+        }
+        s.text = "Sample.png".into();
+        assert!(!gate.browser_ready(s.target, Some(&s), start + Duration::from_millis(130), 7));
+        assert!(gate.browser_ready(s.target, Some(&s), start + Duration::from_millis(150), 7));
+        let mut named = AutoGate::default();
+        assert!(!named.browser_ready(s.target, Some(&s), start, 8));
+        assert!(named.browser_ready(s.target, Some(&s), start + Duration::from_millis(16), 8));
+    }
+    #[test]
+    fn a_truly_unnamed_save_still_opens_and_an_edit_during_prefill_is_respected() {
+        use super::super::AutoGate;
+        use std::time::{Duration, Instant};
+        let start = Instant::now();
+        let mut s = test_save_snapshot();
+        let mut g = AutoGate::default();
+        for ms in [0, 111, 230] {
+            assert!(!g.browser_ready(s.target, Some(&s), start + Duration::from_millis(ms), 1));
+        }
+        assert!(g.browser_ready(s.target, Some(&s), start + Duration::from_millis(249), 1));
+        let mut edit = AutoGate::default();
+        assert!(!edit.browser_ready(s.target, Some(&s), start, 1));
+        s.text = "Typed.png".into();
+        assert!(!edit.browser_ready(s.target, Some(&s), start + Duration::from_millis(43), 2));
+        assert!(edit.handled(s.target));
     }
     #[test]
     fn masked_browser_retries_cold_controls_but_requires_two_new_reads() {

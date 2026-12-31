@@ -226,28 +226,54 @@ fn outer_rect(desired: RECT, outer: RECT, visible: RECT) -> Option<RECT> {
 }
 
 impl Target {
-    pub fn capture() -> Option<Self> {
-        let host = std::env::var("FILESKIFF_DIALOG_ORIGIN")
-            .ok()?
-            .split_once(':')?
-            .0
-            .parse::<isize>()
-            .ok()?;
-        if host == 0 || !crate::background::can_present_picker() {
+    // Preparing a hidden renderer needs only the host geometry. A full
+    // marker check is still mandatory immediately before making it visible.
+    pub fn for_worker(pair: &crate::background::Pairing) -> Option<Self> {
+        if !pair.preparing() {
+            return None;
+        }
+        Self::from_dialog(pair.origin.split_once(':')?.0.parse::<isize>().ok()? as HWND)
+    }
+    pub fn capture(pair: &crate::background::Pairing) -> Option<Self> {
+        let host = pair.origin.split_once(':')?.0.parse::<isize>().ok()?;
+        if host == 0 || !pair.verify() {
             return None;
         }
         let hwnd = host as HWND;
         Self::from_dialog(hwnd)
     }
 
+    // Geometry only. This does not confer any right to present the
+    // window; the real dialog's owner and bounds must still match later.
+    pub(super) fn for_owner(owner: isize) -> Option<Self> {
+        let hwnd = owner as HWND;
+        unsafe {
+            let front = GetForegroundWindow();
+            if hwnd.is_null()
+                || front.is_null()
+                || (front != hwnd && GetWindow(front, GW_OWNER) != hwnd)
+                || IsWindowVisible(hwnd) == 0
+                || IsIconic(hwnd) != 0
+                || windows_sys::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled(hwnd) != 0
+            {
+                return None;
+            }
+        }
+        Self::geometry(hwnd, hwnd)
+    }
+    pub(super) fn owned_by(&self, owner: isize) -> bool {
+        owner != 0 && unsafe { GetWindow(self.host as HWND, GW_OWNER) as isize == owner }
+    }
     fn from_dialog(hwnd: HWND) -> Option<Self> {
+        Self::geometry(hwnd, unsafe { GetWindow(hwnd, GW_OWNER) })
+    }
+    fn geometry(hwnd: HWND, owner: HWND) -> Option<Self> {
         let host = hwnd as isize;
         unsafe {
             // Respect windows that must remain above other applications.
             if GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST != 0 {
                 return None;
             }
-            let owner = GetWindow(hwnd, GW_OWNER);
             let mut rect = RECT::default();
             let has_owner = !owner.is_null()
                 && IsWindowVisible(owner) != 0
@@ -312,7 +338,10 @@ impl Target {
         Some([r.left, r.top, r.right, r.bottom])
     }
 
-    pub fn present(&self, child: isize) -> bool {
+    pub fn present(&self, child: isize, pair: &crate::background::Pairing) -> bool {
+        self.position(child) && pair.verify() && self.reveal(child, pair)
+    }
+    pub(super) fn position(&self, child: isize) -> bool {
         let child = child as HWND;
         let host = self.host as HWND;
         let r = self.frame;
@@ -320,6 +349,15 @@ impl Target {
             if child.is_null() || child == host || GetForegroundWindow() != host {
                 return false;
             }
+            // Only this short-lived picker opts out of the extra DWM
+            // transition. Never modify animations on the native owner.
+            let disabled: i32 = 1;
+            let _ = windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute(
+                child,
+                windows_sys::Win32::Graphics::Dwm::DWMWA_TRANSITIONS_FORCEDISABLED as u32,
+                (&raw const disabled).cast(),
+                size_of::<i32>() as u32,
+            );
             // Windows may send WM_DPICHANGED during the initial monitor move.
             // Apply the physical bounds a second time only if Windows resized us.
             let mut located = false;
@@ -349,10 +387,21 @@ impl Target {
                     break;
                 }
             }
+            located && GetForegroundWindow() == host
+        }
+    }
+
+    pub(super) fn reveal(&self, child: isize, pair: &crate::background::Pairing) -> bool {
+        let child = child as HWND;
+        let host = self.host as HWND;
+        let r = self.frame;
+        unsafe {
             // Navigation/typing and a monitor or position change must all win
             // over the pending automatic opening. Never chase a moving dialog.
-            if !located
-                || !Self::capture().is_some_and(|now| {
+            if child.is_null()
+                || GetWindowThreadProcessId(child, std::ptr::null_mut()) != GetCurrentThreadId()
+                || !pair.still_current(self.host)
+                || !Self::from_dialog(host).is_some_and(|now| {
                     now.host == self.host
                         && now.display == self.display
                         && now.frame.left == r.left
@@ -372,7 +421,7 @@ impl Target {
             // if the caller's file dialog is still foreground. Share focus only
             // for the single transition to our own HWND, then detach before
             // rendering or doing any IPC. Never target unrelated applications.
-            if GetForegroundWindow() == host && crate::background::can_present_picker() {
+            if GetForegroundWindow() == host && pair.verify() {
                 let ours = GetCurrentThreadId();
                 let owner = GetWindowThreadProcessId(host, std::ptr::null_mut());
                 if owner != 0
@@ -416,8 +465,7 @@ impl Target {
             {
                 return false;
             }
-            reveal_picker(child, host)
-                && crate::background::remember_picker_pair(child as isize, self.host)
+            reveal_picker(child, host) && pair.remember(child as isize, self.host)
         }
     }
 }

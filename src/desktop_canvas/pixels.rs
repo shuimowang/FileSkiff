@@ -424,6 +424,12 @@ impl Frame {
     // The temporary window must pass *all* pixels outside the widget
     // through to the app below. Only the Explorer child needs alpha 1.
     pub(super) fn render_on(&self, dst: &mut [u32], width: i32, dirty: Box2, clear: u32) {
+        self.compose(dst, width, dirty, clear, false)
+    }
+    pub(super) fn render_wallpaper(&self, dst: &mut [u32], width: i32, dirty: Box2) {
+        self.compose(dst, width, dirty, 0, true)
+    }
+    fn compose(&self, dst: &mut [u32], width: i32, dirty: Box2, clear: u32, interactive: bool) {
         let stride = width as usize;
         for y in dirty.top..dirty.bottom {
             let start = y as usize * stride;
@@ -442,7 +448,14 @@ impl Frame {
                     .iter_mut()
                     .zip(&layer.image.pixels[src..src + len])
                 {
-                    *dest = over(*fg, *dest);
+                    // The entire rectangle of an icon or widget remains a
+                    // hit target, even its transparent and rounded edges.
+                    let base = if interactive && *dest == 0 {
+                        CLEAR
+                    } else {
+                        *dest
+                    };
+                    *dest = over(*fg, base);
                 }
             }
         }

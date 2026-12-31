@@ -17,7 +17,7 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub(super) fn available() -> bool {
     // A later build without notes should never describe an earlier release.
-    VERSION == "2.0.0-preview.161"
+    VERSION == "2.0.0-preview.166"
 }
 
 pub(super) fn label() -> &'static str {
@@ -27,24 +27,31 @@ pub(super) fn label() -> &'static str {
 pub(super) fn details(p: Palette) -> Div {
     let items = [
         (
-            "\u{e916}",
+            "\u{e8b7}",
             t(
-                "倒计时有七档常用时长，点击即可开始。也可以用铅笔按钮自定义时间。",
-                "Pick one of seven durations or use the pencil to set a custom time.",
+                "Chrome 和 Edge 打开文件、选择文件夹或另存为时，青屿会提前准备窗口。",
+                "FileSkiff prepares the picker earlier when Chrome or Edge opens a file, folder or save dialog.",
             ),
         ),
         (
-            "\u{ea8f}",
+            "\u{e74e}",
             t(
-                "时间到时，组件会保留完成提示。可在「更多」中单独关闭到时提醒。",
-                "The timer stays marked as finished. Turn off notifications for each timer under More.",
+                "图片另存为时，会等浏览器填入建议文件名，避免过早显示空白名称。",
+                "When saving an image, the picker waits for the browser to supply the suggested file name.",
             ),
         ),
         (
             "\u{e72c}",
             t(
-                "点击「再来一次」可重复上次的时长。独立的时钟组件已移除。",
-                "Select Start again to repeat the last duration. The clock widget has been removed.",
+                "每次打开都重新核对目录、文件类型和是否允许多选。",
+                "The picker checks the folder, file types and selection mode for each request.",
+            ),
+        ),
+        (
+            "\u{e7f8}",
+            t(
+                "选择器闲置后会自动退出。内存紧张时会更早释放资源。",
+                "The picker shuts down when idle, sooner if memory is low.",
             ),
         ),
     ];

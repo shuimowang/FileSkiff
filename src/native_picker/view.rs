@@ -443,8 +443,8 @@ impl Browser {
                         "F12",
                     ))
                     .on_click(cx.listener(|s, _, _, _| {
-                        if !s.saving && !picker::dismissing() {
-                            picker::return_native();
+                        if !s.saving && !s.session.picker().closing() {
+                            s.session.picker().return_to_system();
                         }
                     })),
                 )
@@ -1658,7 +1658,7 @@ impl Browser {
             .child(
                 action("cancel", t("取消", "Cancel"), p, false)
                     .tooltip(hint(t("取消", "Cancel"), "Esc"))
-                    .on_click(|_, _, _| picker::request_cancel()),
+                    .on_click(cx.listener(|s, _, _, _| s.session.picker().close_request())),
             );
         let tip = if invalid {
             bad_path.to_owned()
@@ -1751,6 +1751,28 @@ impl Browser {
 }
 impl Render for Browser {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Readiness of the actual file list is distinct from an active,
+        // interactive frame. Publish only a PID on our own window, once.
+        if !self.busy
+            && self.error.is_empty()
+            && self
+                .session
+                .picker
+                .as_ref()
+                .is_some_and(|p| p.first_listing())
+        {
+            w.on_next_frame(|w, _| {
+                if let Some(hwnd) = placement::hwnd(w) {
+                    unsafe {
+                        windows_sys::Win32::UI::WindowsAndMessaging::SetPropW(
+                            hwnd as _,
+                            windows_sys::core::w!("FileSkiff.Picker.Content.1"),
+                            std::process::id() as usize as _,
+                        );
+                    }
+                }
+            });
+        }
         let p = Palette::new(self.session.dark);
         let content = div()
             .size_full()

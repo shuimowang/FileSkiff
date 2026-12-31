@@ -1,19 +1,18 @@
 //! FileSkiff front end for supported Windows file dialogs. A separate, low-overhead message loop
 //! keeps a blocked third-party window away from the tray and monitor threads.
+mod browser;
 #[cfg(test)]
 mod chrome_lab;
 mod focus;
 mod multi;
 mod places;
+mod pool;
 mod target;
 mod veil;
 use super::{Options, Profile};
 use std::{
     env,
-    io::Read,
-    os::windows::process::CommandExt,
     path::Path,
-    process::{Command, Stdio},
     ptr::null_mut,
     sync::{Arc, OnceLock, Weak, mpsc},
     thread::{self, JoinHandle},
@@ -23,7 +22,7 @@ use target::{Kind, Snapshot, Target};
 pub(crate) use veil::restore_on_disconnect;
 use windows_sys::Win32::{
     Foundation::HWND,
-    System::Threading::{CREATE_NO_WINDOW, GetCurrentThreadId},
+    System::Threading::GetCurrentThreadId,
     UI::{
         Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent},
         HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext},
@@ -84,9 +83,10 @@ impl Binding {
         let (tx, rx) = mpsc::sync_channel(1);
         let opts = config.clone();
         let roots = profile.roots.clone();
+        let host = profile.window() as isize;
         let Ok(worker) = thread::Builder::new()
             .name("file-dialogs".into())
-            .spawn(move || run(opts, roots, tx))
+            .spawn(move || run(opts, roots, tx, host))
         else {
             return false;
         };
@@ -272,6 +272,14 @@ struct AutoGate {
 }
 
 impl AutoGate {
+    // During a successful handoff the browser can be foreground again
+    // before Windows destroys its disabled, closing common dialog.
+    fn returning_to(&self, owner: target::Identity) -> bool {
+        self.seen
+            .iter()
+            .any(|dialog| dialog.caller() == Some(owner))
+    }
+
     fn handled(&self, target: Target) -> bool {
         self.seen.iter().any(|t| t.same_dialog(target))
     }
@@ -335,6 +343,11 @@ impl AutoGate {
             .as_ref()
             .zip(sample)
             .is_some_and(|(name, s)| !s.text.is_empty() && name != &s.text);
+        // Chromium may set the image name noticeably later than the filter
+        // and folder. Do not issue a blank save request while it is still
+        // filling the form. Genuine unnamed saves remain supported.
+        let blank_grace = target.kind == Kind::Save
+            && at.saturating_duration_since(startup.since) < Duration::from_millis(220);
         if target.kind == Kind::Save && changed_name {
             self.consume(target);
             return false;
@@ -361,7 +374,7 @@ impl AutoGate {
         let Some(s) = sample.filter(|s| {
             s.target == target
                 && s.pick_options().is_some()
-                && !(target.kind == Kind::Save && startup.name.is_some() && s.text.is_empty())
+                && !((blank_grace || startup.name.is_some()) && s.text.is_empty())
         }) else {
             self.candidate = None;
             return false;
@@ -514,7 +527,10 @@ struct Lease {
     // Keep control of the original dialog on the resident thread even if
     // process creation is blocked by storage or an antivirus scan.
     early: std::sync::Mutex<Option<veil::Guard>>,
-    pair: OnceLock<(veil::Guard, std::process::ChildStdin)>,
+    // The tuple drops the veil before releasing the worker lifetime pipe.
+    // Production holds a request cancellation token. Standalone native
+    // regression hosts hold the single-use stdin lease until the same point.
+    pair: OnceLock<(veil::Guard, Box<dyn Send + Sync>)>,
     exited: OnceLock<Instant>,
     restore_from: OnceLock<isize>,
     checking_batch: OnceLock<()>,
@@ -567,7 +583,7 @@ impl Recovery {
 
     pub(super) fn request(self, tray: HWND) {
         if let Some(lease) = self.live() {
-            // The normal pending tick releases the veil and lifetime pipe.
+            // The normal pending tick releases the veil and this request.
             // No cross-thread clicks, no clipboard access, no response timer.
             let _ = lease.restore_from.set(tray as isize);
         }
@@ -575,7 +591,7 @@ impl Recovery {
 }
 
 struct Pending {
-    // Drop closes only the pipe of the picker spawned for this request.
+    // Drop releases only this request. A missed reply retires the worker.
     // The waiter has a weak reference so a dead owner cannot strand a window.
     picker_lifetime: Arc<Lease>,
     before: Snapshot,
@@ -662,164 +678,256 @@ fn marker(before: &Snapshot) -> String {
     format!("{}:{:016x}", before.target.window() as isize, hash.finish())
 }
 
-pub(crate) fn can_present_picker() -> bool {
-    let Ok(token) = env::var("FILESKIFF_DIALOG_ORIGIN") else {
-        return true;
-    };
-    let hwnd = unsafe { GetForegroundWindow() };
-    if hwnd.is_null() || !token.starts_with(&format!("{}:", hwnd as isize)) {
-        return false;
+/// One presentation per request. A reused process never inherits an
+/// earlier HWND, recipient or response, even if the OS recycles a handle.
+#[derive(Debug)]
+pub(crate) struct Pairing {
+    pub origin: String,
+    checked: OnceLock<(Target, Option<target::Identity>)>,
+    presented: OnceLock<Presented>,
+}
+impl Pairing {
+    pub fn new(origin: String) -> Self {
+        Self {
+            origin,
+            checked: OnceLock::new(),
+            presented: OnceLock::new(),
+        }
     }
-    let config = Config::default();
-    Target::probe(hwnd, &config)
-        .and_then(|t| t.snapshot(&config))
-        .is_some_and(|s| marker(&s) == token && s.target.active())
+    pub fn legacy() -> Option<&'static Self> {
+        static LEGACY: OnceLock<Option<Pairing>> = OnceLock::new();
+        LEGACY
+            .get_or_init(|| env::var("FILESKIFF_DIALOG_ORIGIN").ok().map(Self::new))
+            .as_ref()
+    }
+    pub fn preparing(&self) -> bool {
+        let hwnd = unsafe { GetForegroundWindow() };
+        !hwnd.is_null()
+            && self.origin.starts_with(&format!("{}:", hwnd as isize))
+            && veil::waiting(hwnd)
+    }
+    pub fn verify(&self) -> bool {
+        self.verify_snapshot(false)
+    }
+    pub fn verify_worker(&self) -> bool {
+        self.preparing() && self.verify_snapshot(true)
+    }
+    fn verify_snapshot(&self, worker: bool) -> bool {
+        let token = &self.origin;
+        let hwnd = unsafe { GetForegroundWindow() };
+        if hwnd.is_null() || !token.starts_with(&format!("{}:", hwnd as isize)) {
+            return false;
+        }
+        let config = Config::default();
+        let input = focus::last_input();
+        let start = Instant::now();
+        let mut retry = 0;
+        loop {
+            let current = Target::sample(hwnd, &config)
+                .filter(|s| s.folder.is_some() || !s.target.browser_modal(&config));
+            if let Some(s) = current {
+                // A different readable value, even in a cold dialog, is
+                // never a transient error and is never retried.
+                if marker(&s) != *token || !s.target.active() {
+                    return false;
+                }
+                let expected = (s.target, s.target.caller());
+                return self.checked.get_or_init(|| expected) == &expected;
+            }
+            // A file broker may temporarily stop pumping messages after
+            // showing its view. Wait for responsiveness on the background
+            // executor, never send input or extend the presentation lease.
+            if !retry_unreadable(worker, retry, start.elapsed(), input, focus::last_input())
+                || !self.preparing()
+                || unsafe { GetForegroundWindow() } != hwnd
+            {
+                return false;
+            }
+            retry += 1;
+            if worker && !target::responsive(hwnd) {
+                return false;
+            }
+            if unsafe { GetForegroundWindow() } != hwnd
+                || input != focus::last_input()
+                || !veil::waiting(hwnd)
+            {
+                return false;
+            }
+        }
+    }
+
+    // Recheck cheap live identities on the UI thread immediately before
+    // showing the picker. The native caller may have been closed or replaced
+    // while the last cross-process snapshot was being validated.
+    pub fn still_current(&self, host: isize) -> bool {
+        self.checked.get().is_some_and(|&(origin, caller)| {
+            origin.window() as isize == host && origin.active() && origin.caller() == caller
+        })
+    }
 }
 
-// Only the short-lived GPUI receiver holds this pair. Windows can otherwise
+fn retry_unreadable(
+    worker: bool,
+    retry: u32,
+    elapsed: Duration,
+    initial: Option<u32>,
+    current: Option<u32>,
+) -> bool {
+    initial.is_some()
+        && initial == current
+        && retry < if worker { 2 } else { 1 }
+        && elapsed < Duration::from_millis(540)
+}
+
+// Only the current GPUI receiver holds this pair. Windows can otherwise
 // choose the taskbar (or a different app) when this top-level window exits,
 // leaving a correct result stranded outside the still-open native dialog.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 struct Presented {
     child: isize,
     origin: Target,
     caller: Option<target::Identity>,
 }
-static PRESENTED: OnceLock<Presented> = OnceLock::new();
 
-pub(crate) fn remember_picker_pair(child: isize, host: isize) -> bool {
-    let front = unsafe { GetForegroundWindow() };
-    if child == 0 || front as isize != child || child == host || !crate::picker::direct_dialog() {
-        return false;
+impl Pairing {
+    pub fn remember(&self, child: isize, host: isize) -> bool {
+        let front = unsafe { GetForegroundWindow() };
+        if child == 0 || front as isize != child || child == host {
+            return false;
+        }
+        let mut pid = 0;
+        if unsafe { GetWindowThreadProcessId(front, &mut pid) } == 0 || pid != std::process::id() {
+            return false;
+        }
+        // The complete snapshot was matched immediately before ShowWindow.
+        // Check the same live controls here without another cross-process
+        // text round trip on the first visible frame. Submission and cancel
+        // both verify the native snapshot again.
+        let Some(&(origin, caller)) = self.checked.get() else {
+            return false;
+        };
+        origin.window() == host as HWND
+            && origin.alive()
+            && origin.caller() == caller
+            && unsafe { GetForegroundWindow() } == front
+            && veil::presented(origin.window())
+            && self
+                .presented
+                .set(Presented {
+                    child,
+                    origin,
+                    caller,
+                })
+                .is_ok()
     }
-    let mut pid = 0;
-    if unsafe { GetWindowThreadProcessId(front, &mut pid) } == 0 || pid != std::process::id() {
-        return false;
-    }
-    let config = Config::default();
-    let Some(original) = Target::probe(host as HWND, &config).and_then(|t| t.snapshot(&config))
-    else {
-        return false;
-    };
-    if env::var("FILESKIFF_DIALOG_ORIGIN").ok().as_deref() != Some(&marker(&original))
-        || unsafe { GetForegroundWindow() } != front
-    {
-        return false;
-    }
-    let caller = original.target.caller();
-    veil::presented(original.target.window())
-        && PRESENTED
-            .set(Presented {
-                child,
-                origin: original.target,
-                caller,
-            })
-            .is_ok()
-}
 
-// User cancellation only. Leave the picker in front instead of activating
-// a short-lived hidden dialog while its owner is still disabled.
-pub(crate) fn cancel_native_dialog(resident: Option<u32>) -> bool {
-    let Some(&Presented {
-        child,
-        origin,
-        caller: Some(caller),
-    }) = PRESENTED.get()
-    else {
-        return false;
-    };
-    let picker = child as HWND;
-    if !resident.is_some_and(crate::window_context::peer)
-        || !veil::paired(origin.window())
-        || unsafe { GetForegroundWindow() != picker }
-    {
-        return false;
+    // User cancellation only. Leave the picker in front instead of activating
+    // a short-lived hidden dialog while its owner is still disabled.
+    pub fn dismiss(&self, resident: Option<u32>) -> bool {
+        let Some(&Presented {
+            child,
+            origin,
+            caller: Some(caller),
+        }) = self.presented.get()
+        else {
+            return false;
+        };
+        let picker = child as HWND;
+        if !resident.is_some_and(crate::window_context::peer)
+            || !veil::paired(origin.window())
+            || unsafe { GetForegroundWindow() != picker }
+        {
+            return false;
+        }
+        let Some(snapshot) = origin.snapshot(&Config::default()) else {
+            return false;
+        };
+        if self.origin != marker(&snapshot) {
+            return false;
+        }
+        focus::dismiss(picker, origin, caller)
     }
-    let Some(snapshot) = origin.snapshot(&Config::default()) else {
-        return false;
-    };
-    if env::var("FILESKIFF_DIALOG_ORIGIN").ok().as_deref() != Some(&marker(&snapshot)) {
-        return false;
-    }
-    focus::dismiss(picker, origin, caller)
-}
 
-pub(crate) fn return_picker_focus(resident: Option<u32>) {
-    let Some(&Presented { child, origin, .. }) = PRESENTED.get() else {
-        return;
-    };
-    let h = child as HWND;
-    if unsafe { GetForegroundWindow() } != h || !origin.alive() {
-        return;
-    }
-    let config = Config::default();
-    // Check the original PID, creation time, owner and exact controls.
-    // The resident verifies the filename, folder and filter again before it
-    // can touch the native controls. This function changes only activation.
-    if Target::probe(origin.window(), &config) != Some(origin) {
-        return;
-    }
-    unsafe {
-        if GetForegroundWindow() == h && IsWindowVisible(h) != 0 && IsIconic(h) == 0 {
-            // Only the verified, same-installation resident can finish the
-            // second hop after the picker exits. Never grant it by name.
-            if let Some(pid) = resident.filter(|pid| crate::window_context::peer(*pid)) {
-                AllowSetForegroundWindow(pid);
-            }
-            if GetForegroundWindow() == h && SetForegroundWindow(origin.window()) != 0 {
-                // The target can have its own input queue. Give it a bounded
-                // chance to process the activation before destroying the picker.
-                let mut ignored = 0;
-                SendMessageTimeoutW(
-                    origin.window(),
-                    WM_NULL,
-                    0,
-                    0,
-                    SMTO_ABORTIFHUNG | SMTO_BLOCK | SMTO_ERRORONEXIT,
-                    100,
-                    &mut ignored,
-                );
+    pub fn return_focus(&self, resident: Option<u32>) {
+        let Some(&Presented { child, origin, .. }) = self.presented.get() else {
+            return;
+        };
+        let h = child as HWND;
+        if unsafe { GetForegroundWindow() } != h || !origin.alive() {
+            return;
+        }
+        let config = Config::default();
+        // Check the original PID, creation time, owner and exact controls.
+        // The resident verifies the filename, folder and filter again before it
+        // can touch the native controls. This function changes only activation.
+        if Target::probe(origin.window(), &config) != Some(origin) {
+            return;
+        }
+        unsafe {
+            if GetForegroundWindow() == h && IsWindowVisible(h) != 0 && IsIconic(h) == 0 {
+                // Only the verified, same-installation resident can finish the
+                // second hop after the picker exits. Never grant it by name.
+                if let Some(pid) = resident.filter(|pid| crate::window_context::peer(*pid)) {
+                    AllowSetForegroundWindow(pid);
+                }
+                if GetForegroundWindow() == h && SetForegroundWindow(origin.window()) != 0 {
+                    // The target can have its own input queue. Give it a bounded
+                    // chance to process the activation before destroying the picker.
+                    let mut ignored = 0;
+                    SendMessageTimeoutW(
+                        origin.window(),
+                        WM_NULL,
+                        0,
+                        0,
+                        SMTO_ABORTIFHUNG | SMTO_BLOCK | SMTO_ERRORONEXIT,
+                        100,
+                        &mut ignored,
+                    );
+                }
             }
         }
     }
 }
 
 fn picker(
+    worker: &mut pool::Worker,
     before: &Snapshot,
     roots: &[String],
     id: usize,
     owner: Weak<Lease>,
     masked: bool,
     locations: Option<places::Request>,
+    selection: Option<multi::Probe>,
 ) -> Option<Choice> {
     let options = before.pick_options()?;
     let caller = before.target.caller();
-    let grant = multi::Grant::probe(before.target, caller);
-    let mut cmd = Command::new(env::current_exe().ok()?);
-    cmd.arg(match before.target.kind {
-        Kind::Save => "--save-file",
-        Kind::Open => "--pick-file",
-        Kind::Folder => "--pick-folder",
-    });
+    let grant = match selection {
+        Some(check) => check.finish(before.target, caller),
+        None => multi::Grant::probe(before.target, caller),
+    };
+    let mut args = vec![
+        match before.target.kind {
+            Kind::Save => "--save-file",
+            Kind::Open => "--pick-file",
+            Kind::Folder => "--pick-folder",
+        }
+        .to_owned(),
+    ];
     if let Some(name) = options.name {
-        cmd.arg(format!("--name={name}"));
+        args.push(format!("--name={name}"));
     }
     if let Some(filter) = options.filter {
-        cmd.arg("--filter").arg(filter);
+        args.push(format!("--filter={filter}"));
     }
-    cmd.arg("--initial-dir").arg(options.folder);
+    args.push(format!("--initial-dir={}", options.folder));
     if id == 101 {
-        cmd.arg("--source").arg("tabs");
+        args.push("--source=tabs".into());
     }
     for root in roots {
-        cmd.arg("--index-root").arg(root);
+        args.push(format!("--index-root={root}"));
     }
     if grant.is_some() {
-        cmd.arg("--multiple");
-    }
-    cmd.env_remove("FILESKIFF_DIALOG_DIRECTORY_UPLOAD");
-    if before.target.upload_folder {
-        cmd.env("FILESKIFF_DIALOG_DIRECTORY_UPLOAD", "1");
+        args.push("--multiple".into());
     }
     if locations
         .as_ref()
@@ -827,16 +935,16 @@ fn picker(
     {
         return None;
     }
-    places::Request::prepare(locations.as_ref(), &mut cmd);
-    cmd.env("FILESKIFF_DIALOG_RETURN", "1")
-        .env("FILESKIFF_DIALOG_DIRECT", "1")
-        .env("FILESKIFF_DIALOG_APP", before.target.application()?)
-        .env("FILESKIFF_DIALOG_ORIGIN", marker(before))
-        .args(["--json", "--no-dialog", "--close-on-stdin-eof"])
-        .creation_flags(CREATE_NO_WINDOW)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
+    let request = crate::picker::wire::Request {
+        id: 0,
+        args,
+        app: before.target.application()?,
+        origin: marker(before),
+        directory_upload: before.target.upload_folder,
+        places: locations
+            .as_ref()
+            .map_or_else(Vec::new, places::Request::dirs),
+    };
     // The gate already observed a stable snapshot. Keep the last full
     // validation, but do it behind the veil instead of delaying the handoff.
     if !before.target.active()
@@ -845,9 +953,7 @@ fn picker(
     {
         return None;
     }
-    let mut child = cmd.spawn().ok()?;
-    let lease = child.stdin.take()?;
-    let pid = child.id();
+    let pid = worker.id();
     let mask = owner.upgrade().and_then(|job| {
         if job.restore_from.get().is_some() || !job.startup_valid() {
             return None;
@@ -859,64 +965,41 @@ fn picker(
             veil::Guard::acquire(before.target, pid)
         }
     });
-    let Some(guard) = mask else {
-        drop(lease);
-        let _ = child.wait();
-        return None;
-    };
-    owner.upgrade()?.pair.set((guard, lease)).ok()?;
-    let config = Config::default();
-    let input = focus::last_input();
-    let mut confirmed = before.target.snapshot(&config);
-    // A busy broker can miss one text read. Retry only the read, never
-    // a launch or a user action. A conflicting snapshot is final.
-    if confirmed.is_none()
-        && masked
-        && input.is_some()
-        && input == focus::last_input()
-        && before.target.active()
-        && before.target.browser_modal(&config)
-        && before.target.caller() == caller
-        && owner.upgrade()?.startup_valid()
-    {
-        confirmed = before.target.snapshot(&config);
-    }
-    if confirmed.as_ref() != Some(before)
-        || ((locations.is_some() || grant.is_some()) && before.target.caller() != caller)
-        || !before.target.active()
+    let guard = mask?;
+    owner
+        .upgrade()?
+        .pair
+        .set((guard, Box::new(worker.claim())))
+        .ok()?;
+    // Do not block the broker on another WM_GETTEXT during cold Shell
+    // startup. The worker verifies the exact snapshot after building its
+    // hidden window, before presentation; the resident rechecks on submit.
+    if !before.target.active()
+        || before.target.caller() != caller
+        || !owner.upgrade()?.startup_valid()
     {
         return None;
     }
     unsafe {
         AllowSetForegroundWindow(pid);
     }
-    // Bound receipts for both single paths and quoted selections.
-    let mut reply = vec![];
-    const MAX_RECEIPT: u64 = 256 * 1024;
-    child
-        .stdout
-        .take()?
-        .take(MAX_RECEIPT + 1)
-        .read_to_end(&mut reply)
-        .ok()?;
-    let status = child.wait().ok()?;
+    let response = worker.exchange(request)?;
+    let reply = serde_json::to_vec(&response.body).ok()?;
+    if reply.len() > crate::picker::wire::MAX_RECEIPT {
+        return None;
+    }
+    if let Some(item) = locations {
+        item.clear_if_requested(&reply);
+    }
     let finished = Instant::now();
     {
         let job = owner.upgrade()?;
-        if grant.is_some() && status.success() {
+        if grant.is_some() && response.code == 0 {
             job.checking_batch.set(()).ok()?;
         }
         job.exited.set(finished).ok()?;
     }
-    if let Some(item) = locations
-        && reply.len() as u64 <= MAX_RECEIPT
-    {
-        item.clear_if_requested(&reply);
-    }
-    if reply.len() as u64 > MAX_RECEIPT {
-        return None;
-    }
-    let decision = multi::receive(before, grant, status.code()?, &reply)?;
+    let decision = multi::receive(before, grant, response.code, &reply)?;
     let finished = if matches!(decision, Decision::Multiple(..)) {
         Instant::now()
     } else {
@@ -981,7 +1064,13 @@ fn decision(code: i32, bytes: &[u8], kind: Kind) -> Option<Decision> {
     .then(|| Decision::Choose(path.to_owned()))
 }
 
-fn start(target: Target, config: &Config, roots: &[String], id: usize) -> Option<Pending> {
+fn start(
+    pool: &mut pool::Pool,
+    target: Target,
+    config: &Config,
+    roots: &[String],
+    id: usize,
+) -> Option<Pending> {
     if !target.active() {
         return None;
     }
@@ -993,14 +1082,16 @@ fn start(target: Target, config: &Config, roots: &[String], id: usize) -> Option
             return None;
         }
     }
-    launch_picker(target.snapshot(config)?, roots, id, None)
+    launch_picker(pool, target.snapshot(config)?, roots, id, None, None)
 }
 
 fn launch_picker(
+    pool: &mut pool::Pool,
     before: Snapshot,
     roots: &[String],
     id: usize,
     early: Option<veil::Guard>,
+    selection: Option<multi::Probe>,
 ) -> Option<Pending> {
     before.pick_options()?;
     let (tx, reply) = mpsc::channel();
@@ -1014,20 +1105,22 @@ fn launch_picker(
     let args = before.clone();
     let locations = places::Request::start(&before);
     let roots = roots.to_vec();
-    thread::Builder::new()
-        .name("file-dialog-result".into())
-        .spawn(move || {
-            if tx
-                .send(picker(&args, &roots, id, owner, masked, locations))
-                .is_ok()
-            {
-                // Complete the handoff on the owner's next message, without a timer delay.
-                unsafe {
-                    PostThreadMessageW(listener, RESCAN, 0, 0);
-                }
+    pool.run(move |worker| {
+        if tx
+            .send(
+                worker.and_then(|w| {
+                    picker(w, &args, &roots, id, owner, masked, locations, selection)
+                }),
+            )
+            .is_ok()
+        {
+            // Complete the handoff on the owner's next message, without a timer delay.
+            unsafe {
+                PostThreadMessageW(listener, RESCAN, 0, 0);
             }
-        })
-        .ok()?;
+        }
+    })
+    .then_some(())?;
     if let Ok(mut active) = CURRENT_PICKER.lock() {
         *active = Arc::downgrade(&lifetime);
     }
@@ -1039,7 +1132,7 @@ fn launch_picker(
     })
 }
 
-fn run(config: Config, roots: Vec<String>, ready: mpsc::SyncSender<u32>) {
+fn run(config: Config, roots: Vec<String>, ready: mpsc::SyncSender<u32>, host: isize) {
     unsafe {
         SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let hook = SetWinEventHook(
@@ -1072,6 +1165,10 @@ fn run(config: Config, roots: Vec<String>, ready: mpsc::SyncSender<u32>) {
         }
         let mut keys: Option<Keys> = None;
         let mut pending: Option<Pending> = None;
+        let mut pool = pool::Pool::new(host);
+        let mut watch: Option<browser::Watch> = None;
+        let mut warming = null_mut();
+        let mut selection: Option<multi::Probe> = None;
         let mut early: Option<veil::Guard> = None;
         let mut construction: Option<Construction> = None;
         let mut attempted = null_mut();
@@ -1082,6 +1179,14 @@ fn run(config: Config, roots: Vec<String>, ready: mpsc::SyncSender<u32>) {
         PostThreadMessageW(tid, RESCAN, 0, 0);
         if ready.send(tid).is_ok() {
             while GetMessageW(&mut message, null_mut(), 0, 0) > 0 {
+                if message.hwnd.is_null() && message.message == browser::DISABLED {
+                    if pending.is_none()
+                        && let Some(listener) = watch.as_mut()
+                    {
+                        listener.notify(&message, &config, &mut pool, &gate);
+                    }
+                    continue;
+                }
                 if message.hwnd.is_null() && message.message == CONTROL_READY {
                     CONTROL_QUEUED.set(false);
                     if construction
@@ -1104,7 +1209,7 @@ fn run(config: Config, roots: Vec<String>, ready: mpsc::SyncSender<u32>) {
                             gate.consume(target);
                         }
                         early = None;
-                        pending = start(target, &config, &roots, message.wParam);
+                        pending = start(&mut pool, target, &config, &roots, message.wParam);
                     }
                 } else if !(message.hwnd.is_null()
                     && matches!(message.message, RESCAN | WM_TIMER | CONTROL_READY))
@@ -1133,6 +1238,20 @@ fn run(config: Config, roots: Vec<String>, ready: mpsc::SyncSender<u32>) {
                     }
                 }
                 let h = GetForegroundWindow();
+                if pending.is_none()
+                    && let Some(mask) = watch.as_mut().and_then(|w| w.transfer(h))
+                {
+                    early = Some(mask);
+                    attempted = h;
+                    warming = h;
+                }
+                if pending.is_some() {
+                    watch = None;
+                } else if message.message == RESCAN {
+                    browser::Watch::follow(&mut watch, h, &config, &mut pool, &gate);
+                }
+                let preparing_owner =
+                    pending.is_none() && watch.as_mut().is_some_and(|w| w.tick(h, &config, &gate));
                 if message.message == RESCAN || pending.is_some() {
                     probes = 0;
                 }
@@ -1164,6 +1283,15 @@ fn run(config: Config, roots: Vec<String>, ready: mpsc::SyncSender<u32>) {
                     keys = None;
                     current = None;
                 }
+                if !candidate || h != warming {
+                    warming = null_mut();
+                }
+                if selection
+                    .as_ref()
+                    .is_some_and(|p| Some(p.target) != current)
+                {
+                    selection = None;
+                }
                 if h != attempted {
                     attempted = null_mut();
                 }
@@ -1183,6 +1311,16 @@ fn run(config: Config, roots: Vec<String>, ready: mpsc::SyncSender<u32>) {
                     gate.interrupt();
                 }
                 if candidate {
+                    if config.auto
+                        && probes == 0
+                        && warming != h
+                        && attempted != h
+                        && !gate.seen.iter().any(|t| t.window() == h && t.exists())
+                        && Target::warming_browser(h, &config)
+                    {
+                        pool.warm();
+                        warming = h;
+                    }
                     // Foreground notification often precedes the first visible
                     // frame. Do not wait for the shell to finish WM_GETTEXT
                     // before masking a verified file-dialog control tree.
@@ -1195,6 +1333,10 @@ fn run(config: Config, roots: Vec<String>, ready: mpsc::SyncSender<u32>) {
                     {
                         early = veil::Guard::begin(identity);
                         if early.is_some() {
+                            if warming != h {
+                                pool.warm();
+                                warming = h;
+                            }
                             attempted = h;
                             construction = None;
                         }
@@ -1214,7 +1356,8 @@ fn run(config: Config, roots: Vec<String>, ready: mpsc::SyncSender<u32>) {
                     {
                         guard.became_visible();
                     }
-                    if current.is_none() {
+                    let first_read = current.is_none();
+                    if first_read {
                         current = Target::probe(h, &config);
                         if current.is_none() {
                             if message.message != CONTROL_READY {
@@ -1227,7 +1370,14 @@ fn run(config: Config, roots: Vec<String>, ready: mpsc::SyncSender<u32>) {
                     }
                     if let Some(dialog) = current {
                         if config.auto && !gate.handled(dialog) {
-                            let sample = dialog.snapshot(&config);
+                            if first_read && dialog.kind == Kind::Open && selection.is_none() {
+                                selection = multi::Probe::begin(dialog, dialog.caller());
+                            }
+                            let sample = if first_read {
+                                dialog.read_fields()
+                            } else {
+                                dialog.snapshot(&config)
+                            };
                             let ready = if !dialog.active() {
                                 false
                             } else if early.is_some()
@@ -1242,8 +1392,16 @@ fn run(config: Config, roots: Vec<String>, ready: mpsc::SyncSender<u32>) {
                                 gate.ready(dialog, sample.as_ref(), Instant::now())
                             };
                             if ready {
-                                pending = sample
-                                    .and_then(|s| launch_picker(s, &roots, 102, early.take()));
+                                pending = sample.and_then(|s| {
+                                    launch_picker(
+                                        &mut pool,
+                                        s,
+                                        &roots,
+                                        102,
+                                        early.take(),
+                                        selection.take(),
+                                    )
+                                });
                             } else if sample.is_none()
                                 && (gate.warming.is_some() || gate.startup.is_some())
                             {
@@ -1263,7 +1421,9 @@ fn run(config: Config, roots: Vec<String>, ready: mpsc::SyncSender<u32>) {
                 }
                 // After the first 48 frames, back off on unrelated or slow
                 // dialogs. Never keep a discovery timer when nothing is open.
-                let delay = if candidate && current.is_none() && probes >= 48 {
+                let delay = if preparing_owner {
+                    16
+                } else if candidate && current.is_none() && probes >= 48 {
                     90
                 } else {
                     gate.poll_delay(pending.is_some(), candidate, current, config.auto)
@@ -1299,6 +1459,23 @@ fn run(config: Config, roots: Vec<String>, ready: mpsc::SyncSender<u32>) {
 mod receipt_tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn a_temporary_read_failure_is_bounded_and_cannot_outlive_input() {
+        let t = Duration::from_millis(185);
+        assert!(retry_unreadable(true, 0, t, Some(120), Some(120)));
+        assert!(retry_unreadable(true, 1, t, Some(120), Some(120)));
+        assert!(!retry_unreadable(true, 2, t, Some(120), Some(120)));
+        assert!(!retry_unreadable(false, 1, t, Some(120), Some(120)));
+        assert!(!retry_unreadable(
+            true,
+            0,
+            Duration::from_millis(540),
+            Some(120),
+            Some(120)
+        ));
+        assert!(!retry_unreadable(true, 0, t, Some(120), Some(121)));
+        assert!(!retry_unreadable(true, 0, t, None, None));
+    }
     #[test]
     fn user_cancel_is_never_inferred_from_a_process_exit() {
         let value = json!({"ok":false,"cancelled":true,"error":"cancelled","paths":[]});

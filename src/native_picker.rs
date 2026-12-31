@@ -53,6 +53,7 @@ mod view;
 mod watch;
 mod whats_new;
 mod windows_places;
+mod worker;
 mod workspace;
 use crate::{files, i18n::t, launch, picker, picker::Picker, preferences::Preferences};
 use data::Row;
@@ -70,6 +71,7 @@ use std::{
     time::Duration,
 };
 pub(crate) use view::{bytes as format_file_bytes, item_tip_fields};
+pub(crate) use worker::serve as serve_picker;
 
 fn spawn_window(path: &str, roots: &[String], native: bool) -> Result<(), String> {
     spawn_target(path, roots, native, false)
@@ -129,6 +131,11 @@ struct Session {
     maximized: bool,
 }
 
+impl Session {
+    fn picker(&self) -> &Picker {
+        self.picker.as_deref().expect("picker session")
+    }
+}
 pub(crate) fn launch_browser(input: impl IntoIterator<Item = String>) -> Result<(), String> {
     let mut args = input.into_iter().peekable();
     if let Some(mode) = args.next_if(|arg| arg == "--mappings" || arg.starts_with("--mappings=")) {
@@ -334,9 +341,15 @@ fn run_window(
         );
         let mut session = session;
         session.dark = dark;
-        let target =
-            direct.then(|| placement::Target::capture().unwrap_or_else(|| picker::return_native()));
-        if !direct && mode != Mode::Browse && !crate::background::can_present_picker() {
+        let target = direct.then(|| {
+            crate::background::Pairing::legacy()
+                .and_then(placement::Target::capture)
+                .unwrap_or_else(|| picker::return_native())
+        });
+        if !direct
+            && mode != Mode::Browse
+            && crate::background::Pairing::legacy().is_some_and(|p| !p.verify())
+        {
             picker::cancel();
         }
         let (display_id, bounds) = if mode == Mode::Browse {
@@ -468,7 +481,9 @@ fn run_window(
                         .update(cx, |_, window, _| placement::hwnd(window))
                         .ok()
                         .flatten();
-                    if !child.is_some_and(|h| host.present(h)) {
+                    if !child.is_some_and(|h| {
+                        crate::background::Pairing::legacy().is_some_and(|p| host.present(h, p))
+                    }) {
                         picker::return_native();
                     }
                     presented.set(true);
@@ -619,6 +634,15 @@ impl Browser {
     fn new(
         session: Session,
         initial: InitialRead,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::new_with_listing(session, initial, None, window, cx)
+    }
+    fn new_with_listing(
+        session: Session,
+        initial: InitialRead,
+        first: Option<worker::ReadAhead>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -878,7 +902,7 @@ impl Browser {
         } else {
             app.focus.focus(window, cx);
         }
-        app.reload(window, cx);
+        app.load_listing(None, first, window, cx);
         if app.session.mode == Mode::File
             && let Some(name) = app.session.config["name"]
                 .as_str()
@@ -937,11 +961,12 @@ impl Browser {
         });
     }
     fn reload(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        self.load_listing(None, w, cx)
+        self.load_listing(None, None, w, cx)
     }
     fn load_listing(
         &mut self,
         ready: Option<data::Listing>,
+        first: Option<worker::ReadAhead>,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -992,6 +1017,25 @@ impl Browser {
         }
         if let Some(rows) = ready {
             self.finish_listing(Ok(rows), w, cx);
+            return;
+        }
+        if let Some(first) = first {
+            self.listing_owner = first.owner;
+            if let Ok(result) = first.rows.try_recv() {
+                self.finish_listing(result, w, cx);
+            } else {
+                cx.spawn_in(w, async move |this, cx| {
+                    let Ok(result) = first.rows.recv().await else {
+                        return;
+                    };
+                    let _ = this.update_in(cx, |s, w, cx| {
+                        if s.generation == ticket {
+                            s.finish_listing(result, w, cx);
+                        }
+                    });
+                })
+                .detach();
+            }
             return;
         }
         let (path, source, storage, roots, picker, hidden) = (
@@ -1413,7 +1457,7 @@ impl Browser {
             f.set_value(v.filter, w, cx)
         });
         self.focus.focus(w, cx);
-        self.load_listing(ready, w, cx);
+        self.load_listing(ready, None, w, cx);
     }
 }
 
@@ -1726,7 +1770,7 @@ impl Browser {
                     Ok(v) if v["navigate"].is_string() => {
                         s.go(v["navigate"].as_str().unwrap().into(), w, cx)
                     }
-                    Ok(v) => picker::finish(&v["paths"]),
+                    Ok(v) => s.session.picker().choose(&v["paths"]),
                     Err(e) => {
                         s.batch.review_failed_submission();
                         s.error = e;
@@ -2116,7 +2160,7 @@ impl Browser {
         } else if key == "escape" {
             if self.session.mode != Mode::Browse {
                 if self.filter.read(cx).value().is_empty() {
-                    picker::request_cancel();
+                    self.session.picker().close_request();
                 } else {
                     self.filter.update(cx, |f, cx| f.set_value("", w, cx));
                     self.user_selection(cx);

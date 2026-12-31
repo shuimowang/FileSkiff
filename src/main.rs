@@ -301,6 +301,12 @@ fn main() {
         }
         return;
     }
+    if command.as_deref() == Some("--picker-worker") {
+        if arguments.next().is_some() || native_picker::serve_picker().is_err() {
+            std::process::exit(1);
+        }
+        return;
+    }
     if command.as_deref() == Some("--native-media-worker") {
         if native_picker::media::serve().is_err() {
             std::process::exit(1);

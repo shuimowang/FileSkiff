@@ -91,7 +91,7 @@ fn continue_picker(before: &Snapshot) -> Option<Pending> {
         return None;
     }
     let picker_lifetime = std::sync::Arc::new(super::super::Lease::default());
-    picker_lifetime.pair.set((guard, pipe)).ok()?;
+    picker_lifetime.pair.set((guard, Box::new(pipe))).ok()?;
     picker_lifetime.exited.set(finished).ok()?;
     Some(Pending {
         picker_lifetime,
@@ -247,6 +247,8 @@ fn recover_twice(before: &Snapshot, cfg: &Config) -> Option<()> {
     use super::super::{CURRENT_PICKER, Lease, Recovery};
     use std::sync::{Arc, mpsc};
     let target = before.target;
+    super::super::pool::verify_retirement(before);
+    assert!(unmasked(target) && target.snapshot(cfg).as_ref() == Some(before));
     let mut stale: Option<Recovery> = None;
     for starting in [true, false] {
         let mut child = std::process::Command::new(std::env::current_exe().ok()?)
@@ -261,7 +263,7 @@ fn recover_twice(before: &Snapshot, cfg: &Config) -> Option<()> {
             *lifetime.early.lock().ok()? = Some(Guard::begin(target.identity())?);
         } else {
             let guard = Guard::acquire(target, child.id())?;
-            lifetime.pair.set((guard, pipe)).ok()?;
+            lifetime.pair.set((guard, Box::new(pipe))).ok()?;
         }
         *CURRENT_PICKER.lock().ok()? = Arc::downgrade(&lifetime);
         let (tx, reply) = mpsc::channel();

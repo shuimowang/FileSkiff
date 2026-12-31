@@ -5,6 +5,7 @@ mod drop_target;
 pub(crate) mod native;
 mod pixels;
 mod popup;
+pub(crate) mod wallpaper;
 use crate::i18n::t;
 use pixels::{Box2, Frame};
 use serde_json::Value;
@@ -43,6 +44,7 @@ const SHIFT: usize = 2;
 const ALT: usize = 4;
 const LEFT: usize = 8;
 const REPEAT: usize = 16;
+pub(crate) const FROM_BLANK: usize = 32;
 thread_local! {
     static HELD:Cell<HWND>=const{ Cell::new(null_mut()) };
     static TRACKING:Cell<HWND>=const{ Cell::new(null_mut()) };
@@ -94,6 +96,10 @@ fn modifiers() -> usize {
 unsafe extern "system" fn receive(h: HWND, msg: u32, key: WPARAM, point: LPARAM) -> LRESULT {
     unsafe {
         match msg {
+            wallpaper::GESTURE => {
+                wallpaper::handle(h, key, point);
+                0
+            }
             FRAME_STATUS => GetWindowLongPtrW(h, 0),
             RESOLVED_ICONS => GetWindowLongPtrW(h, ICON_COUNT),
             GLASS_PARTS => GetWindowLongPtrW(h, 2 * ICON_COUNT),
@@ -327,6 +333,8 @@ impl Buffer {
             );
             if is_popup(h) {
                 frame.render_on(pixels, self.size.cx, clip, 0);
+            } else if wallpaper::active(h) {
+                frame.render_wallpaper(pixels, self.size.cx, clip);
             } else {
                 frame.render(pixels, self.size.cx, clip);
             }
