@@ -27,6 +27,13 @@ use windows_sys::Win32::Storage::FileSystem::{
 };
 
 pub(crate) const FILE_NAME: &str = "desktop.json";
+/// Layout-only cards never own mapping groups or writable directories.
+pub(crate) fn utility_card(window: &Value) -> bool {
+    matches!(
+        window["kind"].as_str(),
+        Some("activity" | "shelf" | "clock" | "countdown")
+    )
+}
 pub(crate) fn path_id(path: &str) -> String {
     listing::file_id(path)
 }
@@ -38,11 +45,11 @@ type Layout = Map<String, Value>;
 
 // Resolve the display name at render time. Never write the translated
 // fallback into the layout or mistake a user-supplied name for a default.
-pub(crate) fn widget_title<'a>(custom: Option<&'a str>, single_folder: Option<&'a str>) -> &'a str {
+pub(crate) fn widget_title<'a>(custom: Option<&'a str>, single_tab: Option<&'a str>) -> &'a str {
     custom
         .filter(|s| !s.trim().is_empty())
-        .or_else(|| single_folder.filter(|s| !s.trim().is_empty()))
-        .unwrap_or_else(|| t("桌面组件", "Desktop widget"))
+        .or_else(|| single_tab.filter(|s| !s.trim().is_empty()))
+        .unwrap_or_else(|| t("文件夹组件", "Folder widget"))
 }
 
 fn invalid() -> String {

@@ -80,6 +80,10 @@ fn drop_files(args: &Value) -> Result<Value> {
     if paths.is_empty() || paths.len() > 20000 || !Path::new(destination).is_absolute() {
         return Err(invalid());
     }
+    if args.get("shelf").is_some() && args["mode"] != "copy" {
+        return Err(invalid());
+    }
+    let _sources = crate::shelf::hold(args, &paths)?;
     let moving = match crate::text(args, "mode")? {
         "copy" => false,
         "move" => true,
@@ -122,6 +126,16 @@ fn invoke(a: &Value, roots: &[String]) -> Result<Value> {
     if data.contains('\0') {
         return Err(invalid());
     }
+    let shelf = a.get("shelf").is_some();
+    if shelf {
+        let paths = if kind == "text" {
+            data.split("\r\n").map(str::to_owned).collect()
+        } else {
+            vec![data.to_owned()]
+        };
+        // A target application may need write access as soon as it starts.
+        drop(crate::shelf::hold(a, &paths)?);
+    }
     match kind {
         "text" => files::copy_text(data)?,
         "locate" => start_folder(data, true, roots)?,
@@ -137,6 +151,9 @@ fn invoke(a: &Value, roots: &[String]) -> Result<Value> {
                 && let Some(folder) = previews::linked_directory(path)
             {
                 start_folder(&folder, false, roots)?;
+            } else if shelf {
+                // Shelf commands never offer to recycle even a broken shortcut.
+                files::open(data)?;
             } else if files::shortcut::open(data, 0)? {
                 return Ok(json!({"shortcutRecycled":true}));
             }
@@ -144,6 +161,25 @@ fn invoke(a: &Value, roots: &[String]) -> Result<Value> {
         "properties" => files::show_properties(data)?,
         _ => return Err(invalid()),
     };
+    Ok(Value::Null)
+}
+
+fn prepare_drag(args: &Value) -> Result<files::drag::Prepared> {
+    if args.get("shelf").is_some() {
+        files::drag::prepare(args)
+    } else {
+        files::drag::desktop(&crate::strings(args, "paths")?)
+    }
+}
+
+fn copy_files(args: &Value) -> Result<Value> {
+    let cut = args["cut"] == true;
+    if cut && args.get("shelf").is_some() {
+        return Err(invalid());
+    }
+    let paths = crate::strings(args, "paths")?;
+    let _sources = crate::shelf::hold(args, &paths)?;
+    files::copy_file_paths(&paths, cut)?;
     Ok(Value::Null)
 }
 
@@ -225,15 +261,31 @@ fn queue(root: PathBuf, roots: Vec<String>, proxy: Proxy) -> mpsc::SyncSender<Va
         let mut pins = searches::Pins::default();
         let mut prepared = initial::prepare(&root, &mut watch);
         let recycle = Arc::new(empty::EmptyBin::default());
-        let mut preview: Option<async_channel::Sender<Value>> = None;
+        let mut preview: Option<async_channel::Sender<crate::desktop_look::Selection>> = None;
         for args in rx {
             let id = args["id_"].as_u64().unwrap_or(0);
             let reply = |data| Signal::Reply(crate::response(id, data));
             let cmd = args["op"].as_str().unwrap_or_default().to_owned();
             if cmd == "previewSelection" {
-                if let Some(sender) = &preview {
-                    let _ = sender.force_send(args);
+                let mut selection = crate::desktop_look::Selection { args, reply: None };
+                if id != 0 {
+                    let proxy = proxy.clone();
+                    selection.reply = Some(Box::new(move |result| {
+                        let _ = proxy.send_event(Signal::Reply(crate::response(id, result)));
+                    }));
                 }
+                if let Some(sender) = &preview {
+                    let _ = sender.force_send(selection);
+                }
+                continue;
+            }
+            if args.get("shelf").is_some()
+                && !matches!(
+                    cmd.as_str(),
+                    "run" | "preview" | "copy" | "drag" | "transfer"
+                )
+            {
+                let _ = proxy.send_event(reply(Err(invalid())));
                 continue;
             }
             let event = match cmd.as_str() {
@@ -326,27 +378,19 @@ fn queue(root: PathBuf, roots: Vec<String>, proxy: Proxy) -> mpsc::SyncSender<Va
                                     .map(|v| json!(v)),
                                 "recycle" => crate::strings(&args, "paths")
                                     .and_then(|paths| files::recycle(&paths, None)),
-                                "copy" => crate::strings(&args, "paths")
-                                    .and_then(|paths| {
-                                        files::copy_file_paths(&paths, args["cut"] == true)
-                                    })
-                                    .map(|_| Value::Null),
+                                "copy" => copy_files(&args),
                                 "folder" => files::choose_folder(
                                     args["owner"].as_i64().unwrap_or(0) as isize,
                                     "",
                                 )
                                 .map(|v| json!(v)),
-                                _ => {
-                                    match crate::strings(&args, "paths")
-                                        .and_then(|paths| files::drag::desktop(&paths))
-                                    {
-                                        Ok(drag) => {
-                                            let _ = proxy.send_event(Signal::Drag(id, drag));
-                                            Ok(Value::Null)
-                                        }
-                                        Err(e) => Err(e),
+                                _ => match prepare_drag(&args) {
+                                    Ok(drag) => {
+                                        let _ = proxy.send_event(Signal::Drag(id, drag));
+                                        Ok(Value::Null)
                                     }
-                                }
+                                    Err(e) => Err(e),
+                                },
                             };
                             let _ = proxy.send_event(Signal::Reply(crate::response(id, response)));
                         });
@@ -389,6 +433,7 @@ pub(crate) fn run(args: Vec<String>) -> Result<()> {
         storage = storage.join("Scopes").join(crate::scope_key(&roots));
     }
     files::set_copy_storage(&storage);
+    crate::shelf::set_storage(&storage);
     let lang = || {
         i18n::select(crate::preferences::saved_language(&storage).unwrap_or(i18n::FOLLOW_SYSTEM));
     };
@@ -421,4 +466,47 @@ pub(crate) fn run(args: Vec<String>) -> Result<()> {
     let _ = forward.set(proxy.clone());
     let tx = queue(storage.clone(), roots.clone(), proxy.clone());
     native::run(event_loop, proxy, session, tx, roots, storage, scoped)
+}
+
+#[cfg(test)]
+mod shelf_tests {
+    use super::*;
+    use crate::shelf;
+    use std::fs;
+
+    #[test]
+    fn shelf_drop_is_copy_only_and_rejects_replaced_sources_before_handoff() {
+        let _guard = shelf::fixture();
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("report.txt");
+        let destination = dir.path().join("out");
+        fs::create_dir(&destination).unwrap();
+        fs::write(&file, "before").unwrap();
+        let view = shelf::request(&json!({"action":"add","paths":[file]})).unwrap();
+        let ticket = json!({"revision":view["revision"],"ids":[view["items"][0]["id"]]});
+        let paths = json!([view["items"][0]["path"]]);
+        let mut request = json!({"shelf":ticket, "paths":paths, "path":destination});
+        let drag = prepare_drag(&request).unwrap();
+        assert!(fs::rename(&file, dir.path().join("old")).is_err());
+        drop(drag);
+        for mode in ["move", "auto"] {
+            request["mode"] = mode.into();
+            assert!(drop_files(&request).is_err());
+        }
+        request["cut"] = true.into();
+        assert!(copy_files(&request).is_err());
+        fs::rename(&file, dir.path().join("old")).unwrap();
+        fs::write(&file, "after").unwrap();
+        request["cut"] = false.into();
+        request["mode"] = "copy".into();
+        assert!(prepare_drag(&request).is_err());
+        assert!(copy_files(&request).is_err());
+        assert!(drop_files(&request).is_err());
+        for kind in ["file", "locate", "properties", "text"] {
+            assert!(invoke(&json!({"shelf":ticket, "kind":kind, "data":file}), &[]).is_err());
+        }
+        assert_eq!(fs::read_dir(destination).unwrap().count(), 0);
+        assert_eq!(fs::read(file).unwrap(), b"after");
+        assert_eq!(fs::read(dir.path().join("old")).unwrap(), b"before");
+    }
 }

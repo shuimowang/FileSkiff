@@ -2,11 +2,47 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[Download FileSkiff.exe · Windows x64 · 29.86 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.155/FileSkiff.exe) · [2.0.0-preview.155 release notes](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.155) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.155/SHA256SUMS.txt)
+[Download FileSkiff.exe · Windows x64 · 30.13 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.158/FileSkiff.exe) · [2.0.0-preview.158 release notes](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.158) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.158/SHA256SUMS.txt)
 
 FileSkiff is a Windows file manager built with Rust and GPUI. Find a file with **Ctrl+F**, press **Space** to check its contents, then drag it onto the **F3** shelf. Collect files from several folders before choosing where to copy them.
 
-## What’s new in 2.0.0-preview.155
+## What’s new in 2.0.0-preview.158
+
+### Four new desktop widgets
+
+Press **F10** to enable **FileSkiff Desktop**, then right-click an empty area of the desktop and choose **Add widget**. The menu now has six options, with **Folder activity**, **Shelf**, **Clock** and **Countdown** alongside **Map folder** and **Weather**. For each of the four new widgets, you can change the name, lock its size and position, or turn on auto-collapse.
+
+![Folder activity, Shelf, Clock and Countdown on FileSkiff Desktop](docs/screenshots/zh-widgets-158.png)
+
+*These screenshots show the Simplified Chinese interface with sample data. The four widgets above use 90% background opacity for readability. New widgets default to 40%.*
+
+- **Folder activity** shows the **64 most recent file changes** across all rules by default. Double-click an entry to reveal the file in its folder if it still exists.
+- **Shelf** shares its list with the main window and the file picker. Drag files in or press **Ctrl+V** to add references. Press **Space** to preview. Dragging to the desktop or a mapped folder copies the files. **Delete** removes only the references.
+- **Clock** displays local time, date and day of the week. Right-click and choose **Show seconds**.
+- **Countdown** accepts a number of minutes such as `25`, a date or a local date and time such as `2027-05-01 09:00`. A date alone means midnight at the start of that day.
+
+### Follow the same changes on your desktop and in Folder monitor
+
+**Folder activity** and **Folder monitor** share rules, monitoring status and history. Click the source below the widget title to follow one rule. Right-click the widget to pause or resume that rule. Pausing keeps the history. Click the status on the right to edit the rule in the main window.
+
+![Folder activity for a concert showing a new entry guide, an edited sign-in sheet, a renamed script and a deleted schedule](docs/screenshots/zh-monitor-widget-158.png)
+
+Use the folder button to choose a local folder. If it already has a rule, FileSkiff keeps its settings, including its paused state. For an unwatched folder, the widget creates a **log-only rule**. It records changes at the top level of that folder only. Notifications and actions are off. The widget never scans existing files.
+
+![The same four entries in Folder monitor with filters by event type and controls to copy paths or locate files](docs/screenshots/zh-monitor-panel-158.png)
+
+The main window keeps the latest **500 entries** for the session. Clearing the log clears both views. Removing the widget leaves the rule in place. If you delete the rule and create another for the same folder, select the new rule in the widget to follow it.
+
+### Select files across folders in Edge, Chrome and supported Windows apps
+
+Turn on **Settings → Integration → Choose with FileSkiff**. You can pick files from several folders at once when FileSkiff can verify which app owns the standard Windows **Open** dialog and that it allows multiple files. Single-file fields, Save As and folder selection keep their usual limits. Custom dialogs and apps running as administrator may be unsupported.
+
+- When an app opens the picker, it appears centered over the visible part of that app’s window. Standalone Open, Save As and Select folder dialogs open in the center of the current display’s work area.
+- If the picker stops responding, right-click the FileSkiff tray icon and choose **Restore system file dialog**. This command appears only while FileSkiff is handling the dialog. It discards the pending selection and shows the original window without confirming or canceling it.
+
+After an upgrade, FileSkiff shows a one-time notice in the main window. Revisit the changes under **Settings → About → What’s new**.
+
+## File picker and setup
 
 ### A compact picker with Quick access on the right
 
@@ -14,17 +50,15 @@ In **Open**, **Save As** and **Select folder**, the file list is on the left. Th
 
 ![FileSkiff picker with a file list on the left and compact navigation on the right](docs/screenshots/zh-picker-155.png)
 
-*The screenshots in this section show the Simplified Chinese interface with sample data.*
-
 **Quick access sync is on by default.** Pin or unpin a local folder using the address bar star or **Ctrl+D**. Changes also appear in Windows Explorer. To pick up changes made in Explorer, return to FileSkiff or press **F5**. You can turn sync off in **Settings → Files & preview** without removing existing Windows pins.
 
-### Attach files from different folders in Chrome
+### Attach files from several folders at once
 
-Enable **Settings → Integration → Choose with FileSkiff**. On a page that allows multiple files, click the file input. FileSkiff checks the original dialog before offering multiple selection and again before handing the files to Chrome.
+Open the picker from a site or app that accepts multiple files. FileSkiff checks the original dialog before offering multiple selection and again before returning the files.
 
 1. Pick files from the **Shelf**, **Recent downloads** or any folder. Press **Alt+A** to keep this batch, then switch folders and repeat.
 2. Press **Alt+B** to check the paths or remove an item. With the list focused, press **Ctrl+Z** to undo a change.
-3. Choose **Open selection** to send the list to Chrome. **Add and open** also includes the files currently highlighted. A site may start uploading as soon as you confirm.
+3. Choose **Open selection** to send the list to the app. **Add and open** also includes the files currently highlighted. A site may start uploading as soon as you confirm.
 
 ![Three sample files from the shelf, Downloads and a third folder in a single selection](docs/screenshots/zh-chrome-batch-155.png)
 
@@ -32,7 +66,7 @@ In an isolated Chrome test, a local page read all three files from its `FileList
 
 ![Local Chrome page showing the file names, sizes and contents it received](docs/screenshots/zh-chrome-result-155.png)
 
-The list accepts regular files on local NTFS and ReFS volumes. Hard links to the same file count once. Closing the dialog clears the list and leaves the Shelf and original files intact. Single-file fields still accept one file. Other apps and dialogs whose capabilities cannot be confirmed use single selection or the Windows dialog. **F11** asks Windows to continue in the current folder. **F12** returns to the original location.
+The list accepts regular files on local NTFS and ReFS volumes. Hard links to the same file count once. Closing the dialog clears the list and leaves the Shelf and original files intact. If FileSkiff can’t verify support for multiple files, continue in the Windows dialog. **F11** asks Windows to continue in the current folder. **F12** returns to the original location.
 
 To get selected paths as JSON, run the standalone picker from the EXE folder in PowerShell.
 
@@ -42,7 +76,7 @@ To get selected paths as JSON, run the standalone picker from the EXE folder in 
 
 ### Choose your integrations at first launch
 
-The setup guide now offers **Open folders directly in FileSkiff** and **Choose with FileSkiff** alongside FileSkiff Desktop and adding `fileskiff` to your user PATH. **Get started** applies the selected options. **Skip** leaves them unchanged. Enabling direct folder opening requires administrator approval.
+The setup guide offers **Open folders directly in FileSkiff** and **Choose with FileSkiff** alongside FileSkiff Desktop and adding `fileskiff` to your user PATH. **Get started** applies the selected options. **Skip** leaves them unchanged. Enabling direct folder opening requires administrator approval.
 
 ![FileSkiff setup guide with the four optional integrations](docs/screenshots/zh-setup-155.png)
 
@@ -77,7 +111,7 @@ Folder sizes marked **≈** use cached measurements. If a size is unavailable, t
 
 ## Desktop widgets
 
-New folder and weather widgets start at **40%** background opacity. Right-click a widget to adjust **Background opacity** independently. Existing settings are preserved.
+New widgets start expanded with **40%** background opacity. Right-click a widget to adjust **Background opacity** independently. Existing settings are preserved.
 
 ### Grab attachments without leaving a draft
 
@@ -204,9 +238,9 @@ To browse an archive on double-click, choose FileSkiff for its format in **Windo
 2. This preview build is **unsigned**. Windows may identify the publisher as unknown. Run `Get-FileHash .\FileSkiff.exe -Algorithm SHA256` in PowerShell and compare the result with the checksum below.
 3. Choose which integrations to enable or skip setup. Press **F10** and open **General → Setup guide** to revisit the choices. FileSkiff follows the system language by default and supports English, Simplified Chinese, Traditional Chinese, Japanese and Korean.
 
-**SHA-256 for FileSkiff.exe · 2.0.0-preview.155**
+**SHA-256 for FileSkiff.exe · 2.0.0-preview.158**
 
-`2f5762f1b2534e10bb70810721dfe05076590dcbcab6730a8b5c38b35cc36632`
+`f05f5dc1a864b2c94caeedd831ac0249f38580f696e3f21dea829fb50bb645cd`
 
 ## Folder monitoring
 
@@ -216,13 +250,13 @@ Click **Monitor** next to **Compress**. **Activity** opens first with the latest
 
 - **Watch a folder.** Choose **Add folder**, select the events you care about and turn on **Include subfolders** if needed. Use **Rules** to edit or pause a watch. FileSkiff keeps the latest 500 entries until you quit from the tray.
 - **See what actually changed.** Copying a file with FileSkiff into a watched subfolder produces one entry for the finished file. The default monitor folds the temporary copy and the parent’s timestamp update into that event. It still reports folder creation, renames, deletions and independent changes.
-- **Choose how to get notified.** New rules include the ID of the optional [Quicker Clipboard action](https://getquicker.net/Sharedaction?code=06563728-27be-49ae-27c7-08de9afcb260). Once installed, it receives the affected paths and displays a notification card. Clear the action ID before saving to keep monitoring local to FileSkiff. Only use trusted actions. Custom actions still receive the original events as JSON.
+- **Choose how to get notified.** Rules created with **Add folder** in the main window include the ID of the optional [Quicker Clipboard action](https://getquicker.net/Sharedaction?code=06563728-27be-49ae-27c7-08de9afcb260). Once installed, it receives the affected paths and displays a notification card. Clear the action ID before saving to keep monitoring local to FileSkiff. Only use trusted actions. Custom actions still receive the original events as JSON.
 
 ## Search selected drives
 
 Unsure whether your project notes are on D: or E:? Press **Ctrl+F**, expand **Filters**, select both **D:** and **E:** under **Drives**, then choose **Documents** and type “Harbor”. The example below shows six documents across the two drives. Narrow the results further by date, size or words to exclude.
 
-*The monitoring screenshot is from preview.99. The screenshots below show earlier builds. Some controls have moved.*
+*The screenshot under “Folder monitoring” is from preview.99. The screenshots below show earlier builds. Some controls have moved.*
 
 ![Search results from drives D and E showing each file name and its folder](docs/screenshots/en-drives-95.png)
 
@@ -387,7 +421,7 @@ Closing the last window leaves FileSkiff in the tray so monitoring can continue.
 On Windows x64, install [stable Rust with the MSVC toolchain](https://rustup.rs/), the Visual Studio Build Tools **Desktop development with C++** workload and the Windows SDK. Run these commands in Developer PowerShell.
 
 ```powershell
-git clone --branch v2.0.0-preview.155 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.158 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1

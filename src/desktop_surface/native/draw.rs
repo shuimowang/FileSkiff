@@ -142,6 +142,14 @@ impl Scene {
             "next-page" => t("下一页", "Next page"),
             "prev-page" => t("上一页", "Previous page"),
             "more" => t("更多", "More"),
+            "activity-folder" => t(
+                "选择文件夹，未监控的目录会添加静默规则",
+                "Choose a folder. New folders get a silent rule.",
+            ),
+            "monitor" => t("文件夹监控", "Folder monitor"),
+            "rule-source" => t("切换监控规则", "Switch monitor rule"),
+            "shelf-paste" => t("从剪贴板添加", "Add from clipboard"),
+            "deadline" => t("设置倒计时…", "Set countdown…"),
             "close" if pin => t("取消固定搜索", "Unpin search"),
             "close" => t("关闭组件", "Close widget"),
             "search" if pin => t("筛选当前页", "Filter this page"),
@@ -164,6 +172,7 @@ impl Scene {
             "next-page" => "Ctrl+PgDn",
             "prev-page" => "Ctrl+PgUp",
             "refresh" => "F5",
+            "shelf-paste" => "Ctrl+V",
             "source" => "Ctrl+Enter",
             "daily" => "→",
             "weather-prev" => "PgUp",
@@ -307,12 +316,42 @@ impl Scene {
                     .filter_map(|v| groups.get(v.as_str()?).copied())
                     .collect();
                 let weather = crate::weather::point(spec);
-                if members.is_empty() && weather.is_none() {
+                if members.is_empty() && weather.is_none() && !desktop_data::utility_card(spec) {
                     continue;
                 }
-                let style = self.effective_spec(spec);
+                let mut style = self.effective_spec(spec);
+                if spec["kind"] == "activity" {
+                    style["stateLabel"] = self.feed.badge(id).into();
+                    if let Some(rule) = self.feed.rule(id) {
+                        style["path"] = rule["folder"].clone();
+                        style["recursive"] = rule["recursive"].clone();
+                    } else if let Some(rule) = self.feed.single_rule(id) {
+                        style["onlyFolder"] = rule["folder"].clone();
+                    }
+                }
                 let v = self.views.entry(id.into()).or_default();
-                let out = if let Some(key) = weather {
+                let out = if widgets::time_card(spec) {
+                    board::render_time(&style, bounds, scale, self.hover.as_ref(), &self.activity)
+                } else if widgets::collection(spec) {
+                    let (rows, status) = if spec["kind"] == "shelf" {
+                        (self.stash.rows(), "")
+                    } else {
+                        (self.feed.rows(id), self.feed.status(id))
+                    };
+                    board::render_collection(
+                        &style,
+                        rows,
+                        status,
+                        bounds,
+                        scale,
+                        v.scroll,
+                        &self.selected,
+                        self.hover.as_ref(),
+                        self.drop.as_ref(),
+                        &self.icons.images,
+                        &self.activity,
+                    )
+                } else if let Some(key) = weather {
                     board::render_weather(
                         &style,
                         bounds,

@@ -829,10 +829,16 @@ function render(){
   const prior=recover(anchorHost,anchor);
   anchor=prior?.item?prior:null;
 }
+function defaultWidgetTitle(spec,members){
+  if(spec.kind==='weather')return spec.place?.name||t('天气','Weather');
+  if(members.length===1&&members[0].title)return members[0].title;
+  return t('文件夹组件','Folder widget');
+}
 function labels(){
   if(!board)return;
-  const host=board,group=current(),single=groups().length===1;
-  const title=host.spec.title||(single?group?.title:null)||t('桌面组件','Desktop widget');
+  const host=board,members=groups(),single=members.length===1;
+  const custom=host.spec.title;
+  const title=typeof custom==='string'&&custom.trim()?custom:defaultWidgetTitle(host.spec,members);
   host.setAttribute('aria-label',title);
   host.classList.toggle('single',single);
   const lang=document.documentElement.lang;
@@ -853,9 +859,9 @@ function labels(){
   const caption=bar.querySelector('.window-name');
   caption.textContent=title;caption.title=title;
   const count=bar.querySelector('.window-count');
-  count.hidden=!single;count.textContent=single?String(group?.items.length??0):'';
+  count.hidden=!single;count.textContent=single?String(members[0].items.length):'';
   const add=bar.querySelector('.add-board');
-  add.disabled=groups().length>=24;
+  add.disabled=members.length>=24;
   markDirty(host);
 }
 function toggleSearch(host,show){
@@ -1209,7 +1215,7 @@ function preferences(){
       ...(reset.checked?{board:null}:{} )});
   });
   const name=form.field('title',t('组件名称','Widget name'),host.spec.title);
-  name.placeholder=groups().length>1?t('桌面组件','Desktop widget'):current().title;
+  name.placeholder=defaultWidgetTitle(host.spec,groups());
   const style=form.field('view',t('视图','View'),host.spec.view||current().view||'large',views());
   const space=form.field('density',t('间距','Spacing'),l.density||'standard',[['compact',t('紧凑','Compact')],['standard',t('标准','Standard')],['comfortable',t('宽松','Comfortable')]]);
   const opacity=form.field('opacity',t('背景不透明度','Background opacity'));

@@ -15,6 +15,8 @@ struct Request {
     #[serde(default)]
     initial: String,
     #[serde(default)]
+    placeholder: String,
+    #[serde(default)]
     file: bool,
     #[serde(default)]
     weather: bool,
@@ -31,7 +33,7 @@ fn request(input: impl Read) -> Result<Request, String> {
         .next()
         .and_then(Result::ok)
         .ok_or_else(|| "Invalid prompt request".to_owned())?;
-    if [&item.title, &item.label, &item.initial]
+    if [&item.title, &item.label, &item.initial, &item.placeholder]
         .iter()
         .any(|v| v.contains(['\0', '\r', '\n']))
     {
@@ -75,7 +77,11 @@ struct Prompt {
 impl Prompt {
     fn new(request: Request, dark: bool, w: &mut Window, cx: &mut Context<Self>) -> Self {
         let end = selection_end(&request.initial, request.file);
-        let input = cx.new(|cx| InputState::new(w, cx).default_value(request.initial));
+        let input = cx.new(|cx| {
+            InputState::new(w, cx)
+                .placeholder(request.placeholder)
+                .default_value(request.initial)
+        });
         cx.subscribe_in(&input, w, |s, _, e: &InputEvent, _, cx| {
             if matches!(e, InputEvent::PressEnter { .. }) && !s.input.read(cx).is_composing() {
                 s.accept(cx);
@@ -192,16 +198,17 @@ pub(crate) fn run() -> Result<(), String> {
             None,
             cx,
         );
+        let (display_id, bounds) = super::placement::standalone(
+            cx,
+            if request.weather {
+                size(px(500.), px(458.))
+            } else {
+                size(px(426.), px(180.))
+            },
+        );
         let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
-                None,
-                if request.weather {
-                    size(px(500.), px(458.))
-                } else {
-                    size(px(426.), px(180.))
-                },
-                cx,
-            ))),
+            display_id,
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: Some(TitlebarOptions {
                 title: Some(request.title.clone().into()),
                 ..Default::default()
@@ -217,6 +224,7 @@ pub(crate) fn run() -> Result<(), String> {
         })
         .detach();
         let launch = cx.open_window(options, move |w, cx| {
+            super::placement::center_new_window(w);
             if request.weather {
                 let picker = cx.new(|cx| location::Picker::new(request, dark, w, cx));
                 cx.new(|cx| Root::new(picker, w, cx))
@@ -247,6 +255,13 @@ mod tests {
         assert_eq!(selection_end("v1.zip", false), 6);
         assert_eq!(selection_end(".env", true), 4);
         assert_eq!(selection_end("", false), 0);
+    }
+    #[test]
+    fn widget_title_placeholder_is_not_an_initial_value() {
+        let input = br#"{"title":"A","label":"B","placeholder":"Folder widget"}"#;
+        let prompt = request(&input[..]).unwrap();
+        assert_eq!(prompt.placeholder, "Folder widget");
+        assert!(prompt.initial.is_empty());
     }
     #[test]
     fn prompt_keeps_text_literal_and_cannot_read_unbounded_input() {

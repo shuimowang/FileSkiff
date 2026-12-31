@@ -251,8 +251,8 @@ impl Scene {
             if id.is_empty() {
                 return monitor.px(138);
             }
-            if crate::weather::is_widget(self.spec(id)) {
-                return monitor.px(weather::HEIGHT + 38);
+            if let Some((_, height, _, _)) = widgets::dimensions(self.spec(id)) {
+                return monitor.px(height + 38);
             }
             let spec = self.effective_spec(self.spec(id));
             let groups: Vec<_> = array(&spec["ids"])
@@ -292,7 +292,7 @@ impl Scene {
                 self.windows()
                     .iter()
                     .rev()
-                    .find(|s| !crate::weather::is_widget(s))
+                    .find(|s| !crate::weather::is_widget(s) && !widgets::time_card(s))
             })
             .or_else(|| self.windows().last())
             .map(|s| strval(s, "id").to_owned())

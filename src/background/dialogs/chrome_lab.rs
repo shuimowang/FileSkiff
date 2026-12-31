@@ -64,7 +64,7 @@ fn chrome_roundtrip() {
         .unwrap()
         .parse::<isize>()
         .unwrap() as HWND;
-    assert!(private_active(hwnd), "not an active private Chrome dialog");
+    assert!(private_active(hwnd), "not an active private test dialog");
     let dir = PathBuf::from(env::var_os("FILESKIFF_QA_CHROME_DIR").unwrap());
     assert!(
         dir.file_name()
@@ -73,8 +73,15 @@ fn chrome_roundtrip() {
             .starts_with("session-")
     );
     let cfg = Config::default();
-    let target = Target::probe(hwnd, &cfg).expect("standard Chrome window");
-    assert_eq!(target.application().as_deref(), Some("chrome.exe"));
+    let target = Target::probe(hwnd, &cfg).expect("standard file window");
+    if env::var_os("FILESKIFF_QA_PLACEMENT").is_some() {
+        let frame =
+            crate::native_picker::test_picker_frame(hwnd).expect("a valid owner or monitor");
+        fs::write(dir.join("placement.json"), json!(frame).to_string()).unwrap();
+    }
+    if let Ok(expected) = env::var("FILESKIFF_QA_BROWSER") {
+        assert_eq!(target.application().as_deref(), Some(expected.as_str()));
+    }
     let before = target.snapshot(&cfg).unwrap();
     let options = before.pick_options().expect("supported dialog options");
     let caller = target.caller();

@@ -59,9 +59,7 @@ pub(super) struct Grant {
 impl Grant {
     pub(super) fn probe(target: Target, owner: Option<Identity>) -> Option<Self> {
         let owner = owner?;
-        if target.kind != Kind::Open || target.application()? != "chrome.exe" {
-            return None;
-        }
+        target.multi_owner(owner)?;
         // The UIA provider lives outside FileSkiff. A slow provider must
         // neither hold up the tray nor create an unbounded number of workers.
         ACTIVE
@@ -83,7 +81,7 @@ impl Grant {
                     if target.caller() != Some(owner) {
                         return;
                     }
-                    if let Some((list, pid)) = target.chrome_items(owner)
+                    if let Some((list, pid)) = target.shell_items(owner)
                         && let Ok(allow) = query(list, pid)
                     {
                         let _ = send.send(allow.then_some((list, pid)));
@@ -97,13 +95,13 @@ impl Grant {
             })
             .ok()?;
         let (list, pid) = recv.recv_timeout(Duration::from_millis(600)).ok()??;
-        if target.chrome_items(owner) != Some((list, pid)) {
+        if target.shell_items(owner) != Some((list, pid)) {
             return None;
         }
         Some(Self { owner, list, pid })
     }
     pub(super) fn current(self, target: Target) -> bool {
-        target.chrome_items(self.owner) == Some((self.list, self.pid))
+        target.shell_items(self.owner) == Some((self.list, self.pid))
     }
 }
 

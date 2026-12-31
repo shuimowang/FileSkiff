@@ -28,6 +28,7 @@ pub(super) struct About {
     updater: Option<Arc<update::Updater>>,
     read_only: bool,
     confirm: bool,
+    show_changes: bool,
     copied: Option<&'static str>,
     copy_id: u64,
     link_error: Option<String>,
@@ -49,6 +50,7 @@ impl About {
             read_only,
             updater: None,
             confirm: false,
+            show_changes: false,
             copied: None,
             copy_id: 0,
             link_error: None,
@@ -56,6 +58,7 @@ impl About {
     }
     pub(super) fn leave(&mut self) {
         self.modules = None;
+        self.show_changes = false;
     }
     pub(super) fn select(&mut self, dark: bool, cx: &mut Context<Self>) {
         self.modules = Some(cx.new(|cx| ModuleCard::new(dark, cx)));
@@ -284,7 +287,28 @@ impl Render for About {
                                         .child(env!("CARGO_PKG_LICENSE")),
                                 ),
                         )
-                        .child(version),
+                        .child(version)
+                        .when(super::super::whats_new::available(), |d| {
+                            d.child(
+                                div().flex().child(
+                                    div()
+                                        .id("about-whats-new")
+                                        .role(Role::Button)
+                                        .cursor_pointer()
+                                        .text_color(p.active)
+                                        .hover(|d| d.underline())
+                                        .child(if self.show_changes {
+                                            t("收起更新内容", "Hide changes")
+                                        } else {
+                                            super::super::whats_new::label()
+                                        })
+                                        .on_click(cx.listener(|s, _, _, cx| {
+                                            s.show_changes = !s.show_changes;
+                                            cx.notify();
+                                        })),
+                                ),
+                            )
+                        }),
                 )
                 .child(self.copy(
                     "copy-version",
@@ -458,6 +482,9 @@ impl Render for About {
             .text_size(px(13.))
             .line_height(px(19.))
             .child(identity)
+            .when(self.show_changes, |d| {
+                d.child(card(p).child(super::super::whats_new::details(p)))
+            })
             .children(self.modules.clone())
             .child(update)
             .child(details)

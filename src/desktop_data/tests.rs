@@ -29,13 +29,38 @@ fn hover_listing_is_bounded_and_never_descends_beyond_the_root() {
 }
 
 #[test]
-fn widget_title_preserves_explicit_names_and_single_folder_labels() {
-    let default = t("桌面组件", "Desktop widget");
+fn widget_title_preserves_explicit_names_and_single_tab_labels() {
+    let default = t("文件夹组件", "Folder widget");
     assert_eq!(widget_title(None, None), default);
     assert_eq!(widget_title(Some(" "), Some("")), default);
     assert_eq!(widget_title(Some(""), Some("Game")), "Game");
+    assert_eq!(widget_title(None, Some("*.pdf · 7 天内")), "*.pdf · 7 天内");
     assert_eq!(widget_title(Some("个人应用"), Some("Game")), "个人应用");
-    assert_eq!(widget_title(Some("桌面窗口"), None), "桌面窗口");
+    for custom in ["桌面窗口", "桌面组件", "Desktop widget"] {
+        assert_eq!(widget_title(Some(custom), None), custom);
+    }
+}
+
+#[test]
+fn widget_title_default_is_resolved_on_reload_without_rewriting_the_layout() {
+    let f = Fixture::new();
+    let mut ids = vec![];
+    for name in ["Notes", "Photos"] {
+        let dir = f.profile.join(name);
+        fs::create_dir(&dir).unwrap();
+        ids.push(f.change(json!({"action":"addGroup","path":dir}))["addedId"].clone());
+    }
+    f.change(json!({"action":"save","layout":{"windows":[{"id":"board","ids":ids}]}}));
+    let before = fs::read(f.file()).unwrap();
+    let windows = mapping_windows(&f.profile).unwrap();
+    let board = &windows[0];
+    assert_eq!(board["tabs"].as_array().unwrap().len(), 2);
+    assert!(board["title"].is_null());
+    assert_eq!(
+        widget_title(board["title"].as_str(), None),
+        t("文件夹组件", "Folder widget")
+    );
+    assert_eq!(fs::read(f.file()).unwrap(), before);
 }
 
 // Build an old, already-imported profile without reintroducing an import

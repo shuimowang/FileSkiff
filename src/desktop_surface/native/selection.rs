@@ -71,6 +71,14 @@ impl Scene {
             .screens
             .get(self.spec_screen(spec))
             .map_or(1., |s| s.scale);
+        if widgets::collection(spec) {
+            return Some(board::collection_order(
+                self.collection_rows(win),
+                &self.effective_spec(spec),
+                view.bounds,
+                scale,
+            ));
+        }
         Some(board::order(
             &groups,
             &self.effective_spec(spec),
@@ -163,6 +171,9 @@ impl Scene {
     }
 
     pub(super) fn visible_items<'a>(&'a self, win: &str, group: &str) -> Vec<&'a Value> {
+        if widgets::collection(self.spec(win)) {
+            return self.collection_rows(win).iter().collect();
+        }
         if self.filtering(win) {
             return self
                 .board_order(win)
@@ -189,7 +200,7 @@ impl Scene {
     }
 
     pub(super) fn select_all(&mut self, win: &str, group: &str) {
-        if self.filtering(win) {
+        if self.filtering(win) || widgets::collection(self.spec(win)) {
             let Some(order) = self.board_order(win) else {
                 return;
             };

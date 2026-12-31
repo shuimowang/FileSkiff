@@ -1,6 +1,7 @@
 //! User-initiated updates for the standalone Windows build.
 mod http;
 mod install;
+pub(crate) mod seen;
 
 use crate::{files, i18n::t};
 use install::Target;

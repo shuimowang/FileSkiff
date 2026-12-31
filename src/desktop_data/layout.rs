@@ -75,6 +75,16 @@ fn windows(layout: &mut Layout, allowed: &HashSet<&str>) {
             return false;
         };
         let id = id.to_owned();
+        if utility_card(window) {
+            if !seen_windows.insert(id) {
+                return false;
+            }
+            window["ids"] = json!([]);
+            if let Some(map) = window.as_object_mut() {
+                map.remove("selectedGroupId");
+            }
+            return true;
+        }
         if window["kind"] == "weather" {
             // A weather card is a layout object, never a directory, item,
             // file operation target, or watch/search root.
@@ -194,7 +204,7 @@ fn retain_other_groups(current: &Layout, patch: &mut Layout, mapped: &HashSet<&s
         Value::Array(
             existing
                 .iter()
-                .filter(|w| w["kind"] != "weather")
+                .filter(|w| w["kind"] != "weather" && !utility_card(w))
                 .cloned()
                 .collect(),
         ),
@@ -235,6 +245,13 @@ pub(super) fn apply(doc: &mut Desktop, source: &listing::Sources, incoming: &Lay
     if patch.contains_key("windows") {
         if let Some(wins) = patch.get("windows").and_then(Value::as_array) {
             let mut n = 0;
+            for card in wins.iter().filter(|w| utility_card(w)) {
+                if !card["ids"].as_array().is_some_and(Vec::is_empty)
+                    || card.get("selectedGroupId").is_some()
+                {
+                    return Err(invalid());
+                }
+            }
             for card in wins.iter().filter(|w| w["kind"] == "weather") {
                 n += 1;
                 if n > crate::weather::MAX_PLACES

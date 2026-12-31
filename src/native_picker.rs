@@ -29,6 +29,10 @@ mod picker_basket;
 mod picker_media;
 mod picker_selection;
 mod placement;
+#[cfg(test)]
+pub(crate) fn test_picker_frame(hwnd: windows_sys::Win32::Foundation::HWND) -> Option<[i32; 4]> {
+    placement::Target::test_frame(hwnd)
+}
 mod progress;
 mod quick_view;
 mod recent_items;
@@ -47,6 +51,7 @@ mod transfers;
 mod trash;
 mod view;
 mod watch;
+mod whats_new;
 mod windows_places;
 mod workspace;
 use crate::{files, i18n::t, launch, picker, picker::Picker, preferences::Preferences};
@@ -235,6 +240,7 @@ fn run_window(
     } else {
         let normal = !explicit && profile_error.is_none();
         json!({"desktopBin":bin, "monitor":monitor,
+            "existingInstall":!old.is_null() && prefs["setupPending"]!=true,
             "showWelcome":normal && (old.is_null() || prefs["setupPending"]==true),
             "waitForLauncher":interactive && managed_hash.is_some(),
             "profileError": profile_error,
@@ -342,12 +348,12 @@ fn run_window(
                 prefer_max,
             )
         } else {
-            let bounds = target.as_ref().map_or_else(
-                || Bounds::centered(None, size(px(956.), px(618.)), cx),
-                placement::Target::bounds,
+            let (display, bounds) = target.as_ref().map_or_else(
+                || placement::standalone(cx, size(px(956.), px(618.))),
+                |host| (Some(host.display), host.bounds()),
             );
             (
-                target.as_ref().map(|host| host.display),
+                display,
                 if session.maximized {
                     WindowBounds::Maximized(bounds)
                 } else {
@@ -442,6 +448,9 @@ fn run_window(
                     picker::request_cancel();
                     false
                 });
+                if !direct && !session.maximized {
+                    placement::center_new_window(window);
+                }
                 let view = cx.new(|cx| Browser::new(session, InitialRead::Now, window, cx));
                 cx.new(|cx| Root::new(view, window, cx))
             }

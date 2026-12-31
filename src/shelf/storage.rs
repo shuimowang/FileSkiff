@@ -164,6 +164,14 @@ impl Store {
 // Mutations re-read the latest snapshot under the same cross-process lock
 // protocol as preferences. Release both locks before any lengthy Shell job.
 pub(super) fn access<R>(write: bool, action: impl FnOnce(&mut Shelf) -> Result<R>) -> Result<R> {
+    access_at(None, write, action)
+}
+
+pub(super) fn access_at<R>(
+    profile: Option<&Path>,
+    write: bool,
+    action: impl FnOnce(&mut Shelf) -> Result<R>,
+) -> Result<R> {
     let read_error = |e: io::Error| {
         let name = FILE_NAME;
         crate::i18n::fmt!("无法读取“{name}”：{e}", "Could not read “{name}”: {e}"; name,e)
@@ -175,6 +183,10 @@ pub(super) fn access<R>(write: bool, action: impl FnOnce(&mut Shelf) -> Result<R
         .parent()
         .ok_or_else(|| read_error(invalid()))?
         .to_owned();
+    // A late request from a retiring desktop worker must never switch profiles.
+    if profile.is_some_and(|expected| expected != root) {
+        return Err(super::stale());
+    }
     let _lock = write.then(|| WriteLock::acquire(&store.path)).transpose()?;
     let _root_handle = if write {
         let handle = identity::open(&root, FILE_TRAVERSE, FILE_SHARE_READ | FILE_SHARE_WRITE)

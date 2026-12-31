@@ -179,6 +179,9 @@ impl Panel {
                 action("rule-save", t("保存规则", "Save rule"), p, true).on_click(cx.listener(
                     |s, _, w, cx| {
                         let mut args = s.rule.clone();
+                        if args["ruleId"].is_string() {
+                            args["expectedRuleId"] = args["ruleId"].clone();
+                        }
                         args["action"] = "save".into();
                         args["folder"] = value(&s.rule_path, cx).into();
                         args["actionId"] = value(&s.action_id, cx).into();
@@ -511,7 +514,15 @@ impl Panel {
             let enabled = rule["enabled"] == true;
             toggle["enabled"] = (!enabled).into();
             toggle["action"] = "save".into();
+            if rule["ruleId"].is_string() {
+                toggle["expectedRuleId"] = rule["ruleId"].clone();
+                toggle["setEnabledOnly"] = true.into();
+            }
             let key = string(rule, "key").to_string();
+            let mut remove = json!({"action":"remove","key":key});
+            if rule["ruleId"].is_string() {
+                remove["expectedRuleId"] = rule["ruleId"].clone();
+            }
             let confirmed = self.prompt.as_ref() == Some(&key);
             let mut actions = line()
                 .child(
@@ -558,13 +569,7 @@ impl Panel {
                         .text_color(p.danger)
                         .on_click(cx.listener(move |s, _, w, cx| {
                             if confirmed {
-                                s.submit(
-                                    Op::Monitor,
-                                    json!({"action":"remove","key":key}),
-                                    false,
-                                    w,
-                                    cx,
-                                )
+                                s.submit(Op::Monitor, remove.clone(), false, w, cx)
                             } else {
                                 s.prompt = Some(key.clone());
                                 cx.notify()

@@ -56,8 +56,7 @@ impl Monitor {
         let dim = |key: &str, max: i32, def: f64| {
             (b[key].as_f64().unwrap_or(def).clamp(0., 1.) * f64::from(max)).round() as i32
         };
-        let (w, h) = if crate::weather::is_widget(spec) {
-            use super::weather::*;
+        let (w, h) = if let Some((width, height, min_w, min_h)) = super::widgets::dimensions(spec) {
             let weather_dim = |key: &str, avail: i32, default: i32, min: i32| {
                 let n = if b[key].is_number() {
                     dim(key, avail, 0.)
@@ -67,8 +66,8 @@ impl Monitor {
                 n.max(self.px(min)).min(avail)
             };
             (
-                weather_dim("w", a.w, WIDTH, MIN_W),
-                weather_dim("h", a.h, HEIGHT, MIN_H),
+                weather_dim("w", a.w, width, min_w),
+                weather_dim("h", a.h, height, min_h),
             )
         } else {
             (

@@ -317,6 +317,15 @@ fn menu(window: HWND) {
             3,
             wide(t("文件夹监控", "Folder monitor")).as_ptr(),
         );
+        let recovery = dialogs::Recovery::available();
+        if recovery.is_some() {
+            AppendMenuW(
+                menu,
+                MF_STRING,
+                4,
+                wide(t("恢复系统文件窗口", "Restore system file dialog")).as_ptr(),
+            );
+        }
         let desktop = HOST.with(|slot| {
             slot.try_borrow()
                 .ok()
@@ -388,6 +397,11 @@ fn menu(window: HWND) {
             }
             3 => {
                 PostMessageW(window, SHOW_MONITOR, 0, 0);
+            }
+            4 => {
+                if let Some(ticket) = recovery {
+                    ticket.request(window);
+                }
             }
             5..=7 => {
                 HOST.with(|slot| {

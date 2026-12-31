@@ -8,7 +8,11 @@ use crate::{
 };
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
+mod collections;
+mod time_cards;
 mod weather;
+pub(super) use collections::{collection_order, render_collection};
+pub(super) use time_cards::{parse_deadline, render_time, tick_key};
 pub(super) use weather::render_weather;
 
 pub(super) const MINT: u32 = 0xff75e4c7;
@@ -1215,6 +1219,19 @@ impl Board<'_> {
             self.edge(rect(end, y + d.px(7), esc, h - d.px(14)), 5, HAIRLINE);
             self.label(rect(end, y, esc, h), 11, SUB, "Esc", false, true);
             end -= d.px(8);
+        }
+        if matches!(spec["kind"].as_str(), Some("clock" | "countdown")) {
+            if count > 1 {
+                self.label(
+                    rect(pad, y, end - pad, h),
+                    12,
+                    SUB,
+                    t("按 Esc 收起", "Press Esc to dismiss"),
+                    false,
+                    false,
+                );
+            }
+            return;
         }
         if spec["kind"] == "weather" {
             self.label(

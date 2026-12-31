@@ -6,6 +6,8 @@ use quick_xml::{
     events::{BytesStart, Event},
 };
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::collections::HashSet;
 use std::ffi::OsString;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Read, Write};
@@ -17,6 +19,7 @@ pub(super) const ALL_EVENTS: u8 = 15;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Rule {
+    pub rule_id: String,
     pub folder: PathBuf,
     pub events: u8,
     pub enabled: bool,
@@ -85,6 +88,14 @@ impl Rule {
             })
             .transpose()?;
         Ok(Self {
+            rule_id: match previous {
+                Some(rule) => rule.rule_id.clone(),
+                None => {
+                    let mut bytes = [0u8; 16];
+                    getrandom::fill(&mut bytes).map_err(|e| e.to_string())?;
+                    format!("{:032x}", u128::from_be_bytes(bytes))
+                }
+            },
             folder,
             events,
             action,
@@ -97,7 +108,7 @@ impl Rule {
 
     pub fn view(&self, state: &str) -> Value {
         json!({
-            "key": self.key(), "folder": self.folder.to_string_lossy(), "events": self.events,
+            "ruleId": self.rule_id, "key": self.key(), "folder": self.folder.to_string_lossy(), "events": self.events,
             "enabled": self.enabled, "recursive": self.recursive, "notify": self.notify,
             "actionId": self.action, "state": state,"quiet":self.quiet,
         })
@@ -184,6 +195,8 @@ pub(super) fn read(path: &Path) -> Result<Vec<Rule>, String> {
     let mut reader = Reader::from_str(xml.trim_start_matches('\u{feff}'));
     reader.config_mut().expand_empty_elements = true;
     let mut rules = Vec::new();
+    let mut ids = HashSet::new();
+    let mut folders = HashSet::new();
     let mut depth = 0;
     let mut root_seen = false;
     loop {
@@ -198,8 +211,17 @@ pub(super) fn read(path: &Path) -> Result<Vec<Rule>, String> {
                     root_seen = true;
                 } else if depth == 1
                     && tag.name().as_ref() == b"folder"
-                    && let Some(rule) = read_rule(&tag)?
+                    && let Some(rule) = read_rule(&tag, path)?
                 {
+                    if !ids.insert(rule.rule_id.clone())
+                        || !folders.insert(crate::files::path_key(&rule.folder))
+                    {
+                        return Err(t(
+                            "监控规则包含重复的标识或文件夹。",
+                            "Monitoring rules contain a duplicate ID or folder.",
+                        )
+                        .into());
+                    }
                     rules.push(rule);
                 }
                 depth += 1;
@@ -224,7 +246,8 @@ pub(super) fn read(path: &Path) -> Result<Vec<Rule>, String> {
     }
 }
 
-fn read_rule(tag: &BytesStart<'_>) -> Result<Option<Rule>, String> {
+fn read_rule(tag: &BytesStart<'_>, config: &Path) -> Result<Option<Rule>, String> {
+    let mut rule_id = None;
     let (mut plain, mut encoded, mut flags, mut action) = (None, None, 0, None);
     let (mut enabled, mut recursive, mut notify) = (false, false, false);
     let mut quiet = false;
@@ -234,6 +257,12 @@ fn read_rule(tag: &BytesStart<'_>) -> Result<Option<Rule>, String> {
             .normalized_value(XmlVersion::Implicit1_0)
             .map_err(|error| error.to_string())?;
         match item.key.as_ref() {
+            b"ruleId" => {
+                if value.len() != 32 || !value.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    return Err(t("监控规则标识无效。", "Invalid monitoring rule ID.").into());
+                }
+                rule_id = Some(value.to_ascii_lowercase());
+            }
             b"path" => plain = Some(value.into_owned()),
             b"path64" => encoded = Some(value.into_owned()),
             b"events" => flags = value.parse::<u8>().unwrap_or(0),
@@ -253,7 +282,18 @@ fn read_rule(tag: &BytesStart<'_>) -> Result<Option<Rule>, String> {
     } else {
         normalize(Path::new(plain.as_deref().unwrap_or_default()))?
     };
+    // Old files have only a path key. Derive the same ID in the offline and
+    // resident readers, scoped to this profile, until a normal edit saves it.
+    let rule_id = rule_id.unwrap_or_else(|| {
+        let digest = Sha256::new()
+            .chain_update(crate::files::path_key(config))
+            .chain_update([0])
+            .chain_update(encode_path(&folder))
+            .finalize();
+        format!("{digest:x}")[..32].to_owned()
+    });
     Ok(Some(Rule {
+        rule_id,
         folder,
         events: flags,
         enabled,
@@ -274,10 +314,10 @@ pub(super) fn save(path: &Path, rules: &[Rule]) -> Result<(), String> {
             .as_ref()
             .map_or(String::new(), |id| format!(" action=\"{id}\""));
         let quiet = if rule.quiet { r#" quiet="1""# } else { "" };
-        // Base64 paths and validated GUIDs cannot inject XML attributes.
+        // Paths are base64, rule IDs are hex and actions are validated GUIDs.
         content.push_str(&format!(
-            "  <folder path64=\"{path}\" events=\"{}\" enabled=\"{}\" recursive=\"{}\" notify=\"{}\"{action}{quiet} />\n",
-            rule.events, u8::from(rule.enabled), u8::from(rule.recursive), u8::from(rule.notify)
+            "  <folder path64=\"{path}\" ruleId=\"{}\" events=\"{}\" enabled=\"{}\" recursive=\"{}\" notify=\"{}\"{action}{quiet} />\n",
+            rule.rule_id, rule.events, u8::from(rule.enabled), u8::from(rule.recursive), u8::from(rule.notify)
         ));
     }
     content.push_str("</folderMonitors>\n");
@@ -326,6 +366,24 @@ pub(super) fn save(path: &Path, rules: &[Rule]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn invalid_or_ambiguous_rule_identities_are_rejected() {
+        let work = tempfile::tempdir().unwrap();
+        let config = work.path().join("monitors.xml");
+        let id = "0123456789abcdef0123456789abcdef";
+        let first = format!(r#"<folder path="D:\A" events="1" ruleId="{id}" />"#);
+        for second in [
+            format!(r#"<folder path="D:\B" events="1" ruleId="{id}" />"#),
+            r#"<folder path="D:\A" events="2" />"#.into(),
+            r#"<folder path="D:\B" events="1" ruleId="&quot; notify=&quot;1" />"#.into(),
+        ] {
+            let xml = format!("<folderMonitors>{first}{second}</folderMonitors>");
+            fs::write(&config, &xml).unwrap();
+            assert!(read(&config).is_err());
+            assert_eq!(fs::read_to_string(&config).unwrap(), xml);
+        }
+    }
 
     #[test]
     fn quiet_survives_reopening_without_losing_the_notification_setup() {

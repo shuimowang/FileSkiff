@@ -559,6 +559,30 @@ impl Form {
     }
 }
 
+// The owner is always the window returned by GW_OWNER. Ordinary apps host
+// their own dialog. Only known brokered browsers may split the two across
+// processes, and then both identities and the browser window class must match.
+fn browser(exe: &str) -> bool {
+    matches!(exe, "chrome.exe" | "msedge.exe")
+}
+
+fn compatible_owner(
+    dialog_pid: u32,
+    dialog_created: u64,
+    owner: Identity,
+    owner_class: &str,
+    dialog_app: &str,
+    owner_app: &str,
+) -> bool {
+    if dialog_app != owner_app {
+        return false;
+    }
+    if dialog_pid == owner.pid {
+        return dialog_created == owner.created;
+    }
+    browser(dialog_app) && owner_class == "Chrome_WidgetWin_1"
+}
+
 impl Target {
     pub(super) fn caller(self) -> Option<Identity> {
         let hwnd = self.owner as HWND;
@@ -569,18 +593,40 @@ impl Target {
         Identity::capture(hwnd)
     }
 
-    // Only inspect the real shell file list, not the navigation tree or
-    // the history list of a combo box. Chrome often brokers this dialog
-    // in a different process from the original browser window.
-    pub(super) fn chrome_items(self, owner: Identity) -> Option<(isize, u32)> {
+    pub(super) fn multi_owner(self, owner: Identity) -> Option<()> {
         if self.kind != Kind::Open
             || self.caller() != Some(owner)
-            || class(owner.window()) != "Chrome_WidgetWin_1"
-            || process(owner.pid, &Config::default())? != (owner.created, "chrome.exe".to_owned())
-            || self.application()? != "chrome.exe"
+            || unsafe { IsWindowEnabled(owner.window()) } != 0
         {
             return None;
         }
+        let app = self.application()?;
+        let owner_app = if self.pid == owner.pid {
+            None
+        } else {
+            let (created, name) = process(owner.pid, &Config::default())?;
+            if created != owner.created {
+                return None;
+            }
+            Some(name)
+        };
+        if !compatible_owner(
+            self.pid,
+            self.created,
+            owner,
+            &class(owner.window()),
+            &app,
+            owner_app.as_deref().unwrap_or(&app),
+        ) {
+            return None;
+        }
+        Some(())
+    }
+
+    // Only inspect the real shell file list, not the navigation tree or
+    // the history list of a combo box. Require an actual modal relationship.
+    pub(super) fn shell_items(self, owner: Identity) -> Option<(isize, u32)> {
+        self.multi_owner(owner)?;
         let fields = controls(self.window());
         let view = unique(&fields, |w| class(w) == "SHELLDLL_DefView" && id(w) == 1121)?;
         let list = unique(&fields, |w| parent(w) == view && class(w) == "DirectUIHWND")?;
@@ -776,18 +822,17 @@ impl Target {
             None
         };
         let mut filter = filter_caption.as_deref().and_then(parse_filter);
-        if self.kind == Kind::Open
-            && (folder.is_none()
-                || filter.is_none() && filter_caption.as_deref().is_some_and(|s| !unrestricted(s)))
-            && self.application().as_deref() == Some("chrome.exe")
-        {
+        if self.kind == Kind::Open {
             if folder.is_none() && address_caption.as_deref().is_some_and(desktop_caption) {
                 // FOLDERID_Desktop respects redirected locations; do not guess
                 // a path from USERPROFILE or treat arbitrary virtual views as Desktop.
                 folder = crate::files::user_desktop_path();
             }
-            if filter.is_none() {
-                filter = filter_caption.as_deref().and_then(chrome_images);
+            if filter.is_none()
+                && filter_caption.as_deref().is_some_and(|s| !unrestricted(s))
+                && self.application().as_deref().is_some_and(browser)
+            {
+                filter = filter_caption.as_deref().and_then(browser_images);
             }
         }
         let name = text(self.input as HWND)?;
@@ -914,14 +959,20 @@ fn desktop_caption(caption: &str) -> bool {
     matches!(label, "桌面" | "デスクトップ" | "바탕 화면") || label.eq_ignore_ascii_case("Desktop")
 }
 
-// Chrome shortens the description for accept="image/*" even in the
+// Chromium shortens the description for accept="image/*" even in the
 // drop-down list. Recognize only the named image category, never "Custom
 // Files", and offer a conservative subset of common raster formats.
-fn chrome_images(caption: &str) -> Option<String> {
+fn browser_images(caption: &str) -> Option<String> {
     let (kind, masks) = caption.trim().split_once(['(', '（'])?;
     if !matches!(
         kind.trim().to_lowercase().as_str(),
-        "图片文件" | "圖片檔案" | "圖像檔案" | "image files" | "画像ファイル" | "이미지 파일"
+        "图片文件"
+            | "图像文件"
+            | "圖片檔案"
+            | "圖像檔案"
+            | "image files"
+            | "画像ファイル"
+            | "이미지 파일"
     ) {
         return None;
     }
@@ -1113,16 +1164,36 @@ mod tests {
         }
     }
     #[test]
-    fn chrome_desktop_and_image_aliases_are_narrow() {
+    fn multiselect_owner_must_be_local_or_a_matching_browser_broker() {
+        let owner = super::Identity::fixture(99);
+        let accepts = |pid, created, class, app, parent| {
+            super::compatible_owner(pid, created, owner, class, app, parent)
+        };
+        let browser = "Chrome_WidgetWin_1";
+        assert!(accepts(101, 303, "Form", "test.exe", "test.exe"));
+        assert!(!accepts(101, 304, "Form", "test.exe", "test.exe"));
+        for app in ["msedge.exe", "chrome.exe"] {
+            assert!(accepts(22, 99, browser, app, app));
+            assert!(!accepts(22, 99, "Form", app, app));
+        }
+        assert!(!accepts(22, 99, browser, "msedge.exe", "chrome.exe"));
+        assert!(!accepts(22, 99, browser, "test.exe", "test.exe"));
+    }
+    #[test]
+    fn browser_desktop_and_image_aliases_are_narrow() {
         assert!(super::desktop_caption("地址: 桌面"));
         assert!(super::desktop_caption("Address: Desktop"));
         assert!(!super::desktop_caption("地址: 此电脑"));
         assert!(!super::desktop_caption("Desktop backups"));
         let label = "图片文件 (*.tif;*.jfif;*.pjp;*.apng;*.xbm;*.jxl;*.jpe;*.jpeg;*.heif;*.ico;*.tiff;*.webp;*.svgz;*.jpg;*.heic...)";
-        assert!(super::chrome_images(label).unwrap().contains("*.png"));
-        assert!(super::chrome_images(&label.replace("图片文件", "自定义文件")).is_none());
-        assert!(super::chrome_images(&label.replace("*.tif;", "*.pdf;")).is_none());
-        assert!(super::chrome_images("图片文件 (*.jpeg;*.jpg)").is_none());
+        assert!(super::browser_images(label).unwrap().contains("*.png"));
+        assert_eq!(
+            super::browser_images(label),
+            super::browser_images(&label.replace("图片文件", "图像文件"))
+        );
+        assert!(super::browser_images(&label.replace("图片文件", "自定义文件")).is_none());
+        assert!(super::browser_images(&label.replace("*.tif;", "*.pdf;")).is_none());
+        assert!(super::browser_images("图片文件 (*.jpeg;*.jpg)").is_none());
     }
     #[test]
     fn conservative_filter_extraction() {

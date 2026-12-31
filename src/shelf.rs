@@ -26,7 +26,7 @@ use windows_sys::Win32::Storage::FileSystem::{
 const LIMIT: usize = 500;
 type Result<T> = std::result::Result<T, String>;
 
-fn stale() -> String {
+pub(crate) fn stale() -> String {
     t(
         "暂存清单已变化，请刷新后重试。",
         "The shelf changed. Refresh it and try again.",
@@ -573,12 +573,42 @@ fn transfer(args: &Value, action: &str) -> Result<Value> {
 }
 
 pub(crate) fn request(args: &Value) -> Result<Value> {
+    request_at(None, args)
+}
+
+/// The desktop checks for commits on a timer. Check the revision and build
+/// the view from a single snapshot, without opening out-of-scope sources.
+pub(crate) fn desktop_snapshot(
+    profile: &Path,
+    known: Option<u64>,
+    visible: impl Fn(&str) -> bool,
+) -> Result<Option<(u64, Vec<Value>)>> {
+    storage::access_at(Some(profile), false, |shelf| {
+        if known == Some(shelf.revision) {
+            return Ok(None);
+        }
+        let rows = shelf
+            .items
+            .iter_mut()
+            .filter(|item| visible(&item.entry.path))
+            .map(|item| {
+                item.issue = item.verify(None);
+                item.value()
+            })
+            .collect();
+        Ok(Some((shelf.revision, rows)))
+    })
+}
+
+/// Reference-only requests. A desktop worker is tied to one profile for its
+/// entire lifetime, including while its final queued mutations drain.
+pub(crate) fn request_at(profile: Option<&Path>, args: &Value) -> Result<Value> {
     let action = crate::text(args, "action")?;
-    if matches!(action, "copy" | "move" | "clipboard") {
+    if profile.is_none() && matches!(action, "copy" | "move" | "clipboard") {
         return transfer(args, action);
     }
     let write = matches!(action, "add" | "clear" | "remove");
-    storage::access(write, |shelf| {
+    storage::access_at(profile, write, |shelf| {
         match action {
             "status" if args["revision"].as_u64() == Some(shelf.revision) => {
                 return Ok(json!({"unchanged":true,"revision":shelf.revision}));

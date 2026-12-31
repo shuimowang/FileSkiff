@@ -7,17 +7,21 @@ use windows_sys::Win32::{
     Foundation::{HWND, POINT, RECT},
     Graphics::{
         Dwm::{DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute},
-        Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow},
+        Gdi::{
+            GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint,
+            MonitorFromWindow,
+        },
     },
     System::Threading::{AttachThreadInput, GetCurrentThreadId},
     UI::{
         HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI},
         Input::KeyboardAndMouse::{SetActiveWindow, SetFocus},
         WindowsAndMessaging::{
-            GA_ROOT, GWL_EXSTYLE, GetAncestor, GetForegroundWindow, GetWindowLongW, GetWindowRect,
-            GetWindowThreadProcessId, HWND_TOP, IsWindowVisible, SW_SHOW, SWP_NOACTIVATE,
-            SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow,
-            SetWindowPos, ShowWindow, WS_EX_TOPMOST, WindowFromPoint,
+            GA_ROOT, GW_OWNER, GWL_EXSTYLE, GetAncestor, GetCursorPos, GetForegroundWindow,
+            GetWindow, GetWindowLongW, GetWindowRect, GetWindowThreadProcessId, HWND_TOP, IsIconic,
+            IsWindowVisible, SW_SHOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE,
+            SWP_NOZORDER, SetForegroundWindow, SetWindowPos, ShowWindow, WS_EX_TOPMOST,
+            WindowFromPoint,
         },
     },
 };
@@ -74,44 +78,130 @@ fn reveal_picker(child: HWND, host: HWND) -> bool {
         {
             return false;
         }
-        let mut common = RECT::default();
-        let (mut picker, mut original) = (RECT::default(), RECT::default());
-        if GetWindowRect(host, &mut original) == 0
-            || GetWindowRect(child, &mut picker) == 0
-            || windows_sys::Win32::Graphics::Gdi::IntersectRect(&mut common, &picker, &original)
-                == 0
-        {
+        // The original dialog can sit on another monitor. It remains
+        // masked by the lease; verify the actual picker centre for z-order.
+        let mut picker = RECT::default();
+        if GetWindowRect(child, &mut picker) == 0 {
             return false;
         }
         let point = POINT {
-            x: common.left.midpoint(common.right),
-            y: common.top.midpoint(common.bottom),
+            x: picker.left.midpoint(picker.right),
+            y: picker.top.midpoint(picker.bottom),
         };
         GetAncestor(WindowFromPoint(point), GA_ROOT) == child && GetForegroundWindow() == child
     }
 }
 
 // Work in physical coordinates until handing the initial bounds to GPUI.
-// A small dialog grows about its centre, a maximized one fills the work area.
-fn fit(host: RECT, work: RECT, scale: f32) -> Option<RECT> {
-    let axis = |a: i32, b: i32, lo: i32, hi: i32, ideal: f32, min: f32| {
+// The original file dialog often remembers a stale position. Its bounds
+// are never the anchor. Centre on the visible owner, or on the work area.
+fn centered(work: RECT, owner: Option<RECT>, w: i32, h: i32) -> Option<RECT> {
+    fn axis(lo: i32, hi: i32, a: i32, b: i32, size: i32) -> Option<(i32, i32)> {
         let room = hi.checked_sub(lo)?;
-        let span = b.checked_sub(a)?;
-        if span <= 0 || room < (min * scale).ceil() as i32 {
+        if room <= 0 || size <= 0 {
             return None;
         }
-        let n = span.max((ideal * scale).round() as i32).min(room);
-        let begin = a.saturating_sub((n - span).max(0) / 2).clamp(lo, hi - n);
-        Some((begin, begin + n))
-    };
-    let (left, right) = axis(host.left, host.right, work.left, work.right, 956., 700.)?;
-    let (top, bottom) = axis(host.top, host.bottom, work.top, work.bottom, 650., 474.)?;
+        let n = size.min(room);
+        let mid = if b.min(hi) > a.max(lo) {
+            a.max(lo).midpoint(b.min(hi))
+        } else {
+            lo.midpoint(hi)
+        };
+        let start = mid.saturating_sub(n / 2).clamp(lo, hi - n);
+        Some((start, start + n))
+    }
+    let anchor = owner.unwrap_or(work);
+    let (left, right) = axis(work.left, work.right, anchor.left, anchor.right, w)?;
+    let (top, bottom) = axis(work.top, work.bottom, anchor.top, anchor.bottom, h)?;
     Some(RECT {
         left,
         right,
         top,
         bottom,
     })
+}
+
+fn fit(owner: Option<RECT>, work: RECT, scale: f32) -> Option<RECT> {
+    if !scale.is_finite()
+        || scale <= 0.
+        || work.right.checked_sub(work.left)? < (700. * scale).ceil() as i32
+        || work.bottom.checked_sub(work.top)? < (474. * scale).ceil() as i32
+    {
+        return None;
+    }
+    centered(
+        work,
+        owner,
+        (956. * scale).round() as i32,
+        (650. * scale).round() as i32,
+    )
+}
+
+pub(super) fn standalone(
+    cx: &gpui::App,
+    ideal: gpui::Size<Pixels>,
+) -> (Option<DisplayId>, Bounds<Pixels>) {
+    let mut pt = POINT::default();
+    let display = unsafe {
+        (GetCursorPos(&mut pt) != 0)
+            .then(|| DisplayId::new(MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST) as u64))
+    }
+    .and_then(|id| cx.displays().into_iter().find(|d| d.id() == id))
+    .or_else(|| cx.primary_display());
+    if let Some(display) = display {
+        let room = display.visible_bounds().size;
+        let size = size(ideal.width.min(room.width), ideal.height.min(room.height));
+        let origin = display.bounds().origin
+            + point(
+                (room.width - size.width) / 2.,
+                (room.height - size.height) / 2.,
+            );
+        (Some(display.id()), Bounds::new(origin, size))
+    } else {
+        (None, Bounds::centered(None, ideal, cx))
+    }
+}
+
+// Correct non-client margins and monitor scaling just once, while GPUI
+// constructs the window. Never recenter a window moved by the user.
+pub(super) fn center_new_window(window: &Window) {
+    let Some(h) = hwnd(window) else { return };
+    let h = h as HWND;
+    unsafe {
+        let mut info = MONITORINFO {
+            cbSize: size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        let mut outer = RECT::default();
+        if GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mut info) == 0
+            || GetWindowRect(h, &mut outer) == 0
+        {
+            return;
+        }
+        let Some(frame) = centered(
+            info.rcWork,
+            None,
+            outer.right - outer.left,
+            outer.bottom - outer.top,
+        ) else {
+            return;
+        };
+        if frame.left != outer.left
+            || frame.top != outer.top
+            || frame.right != outer.right
+            || frame.bottom != outer.bottom
+        {
+            SetWindowPos(
+                h,
+                std::ptr::null_mut(),
+                frame.left,
+                frame.top,
+                frame.right - frame.left,
+                frame.bottom - frame.top,
+                SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOOWNERZORDER,
+            );
+        }
+    }
 }
 
 // SetWindowPos takes the complete Win32 rectangle. DWM excludes the
@@ -147,12 +237,34 @@ impl Target {
             return None;
         }
         let hwnd = host as HWND;
+        Self::from_dialog(hwnd)
+    }
+
+    fn from_dialog(hwnd: HWND) -> Option<Self> {
+        let host = hwnd as isize;
         unsafe {
             // Respect windows that must remain above other applications.
             if GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST != 0 {
                 return None;
             }
-            let mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+            let owner = GetWindow(hwnd, GW_OWNER);
+            let mut rect = RECT::default();
+            let has_owner = !owner.is_null()
+                && IsWindowVisible(owner) != 0
+                && IsIconic(owner) == 0
+                && (DwmGetWindowAttribute(
+                    owner,
+                    DWMWA_EXTENDED_FRAME_BOUNDS as u32,
+                    (&raw mut rect).cast(),
+                    size_of::<RECT>() as u32,
+                ) >= 0
+                    || GetWindowRect(owner, &mut rect) != 0)
+                && rect.right > rect.left
+                && rect.bottom > rect.top;
+            let mon = MonitorFromWindow(
+                if has_owner { owner } else { hwnd },
+                MONITOR_DEFAULTTONEAREST,
+            );
             let mut info = MONITORINFO {
                 cbSize: size_of::<MONITORINFO>() as u32,
                 ..Default::default()
@@ -165,21 +277,10 @@ impl Target {
                 return None;
             }
             let scale = x as f32 / 96.;
-            let mut rect = RECT::default();
-            if DwmGetWindowAttribute(
-                hwnd,
-                DWMWA_EXTENDED_FRAME_BOUNDS as u32,
-                (&raw mut rect).cast(),
-                size_of::<RECT>() as u32,
-            ) < 0
-                && GetWindowRect(hwnd, &mut rect) == 0
-            {
-                return None;
-            }
             Some(Self {
                 host,
                 display: DisplayId::new(mon as u64),
-                frame: fit(rect, info.rcWork, scale)?,
+                frame: fit(has_owner.then_some(rect), info.rcWork, scale)?,
                 scale,
             })
         }
@@ -192,6 +293,23 @@ impl Target {
             point(logical(r.left), logical(r.top)),
             size(logical(r.right - r.left), logical(r.bottom - r.top)),
         )
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_frame(hwnd: HWND) -> Option<[i32; 4]> {
+        use windows_sys::Win32::UI::HiDpi::{
+            DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext,
+        };
+        let former =
+            unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+        let frame = Self::from_dialog(hwnd);
+        if !former.is_null() {
+            unsafe {
+                SetThreadDpiAwarenessContext(former);
+            }
+        }
+        let r = frame?.frame;
+        Some([r.left, r.top, r.right, r.bottom])
     }
 
     pub fn present(&self, child: isize) -> bool {
@@ -329,7 +447,7 @@ mod tests {
         assert!(outer_rect(r, r, r).is_none());
     }
     #[test]
-    fn fit_covers_dialog_on_offset_monitor_and_respects_taskbar() {
+    fn fit_centres_on_owner_or_work_area_and_respects_taskbar() {
         let work = RECT {
             left: -1920,
             top: 0,
@@ -342,16 +460,18 @@ mod tests {
             right: -25,
             bottom: 1012,
         };
-        let r = fit(small, work, 1.25).unwrap();
+        let r = fit(Some(small), work, 1.25).unwrap();
         assert_eq!((r.left, r.top, r.right, r.bottom), (-1195, 207, 0, 1020));
+        let r = fit(None, work, 1.25).unwrap();
+        assert_eq!((r.left, r.top, r.right, r.bottom), (-1557, 104, -362, 917));
         let full = RECT {
             left: -1928,
             top: -8,
             right: 8,
             bottom: 1028,
         };
-        let r = fit(full, work, 1.5).unwrap();
-        assert_eq!((r.left, r.top, r.right, r.bottom), (-1920, 0, 0, 1020));
-        assert!(fit(small, work, 3.).is_none());
+        let r = fit(Some(full), work, 1.5).unwrap();
+        assert_eq!((r.left, r.top, r.right, r.bottom), (-1677, 23, -243, 998));
+        assert!(fit(Some(small), work, 3.).is_none());
     }
 }

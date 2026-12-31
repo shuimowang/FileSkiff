@@ -72,21 +72,30 @@ impl Scene {
         let c = &mut self.icons;
         let old_wanted = std::mem::take(&mut c.wanted);
         c.order.clear();
-        for g in array(&self.data["groups"]) {
-            for item in array(&g["items"]) {
-                let Some(path) = item["path"].as_str() else {
-                    continue;
-                };
-                let stamp = signature(item, c.epoch);
-                if c.stamps.get(path).is_some_and(|old| {
-                    old.rsplit_once(':').map(|x| x.0) != stamp.rsplit_once(':').map(|x| x.0)
-                }) {
-                    c.images.remove(path);
-                    c.stamps.remove(path);
-                }
-                c.wanted
-                    .insert(path.to_owned(), (stamp, item["isDir"] == true));
+        let rows = array(&self.data["groups"])
+            .iter()
+            .flat_map(|g| array(&g["items"]))
+            .chain(self.stash.rows().iter().filter(|r| widgets::usable(r)))
+            .chain(
+                array(&self.data["layout"]["windows"])
+                    .iter()
+                    .filter(|w| w["kind"] == "activity")
+                    .flat_map(|w| self.feed.rows(strval(w, "id")))
+                    .filter(|r| widgets::usable(r)),
+            );
+        for item in rows {
+            let Some(path) = item["path"].as_str() else {
+                continue;
+            };
+            let stamp = signature(item, c.epoch);
+            if c.stamps.get(path).is_some_and(|old| {
+                old.rsplit_once(':').map(|x| x.0) != stamp.rsplit_once(':').map(|x| x.0)
+            }) {
+                c.images.remove(path);
+                c.stamps.remove(path);
             }
+            c.wanted
+                .insert(path.to_owned(), (stamp, item["isDir"] == true));
         }
         c.stamps.retain(|path, _| c.wanted.contains_key(path));
         c.seen.retain(|path, _| c.wanted.contains_key(path));

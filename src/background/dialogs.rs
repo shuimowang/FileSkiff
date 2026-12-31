@@ -315,9 +315,69 @@ const HANDOFF_TIMEOUT: Duration = Duration::from_millis(940);
 // after the picker exits, and must not leave the system dialog invisible.
 #[derive(Default)]
 struct Lease {
+    // Keep control of the original dialog on the resident thread even if
+    // process creation is blocked by storage or an antivirus scan.
+    early: std::sync::Mutex<Option<veil::Guard>>,
     pair: OnceLock<(veil::Guard, std::process::ChildStdin)>,
     exited: OnceLock<Instant>,
+    restore_from: OnceLock<isize>,
+    checking_batch: OnceLock<()>,
 }
+
+impl Lease {
+    fn startup_valid(&self) -> bool {
+        self.early.lock().is_ok_and(|g| {
+            g.as_ref()
+                .is_none_or(|mask| mask.valid() && !mask.expired(Instant::now()))
+        })
+    }
+    fn expired(&self) -> bool {
+        // Bound slow host validation separately from the focus transition.
+        // Never extend a cancellation or an ordinary single-file handoff.
+        let limit = if self.checking_batch.get().is_some() {
+            Duration::from_secs(2)
+        } else {
+            HANDOFF_TIMEOUT
+        };
+        self.exited.get().is_some_and(|end| end.elapsed() >= limit)
+    }
+}
+
+// The tray's nested menu loop may outlive the dialog. A weak ticket cannot
+// prolong the veil or act on a later request, even with the same HWND.
+static CURRENT_PICKER: std::sync::Mutex<Weak<Lease>> = std::sync::Mutex::new(Weak::new());
+
+pub(super) struct Recovery(Weak<Lease>);
+
+impl Recovery {
+    fn live(&self) -> Option<Arc<Lease>> {
+        let lease = self.0.upgrade()?;
+        let masked = lease.pair.get().is_some_and(|(g, _)| g.valid())
+            || lease
+                .early
+                .try_lock()
+                .ok()?
+                .as_ref()
+                .is_some_and(veil::Guard::valid);
+        (masked && lease.exited.get().is_none() && lease.restore_from.get().is_none())
+            .then_some(lease)
+    }
+
+    pub(super) fn available() -> Option<Self> {
+        let ticket = Self(CURRENT_PICKER.lock().ok()?.clone());
+        ticket.live()?;
+        Some(ticket)
+    }
+
+    pub(super) fn request(self, tray: HWND) {
+        if let Some(lease) = self.live() {
+            // The normal pending tick releases the veil and lifetime pipe.
+            // No cross-thread clicks, no clipboard access, no response timer.
+            let _ = lease.restore_from.set(tray as isize);
+        }
+    }
+}
+
 struct Pending {
     // Drop closes only the pipe of the picker spawned for this request.
     // The waiter has a weak reference so a dead owner cannot strand a window.
@@ -331,17 +391,15 @@ impl Pending {
     // Keep the result only over this narrowly bounded focus transition.
     fn waiting(&mut self, config: &Config) -> bool {
         let original = self.before.target;
-        if !original.exists()
+        if self.picker_lifetime.restore_from.get().is_some()
+            || !original.exists()
+            || !self.picker_lifetime.startup_valid()
             || self
                 .picker_lifetime
                 .pair
                 .get()
                 .is_some_and(|(guard, _)| !guard.valid())
-            || self
-                .picker_lifetime
-                .exited
-                .get()
-                .is_some_and(|end| end.elapsed() >= HANDOFF_TIMEOUT)
+            || self.picker_lifetime.expired()
         {
             return false;
         }
@@ -355,7 +413,8 @@ impl Pending {
         let Some(choice) = self.choice.as_mut() else {
             return false;
         };
-        let fresh = || choice.finished.elapsed() < HANDOFF_TIMEOUT;
+        let fresh =
+            || choice.finished.elapsed() < HANDOFF_TIMEOUT && !self.picker_lifetime.expired();
         if !fresh() {
             return false;
         }
@@ -534,7 +593,7 @@ fn picker(
     roots: &[String],
     id: usize,
     owner: Weak<Lease>,
-    early: Option<veil::Guard>,
+    masked: bool,
     locations: Option<places::Request>,
 ) -> Option<Choice> {
     let options = before.pick_options()?;
@@ -580,16 +639,26 @@ fn picker(
         .stderr(Stdio::null());
     // The gate already observed a stable snapshot. Keep the last full
     // validation, but do it behind the veil instead of delaying the handoff.
-    if !before.target.active() || (early.is_none() && !veil::supported(before.target.window())) {
+    if !before.target.active()
+        || (!masked && !veil::supported(before.target.window()))
+        || !owner.upgrade()?.startup_valid()
+    {
         return None;
     }
     let mut child = cmd.spawn().ok()?;
     let lease = child.stdin.take()?;
     let pid = child.id();
-    let mask = match early {
-        Some(guard) => guard.handoff(before.target, pid),
-        None => veil::Guard::acquire(before.target, pid),
-    };
+    let mask = owner.upgrade().and_then(|job| {
+        if job.restore_from.get().is_some() || !job.startup_valid() {
+            return None;
+        }
+        if masked {
+            let guard = job.early.lock().ok()?.take()?;
+            guard.handoff(before.target, pid)
+        } else {
+            veil::Guard::acquire(before.target, pid)
+        }
+    });
     let Some(guard) = mask else {
         drop(lease);
         let _ = child.wait();
@@ -616,16 +685,27 @@ fn picker(
         .ok()?;
     let status = child.wait().ok()?;
     let finished = Instant::now();
+    {
+        let job = owner.upgrade()?;
+        if grant.is_some() && status.success() {
+            job.checking_batch.set(()).ok()?;
+        }
+        job.exited.set(finished).ok()?;
+    }
     if let Some(item) = locations
         && reply.len() as u64 <= MAX_RECEIPT
     {
         item.clear_if_requested(&reply);
     }
-    owner.upgrade()?.exited.set(finished).ok()?;
     if reply.len() as u64 > MAX_RECEIPT {
         return None;
     }
     let decision = multi::receive(before, grant, status.code()?, &reply)?;
+    let finished = if matches!(decision, Decision::Multiple(..)) {
+        Instant::now()
+    } else {
+        finished
+    };
     Some(Choice {
         decision,
         caller,
@@ -709,7 +789,11 @@ fn launch_picker(
     before.pick_options()?;
     let (tx, reply) = mpsc::channel();
     let listener = unsafe { GetCurrentThreadId() };
-    let lifetime = Arc::new(Lease::default());
+    let masked = early.is_some();
+    let lifetime = Arc::new(Lease {
+        early: std::sync::Mutex::new(early),
+        ..Lease::default()
+    });
     let owner = Arc::downgrade(&lifetime);
     let args = before.clone();
     let locations = places::Request::start(&before);
@@ -718,7 +802,7 @@ fn launch_picker(
         .name("file-dialog-result".into())
         .spawn(move || {
             if tx
-                .send(picker(&args, &roots, id, owner, early, locations))
+                .send(picker(&args, &roots, id, owner, masked, locations))
                 .is_ok()
             {
                 // Complete the handoff on the owner's next message, without a timer delay.
@@ -728,6 +812,9 @@ fn launch_picker(
             }
         })
         .ok()?;
+    if let Ok(mut active) = CURRENT_PICKER.lock() {
+        *active = Arc::downgrade(&lifetime);
+    }
     Some(Pending {
         picker_lifetime: lifetime,
         before,
@@ -802,7 +889,21 @@ fn run(config: Config, roots: Vec<String>, ready: mpsc::SyncSender<u32>) {
                 if let Some(job) = pending.as_mut()
                     && !job.waiting(&config)
                 {
+                    let restore = job.picker_lifetime.restore_from.get().copied();
+                    let original = job.before.target;
                     pending = None;
+                    if let Some(tray) = restore {
+                        gate.consume(original);
+                        // Restore only the specific dialog. Do not interrupt
+                        // a user who has already moved to another application.
+                        if GetForegroundWindow() == tray as HWND
+                            && original.alive()
+                            && Target::probe(original.window(), &config) == Some(original)
+                            && GetForegroundWindow() == tray as HWND
+                        {
+                            SetForegroundWindow(original.window());
+                        }
+                    }
                 }
                 let h = GetForegroundWindow();
                 if message.message == RESCAN || pending.is_some() {

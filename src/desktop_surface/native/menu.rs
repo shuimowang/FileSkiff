@@ -26,6 +26,17 @@ enum Action {
     Properties,
     Map,
     Weather,
+    Widget(&'static str),
+    Deadline,
+    Seconds,
+    AllRules,
+    Rule(usize),
+    RuleEnabled(bool),
+    Monitor,
+    ActivityFolder,
+    ShelfClear,
+    ShelfRemove,
+    ShelfPaste,
     Location,
     Source,
     Toggle,
@@ -78,6 +89,19 @@ impl Action {
             Self::Properties => "\u{e946}",
             Self::Map => "\u{e8b7}",
             Self::Weather => "\u{e706}",
+            Self::Widget("clock") => "\u{e823}",
+            Self::Widget("countdown") => "\u{e916}",
+            Self::Widget("activity") => "\u{e9d9}",
+            Self::Widget(_) => "\u{e7b8}",
+            Self::Deadline => "\u{e70f}",
+            Self::ShelfRemove => "\u{e738}",
+            Self::ShelfClear => "\u{e75c}",
+            Self::ShelfPaste => "\u{e77f}",
+            Self::ActivityFolder => "\u{e8b7}",
+            Self::Monitor => "\u{e9d9}",
+            Self::RuleEnabled(true) => "\u{e768}",
+            Self::RuleEnabled(false) => "\u{e769}",
+            Self::Rule(_) | Self::AllRules | Self::Seconds => return None,
             Self::Location => "\u{e707}",
             Self::Source => "\u{e774}",
             Self::Toggle => "\u{e7b3}",
@@ -380,6 +404,13 @@ fn desktop_menu(s: &Scene, list: &mut Vec<Action>) -> Option<Popup> {
         false,
     );
     widgets.add(list, t("天气…", "Weather…"), Action::Weather, false);
+    for kind in ["activity", "shelf", "clock", "countdown"] {
+        let mut title = widgets::label(kind).to_owned();
+        if kind == "countdown" {
+            title.push('…');
+        }
+        widgets.add(list, &title, Action::Widget(kind), false);
+    }
     menu.group(t("添加组件", "Add widget"), "\u{e710}", Some(widgets));
     menu.add(
         list,
@@ -430,6 +461,25 @@ fn desktop_menu(s: &Scene, list: &mut Vec<Action>) -> Option<Popup> {
     Some(menu)
 }
 
+fn rule_menu(s: &Scene, id: &str, list: &mut Vec<Action>) -> Option<Popup> {
+    let mut menu = Popup::new()?;
+    for (index, rule) in s.feed.rules().iter().enumerate() {
+        let suffix = if rule["enabled"] == true {
+            ""
+        } else {
+            t("（已暂停）", " (paused)")
+        };
+        let path = strval(rule, "folder");
+        menu.add(
+            list,
+            &format!("{path}{suffix}"),
+            Action::Rule(index),
+            s.spec(id)["ruleId"] == rule["ruleId"],
+        );
+    }
+    Some(menu)
+}
+
 fn window_menu(
     s: &Scene,
     id: &str,
@@ -440,6 +490,107 @@ fn window_menu(
     let spec = s.spec(id);
     let ids = array(&spec["ids"]);
     let mut menu = Popup::new()?;
+    if desktop_data::utility_card(spec) {
+        match strval(spec, "kind") {
+            "activity" => {
+                menu.add(
+                    list,
+                    t("文件夹监控", "Folder monitor"),
+                    Action::Monitor,
+                    false,
+                );
+                menu.line();
+                menu.add(
+                    list,
+                    t("全部监控规则", "All monitor rules"),
+                    Action::AllRules,
+                    strval(spec, "path").is_empty() && strval(spec, "ruleId").is_empty(),
+                );
+                if !s.feed.rules().is_empty() {
+                    menu.group(
+                        t("监控规则", "Monitor rules"),
+                        "\u{e8fd}",
+                        rule_menu(s, id, list),
+                    );
+                }
+                menu.add(
+                    list,
+                    t("选择文件夹…", "Choose folder…"),
+                    Action::ActivityFolder,
+                    false,
+                );
+                if let Some(rule) = s.feed.single_rule(id) {
+                    let enabled = rule["enabled"] == true;
+                    menu.add(
+                        list,
+                        if enabled {
+                            t("暂停监控", "Pause monitoring")
+                        } else {
+                            t("恢复监控", "Resume monitoring")
+                        },
+                        Action::RuleEnabled(!enabled),
+                        false,
+                    );
+                }
+            }
+            "shelf" => {
+                menu.add(
+                    list,
+                    t("从剪贴板添加", "Add from clipboard"),
+                    Action::ShelfPaste,
+                    false,
+                );
+                if !s.stash.rows().is_empty() {
+                    menu.add(
+                        list,
+                        t("清空暂存…", "Clear shelf…"),
+                        Action::ShelfClear,
+                        false,
+                    );
+                }
+            }
+            _ => {
+                if spec["kind"] == "countdown" {
+                    menu.add(
+                        list,
+                        t("设置倒计时…", "Set countdown…"),
+                        Action::Deadline,
+                        false,
+                    );
+                }
+                menu.add(
+                    list,
+                    t("显示秒数", "Show seconds"),
+                    Action::Seconds,
+                    spec["seconds"] == true,
+                );
+            }
+        }
+        menu.line();
+        menu.add(list, t("组件名称…", "Widget name…"), Action::Title, false);
+        menu.add(
+            list,
+            t("自动折叠", "Auto-collapse"),
+            Action::AutoFold,
+            spec["autoFold"] == true,
+        );
+        menu.add(
+            list,
+            t("锁定位置和大小", "Lock position and size"),
+            Action::ToggleLock,
+            spec["windowLocked"] == true,
+        );
+        opacity(&mut menu, spec, list);
+        menu.add(
+            list,
+            t("重置排列", "Reset layout"),
+            Action::ResetWindow,
+            false,
+        );
+        menu.line();
+        menu.add(list, t("移除组件", "Remove widget"), Action::Close, false);
+        return Some(menu);
+    }
     if crate::weather::is_widget(spec) {
         menu.add(
             list,
@@ -613,6 +764,36 @@ fn item_menu(s: &Scene, key: &str, list: &mut Vec<Action>) -> Option<Popup> {
         menu.add(list, t("刷新", "Refresh"), Action::Refresh, false);
         return Some(menu);
     }
+    if widgets::collection_key(key) {
+        if widgets::usable(s.item(key)) {
+            menu.add(
+                list,
+                t("打开所在位置", "Open file location"),
+                Action::Locate,
+                false,
+            );
+            menu.add(list, t("打开", "Open"), Action::Open, false);
+            menu.add(list, t("快速预览", "Quick Look"), Action::Preview, false);
+            menu.line();
+            menu.add(list, t("复制", "Copy"), Action::Copy, false);
+            menu.add(list, t("复制路径", "Copy path"), Action::Path, false);
+            menu.add(list, t("属性", "Properties"), Action::Properties, false);
+        } else if key.starts_with("activity-") {
+            menu.add(list, t("复制路径", "Copy path"), Action::Path, false);
+        }
+        if key.starts_with("stash:") {
+            if widgets::usable(s.item(key)) {
+                menu.line();
+            }
+            menu.add(
+                list,
+                t("移出暂存", "Remove from shelf"),
+                Action::ShelfRemove,
+                false,
+            );
+        }
+        return Some(menu);
+    }
     menu.add(list, t("打开", "Open"), Action::Open, false);
     menu.add(list, t("快速预览", "Quick Look"), Action::Preview, false);
     menu.add(
@@ -697,6 +878,82 @@ impl Scene {
         let path = strval(self.group(&group), "path").to_owned();
         let spec = self.spec(win);
         match op {
+            Action::Widget("countdown") | Action::Deadline => {
+                let value = strval(spec, "deadline").to_owned();
+                self.ask(TextAction::Deadline(win.into(), self.mouse), &value, false);
+            }
+            Action::Widget(kind) => self.add_widget(kind, self.mouse, ""),
+            Action::Seconds => {
+                if let Some(w) = self.spec_mut(win) {
+                    w["seconds"] = json!(w["seconds"] != true);
+                    self.invalidate(win);
+                    self.save();
+                }
+            }
+            Action::ActivityFolder => self.choose_dir(
+                strval(spec, "path").to_owned(),
+                Reply::ActivityFolder(win.to_owned()),
+            ),
+            Action::AllRules => self.select_activity(win, None),
+            Action::Rule(index) => {
+                if let Some(rule) = self.feed.rules().get(index).cloned() {
+                    self.select_activity(win, Some(rule));
+                }
+            }
+            Action::RuleEnabled(enabled) => {
+                if let Some(rule) = self.feed.single_rule(win).cloned() {
+                    self.feed.toggle(rule, enabled);
+                    self.reschedule_widgets();
+                }
+            }
+            Action::Monitor => self.feed.open(),
+            Action::ShelfRemove => self.remove_from_shelf(),
+            Action::ShelfPaste => self.stash.paste(),
+            Action::ShelfClear => {
+                let question = t(
+                    "清空暂存清单？原文件会保留。",
+                    "Clear the shelf? Original files will be kept.",
+                );
+                if unsafe {
+                    MessageBoxW(
+                        self.hwnd as HWND,
+                        wide(question).as_ptr(),
+                        wide(widgets::label("shelf")).as_ptr(),
+                        MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2,
+                    )
+                } == IDYES
+                {
+                    self.stash.clear();
+                }
+            }
+            Action::Path if widgets::collection_key(key) => {
+                let paths = self
+                    .collection_selection()
+                    .unwrap_or_default()
+                    .iter()
+                    .map(|r| strval(r, "path"))
+                    .collect::<Vec<_>>()
+                    .join("\r\n");
+                if !paths.is_empty() {
+                    let args = json!({"op":"run","kind":"text","data":paths});
+                    if key.starts_with("stash:") {
+                        self.send_paths(args, Reply::Action);
+                    } else {
+                        self.send(args, Reply::Action);
+                    }
+                }
+            }
+            Action::Open | Action::Properties | Action::Locate if widgets::collection_key(key) => {
+                self.collection_action(
+                    key,
+                    match op {
+                        Action::Properties => "properties",
+                        Action::Locate => "locate",
+                        _ if self.item(key)["isDir"] == true => "folder",
+                        _ => "file",
+                    },
+                );
+            }
             Action::Open => {
                 if let Some(h) = hit {
                     self.open(h);
@@ -855,11 +1112,12 @@ impl Scene {
         }
     }
     fn choose_dir(&mut self, path: String, reply: Reply) {
-        if !self
-            .waiting
-            .values()
-            .any(|v| matches!(v, Reply::Folder(_) | Reply::Retarget(_)))
-        {
+        if !self.waiting.values().any(|v| {
+            matches!(
+                v,
+                Reply::Folder(_) | Reply::Retarget(_) | Reply::ActivityFolder(_)
+            )
+        }) {
             self.send(json!({"op":"choose","path":path}), reply);
         }
     }
@@ -876,6 +1134,13 @@ impl Scene {
             }
         }
         match name {
+            "monitor" => self.feed.open(),
+            "rule-source" => self.menu(Some(Hit::Body(win.into())), self.mouse.0, self.mouse.1),
+            "deadline" => self.menu_action(Action::Deadline, Some(&Hit::Body(win.into()))),
+            "activity-folder" => {
+                self.menu_action(Action::ActivityFolder, Some(&Hit::Body(win.into())))
+            }
+            "shelf-paste" => self.stash.paste(),
             "fold" => self.toggle_fold(win),
             "refresh" => self.refresh_icons(),
             "next-page" | "prev-page" => self.turn_search(win, name == "next-page"),
@@ -934,6 +1199,13 @@ impl Scene {
             return;
         }
         let (title, label) = match &action {
+            TextAction::Deadline(..) => (
+                t("设置倒计时", "Set countdown"),
+                t(
+                    "输入分钟数，或日期和时间",
+                    "Enter minutes or a date and time",
+                ),
+            ),
             TextAction::New(path) if !path.is_empty() => (
                 t("新建文件夹", "New folder"),
                 t("文件夹名称", "Folder name"),
@@ -948,10 +1220,33 @@ impl Scene {
             TextAction::Label(_) => (t("编辑映射", "Edit mapping"), t("标签页名称", "Tab name")),
             _ => return,
         };
-        self.send(json!({"op":"prompt","title":title,"label":label,"initial":initial,"file":file,"language":crate::i18n::tag(),"dark":null}),Reply::Text(action));
+        let placeholder = if matches!(&action, TextAction::Deadline(..)) {
+            t(
+                "例如 25 或 2027-05-01 09:00",
+                "For example, 25 or 2027-05-01 09:00",
+            )
+        } else if let TextAction::Title(win) = &action {
+            let single = match array(&self.spec(win)["ids"]) {
+                [id] => self.group(id.as_str().unwrap_or_default())["title"].as_str(),
+                _ => None,
+            };
+            if desktop_data::utility_card(self.spec(win)) {
+                widgets::label(strval(self.spec(win), "kind"))
+            } else {
+                desktop_data::widget_title(None, single)
+            }
+        } else {
+            ""
+        };
+        self.send(
+            json!({"op":"prompt","title":title,"label":label,"initial":initial,
+                "placeholder":placeholder,"file":file,"language":crate::i18n::tag(),"dark":null}),
+            Reply::Text(action),
+        );
     }
     pub(super) fn submit_text(&mut self, action: TextAction, value: &str) {
         match action {
+            TextAction::Deadline(id, at) => self.set_deadline(&id, at, value),
             TextAction::New(path) | TextAction::Rename(path)
                 if value.is_empty() || path.is_empty() => {}
             TextAction::Rename(path) => {
@@ -1152,7 +1447,7 @@ mod tests {
                 );
                 let widgets = unsafe { GetSubMenu(menu.handle, 0) };
                 assert!(!widgets.is_null());
-                assert_eq!(unsafe { GetMenuItemCount(widgets) }, 2);
+                assert_eq!(unsafe { GetMenuItemCount(widgets) }, 6);
                 assert!(matches!(
                     commands.as_slice(),
                     [Action::Map, Action::Weather, ..]
@@ -1162,11 +1457,11 @@ mod tests {
                         .iter()
                         .filter(|(h, _, _)| *h == widgets)
                         .count(),
-                    2
+                    6
                 );
                 menu.decorate(edge, glyph_color(dark, false, 0));
-                // Eight visible entries, Map folder and Weather, plus Reset.
-                assert_eq!(menu.bitmaps.len(), 11);
+                // Eight desktop entries, six widget types, plus Reset.
+                assert_eq!(menu.bitmaps.len(), 15);
                 for glyph in &menu.bitmaps {
                     let mut bitmap = BITMAP::default();
                     let n = size_of::<BITMAP>() as i32;

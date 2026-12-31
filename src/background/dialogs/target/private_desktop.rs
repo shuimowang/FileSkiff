@@ -241,6 +241,61 @@ fn unmasked(host: Target) -> bool {
         && unsafe { GetWindowLongW(host.window(), GWL_EXSTYLE) as u32 & WS_EX_LAYERED == 0 }
 }
 
+// Use the real modal HWND, veil and lifetime pipe. The tray command must
+// discard a pending receipt without either filling or closing this dialog.
+fn recover_twice(before: &Snapshot, cfg: &Config) -> Option<()> {
+    use super::super::{CURRENT_PICKER, Lease, Recovery};
+    use std::sync::{Arc, mpsc};
+    let target = before.target;
+    let mut stale: Option<Recovery> = None;
+    for starting in [true, false] {
+        let mut child = std::process::Command::new(std::env::current_exe().ok()?)
+            .args(["--list"])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .ok()?;
+        let pipe = child.stdin.take()?;
+        let lifetime = Arc::new(Lease::default());
+        if starting {
+            *lifetime.early.lock().ok()? = Some(Guard::begin(target.identity())?);
+        } else {
+            let guard = Guard::acquire(target, child.id())?;
+            lifetime.pair.set((guard, pipe)).ok()?;
+        }
+        *CURRENT_PICKER.lock().ok()? = Arc::downgrade(&lifetime);
+        let (tx, reply) = mpsc::channel();
+        let mut pending = Pending {
+            picker_lifetime: lifetime,
+            before: before.clone(),
+            reply,
+            choice: None,
+        };
+        if let Some(old) = stale.take() {
+            old.request(target.window());
+        }
+        (hidden(target) && pending.waiting(cfg)).then_some(())?;
+        stale = Recovery::available();
+        Recovery::available()?.request(target.window());
+        tx.send(Some(Choice {
+            decision: Decision::Cancel,
+            caller: target.caller(),
+            child: child.id(),
+            finished: Instant::now(),
+        }))
+        .ok()?;
+        (!pending.waiting(cfg)).then_some(())?;
+        drop(pending);
+        child.wait().ok()?;
+        (Recovery::available().is_none()
+            && unmasked(target)
+            && target.snapshot(cfg).as_ref() == Some(before))
+        .then_some(())?;
+    }
+    eprintln!("Tray recovery: original dialog unchanged, stale ticket ignored");
+    Some(())
+}
+
 // On this private desktop model another app between the modal dialog
 // and its disabled owner. Exercise the production handoff before BM_CLICK.
 fn check_return_order(target: Target) -> bool {
@@ -550,6 +605,11 @@ fn test_tick(case: &mut Case) {
             return;
         }
         if scenario("continue") {
+            if recover_twice(&snapshot, &cfg).is_none() {
+                case.failure = "failed tray recovery".into();
+                case.ticks = 99;
+                return;
+            }
             case.handoff = continue_picker(&snapshot);
             if case.handoff.is_none() {
                 case.failure = "invalid continuation receipt or mask".into();

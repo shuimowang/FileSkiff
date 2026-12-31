@@ -306,13 +306,22 @@ impl Scene {
 // Prefer a free area on the clicked monitor, avoiding the full footprint
 // even of auto-folded boards. Never change another widget's coordinates.
 fn position(m: Monitor, at: (i32, i32), used: &[Rect]) -> Rect {
+    widget_position(m, at, used, WIDTH, HEIGHT)
+}
+pub(super) fn widget_position(
+    m: Monitor,
+    at: (i32, i32),
+    used: &[Rect],
+    width: i32,
+    height: i32,
+) -> Rect {
     let a = m.area;
     let pad = m.px(16);
     let base = Rect {
         x: at.0 - pad,
         y: at.1 - pad,
-        w: m.px(WIDTH),
-        h: m.px(HEIGHT),
+        w: m.px(width),
+        h: m.px(height),
     }
     .clip(a);
     let mut best = (i64::MAX, i64::MAX, base);

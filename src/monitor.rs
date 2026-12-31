@@ -100,16 +100,38 @@ pub(crate) fn offline(path: &Path, args: &Value) -> Result<Value, String> {
 }
 
 fn edit(path: &Path, rules: &mut Vec<Rule>, args: &Value) -> Result<(), String> {
+    let changed = t("所选规则已更新。", "The selected rule has changed.");
     let prior = args["key"]
         .as_str()
         .map(|key| {
             rules
                 .iter()
                 .position(|rule| rule.key() == key)
-                .ok_or(t("所选规则已更新。", "The selected rule has changed."))
+                .ok_or(changed)
         })
         .transpose()?;
-    if args["action"] == "remove" {
+    // A deleted folder can be watched again under the same key. A widget
+    // must never apply an old command to that replacement rule.
+    let toggle = args["setEnabledOnly"] == true;
+    if (toggle || args.get("expectedRuleId").is_some())
+        && prior.is_none_or(|index| args["expectedRuleId"] != rules[index].rule_id)
+    {
+        return Err(changed.into());
+    }
+    if toggle {
+        let enabled = args["enabled"]
+            .as_bool()
+            .filter(|_| args["action"] == "save")
+            .ok_or(t(
+                "监控开关设置无效。",
+                "Invalid monitoring switch setting.",
+            ))?;
+        let rule = &mut rules[prior.ok_or(changed)?];
+        if rule.enabled == enabled {
+            return Ok(());
+        }
+        rule.enabled = enabled;
+    } else if args["action"] == "remove" {
         rules.remove(prior.ok_or(t("请选择一条监控规则。", "Select a monitoring rule."))?);
     } else {
         let rule = Rule::from_request(args, prior.map(|index| &rules[index]))?;
@@ -730,9 +752,8 @@ impl Worker {
         slot.retry_after = now + RETRY;
         if !slot.reported_failure {
             slot.reported_failure = true;
-            let folder = slot.rule.folder.clone();
             self.note(
-                Some(&folder),
+                Some(index),
                 crate::i18n::fmt!(
                     "监控暂不可用，期间可能遗漏变化 · {error}",
                     "Monitoring paused. Some changes may be missed · {error}"; error
@@ -877,6 +898,7 @@ impl Worker {
             }
         }
         let entry = json!({
+            "ruleId":slot.rule.rule_id,
             "kind":change.kind.name(), "time":change.time, "folder":slot.rule.folder.to_string_lossy(),
             "path":change.path.to_string_lossy(), "oldPath":change.old.as_ref().map(|p|p.to_string_lossy())
         });
@@ -951,14 +973,14 @@ impl Worker {
     }
 
     fn action_done(&mut self, id: u64, result: Result<(), String>) {
-        let Some(slot) = self.slots.iter_mut().find(|slot| slot.id == id) else {
+        let Some(index) = self.slots.iter().position(|slot| slot.id == id) else {
             return;
         };
+        let slot = &mut self.slots[index];
         slot.action_running = false;
         slot.action_after = Instant::now() + ACTION_PAUSE;
         let fallback = slot.action_fallback.take();
         if let Err(error) = result {
-            let folder = slot.rule.folder.clone();
             if let Some((count, summary)) = fallback {
                 self.notifications.0 += count;
                 if self.notifications.0 == 1 {
@@ -966,7 +988,7 @@ impl Worker {
                 }
             }
             self.note(
-                Some(&folder),
+                Some(index),
                 crate::i18n::fmt!(
                     "Quicker 联动未完成 · {error}",
                     "Could not run the Quicker action · {error}"; error
@@ -975,8 +997,12 @@ impl Worker {
         }
     }
 
-    fn note(&mut self, folder: Option<&Path>, text: String) {
-        self.push_log(json!({"kind":"Status","time":clock_millis(),"folder":folder.map(Path::to_string_lossy),"note":text}));
+    fn note(&mut self, index: Option<usize>, text: String) {
+        let rule = index.map(|index| &self.slots[index].rule);
+        self.push_log(json!({
+            "kind":"Status", "time":clock_millis(), "note":text,
+            "ruleId":rule.map(|r| &r.rule_id), "folder":rule.map(|r| r.folder.to_string_lossy())
+        }));
     }
 
     fn push_log(&mut self, mut entry: Value) {
@@ -1015,6 +1041,111 @@ mod tests {
         assert_eq!(worker.notifications, (1, summary));
         assert_eq!(worker.log[0]["kind"], "Status");
         assert_eq!(worker.log[1]["path"], file.to_string_lossy().as_ref());
+        for entry in &worker.log {
+            assert_eq!(entry["ruleId"], worker.slots[0].rule.rule_id);
+        }
+        worker.note(None, "global".into());
+        assert_eq!(worker.log[0]["ruleId"], Value::Null);
+    }
+
+    #[test]
+    fn legacy_id_is_scoped_read_only_and_survives_a_folder_edit() {
+        let work = tempfile::tempdir().unwrap();
+        let config = config_path(work.path(), &[]);
+        let scoped = config_path(work.path(), &[work.path().to_string_lossy().into_owned()]);
+        fs::create_dir_all(scoped.parent().unwrap()).unwrap();
+        let key = settings::encode_path(&work.path().join("旧 & 归档"));
+        let xml =
+            format!(r#"<folderMonitors><folder path64="{key}" events="5" /></folderMonitors>"#);
+        fs::write(&config, &xml).unwrap();
+        fs::write(&scoped, &xml).unwrap();
+        let status = json!({"action":"status"});
+        let original = offline(&config, &status).unwrap()["rules"][0].clone();
+        let id = &original["ruleId"];
+        assert_eq!(id.as_str().unwrap().len(), 32);
+        assert_eq!(original["key"], key);
+        assert_eq!(
+            &offline(&config, &status).unwrap()["rules"][0]["ruleId"],
+            id
+        );
+        assert_ne!(
+            &offline(&scoped, &status).unwrap()["rules"][0]["ruleId"],
+            id
+        );
+        assert_eq!(fs::read_to_string(&config).unwrap(), xml);
+        assert_eq!(fs::read_to_string(&scoped).unwrap(), xml);
+
+        let saved = offline(&config, &json!({
+            "action":"save", "key":key, "expectedRuleId":id, "folder":work.path().join("新目录"),
+            "enabled":false, "events":3
+        })).unwrap();
+        assert_ne!(saved["rules"][0]["key"], key);
+        assert_eq!(&saved["rules"][0]["ruleId"], id);
+        assert_eq!(
+            &offline(&config, &status).unwrap()["rules"][0]["ruleId"],
+            id
+        );
+    }
+
+    #[test]
+    fn a_recreated_rule_rejects_stale_changes_and_unguarded_toggles() {
+        let work = tempfile::tempdir().unwrap();
+        let config = config_path(work.path(), &[]);
+        let mut create = json!({"action":"save","folder":work.path(),"events":1,"enabled":false});
+        let original = offline(&config, &create).unwrap()["rules"][0].clone();
+        let remove =
+            json!({"action":"remove","key":original["key"],"expectedRuleId":original["ruleId"]});
+        offline(&config, &remove).unwrap();
+        create["ruleId"] = original["ruleId"].clone();
+        let replacement = offline(&config, &create).unwrap()["rules"][0].clone();
+        assert_eq!(replacement["key"], original["key"]);
+        assert_ne!(replacement["ruleId"], original["ruleId"]);
+        let before = fs::read(&config).unwrap();
+        assert!(offline(&config, &remove).is_err());
+        create["key"] = original["key"].clone();
+        create["expectedRuleId"] = original["ruleId"].clone();
+        create["enabled"] = true.into();
+        assert!(offline(&config, &create).is_err());
+        create["setEnabledOnly"] = true.into();
+        assert!(offline(&config, &create).is_err());
+        create.as_object_mut().unwrap().remove("expectedRuleId");
+        assert!(offline(&config, &create).is_err());
+        create["expectedRuleId"] = replacement["ruleId"].clone();
+        create["enabled"] = "true".into();
+        assert!(offline(&config, &create).is_err());
+        assert_eq!(fs::read(&config).unwrap(), before);
+    }
+
+    #[test]
+    fn toggling_changes_only_enabled_even_with_stale_fields() {
+        let work = tempfile::tempdir().unwrap();
+        let config = config_path(work.path(), &[]);
+        let folder = work.path().join("test");
+        fs::create_dir(&folder).unwrap();
+        let mut rule = Rule::from_request(
+            &json!({
+                "folder":folder, "events":9, "enabled":false, "quiet":true,
+                "notify":true, "recursive":true, "actionId":CLIPBOARD_ACTION
+            }),
+            None,
+        )
+        .unwrap();
+        settings::save(&config, std::slice::from_ref(&rule)).unwrap();
+        let mut toggle = json!({
+            "action":"save", "key":rule.key(), "expectedRuleId":rule.rule_id,
+            "setEnabledOnly":true, "enabled":true, "folder":work.path().join("stale"),
+            "events":1, "quiet":false, "notify":false, "recursive":false, "actionId":""
+        });
+        let resumed = offline(&config, &toggle).unwrap();
+        assert_eq!(resumed["paused"], true);
+        rule.enabled = true;
+        assert_eq!(settings::read(&config).unwrap(), [rule.clone()]);
+        let monitor = Monitor::new(config.clone(), 0);
+        toggle["enabled"] = false.into();
+        assert_eq!(monitor.request(&toggle).unwrap()["active"], 0);
+        monitor.shutdown();
+        rule.enabled = false;
+        assert_eq!(settings::read(&config).unwrap(), [rule]);
     }
 
     #[test]
@@ -1208,6 +1339,8 @@ mod tests {
         assert_eq!(inactive["control"], false);
         assert_eq!(inactive["rules"][0]["state"], "由另一窗口管理");
         let rule = active["rules"][0].clone();
+        assert_eq!(rule["ruleId"], inactive["rules"][0]["ruleId"]);
+        assert!(!fs::read_to_string(&xml).unwrap().contains("ruleId="));
 
         let initial = observed.join("报价.txt");
         fs::write(&initial, "报价一").unwrap();
@@ -1232,6 +1365,7 @@ mod tests {
                 .unwrap()
                 .iter()
                 .any(|item| item["kind"] == "Renamed"
+                    && item["ruleId"] == rule["ruleId"]
                     && item["oldPath"].as_str() == initial.to_str())
         );
         fs::remove_file(&renamed).unwrap();
@@ -1250,6 +1384,7 @@ mod tests {
             )
             .unwrap();
         assert_eq!(saved["rules"][0]["recursive"], true);
+        assert_eq!(saved["rules"][0]["ruleId"], rule["ruleId"]);
         wait_for(&first, Duration::from_secs(4), |state| state["active"] == 1);
         let created_child = sub.join("监听到了.txt");
         fs::write(&created_child, "测试").unwrap();

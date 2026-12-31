@@ -77,6 +77,17 @@ pub(crate) fn updates() -> Result<async_channel::Receiver<Value>, String> {
 
 fn frame(args: &Value) -> Result<(Source, Vec<u8>), String> {
     check(args)?;
+    if args.get("shelf").is_some() {
+        let paths = args["items"]
+            .as_array()
+            .ok_or_else(invalid)?
+            .iter()
+            .map(|item| crate::text(item, "path").map(str::to_owned))
+            .collect::<Result<Vec<_>, _>>()?;
+        // Both the initial frame and a later Space must still refer to the
+        // captured files. Do not lock the sources while the viewer is open.
+        drop(crate::shelf::hold(args, &paths)?);
+    }
     let source: Source = serde_json::from_value(args["source"].clone()).map_err(|_| invalid())?;
     let mut payload = json!({"items":args["items"],"index":args["index"],"source":source});
     let mut bytes = serde_json::to_vec(&payload).map_err(|_| invalid())?;
@@ -99,10 +110,25 @@ pub(crate) fn native(args: &Value, roots: &[String]) -> Result<Value, String> {
     run(args, roots, None)
 }
 
+// Ordinary selection updates are fire-and-forget. A shelf update can fail
+// validation, so it may also carry a reply to the originating desktop.
+pub(crate) struct Selection {
+    pub(crate) args: Value,
+    pub(crate) reply: Option<Box<dyn FnOnce(Result<Value, String>) + Send>>,
+}
+impl Drop for Selection {
+    fn drop(&mut self) {
+        // A newer selection can supersede one still waiting in the channel.
+        if let Some(reply) = self.reply.take() {
+            reply(Ok(Value::Null));
+        }
+    }
+}
+
 pub(crate) fn run(
     args: &Value,
     roots: &[String],
-    feed: Option<async_channel::Receiver<Value>>,
+    feed: Option<async_channel::Receiver<Selection>>,
 ) -> Result<Value, String> {
     let (source, bytes) = frame(args)?;
     let mut child = Command::new(std::env::current_exe().map_err(|e| e.to_string())?);
@@ -130,9 +156,15 @@ pub(crate) fn run(
         if let Err(e) = std::thread::Builder::new()
             .name("peek-selection".into())
             .spawn(move || {
-                while let Ok(next) = rx.recv_blocking() {
-                    let Ok((_, bytes)) = frame(&next) else {
-                        continue;
+                while let Ok(mut next) = rx.recv_blocking() {
+                    let bytes = match frame(&next.args) {
+                        Ok((_, bytes)) => bytes,
+                        Err(e) => {
+                            if let Some(reply) = next.reply.take() {
+                                reply(Err(e));
+                            }
+                            continue;
+                        }
                     };
                     if write_frame(&mut input, &bytes).is_err() {
                         break;
@@ -164,6 +196,31 @@ pub(crate) fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shelf_preview_verifies_every_frame_without_pinning_between_frames() {
+        let _guard = crate::shelf::fixture();
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("preview.txt");
+        std::fs::write(&file, "first").unwrap();
+        let view = crate::shelf::request(&json!({"action":"add","paths":[file]})).unwrap();
+        let mut args = json!({"op":"preview","items":view["items"],"index":0,
+            "source":{"front":0,"pid":0,"surface":0},
+            "shelf":{"revision":view["revision"],"ids":[view["items"][0]["id"]]}});
+        let (_, bytes) = frame(&args).unwrap();
+        assert!(
+            serde_json::from_slice::<Value>(&bytes)
+                .unwrap()
+                .get("shelf")
+                .is_none()
+        );
+        std::fs::rename(&file, dir.path().join("old")).unwrap();
+        std::fs::write(&file, "other").unwrap();
+        assert!(frame(&args).is_err());
+        args["op"] = "previewSelection".into();
+        assert!(frame(&args).is_err());
+    }
+
     #[test]
     fn one_pipe_preserves_message_boundaries_and_rejects_invalid_lengths() {
         let mut buf = vec![];

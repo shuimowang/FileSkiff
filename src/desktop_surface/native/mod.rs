@@ -6,6 +6,7 @@ mod board;
 mod cascade;
 mod draw;
 mod events;
+mod feed;
 mod fold;
 mod icons;
 mod item_tip;
@@ -13,9 +14,11 @@ mod layout;
 mod menu;
 mod pinned;
 mod selection;
+mod stash;
 mod summon;
 mod tiles;
 mod weather;
+mod widgets;
 use super::*;
 use crate::desktop_canvas::{
     Canvas,
@@ -98,6 +101,7 @@ impl Hit {
 }
 #[derive(Default)]
 struct View {
+    time_tick: Option<i64>,
     weather_daily: bool,
     weather_page: usize,
     weather_wheel: i32,
@@ -124,6 +128,7 @@ struct Icons {
     requests: usize,
 }
 enum Reply {
+    ActivityFolder(String),
     ShortcutHint,
     Place(String, (i32, i32)),
     Children,
@@ -144,12 +149,17 @@ enum Reply {
     NativeDrag,
 }
 enum TextAction {
+    Deadline(String, (i32, i32)),
     Rename(String),
     New(String),
     Title(String),
     Label(String),
 }
 struct Scene {
+    stash: stash::Stash,
+    feed: feed::Feed,
+    next_cards: Option<Instant>,
+    next_clock: Option<Instant>,
     weather: crate::weather::schedule::Schedule,
     tx: mpsc::SyncSender<Value>,
     seq: u64,
@@ -212,6 +222,10 @@ fn bin_item() -> Value {
 impl Scene {
     fn new(tx: mpsc::SyncSender<Value>, scoped: bool, hwnd: isize, qa: Option<PathBuf>) -> Self {
         let mut s = Self {
+            stash: Default::default(),
+            feed: Default::default(),
+            next_cards: None,
+            next_clock: None,
             weather: Default::default(),
             tx,
             seq: 0,
@@ -317,6 +331,7 @@ impl Scene {
         }
         self.weather
             .configure(array(&self.data["layout"]["windows"]));
+        self.reschedule_widgets();
         let mut patch = json!({});
         for key in [
             "spots",
@@ -390,6 +405,9 @@ impl Scene {
         if id == BIN {
             return &self.bin;
         }
+        if let Some(item) = self.collection_item(id) {
+            return item;
+        }
         array(&self.data["groups"])
             .iter()
             .flat_map(|g| array(&g["items"]))
@@ -397,6 +415,13 @@ impl Scene {
             .unwrap_or(&Value::Null)
     }
     fn list_paths(&self) -> Vec<String> {
+        if let Some(rows) = self.collection_selection() {
+            return rows
+                .iter()
+                .filter(|r| widgets::usable(r))
+                .map(|row| strval(row, "path").to_owned())
+                .collect();
+        }
         if let Some(order) = self.filtered_selection() {
             let mut seen = HashSet::new();
             return order
@@ -449,7 +474,7 @@ impl Scene {
             .map(|i| strval(i, "id"))
             .collect();
         self.selected
-            .retain(|k| k == BIN || keys.contains(k.as_str()));
+            .retain(|k| k == BIN || keys.contains(k.as_str()) || widgets::collection_key(k));
         self.views.retain(|id, _| {
             array(&state["layout"]["windows"])
                 .iter()
@@ -457,12 +482,14 @@ impl Scene {
         });
         self.activity.adopt(&self.data, &state, Instant::now());
         self.data = state;
+        self.reschedule_widgets();
         self.check_item_tip();
         self.weather
             .configure(array(&self.data["layout"]["windows"]));
         if let Some(v) = self.visit.as_ref()
             && !v.board.is_empty()
             && !crate::weather::is_widget(self.spec(&v.board))
+            && !desktop_data::utility_card(self.spec(&v.board))
             && (!self.spec(&v.board).is_object()
                 || !array(&self.spec(&v.board)["ids"])
                     .iter()
@@ -520,6 +547,9 @@ impl Scene {
             self.bin_busy = false;
         }
         if let Some(error) = err {
+            if self.selected.iter().any(|id| id.starts_with("stash:")) {
+                self.stash.refresh();
+            }
             if matches!(reply, Reply::Listing) && !self.ready {
                 self.exit = true;
             }
@@ -534,6 +564,14 @@ impl Scene {
             return;
         }
         match reply {
+            Reply::ActivityFolder(win) => {
+                if let Some(path) = data.as_str().filter(|s| !s.is_empty())
+                    && self.spec(&win)["kind"] == "activity"
+                {
+                    self.feed.bind(&win, path);
+                    self.reschedule_widgets();
+                }
+            }
             Reply::Place(id, at) => {
                 if let Some(place) = crate::weather::Place::from(&data) {
                     self.set_weather(&id, at, place);
@@ -784,6 +822,7 @@ impl Scene {
             let (b,_)=self.panel_bounds(s);
             let id=strval(s,"id");
             json!({"id":id,"x":b.x,"y":b.y,"w":b.w,"h":b.h,"active":self.active(id),"scroll":self.views.get(id).map(|v|v.scroll),
+                "kind":s["kind"],"path":s["path"],"ruleId":s["ruleId"],"enabled":self.feed.rule(id).and_then(|r|r["enabled"].as_bool()),"rows":self.collection_rows(id),"status":if s["kind"]=="activity"{self.feed.status(id)}else{""},
                 "folded":self.folded(id),"new":array(&s["ids"]).iter().filter_map(Value::as_str).map(|k|self.activity.count(k)).sum::<usize>(),
                 "downloading":array(&s["ids"]).iter().filter_map(Value::as_str).map(|k|self.activity.downloads(k)).sum::<usize>()})
         }).collect();
@@ -795,6 +834,9 @@ impl Scene {
         let info = json!({"hits":hits,"windows":windows,"width":width,"height":height,"scale":self.screens[0].scale,
             "temporary":self.visit.is_some(),"visibleWidget":self.visit.as_ref().map(|v|&v.board),
             "weather":self.weather_diagnostics(),
+            "monitor":self.feed.diagnostics(),
+            "shelf":self.stash.rows().iter().map(|r|json!({"id":r["id"],"missing":r["missing"]})).collect::<Vec<_>>(),
+            "notice":self.notice.as_ref().map(|n|&n.0),
             "tooltip":self.item_tip.as_ref().and_then(item_tip::Card::probe),
             "depth":self.cascade.len(),"isHover":self.hover.is_some(),
             "pins":array(&self.data["groups"]).iter().filter(|g|g["kind"]=="search").map(|g|json!({"id":g["id"],"loaded":g["loaded"],"count":array(&g["items"]).len(),"more":g["more"]})).collect::<Vec<_>>(),
@@ -816,7 +858,7 @@ pub(super) fn run(
     proxy: Proxy,
     session: surface::Session,
     tx: mpsc::SyncSender<Value>,
-    _roots: Vec<String>,
+    roots: Vec<String>,
     storage: PathBuf,
     scoped: bool,
 ) -> Result<()> {
@@ -872,6 +914,7 @@ pub(super) fn run(
     let qa = (scoped && std::env::var("FILESKIFF_DESKTOP_QA").as_deref() == Ok("1"))
         .then(|| storage.clone());
     let mut s = Scene::new(tx, scoped, canvas.hwnd(), qa);
+    s.stash.set_roots(&roots);
     s.tips_enabled = crate::preferences::saved_tips(&storage);
     let mut hotkey = crate::widget_shortcut::Binding::new(window.hwnd());
     let keys_allowed =
@@ -1055,6 +1098,7 @@ pub(super) fn run(
                 }
             }
             s.tick(now);
+            s.tick_widgets(now, &storage, &roots);
             s.finish_visit();
             if s.weather.check_due(heartbeat) {
                 s.start_weather(&storage, &weather_proxy, weather_online);
@@ -1126,6 +1170,8 @@ pub(super) fn run(
             return;
         }
         let wake = [
+            s.next_cards,
+            s.next_clock,
             s.hint_at,
             s.cascade.deadline(),
             s.fold_deadline(),

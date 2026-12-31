@@ -36,7 +36,7 @@ impl Scene {
         self.invalidate_all();
         self.save();
     }
-    fn raise(&mut self, id: &str) {
+    pub(super) fn raise(&mut self, id: &str) {
         if self.visit.is_some() {
             return;
         }
@@ -100,6 +100,17 @@ impl Scene {
         self.refresh = Some(Instant::now() + Duration::from_millis(25));
     }
     pub(super) fn open(&mut self, h: &Hit) {
+        if widgets::collection_key(h.key()) {
+            let kind = if h.group() == "activity" {
+                "locate"
+            } else if self.item(h.key())["isDir"] == true {
+                "folder"
+            } else {
+                "file"
+            };
+            self.collection_action(h.key(), kind);
+            return;
+        }
         if h.key() == BIN {
             self.send(json!({"op":"openBin"}), Reply::Action);
             return;
@@ -127,7 +138,30 @@ impl Scene {
             return;
         }
         let source = crate::desktop_look::Source::capture(self.hwnd);
-        let entries = self.visible_items(h.window(), h.group());
+        if h.group() == "shelf" {
+            let mut args =
+                json!({"op":"preview","index":0,"items":[self.item(h.key())],"source":source});
+            match self.stash.ticket(&[h.key().to_owned()]) {
+                Ok(ticket) => args["shelf"] = ticket,
+                Err(e) => {
+                    self.note(e);
+                    return;
+                }
+            }
+            if self.preview {
+                args["op"] = "previewSelection".into();
+                if self.send(args, Reply::Action) {
+                    crate::desktop_look::recall(source);
+                }
+            } else {
+                self.preview = self.send(args, Reply::Preview);
+            }
+            return;
+        }
+        let mut entries = self.visible_items(h.window(), h.group());
+        if h.group() == "activity" {
+            entries.retain(|i| widgets::usable(i));
+        }
         let mut ids = vec![];
         if self.selected.len() > 1 && self.selected.contains(h.key()) {
             for (i, v) in entries.iter().enumerate() {
@@ -166,7 +200,7 @@ impl Scene {
     pub(super) fn copy(&mut self, cut: bool) {
         let paths = self.list_paths();
         if !paths.is_empty() {
-            self.send(json!({"op":"copy","paths":paths,"cut":cut}), Reply::Action);
+            self.send_paths(json!({"op":"copy","paths":paths,"cut":cut}), Reply::Action);
         }
     }
     pub(super) fn paste(&mut self, dir: &str) {
@@ -175,6 +209,9 @@ impl Scene {
         }
     }
     pub(super) fn recycle(&mut self) {
+        if self.selected.iter().any(|k| widgets::collection_key(k)) {
+            return;
+        }
         let paths = self.list_paths();
         if !paths.is_empty() {
             self.send(json!({"op":"recycle","paths":paths}), Reply::Files);
@@ -208,9 +245,14 @@ impl Scene {
         }
         self.hover = h;
     }
-    fn feedback(&mut self, h: Option<Hit>) {
+    fn feedback(&mut self, mut h: Option<Hit>) {
         self.cancel_item_tip();
         self.rearm_fold();
+        if let Some(dest) = &h
+            && self.spec(dest.window())["kind"] == "shelf"
+        {
+            h = Some(Hit::Body(dest.window().to_owned()));
+        }
         self.point_folder(h.as_ref());
         let tab = match &h {
             Some(Hit::Tab(win, g)) if self.active(win) != g => h.clone(),
@@ -287,11 +329,12 @@ impl Scene {
                 let Some(mut r) = p.rect else { return };
                 if matches!(p.hit, Some(Hit::Resize(_))) {
                     let m = self.screens[self.spec_screen(self.spec(&win))];
-                    let (min_w, min_h) = if crate::weather::is_widget(self.spec(&win)) {
-                        (weather::MIN_W, weather::MIN_H)
-                    } else {
-                        (380, 206)
-                    };
+                    let (min_w, min_h) =
+                        if let Some((_, _, w, h)) = widgets::dimensions(self.spec(&win)) {
+                            (w, h)
+                        } else {
+                            (380, 206)
+                        };
                     r.w = (r.w + dx).clamp(m.px(min_w).min(m.area.w), m.area.w);
                     r.h = (r.h + dy).clamp(m.px(min_h).min(m.area.h), m.area.h);
                     r = r.clip(m.area);
@@ -332,7 +375,8 @@ impl Scene {
                             .as_ref()
                             .map_or_else(|| self.list_paths(), |path| vec![path.clone()]);
                         if !paths.is_empty()
-                            && self.send(json!({"op":"drag","paths":paths}), Reply::NativeDrag)
+                            && self
+                                .send_paths(json!({"op":"drag","paths":paths}), Reply::NativeDrag)
                         {
                             self.native_drag = Some(self.seq);
                         }
@@ -349,7 +393,7 @@ impl Scene {
             None | Some(Hit::Body(_)) => {
                 if p.hit
                     .as_ref()
-                    .is_some_and(|h| crate::weather::is_widget(self.spec(h.window())))
+                    .is_some_and(|h| widgets::dimensions(self.spec(h.window())).is_some())
                 {
                     return;
                 }
@@ -460,6 +504,20 @@ impl Scene {
         }
         let win = hit.as_ref().map_or("", Hit::window);
         let target = hit.as_ref().map_or("", Hit::key);
+        if self.spec(win)["kind"] == "shelf" {
+            if !paths.is_empty() && origin.is_none_or(|h| h.group() != "shelf") {
+                self.stash.add(paths);
+            }
+            return;
+        }
+        if desktop_data::utility_card(self.spec(win)) {
+            return;
+        }
+        let virtual_source = origin.is_some_and(|h| widgets::collection_key(h.key()));
+        if virtual_source && target == BIN {
+            self.note(t("请先打开文件所在位置。", "Open the file location first."));
+            return;
+        }
         let mut group = hit.as_ref().map_or("", Hit::group);
         if group.is_empty() {
             group = if win.is_empty() {
@@ -532,7 +590,7 @@ impl Scene {
         if dir.is_empty() || paths.iter().any(|p| data_key(p) == data_key(&dir)) {
             return;
         }
-        let mode = if flags & CTRL != 0 || from_pin {
+        let mode = if flags & CTRL != 0 || from_pin || virtual_source {
             "copy"
         } else if flags & SHIFT != 0 {
             "move"
@@ -541,10 +599,12 @@ impl Scene {
         } else {
             "auto"
         };
-        self.send(
-            json!({"op":"transfer","path":dir,"paths":paths,"mode":mode}),
-            Reply::Files,
-        );
+        let args = json!({"op":"transfer","path":dir,"paths":paths,"mode":mode});
+        if virtual_source {
+            self.send_paths(args, Reply::Files);
+        } else {
+            self.send(args, Reply::Files);
+        }
     }
     fn confirm_drop(&self, count: usize) -> bool {
         let note = crate::i18n::fmt!("将 {count} 个项目移入回收站？","Move {count} items to the Recycle Bin?";count);
@@ -656,6 +716,32 @@ impl Scene {
         }
         let focus = self.focus.clone();
         let win = focus.as_ref().map_or("", Hit::window).to_string();
+        if desktop_data::utility_card(self.spec(&win)) {
+            let shelf = self.spec(&win)["kind"] == "shelf";
+            match k {
+                VK_DELETE if shelf => {
+                    self.remove_from_shelf();
+                    return;
+                }
+                VK_V if shelf && ctrl => {
+                    self.stash.paste();
+                    return;
+                }
+                VK_F5 => {
+                    if shelf {
+                        self.stash.refresh();
+                    } else if self.spec(&win)["kind"] == "activity" {
+                        self.feed.refresh();
+                    }
+                    self.reschedule_widgets();
+                    self.invalidate(&win);
+                    return;
+                }
+                VK_DELETE | VK_F2 | VK_BACK => return,
+                VK_X | VK_V | VK_N | VK_F if ctrl => return,
+                _ => {}
+            }
+        }
         let group = if win.is_empty() {
             DESK
         } else {
@@ -731,7 +817,10 @@ impl Scene {
                 if shift {
                     let data = self.list_paths().join("\r\n");
                     if !data.is_empty() {
-                        self.send(json!({"op":"run","kind":"text","data":data}), Reply::Action);
+                        self.send_paths(
+                            json!({"op":"run","kind":"text","data":data}),
+                            Reply::Action,
+                        );
                     }
                 } else {
                     self.copy(false)
@@ -897,7 +986,10 @@ impl Scene {
                     } else if matches!(h, Hit::Header(_)) && self.visit.is_none() {
                         self.toggle_fold(&win);
                     } else if !h.key().is_empty() {
-                        if flags & SHIFT != 0 && self.item(h.key())["isDir"] == true {
+                        if !widgets::collection_key(h.key())
+                            && flags & SHIFT != 0
+                            && self.item(h.key())["isDir"] == true
+                        {
                             let path = strval(self.item(h.key()), "path").to_owned();
                             self.send(
                                 json!({"op":"run","kind":"folder","data":path}),

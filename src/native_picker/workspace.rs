@@ -79,6 +79,7 @@ pub(super) struct Workspace {
     drawer: bool,
     index: Arc<OnceLock<crate::index::IndexService>>,
     status: String,
+    pub(super) update_notice: whats_new::Notice,
     title_path: String,
     watch: super::watch::DirectoryWatch,
 }
@@ -175,6 +176,7 @@ impl Workspace {
             rail: session.config["sidebarHidden"] != true,
             drawer: false,
             status: String::new(),
+            update_notice: whats_new::Notice::Hidden,
             title_path: String::new(),
             tab_scroll: ScrollHandle::new(),
             tab_menu: None,
@@ -241,6 +243,9 @@ impl Workspace {
         }
         if let Some(e) = session.config["profileError"].as_str() {
             s.status = e.into();
+        }
+        if s.save_placement && session.config["desktopBin"] != true {
+            s.check_upgrade(&session, cx);
         }
         s.attach_bridge(incoming, w, cx);
         if session.config["monitor"] == true {
@@ -1146,6 +1151,16 @@ impl Workspace {
         }
         let pane = current.read(cx);
         let media = self.preview_open && list && self.preview.read(cx).has_media();
+        if list
+            && e.keystroke.key == "escape"
+            && !pane.ops.active()
+            && self.update_notice != whats_new::Notice::Hidden
+        {
+            self.update_notice = whats_new::Notice::Hidden;
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
         let Some(event) = keys::browser(e, cx, &pane.source, list, media) else {
             return;
         };
@@ -1927,11 +1942,15 @@ impl Render for Workspace {
             && !self.locked(cx)
             && !active.read(cx).ops.active()
             && !cx.has_active_drag()
-            && let Some(card) = self
+        {
+            if let Some(card) = self
                 .center
                 .update(cx, |center, cx| center.floating(w, p, cx))
-        {
-            root = root.child(card);
+            {
+                root = root.child(card);
+            } else if self.update_notice != whats_new::Notice::Hidden {
+                root = root.child(self.upgrade_card(p, cx));
+            }
         }
         let mut root = active.update(cx, |b, cx| b.with_modals(root, p, cx));
         if let Some(viewer) = &self.viewer {

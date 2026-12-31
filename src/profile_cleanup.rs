@@ -62,6 +62,7 @@ enum Dir {
 enum Kind {
     FolderSizes,
     Recent,
+    ReleaseSeen,
     Shelf,
     DesktopLayout,
     WeatherCache,
@@ -91,6 +92,7 @@ impl Kind {
             | Self::Monitors
             | Self::CopyLog
             | Self::Recent
+            | Self::ReleaseSeen
             | Self::Shelf
             | Self::DesktopLayout => Group::Settings,
             Self::Password => Group::Passwords,
@@ -149,6 +151,7 @@ fn kind(parent: Dir, name: &str) -> Option<Kind> {
         (Rust | Scoped, "settings.json") => Kind::Settings,
         (Rust | Scoped, crate::native_picker::folder_sizes::cache::FILE_NAME) => Kind::FolderSizes,
         (Rust | Scoped, crate::recent::FILE_NAME) => Kind::Recent,
+        (Rust | Scoped, crate::update::seen::FILE_NAME) => Kind::ReleaseSeen,
         (Rust | Scoped, crate::shelf::FILE_NAME) => Kind::Shelf,
         (Rust | Scoped, crate::desktop_data::FILE_NAME) => Kind::DesktopLayout,
         (Rust | Scoped, crate::weather::cache::NAME) => Kind::WeatherCache,
@@ -192,6 +195,7 @@ fn recognizable(kind: Kind, path: &Path, file: &File, len: u64) -> bool {
             CopyLog => return Some(crate::copy_log::owns(path, file)),
             FolderSizes => return Some(crate::native_picker::folder_sizes::cache::owns(file)),
             Recent => return Some(crate::recent::owns(file)),
+            ReleaseSeen => return Some(crate::update::seen::owns(file)),
             Shelf => return Some(crate::shelf::owns(file)),
             DesktopLayout => return Some(crate::desktop_data::owns(file)),
             WeatherCache => return Some(crate::weather::cache::owns(file)),

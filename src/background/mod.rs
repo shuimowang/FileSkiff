@@ -384,6 +384,24 @@ impl Profile {
         crate::monitor::enabled(&self.monitor_path())
     }
 
+    pub(crate) fn show_monitor(&self) -> Result<()> {
+        let window = self.window();
+        if window.is_null()
+            || !Self::owner(window)
+            || unsafe {
+                windows_sys::Win32::UI::WindowsAndMessaging::PostMessageW(
+                    window,
+                    SHOW_MONITOR,
+                    0,
+                    0,
+                )
+            } == 0
+        {
+            return Err(unavailable());
+        }
+        Ok(())
+    }
+
     pub(crate) fn monitor(&self, args: &Value) -> Result<Value> {
         let action = crate::text(args, "action")?;
         if !matches!(action, "save" | "remove" | "status" | "clear" | "resume") {

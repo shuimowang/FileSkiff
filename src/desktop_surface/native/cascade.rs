@@ -223,6 +223,7 @@ impl Scene {
         let folder = match h {
             Some(Hit::Item(win, _, key))
                 if !win.is_empty()
+                    && !widgets::collection(self.spec(win))
                     && self.spec(win)["expandFolders"] != false
                     && (!self.dragging || !self.selected.contains(key)) =>
             {
