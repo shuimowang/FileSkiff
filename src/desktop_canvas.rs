@@ -220,6 +220,12 @@ unsafe extern "system" fn receive(h: HWND, msg: u32, key: WPARAM, point: LPARAM)
                 DefWindowProcW(h, msg, key, point)
             }
             WM_GETDLGCODE => DLGC_WANTALLKEYS as isize,
+            // Update the badge even when Ctrl changes with the pointer still.
+            // The release message remains authoritative for the operation.
+            WM_KEYDOWN | WM_KEYUP if key as u16 == VK_CONTROL && HELD.get() == h => {
+                forward(h, msg, key as isize, modifiers());
+                DefWindowProcW(h, msg, key, point)
+            }
             WM_KEYDOWN => {
                 let mut flags = modifiers();
                 if point & (1 << 30) != 0 {

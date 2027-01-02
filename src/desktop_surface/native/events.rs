@@ -4,13 +4,31 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 pub(super) struct Press {
     pub(super) hit: Option<Hit>,
     branch_source: Option<String>,
+    // Remember the source before a hover can switch tabs.
+    reference: bool,
+    drag_ctrl: bool,
     start: (i32, i32),
     prior: HashSet<String>,
     flags: usize,
     rect: Option<Rect>,
     scroll: i32,
-    collapse: bool,
+    select_on_click: bool,
 }
+enum DropPlan<'a> {
+    Ignore,
+    Reject(&'static str),
+    Shelf,
+    Recycle,
+    Arrange(&'a str),
+    Transfer { dir: &'a str, moving: bool },
+}
+
+// Only a drag originating in a real desktop folder is a move by default.
+// References are copy-only. Outside sources retain their OLE behaviour.
+fn move_on_drop(internal: bool, reference: bool, flags: usize) -> bool {
+    !reference && flags & CTRL == 0 && (internal || flags & SHIFT != 0)
+}
+
 impl Scene {
     fn hit(&self, x: i32, y: i32) -> Option<Hit> {
         self.hits
@@ -421,7 +439,9 @@ impl Scene {
         }
     }
     fn finish(&mut self, hit: Option<Hit>, flags: usize) {
-        let Some(p) = self.pressed.take() else { return };
+        let Some(mut p) = self.pressed.take() else {
+            return;
+        };
         let moving = self.moving.take();
         let dragged = self.dragging;
         if self.visit.is_some()
@@ -454,8 +474,9 @@ impl Scene {
                     if matches!(p.hit, Some(Hit::Item(..))) || p.branch_source.is_some() {
                         let paths = p
                             .branch_source
+                            .take()
                             .map_or_else(|| self.list_paths(), |path| vec![path]);
-                        self.deliver(p.hit.as_ref(), hit, paths, flags, false);
+                        self.deliver(Some(&p), hit.as_ref(), paths, flags);
                     }
                     self.reset_folders();
                     self.set_hover(None);
@@ -487,38 +508,53 @@ impl Scene {
             Some(Hit::Tool(win, name)) => self.tool(&win, name),
             Some(h @ Hit::Branch(..)) => self.choose_branch(&h, false),
             Some(Hit::Tab(win, id)) => self.switch(&win, &id, true),
-            Some(h @ Hit::Item(..)) if p.collapse => self.select(h, 0),
+            Some(h @ Hit::Item(..)) if p.select_on_click => self.select(h, p.flags & CTRL),
             _ => {}
         }
     }
-    fn deliver(
-        &mut self,
-        origin: Option<&Hit>,
-        hit: Option<Hit>,
-        paths: Vec<String>,
-        flags: usize,
-        external: bool,
-    ) {
-        if self.visit.is_some() {
-            return;
+    pub(super) fn reference_drag(&self, h: &Hit) -> bool {
+        if widgets::collection_key(h.key())
+            || self.pin(h.group())
+            || self.pin(self.active(h.window()))
+        {
+            return true;
         }
-        let win = hit.as_ref().map_or("", Hit::window);
-        let target = hit.as_ref().map_or("", Hit::key);
+        // The board filter can combine results from several tabs. Picking
+        // up a normal item must not move a selected search reference too.
+        self.selected.len() > 1
+            && !h.key().is_empty()
+            && self.filtered_selection().is_some_and(|order| {
+                order
+                    .items
+                    .iter()
+                    .any(|row| self.selected.contains(row.key()) && self.pin(row.group))
+            })
+    }
+    // The badge and the release event resolve the same target. This path
+    // also runs during paint, so only consult the in-memory desktop model.
+    fn drop_plan<'a>(
+        &'a self,
+        origin: Option<&Press>,
+        hit: Option<&'a Hit>,
+        flags: usize,
+    ) -> DropPlan<'a> {
+        if self.visit.is_some() {
+            return DropPlan::Ignore;
+        }
+        let src = origin.and_then(|p| p.hit.as_ref());
+        let win = hit.map_or("", Hit::window);
+        let target = hit.map_or("", Hit::key);
         if self.spec(win)["kind"] == "shelf" {
-            if !paths.is_empty() && origin.is_none_or(|h| h.group() != "shelf") {
-                self.stash.add(paths);
-            }
-            return;
+            return if src.is_some_and(|h| h.group() == "shelf") {
+                DropPlan::Ignore
+            } else {
+                DropPlan::Shelf
+            };
         }
         if desktop_data::utility_card(self.spec(win)) {
-            return;
+            return DropPlan::Ignore;
         }
-        let virtual_source = origin.is_some_and(|h| widgets::collection_key(h.key()));
-        if virtual_source && target == BIN {
-            self.note(t("请先打开文件所在位置。", "Open the file location first."));
-            return;
-        }
-        let mut group = hit.as_ref().map_or("", Hit::group);
+        let mut group = hit.map_or("", Hit::group);
         if group.is_empty() {
             group = if win.is_empty() {
                 DESK
@@ -527,83 +563,118 @@ impl Scene {
             };
         }
         if group.is_empty() {
-            return;
+            return DropPlan::Ignore;
         }
-        let from_pin =
-            origin.is_some_and(|src| self.pin(src.group()) || self.pin(self.active(src.window())));
-        if self.pin(group)
-            && !matches!(hit, Some(Hit::Branch(..)))
-            && (target.is_empty() || self.item(target)["isDir"] != true)
-        {
-            self.note(t("请拖到实际文件夹中。", "Drop onto a folder."));
-            return;
+        let branch = matches!(hit, Some(Hit::Branch(..)));
+        let folder = !target.is_empty() && self.item(target)["isDir"] == true;
+        if self.pin(group) && !branch && !folder {
+            return DropPlan::Reject(t("请拖到实际文件夹中。", "Drop onto a folder."));
         }
-        if from_pin && target == BIN {
-            self.note(t("请先打开文件所在位置。", "Open the file location first."));
-            return;
-        }
-        if target == BIN && origin.is_none_or(|o| o.key() != BIN) {
-            if !paths.is_empty() && (!external || self.confirm_drop(paths.len())) {
-                self.send(json!({"op":"recycle","paths":paths}), Reply::Files);
-            }
-            return;
-        }
-        let folder = !target.is_empty()
-            && self.item(target)["isDir"] == true
-            && !self.selected.contains(target);
-        if let Some(src) = origin
-            && src.group() == group
-            && !folder
-            && !matches!(hit, Some(Hit::Branch(..)))
-            && flags & CTRL == 0
-        {
-            if group == DESK {
-                if let Some(spots) = self.grid.moved(
-                    &self.data["layout"]["spots"],
-                    &self.selected,
-                    src.key(),
-                    self.mouse,
-                ) {
-                    self.data["layout"]["spots"] = spots;
-                    self.save();
-                    self.redraw = true;
-                }
-            } else if self.effective_spec(self.spec(win))["itemOrderLocked"] != true {
-                let group = group.to_owned();
-                self.arrange(&group, target);
-            }
-            return;
-        }
-        if paths.is_empty() {
-            return;
-        }
-        let dir = if let Some(h @ Hit::Branch(..)) = hit.as_ref() {
-            let Some(to) = self.cascade.destination(h) else {
-                return;
+        let reference = origin.is_some_and(|p| p.reference);
+        if target == BIN && src.is_none_or(|s| s.key() != BIN) {
+            return if reference {
+                DropPlan::Reject(t("请先打开文件所在位置。", "Open the file location first."))
+            } else {
+                DropPlan::Recycle
             };
-            to
-        } else if folder {
-            strval(self.item(target), "path").to_owned()
-        } else {
-            strval(self.group(group), "path").to_owned()
-        };
-        if dir.is_empty() || paths.iter().any(|p| data_key(p) == data_key(&dir)) {
-            return;
         }
-        let mode = if flags & CTRL != 0 || from_pin || virtual_source {
-            "copy"
-        } else if flags & SHIFT != 0 {
-            "move"
-        } else if external {
-            "copy"
+        let folder = folder && !self.selected.contains(target);
+        if src.is_some_and(|s| s.group() == group) && !folder && !branch && flags & CTRL == 0 {
+            return DropPlan::Arrange(group);
+        }
+        let dir = if let Some(h @ Hit::Branch(..)) = hit {
+            self.cascade.destination(h).unwrap_or_default()
+        } else if folder {
+            strval(self.item(target), "path")
         } else {
-            "auto"
+            strval(self.group(group), "path")
         };
-        let args = json!({"op":"transfer","path":dir,"paths":paths,"mode":mode});
-        if virtual_source {
-            self.send_paths(args, Reply::Files);
-        } else {
-            self.send(args, Reply::Files);
+        if dir.is_empty() {
+            return DropPlan::Ignore;
+        }
+        DropPlan::Transfer {
+            dir,
+            moving: move_on_drop(src.is_some(), reference, flags),
+        }
+    }
+    pub(super) fn drag_hint(&self) -> Option<(&'static str, usize, bool)> {
+        let p = self.pressed.as_ref()?;
+        if !self.dragging || self.band.is_some() || self.visit.is_some() {
+            return None;
+        }
+        let count = match &p.hit {
+            Some(Hit::Branch(..)) => 1,
+            Some(Hit::Item(..)) => self.selected.len(),
+            _ => return None,
+        };
+        let flags = if p.drag_ctrl { CTRL } else { 0 };
+        let label = match self.drop_plan(Some(p), self.drop.as_ref(), flags) {
+            DropPlan::Transfer { moving: true, .. } => t("移动", "Move"),
+            DropPlan::Transfer { moving: false, .. } => t("复制", "Copy"),
+            DropPlan::Arrange(_) => t("调整位置", "Reposition"),
+            DropPlan::Shelf => t("暂存", "Shelf"),
+            DropPlan::Recycle => t("回收站", "Recycle Bin"),
+            DropPlan::Reject(_) | DropPlan::Ignore => {
+                return Some((t("不可放置", "Cannot drop here"), count, false));
+            }
+        };
+        Some((label, count, true))
+    }
+    fn deliver(
+        &mut self,
+        origin: Option<&Press>,
+        hit: Option<&Hit>,
+        paths: Vec<String>,
+        flags: usize,
+    ) {
+        let src = origin.and_then(|p| p.hit.as_ref());
+        match self.drop_plan(origin, hit, flags) {
+            DropPlan::Ignore => {}
+            DropPlan::Reject(reason) => self.note(reason),
+            DropPlan::Shelf => {
+                if !paths.is_empty() {
+                    self.stash.add(paths);
+                }
+            }
+            DropPlan::Recycle => {
+                if !paths.is_empty() && (src.is_some() || self.confirm_drop(paths.len())) {
+                    self.send(json!({"op":"recycle","paths":paths}), Reply::Files);
+                }
+            }
+            DropPlan::Arrange(group) => {
+                let Some(src) = src else {
+                    return;
+                };
+                if group == DESK {
+                    if let Some(spots) = self.grid.moved(
+                        &self.data["layout"]["spots"],
+                        &self.selected,
+                        src.key(),
+                        self.mouse,
+                    ) {
+                        self.data["layout"]["spots"] = spots;
+                        self.save();
+                        self.redraw = true;
+                    }
+                } else if let Some(hit) = hit
+                    && self.effective_spec(self.spec(hit.window()))["itemOrderLocked"] != true
+                {
+                    let group = group.to_owned();
+                    self.arrange(&group, hit.key());
+                }
+            }
+            DropPlan::Transfer { dir, moving } => {
+                if paths.is_empty() || paths.iter().any(|p| data_key(p) == data_key(dir)) {
+                    return;
+                }
+                let mode = if moving { "move" } else { "copy" };
+                let args = json!({"op":"transfer","path":dir,"paths":paths,"mode":mode});
+                if src.is_some_and(|h| widgets::collection_key(h.key())) {
+                    self.send_paths(args, Reply::Files);
+                } else {
+                    self.send(args, Reply::Files);
+                }
+            }
         }
     }
     fn confirm_drop(&self, count: usize) -> bool {
@@ -684,7 +755,7 @@ impl Scene {
                 };
                 self.finish_tabs(h.as_ref());
                 self.clear_drag();
-                self.deliver(None, h, paths, flags, true);
+                self.deliver(None, h.as_ref(), paths, flags);
                 self.reset_folders();
                 self.set_hover(None);
             }
@@ -891,6 +962,13 @@ impl Scene {
         }
         let x = pt as i16 as i32;
         let y = (pt >> 16) as i16 as i32;
+        if matches!(msg, WM_KEYDOWN | WM_KEYUP) && pt as u16 == VK_CONTROL {
+            if let Some(p) = self.pressed.as_mut() {
+                p.drag_ctrl = flags & CTRL != 0;
+                self.redraw |= self.dragging;
+            }
+            return;
+        }
         if msg == WM_KEYDOWN {
             if !self.hidden() {
                 if let Some(ref h) = self.focus {
@@ -1018,7 +1096,7 @@ impl Scene {
             WM_LBUTTONDOWN if !self.hidden() => {
                 self.native_drag = None;
                 let prior = self.selected.clone();
-                let mut collapse = false;
+                let mut select_on_click = false;
                 self.raise(&win);
                 let mut branch_source = None;
                 if let Some(h @ Hit::Branch(_, _, row)) = hit.as_ref() {
@@ -1026,10 +1104,12 @@ impl Scene {
                         branch_source = self.cascade.entry(h).map(|(p, _)| p.to_owned())
                     }
                 } else if let Some(h) = hit.as_ref().filter(|h| !h.key().is_empty()) {
-                    if flags & (CTRL | SHIFT) != 0 || !self.selected.contains(h.key()) {
+                    // Ctrl-click toggles on release. Toggling a selected item
+                    // on mouse-down would remove it from a Ctrl-drag batch.
+                    if flags & SHIFT != 0 || !self.selected.contains(h.key()) {
                         self.select(h.clone(), flags);
                     } else {
-                        collapse = true;
+                        select_on_click = true;
                         self.focus = Some(h.clone());
                     }
                 } else {
@@ -1042,19 +1122,25 @@ impl Scene {
                 }
                 let rect = self.full_bounds(&win);
                 let scroll = self.views.get(&win).map_or(0, |v| v.scroll);
+                let reference = hit.as_ref().is_some_and(|h| self.reference_drag(h));
                 self.pressed = Some(Press {
                     hit,
                     branch_source,
+                    reference,
+                    drag_ctrl: flags & CTRL != 0,
                     start: (x, y),
                     prior,
                     flags,
                     rect,
                     scroll,
-                    collapse,
+                    select_on_click,
                 });
             }
             WM_MOUSEMOVE if !self.hidden() => {
-                if self.pressed.is_some() && flags & LEFT != 0 {
+                if let Some(press) = self.pressed.as_mut()
+                    && flags & LEFT != 0
+                {
+                    press.drag_ctrl = flags & CTRL != 0;
                     self.drag_to(x, y, hit)
                 } else {
                     self.set_hover(hit)
@@ -1130,5 +1216,202 @@ impl Scene {
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn desktop() -> (Scene, mpsc::Receiver<Value>) {
+        let (tx, rx) = mpsc::sync_channel(8);
+        let mut s = Scene::new(tx, true, 0, None);
+        rx.try_recv().unwrap(); // initial listing request
+        s.data = json!({
+            "layout": {"windows": [
+                {"id":"board","selectedGroupId":"apps","ids":["apps","next","pins"]},
+                {"id":"shelf","kind":"shelf"}
+            ]},
+            "groups":[
+                {"id":DESK,"kind":"desktop","path":"C:\\Desktop","items":[
+                    {"id":"link","path":"C:\\Desktop\\App.lnk","isDir":false},
+                    {"id":"child","path":"C:\\Desktop\\Sub","isDir":true}
+                ]},
+                {"id":"apps","kind":"mapped","path":"D:\\Apps","items":[]},
+                {"id":"next","kind":"mapped","path":"E:\\More","items":[]},
+                {"id":"pins","kind":"search","path":"","items":[]}
+            ]
+        });
+        (s, rx)
+    }
+    fn from(group: &str, reference: bool) -> Press {
+        Press {
+            hit: Some(Hit::Item(
+                if group == DESK {
+                    "".into()
+                } else {
+                    "board".into()
+                },
+                group.into(),
+                "link".into(),
+            )),
+            branch_source: None,
+            reference,
+            drag_ctrl: false,
+            start: (0, 0),
+            prior: HashSet::new(),
+            flags: 0,
+            rect: None,
+            scroll: 0,
+            select_on_click: false,
+        }
+    }
+    #[test]
+    fn ordinary_drags_move_unless_ctrl_is_held_at_release() {
+        let (mut s, rx) = desktop();
+        let origin = from(DESK, false);
+        let board = Hit::Body("board".into());
+        for (keys, mode) in [
+            (0, "move"),
+            (SHIFT, "move"),
+            (CTRL, "copy"),
+            (CTRL | SHIFT, "copy"),
+        ] {
+            s.deliver(
+                Some(&origin),
+                Some(&board),
+                vec![r"C:\Desktop\App.lnk".into(), r"E:\More\Doc.txt".into()],
+                keys,
+            );
+            let req = rx.try_recv().unwrap();
+            assert_eq!(req["op"], "transfer");
+            assert_eq!(req["mode"], mode);
+            assert_eq!(req["path"], r"D:\Apps");
+            assert_eq!(req["paths"].as_array().unwrap().len(), 2);
+        }
+    }
+    #[test]
+    fn returning_to_desktop_and_switching_tabs_are_moves() {
+        let (s, _) = desktop();
+        let origin = from("apps", false);
+        assert!(matches!(
+            s.drop_plan(Some(&origin), None, 0),
+            DropPlan::Transfer {
+                moving: true,
+                dir: r"C:\Desktop"
+            }
+        ));
+        let tab = Hit::Tab("board".into(), "next".into());
+        assert!(matches!(
+            s.drop_plan(Some(&origin), Some(&tab), 0),
+            DropPlan::Transfer {
+                moving: true,
+                dir: r"E:\More"
+            }
+        ));
+        let shelf = Hit::Body("shelf".into());
+        assert!(matches!(
+            s.drop_plan(Some(&origin), Some(&shelf), 0),
+            DropPlan::Shelf
+        ));
+        let pins = Hit::Tab("board".into(), "pins".into());
+        assert!(matches!(
+            s.drop_plan(Some(&origin), Some(&pins), 0),
+            DropPlan::Reject(_)
+        ));
+    }
+    #[test]
+    fn references_and_unmodified_external_drops_never_move_files() {
+        let (s, _) = desktop();
+        let protected = from("pins", true);
+        for flags in [0, SHIFT, CTRL, CTRL | SHIFT] {
+            assert!(matches!(
+                s.drop_plan(Some(&protected), None, flags),
+                DropPlan::Transfer { moving: false, .. }
+            ));
+        }
+        assert!(!move_on_drop(false, false, 0));
+        assert!(!move_on_drop(false, false, CTRL));
+        assert!(move_on_drop(false, false, SHIFT));
+        assert!(matches!(
+            s.drop_plan(
+                Some(&protected),
+                Some(&Hit::Item("".into(), DESK.into(), BIN.into())),
+                0
+            ),
+            DropPlan::Reject(_)
+        ));
+    }
+    #[test]
+    fn repositioning_icons_does_not_turn_into_a_transfer() {
+        let (s, _) = desktop();
+        let p = from(DESK, false);
+        assert!(matches!(
+            s.drop_plan(Some(&p), None, 0),
+            DropPlan::Arrange(DESK)
+        ));
+        assert!(matches!(
+            s.drop_plan(Some(&p), None, CTRL),
+            DropPlan::Transfer { moving: false, .. }
+        ));
+        let sub = Hit::Item("".into(), DESK.into(), "child".into());
+        assert!(matches!(
+            s.drop_plan(Some(&p), Some(&sub), 0),
+            DropPlan::Transfer {
+                moving: true,
+                dir: r"C:\Desktop\Sub"
+            }
+        ));
+    }
+    #[test]
+    fn ctrl_click_defers_deselection_so_dragging_keeps_every_selected_file() {
+        let (mut s, rx) = desktop();
+        let item = Hit::Item("".into(), DESK.into(), "link".into());
+        let area = Rect {
+            x: 0,
+            y: 0,
+            w: 900,
+            h: 650,
+        };
+        s.screens.push(Monitor { area, scale: 1. });
+        s.hits.push((
+            Rect {
+                x: 2,
+                y: 2,
+                w: 90,
+                h: 70,
+            },
+            item.clone(),
+        ));
+        s.select(item.clone(), 0);
+        s.selected.insert("child".into());
+        let here = 12 | (16 << 16);
+        s.input(WM_LBUTTONDOWN, CTRL | LEFT, here, 0);
+        assert_eq!(s.selected.len(), 2);
+        s.dragging = true;
+        s.finish(Some(Hit::Body("board".into())), CTRL);
+        let request = rx.try_recv().unwrap();
+        assert_eq!(request["mode"], "copy");
+        assert_eq!(request["paths"].as_array().unwrap().len(), 2);
+        s.input(WM_LBUTTONDOWN, CTRL | LEFT, here, 0);
+        assert_eq!(s.selected.len(), 2);
+        s.input(WM_LBUTTONUP, CTRL, here, 0);
+        assert_eq!(s.selected, HashSet::from(["child".into()]));
+        assert!(rx.try_recv().is_err());
+    }
+    #[test]
+    fn the_badge_tracks_ctrl_without_pointer_motion() {
+        let (mut s, _) = desktop();
+        s.dragging = true;
+        s.pressed = Some(from(DESK, false));
+        s.drop = Some(Hit::Body("board".into()));
+        s.selected.insert("link".into());
+        assert_eq!(s.drag_hint(), Some((t("移动", "Move"), 1, true)));
+        s.input(WM_KEYDOWN, CTRL, VK_CONTROL as isize, 0);
+        assert_eq!(s.drag_hint(), Some((t("复制", "Copy"), 1, true)));
+        s.input(WM_KEYUP, 0, VK_CONTROL as isize, 0);
+        assert_eq!(s.drag_hint(), Some((t("移动", "Move"), 1, true)));
+        s.clear_drag();
+        assert_eq!(s.drag_hint(), None);
     }
 }

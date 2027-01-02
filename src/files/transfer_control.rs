@@ -1,7 +1,10 @@
 //! Per-operation control for the native task centre. Only the work executed by
 //! run() inherits this context. CopyFileEx receives the handle explicitly so
 //! its callback never reaches into the UI or relies on its calling thread.
-use super::{history, identity, path_key, shell_operation};
+use super::{
+    desktop_conflict::{self, Choice, Replacement},
+    history, identity, path_key, shell_operation,
+};
 use crate::i18n::t;
 use serde_json::{Value, json};
 use std::{
@@ -32,11 +35,13 @@ struct State {
     answer: Option<bool>,
     all: Option<bool>,
     skipped: HashSet<String>,
+    may_number: HashSet<String>,
     recovery: Option<u64>,
 }
 
 #[derive(Default)]
 struct Shared {
+    desktop: Option<desktop_conflict::Prompt>,
     state: Mutex<State>,
     wake: Condvar,
 }
@@ -72,7 +77,7 @@ fn cancelled() -> String {
     .into()
 }
 
-fn describe(meta: &fs::Metadata) -> String {
+pub(super) fn describe(meta: &fs::Metadata) -> String {
     use std::os::windows::fs::MetadataExt;
     use windows_sys::Win32::{
         Foundation::{FILETIME, SYSTEMTIME},
@@ -136,6 +141,16 @@ impl Drop for Scope<'_> {
 }
 
 impl TransferControl {
+    pub(crate) fn desktop() -> Self {
+        Self::with_prompt(desktop_conflict::ask)
+    }
+
+    pub(super) fn with_prompt(ask: desktop_conflict::Prompt) -> Self {
+        Self(Arc::new(Shared {
+            desktop: Some(ask),
+            ..Default::default()
+        }))
+    }
     pub(crate) fn recovery(&self) -> Option<u64> {
         self.lock().recovery
     }
@@ -268,7 +283,16 @@ impl TransferControl {
     }
     // Ask before creating a staging file. A second root with the same leaf
     // also conflicts, even when neither destination exists on disk yet.
-    pub(super) fn plan(&self, paths: &mut Vec<&Path>, destination: &Path) -> Result<(), String> {
+    pub(super) fn plan(
+        &self,
+        paths: &mut Vec<&Path>,
+        destination: &Path,
+        moving: bool,
+    ) -> Result<Vec<Replacement>, String> {
+        let mut desktop = self
+            .0
+            .desktop
+            .map(|ask| desktop_conflict::Batch::new(ask, moving, paths.len() > 1));
         self.lock().count = paths.len();
         let mut keep = Vec::with_capacity(paths.len());
         let mut names = HashSet::new();
@@ -284,12 +308,33 @@ impl TransferControl {
                 Err(e) if e.kind() == io::ErrorKind::NotFound => None,
                 Err(e) => return Err(super::copying::copy_error(e)),
             };
-            if names.contains(&name) || existing.is_some() {
+            let repeated = names.contains(&name);
+            if repeated || existing.is_some() {
                 self.item(source, i + 1, 0);
                 let original = identity::inspect(source);
-                if !self.conflict(source, &target, existing.as_ref())? {
-                    self.lock().skipped.insert(path_key(source));
-                    continue;
+                let choice = if let Some(batch) = desktop.as_mut() {
+                    batch.decide(source, &target, existing.as_ref(), repeated, parent)?
+                } else if self.conflict(source, &target, existing.as_ref())? {
+                    Choice::Keep
+                } else {
+                    Choice::Skip
+                };
+                match choice {
+                    Choice::Skip => {
+                        self.lock().skipped.insert(path_key(source));
+                        continue;
+                    }
+                    Choice::Cancel => {
+                        // No file has been touched during planning. Closing
+                        // the dialog should not look like a failed transfer.
+                        paths.clear();
+                        return Ok(vec![]);
+                    }
+                    Choice::Replace => {
+                        names.insert(name);
+                        continue;
+                    }
+                    Choice::Keep => {}
                 }
                 if let Some(id) = original {
                     checked.push((source, id));
@@ -307,7 +352,13 @@ impl TransferControl {
             }
         }
         *paths = keep;
-        self.check()
+        self.check()?;
+        if let Some(batch) = desktop {
+            self.lock().may_number = batch.numbered;
+            Ok(batch.replacements)
+        } else {
+            Ok(vec![])
+        }
     }
     pub(super) fn item(&self, path: &Path, position: usize, completed: usize) {
         let mut s = self.lock();
@@ -345,6 +396,9 @@ impl TransferControl {
     }
     pub(super) fn is_cancelled(&self) -> bool {
         self.lock().cancelled
+    }
+    pub(super) fn may_number(&self, source: &Path) -> bool {
+        self.0.desktop.is_none() || self.lock().may_number.contains(&path_key(source))
     }
     pub(super) fn has_skipped(&self) -> bool {
         !self.lock().skipped.is_empty()
@@ -508,7 +562,12 @@ impl TransferControl {
             }
             match super::move_handle_no_replace(&file, &output) {
                 Ok(()) => return Ok(output),
-                Err(e) if super::dissolve::is_collision(&e, target, &candidate) => continue,
+                Err(e) if super::dissolve::is_collision(&e, target, &candidate) => {
+                    if !self.may_number(source) {
+                        return Err(changed());
+                    }
+                    continue;
+                }
                 Err(e) => return Err(super::copying::copy_error(e)),
             }
         }

@@ -184,13 +184,13 @@ impl Cascade {
         };
         self.levels.get(self.find(*token)?)?.items.get(*i)
     }
-    pub(super) fn destination(&self, h: &Hit) -> Option<String> {
+    pub(super) fn destination(&self, h: &Hit) -> Option<&str> {
         let Hit::Branch(_, n, index) = h else {
             return None;
         };
         let p = &self.levels[self.find(*n)?];
         let (path, dir) = p.picked(*index)?;
-        Some(if dir { path.to_owned() } else { p.path.clone() })
+        Some(if dir { path } else { p.path.as_str() })
     }
     fn anchor(&self, hit: &Hit) -> Option<Rect> {
         let Hit::Branch(_, token, Some(i)) = hit else {

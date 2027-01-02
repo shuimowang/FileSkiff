@@ -2,11 +2,35 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[FileSkiff.exe 다운로드 · Windows x64 · 30.35 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.166/FileSkiff.exe) · [2.0.0-preview.166 릴리스 노트](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.166) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.166/SHA256SUMS.txt)
+[FileSkiff.exe 다운로드 · Windows x64 · 30.37 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.168/FileSkiff.exe) · [2.0.0-preview.168 릴리스 노트](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.168) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.168/SHA256SUMS.txt)
 
 FileSkiff는 Rust와 GPUI로 만든 Windows 파일 관리자입니다. **Ctrl+F**로 파일을 찾고 **스페이스바**로 내용을 확인하세요. 여러 폴더에 흩어진 파일은 **F3**으로 연 임시 목록에 모아 두었다가 대상 폴더를 정한 뒤 한꺼번에 복사할 수 있습니다.
 
-## 2.0.0-preview.166의 주요 변경 사항
+## 2.0.0-preview.168의 주요 변경 사항
+
+### 바탕 화면에서 다른 드라이브로도 끌어서 이동하기
+
+FileSkiff 바탕 화면과 폴더 위젯 사이 또는 연결된 폴더 사이에서 파일을 끌어 놓으면 드라이브가 달라도 기본적으로 **이동**합니다. 복사하려면 **Ctrl**을 누른 채 파일을 놓으세요. 끄는 도중 **Ctrl**에서 손을 떼면 다시 이동으로 바뀝니다.
+
+파일을 놓기 전에 포인터 옆에서 작업과 항목 수를 확인하세요. 예를 들어 **이동 · 1**은 항목 한 개를 이동한다는 뜻입니다.
+
+![FileSkiff 바탕 화면에서 항목 한 개를 끌 때 포인터 옆에 표시되는 이동 안내. 중국어 간체 화면](docs/screenshots/zh-desktop-drag-168.png)
+
+같은 폴더 안에서 아이콘을 끌면 위치만 바뀝니다. 임시 목록, 폴더 변경 내역 또는 고정된 검색 결과에서 파일을 끌어오면 원본은 그대로 남습니다.
+
+### 이름이 같은 파일을 바꾸기 전에 확인
+
+대상 폴더에 같은 이름의 파일이 있으면 두 파일의 경로, 크기와 수정한 날짜를 비교한 뒤 처리 방법을 선택할 수 있습니다.
+
+![PotPlayer 64 bit.lnk를 이동할 때 두 바로 가기를 비교할 수 있는 확인 창. 중국어 간체 화면](docs/screenshots/zh-desktop-conflict-168.png)
+
+- **바꾸기**는 대상 폴더의 파일을 덮어씁니다. 안전하게 바꿀 수 있을 때만 이 옵션이 표시됩니다. `.lnk` 파일을 바꾸면 바로 가기만 바뀌며 연결된 프로그램이나 파일은 그대로 유지됩니다.
+- **둘 다 유지**를 선택하면 새로 가져오는 항목의 이름이 자동으로 바뀝니다. **이 항목 건너뛰기**를 선택하면 두 파일 모두 원래 위치에 남습니다.
+- 여러 항목을 한꺼번에 처리할 때는 나머지 같은 유형의 충돌에도 선택을 적용할 수 있습니다. 바로 가기를 바꾸기로 해도 일반 파일에는 적용되지 않습니다. 확인 창에서 **Esc**를 누르면 작업을 시작하기 전에 전체 작업을 취소할 수 있습니다.
+
+업데이트 후 기본 창에 안내가 한 번 표시됩니다. 나중에 **설정 → 정보 → 변경 사항 보기**에서 다시 확인할 수 있습니다.
+
+## 브라우저에서 파일 선택 및 저장
 
 ### Chrome과 Edge에서 더 빠르게 파일 선택하기
 
@@ -19,14 +43,6 @@ Windows가 파일 열기, 폴더 선택 또는 다른 이름으로 저장 대화
 파일을 연이어 첨부할 때는 렌더링 프로세스를 잠시 재사용하고 선택 항목은 매번 초기화합니다. 잠시 사용하지 않으면 프로세스가 자동으로 종료되며, 메모리가 부족하면 더 빨리 종료됩니다.
 
 처음 **이미지를 다른 이름으로 저장**할 때 브라우저가 추천 파일 이름을 채울 때까지 기다립니다. 연속으로 저장해도 선택 결과를 전달한 뒤에 프로세스를 종료하므로 Windows 대화 상자가 잠깐 보이는 현상을 줄입니다. **F12**를 누르면 원래 창으로 돌아갑니다.
-
-### Wallpaper Engine 배경화면과 상호 작용하기
-
-**설정 → FileSkiff 바탕 화면**에서 **배경화면 상호 작용**을 켜면 바탕 화면의 빈 공간을 클릭해 지원되는 배경화면과 상호 작용할 수 있습니다. 마우스 오른쪽 단추 메뉴, 두 번 클릭으로 아이콘 숨기기와 표시, 드래그로 영역 선택도 그대로 사용할 수 있습니다.
-
-업데이트 후 기본 창에 안내가 한 번 표시됩니다. 나중에 **설정 → 정보 → 변경 사항 보기**에서 다시 확인할 수 있습니다.
-
-## 브라우저에서 파일 선택 및 저장
 
 ### Chrome 또는 Edge에서 업로드할 폴더 선택하기
 
@@ -47,6 +63,10 @@ Chrome이나 Edge에서 이미지를 마우스 오른쪽 단추로 클릭하고 
 - **취소 및 덮어쓰기**　파일은 원래 앱에서 기록하며, Windows 또는 원래 앱에서 덮어쓸지 묻습니다. 저장을 취소하거나 덮어쓰기를 거부하면 이름이 같은 기존 파일은 그대로 유지됩니다.
 
 ## 바탕 화면 위젯과 폴더 감시
+
+### Wallpaper Engine 배경화면과 상호 작용하기
+
+**설정 → FileSkiff 바탕 화면**에서 **배경화면 상호 작용**을 켜면 바탕 화면의 빈 공간을 클릭해 지원되는 배경화면과 상호 작용할 수 있습니다. 마우스 오른쪽 단추 메뉴, 두 번 클릭으로 아이콘 숨기기와 표시, 드래그로 영역 선택도 그대로 사용할 수 있습니다.
 
 ### 바탕 화면에서 카운트다운 시작하기
 
@@ -279,9 +299,9 @@ FileSkiff를 종료한 뒤에도 바로 열기 설정은 유지됩니다. 스위
 2. 이 미리 보기 버전은 **디지털 서명이 없습니다**. Windows에서 게시자를 알 수 없다는 메시지가 표시될 수 있습니다. PowerShell에서 `Get-FileHash .\FileSkiff.exe -Algorithm SHA256`을 실행하고 아래 해시와 비교하세요.
 3. 처음 시작할 때 연동 기능을 선택하거나 건너뛰세요. 나중에 **F10**을 누르고 **일반 → 시작 안내**를 열어 다시 확인할 수 있습니다. 표시 언어는 기본적으로 시스템을 따르며 한국어, 영어, 일본어, 중국어 간체와 번체를 지원합니다.
 
-**FileSkiff.exe 2.0.0-preview.166의 SHA-256**
+**FileSkiff.exe 2.0.0-preview.168의 SHA-256**
 
-`ff83b7dea4893ca509142e9358dc76d9ba5401f6bcf259428bc6c4a8f0ad45b3`
+`a48b4d6fd35ccb3480af8a089484e930cd724277a7539dae7ad4ba365336913b`
 
 ## 폴더 감시
 
@@ -421,7 +441,7 @@ FileSkiff를 종료한 뒤에도 바로 열기 설정은 유지됩니다. 스위
 
 미리 보기 창이 앞에 있을 때 **← / →**로 파일을 전환하세요. **스페이스바**나 **Esc**로 미리 보기를 닫아도 바탕 화면에서 선택한 항목은 그대로 유지됩니다.
 
-**설정 → FileSkiff 바탕 화면**에서 기능을 켜고 바탕 화면의 빈 공간을 마우스 오른쪽 단추로 클릭해 **위젯 추가 → 폴더 연결**을 선택하세요. **＋**로 탭을 추가하고 파일을 드래그할 때 탭 위에 잠시 머무르면 해당 폴더로 전환됩니다. 바탕 화면의 폴더 사이에서 드래그하면 같은 볼륨에서는 이동하고 다른 볼륨에서는 복사합니다. **Ctrl**로 복사, **Shift**로 이동을 지정할 수 있습니다.
+**설정 → FileSkiff 바탕 화면**에서 기능을 켜고 바탕 화면의 빈 공간을 마우스 오른쪽 단추로 클릭해 **위젯 추가 → 폴더 연결**을 선택하세요. **＋**로 탭을 추가하고 파일을 드래그할 때 탭 위에 잠시 머무르면 해당 폴더로 전환됩니다.
 
 폴더 위젯에서 탭을 닫으면 연결만 해제됩니다. 이름 변경과 삭제는 실제 파일에 적용됩니다. 빈 공간을 두 번 클릭하면 아이콘과 위젯을 숨기거나 다시 표시할 수 있습니다. **Windows 바탕 화면 복원**을 선택했다면 바탕 화면이나 트레이 아이콘의 오른쪽 클릭 메뉴에서 **FileSkiff 바탕 화면 복원**을 선택하세요. Windows 11에서는 먼저 **추가 옵션 표시**를 선택해야 할 수 있습니다.
 
@@ -462,7 +482,7 @@ fileskiff --query active --json
 Windows x64에 [Rust stable MSVC](https://rustup.rs/), Visual Studio Build Tools의 **C++를 사용한 데스크톱 개발** 워크로드와 Windows SDK를 설치합니다. 개발자 PowerShell에서 다음 명령을 실행하세요.
 
 ```powershell
-git clone --branch v2.0.0-preview.166 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.168 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1

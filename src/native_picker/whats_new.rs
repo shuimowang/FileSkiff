@@ -17,7 +17,7 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub(super) fn available() -> bool {
     // A later build without notes should never describe an earlier release.
-    VERSION == "2.0.0-preview.166"
+    VERSION == "2.0.0-preview.168"
 }
 
 pub(super) fn label() -> &'static str {
@@ -29,29 +29,22 @@ pub(super) fn details(p: Palette) -> Div {
         (
             "\u{e8b7}",
             t(
-                "Chrome 和 Edge 打开文件、选择文件夹或另存为时，青屿会提前准备窗口。",
-                "FileSkiff prepares the picker earlier when Chrome or Edge opens a file, folder or save dialog.",
+                "桌面和文件夹组件之间拖放，跨盘也默认移动。按住 Ctrl 拖放可复制。",
+                "Dragging between the desktop and folder widgets now moves files even across drives. Hold Ctrl to copy.",
             ),
         ),
         (
-            "\u{e74e}",
+            "\u{e8c8}",
             t(
-                "图片另存为时，会等浏览器填入建议文件名，避免过早显示空白名称。",
-                "When saving an image, the picker waits for the browser to supply the suggested file name.",
+                "拖动时，指针旁会显示操作和项目数量。松开 Ctrl 即可切回移动。",
+                "A label beside the pointer shows the action and item count. Release Ctrl to switch back to moving.",
             ),
         ),
         (
-            "\u{e72c}",
+            "\u{e71b}",
             t(
-                "每次打开都重新核对目录、文件类型和是否允许多选。",
-                "The picker checks the folder, file types and selection mode for each request.",
-            ),
-        ),
-        (
-            "\u{e7f8}",
-            t(
-                "选择器闲置后会自动退出。内存紧张时会更早释放资源。",
-                "The picker shuts down when idle, sooner if memory is low.",
+                "同名时仍可选择替换、保留两者或跳过。从暂存、监控动态和固定搜索结果拖出时保留原文件。",
+                "For name conflicts, choose Replace, Keep both or Skip. Dragging from the shelf, activity or pinned searches keeps the original.",
             ),
         ),
     ];

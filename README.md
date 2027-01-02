@@ -2,31 +2,47 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[Download FileSkiff.exe · Windows x64 · 30.35 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.166/FileSkiff.exe) · [2.0.0-preview.166 release notes](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.166) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.166/SHA256SUMS.txt)
+[Download FileSkiff.exe · Windows x64 · 30.37 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.168/FileSkiff.exe) · [2.0.0-preview.168 release notes](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.168) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.168/SHA256SUMS.txt)
 
 FileSkiff is a Windows file manager built with Rust and GPUI. Find a file with **Ctrl+F**, press **Space** to check its contents, then drag it onto the **F3** shelf. Collect files from several folders before choosing where to copy them.
 
-## What’s new in 2.0.0-preview.166
+## What’s new in 2.0.0-preview.168
+
+### Move files between desktop folders, even across drives
+
+Drag a file between FileSkiff Desktop and a folder widget, or between two mapped folders. **The file moves by default, even across drives.** To copy it, hold **Ctrl** until you drop it. Release **Ctrl** during the drag to switch back to moving.
+
+The label beside the pointer shows the action and item count. For example, **Move · 1** means one item will move.
+
+![FileSkiff Desktop in Simplified Chinese with the Move · 1 label beside the pointer](docs/screenshots/zh-desktop-drag-168.png)
+
+Dragging an icon within the same folder just repositions it. Files dragged from the shelf, Folder activity or a pinned search stay in their original locations.
+
+### Review matching names before replacing a file
+
+If the destination folder already contains a file with the same name, compare the two paths, file sizes and modification times before deciding.
+
+![Move conflict for PotPlayer 64 bit.lnk showing both shortcuts and the available actions in Simplified Chinese](docs/screenshots/zh-desktop-conflict-168.png)
+
+- **Replace** overwrites the destination file when safe to do so. Replacing a `.lnk` changes only the shortcut. The program or file it points to stays intact.
+- **Keep both** gives the incoming item a new name. **Skip this item** leaves both files in place.
+- For a batch, apply your choice to the remaining conflicts of the same kind. A choice for shortcuts won’t apply to regular files. Press **Esc** during review to cancel the whole batch before it starts.
+
+After an upgrade, FileSkiff shows a one-time notice in the main window. Revisit the changes under **Settings → About → What’s new**.
+
+## Browser file dialogs
 
 ### Choose files sooner in Chrome and Edge
 
 Press **F10** and open **Settings → Integration**. Turn on **Choose with FileSkiff** and **Open the FileSkiff picker automatically**.
 
-FileSkiff now prepares a hidden picker while Windows sets up **Open**, **Select Folder** or **Save As**. It checks the current folder, suggested name and file types before showing the window. The browser still decides whether you can select multiple files.
+FileSkiff prepares a hidden picker while Windows sets up **Open**, **Select Folder** or **Save As**. It checks the current folder, suggested name and file types before showing the window. The browser still decides whether you can select multiple files.
 
 ![FileSkiff picker with a file list on the left and compact navigation on the right](docs/screenshots/zh-picker-155.png)
 
 If you attach files several times in a row, FileSkiff can reuse the rendering process. Each request starts with a fresh selection. The process exits after a short idle period or sooner under memory pressure.
 
-**Save image as** now gives the browser time to supply the suggested name on first use. FileSkiff also keeps the Windows dialog hidden until it finishes handing off the selection, even when the renderer is due to exit. Use **F12** to continue in the original dialog.
-
-### Keep interacting with Wallpaper Engine
-
-With **Settings → FileSkiff Desktop → Wallpaper interaction** enabled, click an empty part of the desktop to interact with a supported live wallpaper. You can still right-click the desktop, double-click to hide or show icons, and drag to select items.
-
-After an upgrade, FileSkiff shows a one-time notice in the main window. Revisit the changes under **Settings → About → What’s new**.
-
-## Browser file dialogs
+**Save image as** gives the browser time to supply the suggested name on first use. FileSkiff also keeps the Windows dialog hidden until it finishes handing off the selection, even when the renderer is due to exit. Use **F12** to continue in the original dialog.
 
 ### Choose a folder to upload in Chrome or Edge
 
@@ -47,6 +63,10 @@ In Chrome or Edge, right-click an image and choose **Save image as**. FileSkiff 
 - **Canceling and replacing files.** The original app writes the file. Windows or the app asks before replacing an existing file. Cancel the save or decline the overwrite to keep the existing file unchanged.
 
 ## Desktop widgets and folder monitoring
+
+### Keep interacting with Wallpaper Engine
+
+With **Settings → FileSkiff Desktop → Wallpaper interaction** enabled, click an empty part of the desktop to interact with a supported live wallpaper. You can still right-click the desktop, double-click to hide or show icons, and drag to select items.
 
 ### Start a countdown on your desktop
 
@@ -279,9 +299,9 @@ To browse an archive on double-click, choose FileSkiff for its format in **Windo
 2. This preview build is **unsigned**. Windows may identify the publisher as unknown. Run `Get-FileHash .\FileSkiff.exe -Algorithm SHA256` in PowerShell and compare the result with the checksum below.
 3. Choose which integrations to enable or skip setup. Press **F10** and open **General → Setup guide** to revisit the choices. FileSkiff follows the system language by default and supports English, Simplified Chinese, Traditional Chinese, Japanese and Korean.
 
-**SHA-256 for FileSkiff.exe · 2.0.0-preview.166**
+**SHA-256 for FileSkiff.exe · 2.0.0-preview.168**
 
-`ff83b7dea4893ca509142e9358dc76d9ba5401f6bcf259428bc6c4a8f0ad45b3`
+`a48b4d6fd35ccb3480af8a089484e930cd724277a7539dae7ad4ba365336913b`
 
 ## Folder monitoring
 
@@ -421,7 +441,7 @@ Totals use logical file lengths, including hidden files. Disk space actually use
 
 With the preview in front, use **← / →** to browse files. Press **Space** or **Esc** to close it and keep your desktop selection.
 
-Enable **Settings → FileSkiff Desktop**, right-click an empty area of the desktop and choose **Add widget → Map folder**. Use **+** to add a tab. While dragging files, hover over a tab to switch folders. On the desktop, dragging between folders moves on the same volume and copies across volumes. Hold **Ctrl** to copy or **Shift** to move.
+Enable **Settings → FileSkiff Desktop**, right-click an empty area of the desktop and choose **Add widget → Map folder**. Use **+** to add a tab. While dragging files, hover over a tab to switch folders.
 
 Mapped folders show real files. Closing a tab removes its mapping. Renaming or deleting an item changes the original. Double-click empty space to hide or show desktop icons and widgets. After choosing **Restore Windows desktop**, right-click the desktop or tray icon and select **Restore FileSkiff desktop** to return. On Windows 11, look under **Show more options**.
 
@@ -462,7 +482,7 @@ Closing the last window leaves FileSkiff in the tray so monitoring can continue.
 On Windows x64, install [stable Rust with the MSVC toolchain](https://rustup.rs/), the Visual Studio Build Tools **Desktop development with C++** workload and the Windows SDK. Run these commands in Developer PowerShell.
 
 ```powershell
-git clone --branch v2.0.0-preview.166 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.168 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1

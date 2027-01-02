@@ -181,6 +181,13 @@ pub(super) struct Entry {
 }
 
 impl Entry {
+    // A simple undo cannot re-create an overwritten item. In a mixed batch
+    // never advertise the reversible sibling as an undo for the whole move.
+    pub(super) fn batch_with_replacement(&mut self, count: usize, folder: &Path) {
+        self.target = folder.to_string_lossy().into_owned();
+        self.step = None;
+        self.count = count;
+    }
     pub(super) fn prepare(&mut self, source: &Path, target: &Path) {
         self.step = Step::capture(source, target).map(Reversible::Single);
     }

@@ -2,11 +2,35 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[下載 FileSkiff.exe · Windows x64 · 30.35 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.166/FileSkiff.exe) · [2.0.0-preview.166 版本說明](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.166) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.166/SHA256SUMS.txt)
+[下載 FileSkiff.exe · Windows x64 · 30.37 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.168/FileSkiff.exe) · [2.0.0-preview.168 版本說明](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.168) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.168/SHA256SUMS.txt)
 
 青嶼是以 Rust 和 GPUI 開發的 Windows 檔案管理器。按 **Ctrl+F** 尋找檔案，按 **空白鍵** 確認內容，再用 **F3** 開啟暫存欄。先收集散落在各資料夾的檔案，選好目的地後再一起複製。
 
-## 本次更新 · 2.0.0-preview.166
+## 本次更新 · 2.0.0-preview.168
+
+### 在桌面與資料夾元件之間拖放，跨磁碟機也預設移動
+
+將檔案從青嶼桌面拖進資料夾元件、從元件拖回桌面，或在不同的對應資料夾間拖放，預設都會**移動**檔案。想複製並保留原始檔案，請按住 **Ctrl** 再放下。拖曳途中放開 **Ctrl** 就會切回移動。
+
+放開滑鼠前，可從指標旁的提示確認操作與數量。例如「移動 · 1」表示將移動一個項目。
+
+![簡體中文介面的青嶼桌面，拖曳時指標旁顯示移動一個項目的提示](docs/screenshots/zh-desktop-drag-168.png)
+
+在同一個資料夾內拖曳圖示只會調整排列。從暫存、監控動態或釘選的搜尋結果拖出檔案時，原始檔案仍會留在原處。
+
+### 遇到同名檔案，先確認再取代
+
+目的地資料夾已有同名檔案時，可以先比較兩邊的路徑、檔案大小與修改時間，再決定如何處理。
+
+![移動 PotPlayer 64 bit.lnk 時的簡體中文確認視窗，可比較兩個捷徑並選擇處理方式](docs/screenshots/zh-desktop-conflict-168.png)
+
+- **取代**會覆寫目的地的檔案。只有能安全取代時才會顯示此選項。取代 `.lnk` 只會更換捷徑，不會更動它指向的程式或檔案。
+- **保留兩者**會自動為新項目重新命名。選擇「略過此項目」，兩個檔案都會留在原處。
+- 批次操作時，可將選擇套用至本次其餘同類衝突。取代捷徑的決定不會套用至一般檔案。在確認視窗按 **Esc**，可在開始前取消整批操作。
+
+升級後，主視窗會顯示一次更新提示。日後可在「設定 → 關於」按「查看更新內容」。
+
+## 在瀏覽器中選取與儲存檔案
 
 ### 在 Chrome 和 Edge 中更快選取檔案
 
@@ -19,14 +43,6 @@
 連續加入附件時，青嶼可以短暫重複使用同一個繪圖程序，每次都會重新建立選取範圍。閒置後程序會自動結束，記憶體不足時會提早釋放資源。
 
 第一次使用「另存圖片」時，青嶼會等候瀏覽器填入建議檔名。連續儲存時，選擇器會等瀏覽器接收結果後才結束程序，減少系統對話方塊短暫出現的情況。按 **F12** 可返回原本的對話方塊。
-
-### 在青嶼桌面操作 Wallpaper Engine 桌布
-
-在「設定 → 青嶼桌面」開啟「桌布互動」，即可在桌面空白處點選支援互動的動態桌布。仍可在空白處按右鍵開啟選單、按兩下顯示或隱藏圖示，或拖曳框選。
-
-升級後，主視窗會顯示一次更新提示。日後可在「設定 → 關於」按「查看更新內容」。
-
-## 在瀏覽器中選取與儲存檔案
 
 ### 在 Chrome 和 Edge 中選擇要上傳的資料夾
 
@@ -47,6 +63,10 @@
 - **取消與覆寫**　原應用程式負責寫入檔案，Windows 或原應用程式會提示你確認覆寫。若取消儲存或拒絕覆寫，原本的同名檔案會保持不變。
 
 ## 桌面元件與資料夾監看
+
+### 在青嶼桌面操作 Wallpaper Engine 桌布
+
+在「設定 → 青嶼桌面」開啟「桌布互動」，即可在桌面空白處點選支援互動的動態桌布。仍可在空白處按右鍵開啟選單、按兩下顯示或隱藏圖示，或拖曳框選。
 
 ### 在桌面上開始倒數計時
 
@@ -279,9 +299,9 @@
 2. 此預覽版**尚未簽署**，Windows 可能顯示「未知的發行者」。在 PowerShell 執行 `Get-FileHash .\FileSkiff.exe -Algorithm SHA256`，即可與下方的雜湊值比對。
 3. 初次啟動時可選擇需要的整合功能，也可略過。之後按 **F10**，到「一般 → 新手導覽」即可再次檢視。語言預設跟隨系統，支援繁體中文、簡體中文、英文、日文和韓文。
 
-**FileSkiff.exe 2.0.0-preview.166 的 SHA-256**
+**FileSkiff.exe 2.0.0-preview.168 的 SHA-256**
 
-`ff83b7dea4893ca509142e9358dc76d9ba5401f6bcf259428bc6c4a8f0ad45b3`
+`a48b4d6fd35ccb3480af8a089484e930cd724277a7539dae7ad4ba365336913b`
 
 ## 資料夾監看
 
@@ -421,7 +441,7 @@
 
 預覽視窗在最前方時，按 **← / →** 切換檔案，按 **空白鍵** 或 **Esc** 關閉預覽。桌面上原先選取的項目會維持選取狀態。
 
-從「設定 → 青嶼桌面」啟用後，在桌面空白處按右鍵，選擇「新增元件 → 對應資料夾」。按 **＋** 新增分頁，拖曳檔案時停留在分頁上即可切換。在青嶼桌面的資料夾間拖曳時，同一磁碟區預設移動，跨磁碟區預設複製。按住 **Ctrl** 複製或 **Shift** 移動。
+從「設定 → 青嶼桌面」啟用後，在桌面空白處按右鍵，選擇「新增元件 → 對應資料夾」。按 **＋** 新增分頁，拖曳檔案時停留在分頁上即可切換。
 
 資料夾元件會直接顯示實際檔案。關閉分頁只會移除對應，重新命名和刪除則會改動原始檔案。按兩下空白處可隱藏或顯示圖示和元件。選取「恢復 Windows 桌面」後，在桌面空白處或通知區域圖示上按右鍵並選取「恢復青嶼桌面」即可返回。Windows 11 可能需要先選取「顯示其他選項」。
 
@@ -462,7 +482,7 @@ fileskiff --query active --json
 請在 Windows x64 安裝 [Rust stable MSVC](https://rustup.rs/)、Visual Studio Build Tools 的「使用 C++ 的桌面開發」工作負載和 Windows SDK，然後在開發人員 PowerShell 執行以下命令。
 
 ```powershell
-git clone --branch v2.0.0-preview.166 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.168 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1

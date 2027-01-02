@@ -87,22 +87,12 @@ fn drop_files(args: &Value) -> Result<Value> {
     let moving = match crate::text(args, "mode")? {
         "copy" => false,
         "move" => true,
-        "auto" => {
-            // A directory junction can cross a volume without a change of drive letter.
-            // If any volume identity is unavailable, keep the source files.
-            let target = std::fs::canonicalize(destination)
-                .ok()
-                .and_then(|p| files::identity::inspect(&p));
-            target.is_some_and(|v| {
-                paths.iter().all(|p| {
-                    files::identity::inspect(Path::new(p))
-                        .is_some_and(|source| v.volume == source.volume)
-                })
-            })
-        }
         _ => return Err(invalid()),
     };
-    let result = files::transfer(&paths, destination, moving)?;
+    // The gesture already chose the operation. Never change a move into
+    // a copy because the volumes differ or a volume ID is unavailable.
+    let result =
+        files::TransferControl::desktop().run(|| files::transfer(&paths, destination, moving))?;
     Ok(json!({"moved":moving,"targets":result}))
 }
 fn bin_status() -> Result<Value> {
@@ -374,7 +364,9 @@ fn queue(root: PathBuf, roots: Vec<String>, proxy: Proxy) -> mpsc::SyncSender<Va
                                     .map(Value::String)
                                 })(),
                                 "paste" => crate::text(&args, "path")
-                                    .and_then(files::paste)
+                                    .and_then(|dir| {
+                                        files::TransferControl::desktop().run(|| files::paste(dir))
+                                    })
                                     .map(|v| json!(v)),
                                 "recycle" => crate::strings(&args, "paths")
                                     .and_then(|paths| files::recycle(&paths, None)),

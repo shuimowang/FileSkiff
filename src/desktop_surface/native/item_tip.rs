@@ -283,7 +283,7 @@ impl Card {
     }
 }
 
-fn place(
+pub(super) fn place(
     m: Monitor,
     item: Rect,
     mouse: (i32, i32),

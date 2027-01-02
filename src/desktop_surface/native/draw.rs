@@ -89,13 +89,22 @@ fn notice(screen: Monitor, text: &str) -> Option<Layer> {
     let y = a.y + a.h - h - screen.px(28);
     Some(Layer::new(x, y, p.finish(), true))
 }
-fn drag_label(screen: Monitor, mouse: (i32, i32), count: usize, accepted: bool) -> Option<Layer> {
+fn drag_label(
+    screen: Monitor,
+    mouse: (i32, i32),
+    action: &str,
+    count: usize,
+    accepted: bool,
+    hits: &[(Rect, Hit)],
+) -> Option<Layer> {
     let a = screen.area;
     let h = screen.px(32);
     let font = screen.px(13);
     let gap = screen.px(12);
-    let w = screen.px(82).min(a.w);
-    let mut p = Painter::new(w, h)?;
+    let text = format!("{action} · {}", count.max(1));
+    let mut p = Painter::new(screen.px(210).min(a.w), h)?;
+    let w = (h + p.measure(&text, font, true) + gap)
+        .clamp(screen.px(92).min(a.w), screen.px(210).min(a.w));
     let r = screen.px(8);
     let color = if accepted { 0xff87f5df } else { 0xffe5edf8 };
     p.round(0, 0, w, h, r, 0xec102332);
@@ -116,10 +125,20 @@ fn drag_label(screen: Monitor, mouse: (i32, i32), count: usize, accepted: bool) 
         h,
         font,
         0xfff6fffe,
-        &count.max(1).to_string(),
+        &text,
         true,
         true,
     );
+    // Keep the target name readable. A wide list row may need the badge
+    // above or below it, while an icon usually has space on either side.
+    if let Some((item, Hit::Item(..) | Hit::Branch(_, _, Some(_)))) = hits
+        .iter()
+        .rev()
+        .find(|(r, _)| r.contains(mouse.0, mouse.1))
+        && let Some(at) = item_tip::place(screen, *item, mouse, w, h, hits)
+    {
+        return Some(Layer::new(at.x, at.y, p.finish(), true));
+    }
     let mut x = mouse.0 + gap;
     let mut y = mouse.1 + gap;
     if x + w > a.x + a.w {
@@ -433,26 +452,8 @@ impl Scene {
         {
             layers.push(layer);
         }
-        if self.dragging
-            && self.band.is_none()
-            && matches!(
-                self.pressed.as_ref().and_then(|p| p.hit.as_ref()),
-                Some(Hit::Item(..) | Hit::Branch(..))
-            )
-            && let Some(layer) = drag_label(
-                screen,
-                self.mouse,
-                if self
-                    .pressed
-                    .as_ref()
-                    .is_some_and(|p| matches!(p.hit, Some(Hit::Branch(..))))
-                {
-                    1
-                } else {
-                    self.selected.len()
-                },
-                self.drop.is_some(),
-            )
+        if let Some((action, count, accepted)) = self.drag_hint()
+            && let Some(layer) = drag_label(screen, self.mouse, action, count, accepted, &hits)
         {
             layers.push(layer);
         }

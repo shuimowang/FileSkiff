@@ -4,6 +4,7 @@ use serde::Serialize;
 pub(crate) mod bin;
 pub(crate) mod compare;
 mod copying;
+mod desktop_conflict;
 pub(crate) mod staging;
 mod transfer_control;
 pub use transfer_control::TransferControl;
@@ -796,13 +797,25 @@ fn rename_item(
 }
 
 pub(crate) fn move_handle_no_replace(file: &fs::File, destination: &Path) -> io::Result<()> {
+    rename_handle(file, destination, None)
+}
+
+// Only a verified desktop replacement may use the replace flags. All other
+// operations, including publishing recovery data, still refuse collisions.
+fn rename_handle(
+    file: &fs::File,
+    destination: &Path,
+    approved: Option<&desktop_conflict::Pinned>,
+) -> io::Result<()> {
     use std::{
         mem::{offset_of, size_of},
         os::windows::io::AsRawHandle,
     };
     use windows::Win32::{
         Foundation::HANDLE,
-        Storage::FileSystem::{FILE_RENAME_INFO, FileRenameInfo, SetFileInformationByHandle},
+        Storage::FileSystem::{
+            FILE_RENAME_INFO, FileRenameInfo, FileRenameInfoEx, SetFileInformationByHandle,
+        },
     };
 
     let name = wide(destination);
@@ -822,12 +835,17 @@ pub(crate) fn move_handle_no_replace(file: &fs::File, destination: &Path) -> io:
             record.cast::<u8>().add(name_offset).cast::<u16>(),
             name.len(),
         );
-        SetFileInformationByHandle(
-            HANDLE(file.as_raw_handle()),
-            FileRenameInfo,
-            record.cast(),
-            size,
-        )
+        let class = if let Some(old) = approved {
+            old.validate(destination)?;
+            // FILE_RENAME_REPLACE_IF_EXISTS | FILE_RENAME_POSIX_SEMANTICS:
+            // one atomic rename with the checked destination handle open.
+            // Never ignore the read-only attribute or fall back to deletion.
+            (*record).Anonymous.Flags = 0x01 | 0x02;
+            FileRenameInfoEx
+        } else {
+            FileRenameInfo
+        };
+        SetFileInformationByHandle(HANDLE(file.as_raw_handle()), class, record.cast(), size)
     }
     .map_err(win32_io_error)
 }
@@ -1031,35 +1049,79 @@ fn transfer_items(
             return Ok(Vec::new());
         }
     }
-    if let Some(control) = &control {
-        if let Err(e) = control.plan(&mut paths, destination) {
-            entry.cancelled = control.is_cancelled();
-            return Err(e);
+    let replacements = if let Some(control) = &control {
+        match control.plan(&mut paths, destination, move_files) {
+            Ok(items) => items,
+            Err(e) => {
+                entry.cancelled = control.is_cancelled();
+                return Err(e);
+            }
         }
-        if paths.is_empty() {
-            entry.noop = true;
-            return Ok(vec![]);
-        }
-        if move_files && let Some(result) = control.local_move(&paths, destination, entry) {
-            entry.cancelled = result.is_err() && control.is_cancelled();
-            return result;
-        }
+    } else {
+        Vec::new()
+    };
+    if paths.is_empty() && replacements.is_empty() {
+        entry.noop = true;
+        return Ok(Vec::new());
     }
-    if regular_copy && let Some(outcome) = copying::run(&paths, destination, entry) {
+    let total = paths.len() + replacements.len();
+    let result = transfer_new_items(
+        &paths,
+        destination,
+        move_files,
+        regular_copy,
+        entry,
+        control.as_ref(),
+    );
+    if replacements.is_empty() {
+        return result;
+    }
+    entry.batch_with_replacement(total, destination);
+    let mut outputs = result?;
+    for replacement in replacements {
+        let target = replacement.apply()?;
+        if total == 1 {
+            entry.target.clone_from(&target);
+        }
+        entry.completed += 1;
+        outputs.push(target);
+    }
+    Ok(outputs)
+}
+
+fn transfer_new_items(
+    paths: &[&Path],
+    destination: &Path,
+    move_files: bool,
+    regular_copy: bool,
+    entry: &mut history::Entry,
+    control: Option<&TransferControl>,
+) -> Result<Vec<String>, String> {
+    if paths.is_empty() {
+        return Ok(Vec::new());
+    }
+    if move_files
+        && let Some(control) = control
+        && let Some(result) = control.local_move(paths, destination, entry)
+    {
+        entry.cancelled = result.is_err() && control.is_cancelled();
+        return result;
+    }
+    if regular_copy && let Some(outcome) = copying::run(paths, destination, entry) {
         return outcome;
     }
-    if let [source] = paths.as_slice()
+    if let [source] = paths
         && move_files
         && let Some(leaf) = source.file_name()
     {
         entry.prepare(source, &destination.join(leaf));
     }
     if let Some(control) = control {
-        let result = control.shell(&paths, destination, move_files, entry);
+        let result = control.shell(paths, destination, move_files, entry);
         entry.cancelled |= result.is_err() && control.is_cancelled();
         return result;
     }
-    shell_operation(&paths, Some(destination), move_files, entry, None)
+    shell_operation(paths, Some(destination), move_files, entry, None)
 }
 
 pub fn recycle(paths: &[String], retry: Option<&[String]>) -> Result<serde_json::Value, String> {

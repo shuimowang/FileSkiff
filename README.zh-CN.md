@@ -2,11 +2,35 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[下载 FileSkiff.exe · Windows x64 · 30.35 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.166/FileSkiff.exe) · [2.0.0-preview.166 发布说明](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.166) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.166/SHA256SUMS.txt)
+[下载 FileSkiff.exe · Windows x64 · 30.37 MiB](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.168/FileSkiff.exe) · [2.0.0-preview.168 发布说明](https://github.com/shuimowang/FileSkiff/releases/tag/v2.0.0-preview.168) · [SHA256SUMS.txt](https://github.com/shuimowang/FileSkiff/releases/download/v2.0.0-preview.168/SHA256SUMS.txt)
 
 青屿把文件搜索、预览和整理放在同一个 Windows 窗口里。按 **Ctrl+F** 找文件，按 **空格** 看内容，用 **F3** 打开暂存栏，拖入散落在不同目录的项目，最后选好目标文件夹再一起复制。
 
-## 本次更新 · 2.0.0-preview.166
+## 本次更新 · 2.0.0-preview.168
+
+### 桌面与文件夹组件之间拖放，跨盘也默认移动
+
+把文件从青屿桌面拖进文件夹组件、从组件拖回桌面，或在不同映射文件夹之间拖放，默认都会**移动**文件。想复制并保留原件，按住 **Ctrl** 再放下。拖动途中松开 **Ctrl** 就会切回移动。
+
+松手前看一眼指针旁的提示，就能确认操作和数量。例如「移动 · 1」表示将移动一个项目。
+
+![青屿桌面实机截图，拖动时指针旁显示「移动 · 1」](docs/screenshots/zh-desktop-drag-168.png)
+
+在同一文件夹里拖动图标只调整排列。从暂存、监控动态或固定的搜索结果拖出文件，原件仍留在原处。
+
+### 遇到同名文件，先确认再替换
+
+目标文件夹里已有同名文件时，可以先对比两边的路径、文件大小和修改时间，再决定如何处理。
+
+![移动 PotPlayer 64 bit.lnk 时的同名确认窗口，可对比两个快捷方式并选择处理方式](docs/screenshots/zh-desktop-conflict-168.png)
+
+- **替换**会覆盖目标文件。只有能安全替换时才显示这个选项。替换 `.lnk` 只更换快捷方式，不会改动它指向的程序或文件。
+- **保留两者**会自动为传入的项目改名。选「跳过此项目」，两个文件都留在原处。
+- 批量操作时，可将选择应用于本次其余同类冲突。对快捷方式的替换决定不会用于普通文件。在确认窗口按 **Esc**，可在开始前取消整批操作。
+
+升级后，主窗口会提示一次更新内容。以后可在「设置 → 关于」里点「看改了什么」。
+
+## 在浏览器里选择和保存文件
 
 ### 在 Chrome 和 Edge 中更快选择文件
 
@@ -19,14 +43,6 @@
 连续添加附件时，青屿会短暂复用绘制进程，每次都会重新建立选区。闲置后进程自动退出，内存紧张时会提前释放。
 
 首次「图片另存为」时，青屿会等浏览器填入建议文件名。连续保存时，即使选择器进程需要退出，也会等这次交接结束再释放，减少系统文件框短暂露出的情况。按 **F12** 可以回到原窗口。
-
-### 在青屿桌面与 Wallpaper Engine 壁纸互动
-
-在「设置 → 青屿桌面」中开启「壁纸交互」，点击桌面空白处就能操作支持互动的动态壁纸。仍可右键打开菜单、双击隐藏或显示图标，也可拖动框选。
-
-升级后，主窗口会提示一次更新内容。以后可在「设置 → 关于」里点「看改了什么」。
-
-## 在浏览器里选择和保存文件
 
 ### 在 Chrome 和 Edge 中选择要上传的文件夹
 
@@ -47,6 +63,10 @@
 - **取消和覆盖**　原应用负责写入文件，Windows 或原应用会提示你确认覆盖。取消保存或拒绝覆盖，同名文件会保持原样。
 
 ## 桌面组件与文件夹监控
+
+### 在青屿桌面与 Wallpaper Engine 壁纸互动
+
+在「设置 → 青屿桌面」中开启「壁纸交互」，点击桌面空白处就能操作支持互动的动态壁纸。仍可右键打开菜单、双击隐藏或显示图标，也可拖动框选。
 
 ### 在桌面上开始倒计时
 
@@ -279,9 +299,9 @@
 2. 此预览版未签名，Windows 可能提示「未知发布者」。可用 PowerShell 运行 `Get-FileHash .\FileSkiff.exe -Algorithm SHA256`，与下方校验值核对。
 3. 首次启动时可选择需要的集成功能，也可以跳过。以后按 **F10**，进入「常规 → 新手向导」即可重新查看。语言默认跟随系统，支持简体中文、繁体中文、英语、日语和韩语。
 
-**2.0.0-preview.166 · SHA-256**
+**2.0.0-preview.168 · SHA-256**
 
-`ff83b7dea4893ca509142e9358dc76d9ba5401f6bcf259428bc6c4a8f0ad45b3`
+`a48b4d6fd35ccb3480af8a089484e930cd724277a7539dae7ad4ba365336913b`
 
 ## 文件夹监控
 
@@ -421,7 +441,7 @@
 
 预览窗口在前台时，按 **← / →** 切换文件，按 **空格** 或 **Esc** 关闭预览。桌面上原先选中的项目仍会保留。
 
-在「设置 → 青屿桌面」启用后，右键桌面空白处选择「添加组件 → 映射文件夹」。用 **＋** 添加标签，把文件拖到标签上并停留即可切换目标。桌面内跨目录拖放时，同卷默认移动，跨卷默认复制。可按 **Ctrl** 强制复制或 **Shift** 强制移动。
+在「设置 → 青屿桌面」启用后，右键桌面空白处选择「添加组件 → 映射文件夹」。用 **＋** 添加标签，把文件拖到标签上并停留即可切换目标。
 
 文件夹组件映射到实际文件夹，重命名和删除会作用于原文件。关闭标签只移除映射。双击空白处可隐藏或显示图标和组件。切换到「恢复 Windows 桌面」后，在桌面空白处或托盘图标上右键选择「恢复青屿桌面」即可返回。Windows 11 可能需先点「显示更多选项」。
 
@@ -462,7 +482,7 @@ fileskiff --query active --json
 在 Windows x64 安装 [Rust stable MSVC](https://rustup.rs/)、Visual Studio Build Tools 的「使用 C++ 的桌面开发」工作负载及 Windows SDK，在开发者 PowerShell 中运行以下命令。
 
 ```powershell
-git clone --branch v2.0.0-preview.166 https://github.com/shuimowang/FileSkiff.git
+git clone --branch v2.0.0-preview.168 https://github.com/shuimowang/FileSkiff.git
 Set-Location FileSkiff
 cargo test --locked
 .\build.ps1

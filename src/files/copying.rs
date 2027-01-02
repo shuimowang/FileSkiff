@@ -277,6 +277,16 @@ impl Stage {
         }
         Ok(())
     }
+    pub(super) fn replace(
+        &mut self,
+        dest: &Path,
+        old: &super::desktop_conflict::Pinned,
+    ) -> io::Result<()> {
+        debug_assert!(!self.armed && !self.published);
+        super::rename_handle(&self.file, &extended(dest), Some(old))?;
+        self.published = true;
+        Ok(())
+    }
     pub(super) fn publish(&mut self, dest: &Path) -> io::Result<()> {
         debug_assert!(!self.armed && !self.published);
         move_handle_no_replace(&self.file, &extended(dest))?;
@@ -483,6 +493,9 @@ impl Directory {
         let mut prepared = false;
         for n in *start..=100_000u32 {
             task.check()?;
+            if n > 1 && task.control.as_ref().is_some_and(|c| !c.may_number(source)) {
+                return Err(changed());
+            }
             let candidate = if n == 1 {
                 leaf.to_owned()
             } else {

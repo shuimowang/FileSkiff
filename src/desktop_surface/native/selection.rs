@@ -453,6 +453,16 @@ mod tests {
         }
     }
     #[test]
+    fn filtered_drag_keeps_selected_search_references_at_their_source() {
+        let (mut scene, _) = sample();
+        scene.data["groups"][0]["kind"] = "search".into();
+        let plain = Hit::Item("w".into(), "a".into(), "a1".into());
+        scene.select(plain.clone(), 0);
+        assert!(!scene.reference_drag(&plain));
+        scene.select(Hit::Item("w".into(), "b".into(), "b1".into()), CTRL);
+        assert!(scene.reference_drag(&plain));
+    }
+    #[test]
     fn filtered_range_select_all_preview_and_file_operations_agree() {
         let (mut scene, rx) = sample();
         scene.select(Hit::Item("w".into(), "a".into(), "a1".into()), 0);

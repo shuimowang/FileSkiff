@@ -835,6 +835,7 @@ impl Scene {
         };
         let info = json!({"hits":hits,"windows":windows,"width":width,"height":height,"scale":self.screens[0].scale,
             "temporary":self.visit.is_some(),"visibleWidget":self.visit.as_ref().map(|v|&v.board),
+            "dragAction":self.drag_hint().map(|(label,_,_)|label),
             "weather":self.weather_diagnostics(),
             "monitor":self.feed.diagnostics(),
             "shelf":self.stash.rows().iter().map(|r|json!({"id":r["id"],"missing":r["missing"]})).collect::<Vec<_>>(),
